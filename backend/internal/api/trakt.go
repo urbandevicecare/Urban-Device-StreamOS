@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func (s *Server) traktStatusPayload() map[string]any {
 	return map[string]any{
 		"ok":              true,
 		"configured":      id != "",
-		"oauthEnabled":    id != "" && sec != "",
+		"oauthEnabled":    id != "",
 		"clientIdMasked":  maskCredential(id),
 		"clientSecretSet": sec != "",
 		"source":          src,
@@ -231,7 +232,7 @@ func (s *Server) getUserTraktToken(ctx context.Context, userID string) (string, 
 	if err != nil || strings.TrimSpace(accessTok) == "" {
 		return "", username, false
 	}
-	if expiresAt != nil && time.Until(*expiresAt) < 24*time.Hour && refreshTok != "" && clientSecret != "" {
+	if expiresAt != nil && time.Until(*expiresAt) < 24*time.Hour && refreshTok != "" {
 		if refreshed, err := metadata.RefreshTraktToken(ctx, clientID, clientSecret, refreshTok); err == nil && refreshed.AccessToken != "" {
 			accessTok = refreshed.AccessToken
 			newExp := time.Now().UTC().Add(time.Duration(max(3600, refreshed.ExpiresIn)) * time.Second)
@@ -510,9 +511,44 @@ func (s *Server) HandleTraktDevicePoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	username, err := s.saveUserTraktTokens(r.Context(), claims.UserID, clientID, tok)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"status":        "connected",
+		"traktUsername": username,
+	})
+}
+
+type traktPKCEState struct {
+	UserID      string `json:"userId"`
+	Verifier    string `json:"verifier"`
+	RedirectURI string `json:"redirectUri"`
+}
+
+func (s *Server) validateTraktRedirectURI(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	u, err := url.Parse(trimmed)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", false
+	}
+	origin := strings.ToLower(u.Scheme + "://" + u.Host)
+	for _, allowed := range s.Cfg.AllowedOrigins {
+		if strings.EqualFold(strings.TrimRight(strings.TrimSpace(allowed), "/"), origin) {
+			return trimmed, true
+		}
+	}
+	return "", false
+}
+
+func (s *Server) saveUserTraktTokens(ctx context.Context, userID, clientID string, tok *metadata.TraktTokenResp) (string, error) {
 	exp := time.Now().UTC().Add(time.Duration(max(3600, tok.ExpiresIn)) * time.Second)
-	username, _ := metadata.FetchTraktUserSettings(r.Context(), clientID, tok.AccessToken)
-	_, err = s.Pool.Exec(r.Context(), `
+	username, _ := metadata.FetchTraktUserSettings(ctx, clientID, tok.AccessToken)
+	_, err := s.Pool.Exec(ctx, `
 		UPDATE users SET
 			trakt_access_token = $2,
 			trakt_refresh_token = $3,
@@ -521,17 +557,101 @@ func (s *Server) HandleTraktDevicePoll(w http.ResponseWriter, r *http.Request) {
 			trakt_username = CASE WHEN $5 <> '' THEN $5 ELSE trakt_username END,
 			updated_at = NOW()
 		WHERE id::text = $1
-	`, claims.UserID, tok.AccessToken, tok.RefreshToken, exp, username)
+	`, userID, tok.AccessToken, tok.RefreshToken, exp, username)
+	if err != nil {
+		return "", err
+	}
+	go func(uid string) {
+		syncCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = s.syncUserTraktData(syncCtx, uid)
+	}(userID)
+	return username, nil
+}
+
+func (s *Server) HandleTraktOAuthStart(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	clientID, _, _ := s.GetTraktCreds()
+	if clientID == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "trakt_not_configured"})
+		return
+	}
+	if s.Cache == nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "cache_unavailable"})
+		return
+	}
+	var body struct {
+		RedirectURI string `json:"redirectUri"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	redirectURI, ok := s.validateTraktRedirectURI(body.RedirectURI)
+	if !ok {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_redirect_uri"})
+		return
+	}
+	verifier, challenge, state, err := metadata.GeneratePKCE()
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	go func(uid string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, _ = s.syncUserTraktData(ctx, uid)
-	}(claims.UserID)
+	payload, _ := json.Marshal(traktPKCEState{
+		UserID:      claims.UserID,
+		Verifier:    verifier,
+		RedirectURI: redirectURI,
+	})
+	s.Cache.Set(r.Context(), "trakt:pkce:"+state, string(payload), 10*time.Minute)
 
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"authorizeUrl": metadata.BuildTraktAuthorizeURL(clientID, redirectURI, state, challenge),
+	})
+}
+
+func (s *Server) HandleTraktOAuthExchange(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	clientID, clientSecret, _ := s.GetTraktCreds()
+	if clientID == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "trakt_not_configured"})
+		return
+	}
+	if s.Cache == nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "cache_unavailable"})
+		return
+	}
+	var body struct {
+		Code  string `json:"code"`
+		State string `json:"state"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Code) == "" || strings.TrimSpace(body.State) == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_code_or_state"})
+		return
+	}
+	cacheKey := "trakt:pkce:" + strings.TrimSpace(body.State)
+	rawState, ok := s.Cache.Get(r.Context(), cacheKey)
+	s.Cache.Delete(r.Context(), cacheKey)
+	if !ok || rawState == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_or_expired_state"})
+		return
+	}
+	var stored traktPKCEState
+	if err := json.Unmarshal([]byte(rawState), &stored); err != nil || stored.UserID != claims.UserID {
+		auth.WriteJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "state_user_mismatch"})
+		return
+	}
+
+	tok, err := metadata.ExchangeTraktAuthCode(r.Context(), clientID, clientSecret, body.Code, stored.RedirectURI, stored.Verifier)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	username, err := s.saveUserTraktTokens(r.Context(), claims.UserID, clientID, tok)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":            true,
 		"status":        "connected",
@@ -544,7 +664,7 @@ func (s *Server) HandleTraktDisconnect(w http.ResponseWriter, r *http.Request) {
 	clientID, clientSecret, _ := s.GetTraktCreds()
 	var accessTok string
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COALESCE(trakt_access_token, '') FROM users WHERE id::text = $1`, claims.UserID).Scan(&accessTok)
-	if accessTok != "" && clientID != "" && clientSecret != "" {
+	if accessTok != "" && clientID != "" {
 		go func(cid, sec, tok string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

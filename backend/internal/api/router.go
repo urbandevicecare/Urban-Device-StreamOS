@@ -44,7 +44,9 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/recommendations", s.HandleRecommendations)
 	mux.Handle("POST /api/v1/recommendations/dismiss", auth.RequireApproved(http.HandlerFunc(s.HandleDismissRecommendation)))
 
-	// Optional Trakt OAuth Device Flow, Sync & Profile (requires approved user)
+	// Optional Trakt OAuth (PKCE + Device Flow), Sync & Profile (requires approved user)
+	mux.Handle("POST /api/v1/trakt/oauth/start", auth.RequireApproved(http.HandlerFunc(s.HandleTraktOAuthStart)))
+	mux.Handle("POST /api/v1/trakt/oauth/exchange", auth.RequireApproved(http.HandlerFunc(s.HandleTraktOAuthExchange)))
 	mux.Handle("POST /api/v1/trakt/device/code", auth.RequireApproved(http.HandlerFunc(s.HandleTraktDeviceCode)))
 	mux.Handle("POST /api/v1/trakt/device/poll", auth.RequireApproved(http.HandlerFunc(s.HandleTraktDevicePoll)))
 	mux.Handle("POST /api/v1/trakt/disconnect", auth.RequireApproved(http.HandlerFunc(s.HandleTraktDisconnect)))

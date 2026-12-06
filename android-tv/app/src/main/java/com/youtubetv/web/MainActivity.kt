@@ -72,6 +72,7 @@ class MainActivity : Activity() {
     private lateinit var drawerItemClose: View
     private lateinit var drawerItemExit: View
     private lateinit var offlineOverlay: View
+    private lateinit var offlineTitle: TextView
     private lateinit var offlineSubtitle: TextView
     private lateinit var btnOfflineRetry: View
     private lateinit var btnOfflineAnime: Button
@@ -166,6 +167,7 @@ class MainActivity : Activity() {
         drawerItemClose = findViewById(R.id.drawer_item_close)
         drawerItemExit = findViewById(R.id.drawer_item_exit)
         offlineOverlay = findViewById(R.id.offline_overlay)
+        offlineTitle = findViewById(R.id.offline_title)
         offlineSubtitle = findViewById(R.id.offline_subtitle)
         btnOfflineRetry = findViewById(R.id.btn_offline_retry)
         btnOfflineAnime = findViewById(R.id.btn_offline_anime)
@@ -408,9 +410,11 @@ class MainActivity : Activity() {
     private fun showOfflineOverlay(failedUrl: String) {
         lastFailedUrl = failedUrl.ifBlank { YOUTUBE_TV_URL }
         if (isAnimeHubUrl(lastFailedUrl)) {
-            offlineSubtitle.text = "Could not reach StreamOS Live TV & Entertainment at $lastFailedUrl. Ensure the server is running or update the Server URL."
-            btnOfflineAnime.text = "Set StreamOS URL"
+            offlineTitle.text = "Live TV & Entertainment Unavailable"
+            offlineSubtitle.text = "This page is currently unavailable. Press Refresh to try again."
+            btnOfflineAnime.text = "Set Server URL"
         } else {
+            offlineTitle.text = "Connection Unavailable"
             offlineSubtitle.text = "Could not reach YouTube TV. Check your TV Wi-Fi or jump to Live TV & Entertainment."
             btnOfflineAnime.text = "Live TV & Entertainment"
         }
@@ -911,6 +915,22 @@ class MainActivity : Activity() {
                 }
             }
 
+            override fun onReceivedHttpError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                errorResponse: WebResourceResponse?
+            ) {
+                super.onReceivedHttpError(view, request, errorResponse)
+                val statusCode = errorResponse?.statusCode ?: 0
+                if (request?.isForMainFrame == true && shouldShowErrorForHttpStatus(statusCode)) {
+                    val failedUrl = request.url?.toString() ?: ""
+                    if (failedUrl.isNotBlank() && failedUrl != "about:blank") {
+                        mainFrameLoadHadError = true
+                        runOnUiThread { showOfflineOverlay(failedUrl) }
+                    }
+                }
+            }
+
             override fun onRenderProcessGone(
                 view: WebView?,
                 detail: RenderProcessGoneDetail?
@@ -1086,5 +1106,7 @@ class MainActivity : Activity() {
 
         const val ANDROID_TV_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+
+        internal fun shouldShowErrorForHttpStatus(statusCode: Int): Boolean = statusCode >= 400
     }
 }

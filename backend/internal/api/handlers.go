@@ -98,7 +98,7 @@ func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM live_channels WHERE is_alive = TRUE AND admin_disabled = FALSE`).Scan(&channelCount)
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM media_items WHERE is_active = TRUE AND admin_disabled = FALSE`).Scan(&mediaCount)
 
-	traktID, traktSecret, _ := s.GetTraktCreds()
+	traktID, _, _ := s.GetTraktCreds()
 
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":                 pgStatus == "ok",
@@ -109,7 +109,7 @@ func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		"supabaseEnabled":    s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
 		"tmdbEnabled":        s.Cfg.TMDBAPIKey != "",
 		"traktEnabled":       traktID != "",
-		"traktOAuthEnabled":  traktID != "" && traktSecret != "",
+		"traktOAuthEnabled":  traktID != "",
 		"smtpEnabled":        s.Cfg.SMTPEnabled(),
 	})
 }
@@ -230,7 +230,7 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 }
 
 func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
-	traktID, traktSecret, _ := s.GetTraktCreds()
+	traktID, _, _ := s.GetTraktCreds()
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
@@ -241,7 +241,7 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 			"supabaseUrl":       s.Cfg.SupabaseURL,
 			"supabaseAnonKey":   s.Cfg.SupabaseAnonKey,
 			"traktEnabled":      traktID != "",
-			"traktOAuthEnabled": traktID != "" && traktSecret != "",
+			"traktOAuthEnabled": traktID != "",
 		})
 		return
 	}
@@ -261,7 +261,7 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 			"authenticated":     false,
 			"user":              nil,
 			"traktEnabled":      traktID != "",
-			"traktOAuthEnabled": traktID != "" && traktSecret != "",
+			"traktOAuthEnabled": traktID != "",
 		})
 		return
 	}
@@ -282,7 +282,7 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 		"supabaseUrl":       s.Cfg.SupabaseURL,
 		"supabaseAnonKey":   s.Cfg.SupabaseAnonKey,
 		"traktEnabled":      traktID != "",
-		"traktOAuthEnabled": traktID != "" && traktSecret != "",
+		"traktOAuthEnabled": traktID != "",
 	})
 }
 

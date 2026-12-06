@@ -2,9 +2,12 @@ package metadata
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -213,5 +216,112 @@ func TestTraktEndpointsAndDeviceFlow(t *testing.T) {
 	pb, err := FetchTraktPlaybackProgress(ctx, "test-cid", "acc-xyz")
 	if err != nil || len(pb) != 1 || pb[0].PausedAt != "2026-12-06T18:00:00Z" {
 		t.Fatalf("unexpected playback progress: %+v err=%v", pb, err)
+	}
+}
+
+func TestGeneratePKCE(t *testing.T) {
+	v1, c1, s1, err := GeneratePKCE()
+	if err != nil {
+		t.Fatalf("GeneratePKCE failed: %v", err)
+	}
+	if len(v1) != 43 || s1 == "" {
+		t.Fatalf("unexpected PKCE lengths: verifier=%d state=%q", len(v1), s1)
+	}
+	sum := sha256.Sum256([]byte(v1))
+	wantChallenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	if c1 != wantChallenge {
+		t.Fatalf("challenge mismatch: got %q, want %q", c1, wantChallenge)
+	}
+	v2, _, s2, err := GeneratePKCE()
+	if err != nil {
+		t.Fatalf("second GeneratePKCE failed: %v", err)
+	}
+	if v1 == v2 || s1 == s2 {
+		t.Fatal("expected distinct verifier and state across calls")
+	}
+}
+
+func TestBuildTraktAuthorizeURL(t *testing.T) {
+	raw := BuildTraktAuthorizeURL("cid-123", "https://streamos.urbandevicecare.co.uk/account", "st-1", "ch-1")
+	u, err := url.Parse(raw)
+	if err != nil {
+		t.Fatalf("parse authorize URL: %v", err)
+	}
+	q := u.Query()
+	if q.Get("response_type") != "code" ||
+		q.Get("client_id") != "cid-123" ||
+		q.Get("redirect_uri") != "https://streamos.urbandevicecare.co.uk/account" ||
+		q.Get("state") != "st-1" ||
+		q.Get("code_challenge") != "ch-1" ||
+		q.Get("code_challenge_method") != "S256" {
+		t.Fatalf("unexpected authorize query params: %v", q)
+	}
+}
+
+func TestExchangeTraktAuthCodePKCE(t *testing.T) {
+	var seenBody map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/oauth/token" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&seenBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"acc-pkce","refresh_token":"ref-pkce","expires_in":7200,"token_type":"Bearer"}`))
+	}))
+	defer srv.Close()
+
+	prevBase := TraktAPIBase
+	TraktAPIBase = srv.URL
+	defer func() { TraktAPIBase = prevBase }()
+
+	tok, err := ExchangeTraktAuthCode(context.Background(), "cid-pkce", "", "auth-code-1", "https://streamos.urbandevicecare.co.uk/account", "ver-123")
+	if err != nil {
+		t.Fatalf("ExchangeTraktAuthCode failed: %v", err)
+	}
+	if tok.AccessToken != "acc-pkce" || tok.RefreshToken != "ref-pkce" {
+		t.Fatalf("unexpected token: %+v", tok)
+	}
+	if seenBody["code_verifier"] != "ver-123" || seenBody["grant_type"] != "authorization_code" {
+		t.Fatalf("unexpected token payload: %+v", seenBody)
+	}
+	if _, hasSecret := seenBody["client_secret"]; hasSecret {
+		t.Fatalf("expected client_secret omitted for PKCE public app, got %+v", seenBody)
+	}
+}
+
+func TestRefreshAndRevokeWithoutClientSecret(t *testing.T) {
+	var refreshPayload, revokePayload map[string]string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/oauth/token":
+			_ = json.NewDecoder(r.Body).Decode(&refreshPayload)
+			_, _ = w.Write([]byte(`{"access_token":"acc-new","refresh_token":"ref-new","expires_in":7200}`))
+		case "/oauth/revoke":
+			_ = json.NewDecoder(r.Body).Decode(&revokePayload)
+			w.WriteHeader(http.StatusOK)
+		default:
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+
+	prevBase := TraktAPIBase
+	TraktAPIBase = srv.URL
+	defer func() { TraktAPIBase = prevBase }()
+
+	tok, err := RefreshTraktToken(context.Background(), "cid-pkce", "", "ref-old")
+	if err != nil || tok.AccessToken != "acc-new" {
+		t.Fatalf("RefreshTraktToken without secret failed: tok=%+v err=%v", tok, err)
+	}
+	if _, hasSecret := refreshPayload["client_secret"]; hasSecret {
+		t.Fatalf("expected client_secret omitted on PKCE refresh: %+v", refreshPayload)
+	}
+
+	if err := RevokeTraktToken(context.Background(), "cid-pkce", "", "acc-new"); err != nil {
+		t.Fatalf("RevokeTraktToken without secret failed: %v", err)
+	}
+	if _, hasSecret := revokePayload["client_secret"]; hasSecret {
+		t.Fatalf("expected client_secret omitted on PKCE revoke: %+v", revokePayload)
 	}
 }

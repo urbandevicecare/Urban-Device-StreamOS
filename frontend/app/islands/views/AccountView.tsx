@@ -149,6 +149,32 @@ export default function AccountView({
   }, [user?.id, user?.status, user?.traktConnected, traktEnabled, traktOAuthEnabled])
 
   useEffect(() => {
+    if (user?.status !== 'approved') return
+    const params = new URLSearchParams(window.location.search)
+    const oauthCode = params.get('code')
+    const oauthState = params.get('state')
+    if (!oauthCode || !oauthState) return
+
+    window.history.replaceState({}, '', window.location.pathname)
+    setBusy(true)
+    setAuthMsg('Completing Trakt.tv authorization…')
+    void ApiClient.traktExchangeOAuth(oauthCode, oauthState)
+      .then(async (res) => {
+        setAuthMsg(
+          res.traktUsername ? `Connected Trakt.tv as @${res.traktUsername}! Syncing watchlist & history…` : 'Connected Trakt.tv!',
+        )
+        onTraktConfigChange?.()
+        await Promise.all([loadTraktProfile(), onCatalogRefresh()])
+      })
+      .catch((err) => {
+        setAuthMsg(err instanceof Error ? err.message : 'Unable to complete Trakt connection')
+      })
+      .finally(() => {
+        setBusy(false)
+      })
+  }, [user?.id, user?.status])
+
+  useEffect(() => {
     const devCode = traktDevice?.device_code
     if (!devCode) return
     const ms = Math.max(3, traktDevice.interval || 5) * 1000
@@ -461,11 +487,11 @@ export default function AccountView({
     setBusy(true)
     setAuthMsg('')
     try {
-      const res = await ApiClient.traktStartDeviceAuth()
-      setTraktDevice(res)
+      const redirectUri = `${window.location.origin}/account`
+      const res = await ApiClient.traktStartOAuth(redirectUri)
+      window.location.href = res.authorizeUrl
     } catch (err) {
       setAuthMsg(err instanceof Error ? err.message : 'Unable to start Trakt connection')
-    } finally {
       setBusy(false)
     }
   }

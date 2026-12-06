@@ -508,6 +508,16 @@ export const ApiClient = {
     apiFetch<{ ok: boolean; lists: TraktCustomListDTO[] }>('/api/v1/trakt/lists'),
   getCuratedCatalog: () =>
     apiFetch<CuratedCatalogResponse>('/api/v1/catalog/curated'),
+  traktStartOAuth: (redirectUri: string) =>
+    apiFetch<{ ok: boolean; authorizeUrl: string }>('/api/v1/trakt/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({ redirectUri }),
+    }),
+  traktExchangeOAuth: (code: string, state: string) =>
+    apiFetch<{ ok: boolean; status: string; traktUsername?: string }>('/api/v1/trakt/oauth/exchange', {
+      method: 'POST',
+      body: JSON.stringify({ code, state }),
+    }),
   traktStartDeviceAuth: () =>
     apiFetch<TraktDeviceCodeResponse>('/api/v1/trakt/device/code', { method: 'POST' }),
   traktPollDeviceAuth: (deviceCode: string) =>

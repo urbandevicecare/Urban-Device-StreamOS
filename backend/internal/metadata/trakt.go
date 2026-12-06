@@ -3,6 +3,9 @@ package metadata
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +17,9 @@ import (
 
 // TraktAPIBase is overridable in unit tests via httptest.NewServer.
 var TraktAPIBase = "https://api.trakt.tv"
+
+// TraktAuthorizeBase is the browser OAuth endpoint base URL.
+var TraktAuthorizeBase = "https://trakt.tv"
 
 type TraktRef struct {
 	TraktID   int    `json:"traktId"`
@@ -465,18 +471,86 @@ func PollTraktDeviceToken(ctx context.Context, clientID, clientSecret, deviceCod
 	}
 }
 
+// GeneratePKCE produces a random RFC 7636 verifier/S256 challenge pair and OAuth state token.
+func GeneratePKCE() (verifier, challenge, state string, err error) {
+	vBytes := make([]byte, 32)
+	if _, err := rand.Read(vBytes); err != nil {
+		return "", "", "", err
+	}
+	verifier = base64.RawURLEncoding.EncodeToString(vBytes)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge = base64.RawURLEncoding.EncodeToString(sum[:])
+
+	sBytes := make([]byte, 24)
+	if _, err := rand.Read(sBytes); err != nil {
+		return "", "", "", err
+	}
+	state = base64.RawURLEncoding.EncodeToString(sBytes)
+	return verifier, challenge, state, nil
+}
+
+// BuildTraktAuthorizeURL constructs the Trakt OAuth 2.0 Authorization Code + PKCE URL.
+func BuildTraktAuthorizeURL(clientID, redirectURI, state, codeChallenge string) string {
+	base := strings.TrimRight(TraktAuthorizeBase, "/")
+	q := url.Values{}
+	q.Set("response_type", "code")
+	q.Set("client_id", strings.TrimSpace(clientID))
+	q.Set("redirect_uri", strings.TrimSpace(redirectURI))
+	q.Set("state", state)
+	q.Set("code_challenge", codeChallenge)
+	q.Set("code_challenge_method", "S256")
+	return base + "/oauth/authorize?" + q.Encode()
+}
+
+// ExchangeTraktAuthCode exchanges an authorization code + PKCE verifier for Trakt OAuth tokens.
+func ExchangeTraktAuthCode(ctx context.Context, clientID, clientSecret, code, redirectURI, codeVerifier string) (*TraktTokenResp, error) {
+	cid := strings.TrimSpace(clientID)
+	if cid == "" || strings.TrimSpace(code) == "" || strings.TrimSpace(redirectURI) == "" || strings.TrimSpace(codeVerifier) == "" {
+		return nil, fmt.Errorf("missing trakt oauth exchange parameters")
+	}
+	payload := map[string]string{
+		"code":          strings.TrimSpace(code),
+		"client_id":     cid,
+		"redirect_uri":  strings.TrimSpace(redirectURI),
+		"grant_type":    "authorization_code",
+		"code_verifier": strings.TrimSpace(codeVerifier),
+	}
+	if sec := strings.TrimSpace(clientSecret); sec != "" {
+		payload["client_secret"] = sec
+	}
+	resp, err := traktRequest(ctx, http.MethodPost, "/oauth/token", cid, "", payload)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("trakt oauth exchange HTTP %d", resp.StatusCode)
+	}
+	var tok TraktTokenResp
+	if err := json.NewDecoder(resp.Body).Decode(&tok); err != nil {
+		return nil, err
+	}
+	return &tok, nil
+}
+
 // RefreshTraktToken exchanges a refresh token for fresh OAuth credentials.
+// Works both for confidential apps (with clientSecret) and PKCE public apps (empty clientSecret).
 func RefreshTraktToken(ctx context.Context, clientID, clientSecret, refreshToken string) (*TraktTokenResp, error) {
-	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(clientSecret) == "" || strings.TrimSpace(refreshToken) == "" {
+	cid := strings.TrimSpace(clientID)
+	rt := strings.TrimSpace(refreshToken)
+	if cid == "" || rt == "" {
 		return nil, fmt.Errorf("missing trakt refresh credentials")
 	}
-	resp, err := traktRequest(ctx, http.MethodPost, "/oauth/token", clientID, "", map[string]string{
-		"refresh_token": strings.TrimSpace(refreshToken),
-		"client_id":     strings.TrimSpace(clientID),
-		"client_secret": strings.TrimSpace(clientSecret),
-		"redirect_uri":  "urn:ietf:wg:oauth:2.0:oob",
+	payload := map[string]string{
+		"refresh_token": rt,
+		"client_id":     cid,
 		"grant_type":    "refresh_token",
-	})
+	}
+	if sec := strings.TrimSpace(clientSecret); sec != "" {
+		payload["client_secret"] = sec
+		payload["redirect_uri"] = "urn:ietf:wg:oauth:2.0:oob"
+	}
+	resp, err := traktRequest(ctx, http.MethodPost, "/oauth/token", cid, "", payload)
 	if err != nil {
 		return nil, err
 	}
@@ -493,14 +567,19 @@ func RefreshTraktToken(ctx context.Context, clientID, clientSecret, refreshToken
 
 // RevokeTraktToken revokes a user's OAuth access token on disconnect.
 func RevokeTraktToken(ctx context.Context, clientID, clientSecret, accessToken string) error {
-	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(clientSecret) == "" || strings.TrimSpace(accessToken) == "" {
+	cid := strings.TrimSpace(clientID)
+	tok := strings.TrimSpace(accessToken)
+	if cid == "" || tok == "" {
 		return nil
 	}
-	resp, err := traktRequest(ctx, http.MethodPost, "/oauth/revoke", clientID, "", map[string]string{
-		"token":         strings.TrimSpace(accessToken),
-		"client_id":     strings.TrimSpace(clientID),
-		"client_secret": strings.TrimSpace(clientSecret),
-	})
+	payload := map[string]string{
+		"token":     tok,
+		"client_id": cid,
+	}
+	if sec := strings.TrimSpace(clientSecret); sec != "" {
+		payload["client_secret"] = sec
+	}
+	resp, err := traktRequest(ctx, http.MethodPost, "/oauth/revoke", cid, "", payload)
 	if err != nil {
 		return err
 	}
