@@ -192,3 +192,10 @@ git tag v1.2.0
 git push origin v1.2.0
 ```
 The compiled **`StreamOS-AndroidTV-v1.2.0.apk`** will appear within ~2 minutes under **[Releases](https://github.com/urbandevicecare/Urban-Device-StreamOS/releases)**.
+
+---
+
+## Attribution & Privacy
+
+- Urban Device StreamOS uses Trakt but is not endorsed or certified by Trakt.
+- Privacy Policy: https://streamos.urbandevicecare.co.uk/privacy
