@@ -9,6 +9,7 @@
 frontend/node_modules/
 frontend/dist/
 frontend/.wrangler/
+!frontend/package-lock.json
 npm-debug.log*
 
 # Go Backend / Secrets
