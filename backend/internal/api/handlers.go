@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -109,6 +110,7 @@ func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 		"tmdbEnabled":        s.Cfg.TMDBAPIKey != "",
 		"traktEnabled":       traktID != "",
 		"traktOAuthEnabled":  traktID != "" && traktSecret != "",
+		"smtpEnabled":        s.Cfg.SMTPEnabled(),
 	})
 }
 
@@ -124,6 +126,17 @@ func (s *Server) HandleOTPRequest(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	norm := strings.ToLower(strings.TrimSpace(body.Email))
+	if s.Cfg.SMTPEnabled() {
+		if err := auth.SendOTPEmail(r.Context(), s.Cfg, norm, code); err != nil {
+			log.Printf("[auth/otp] smtp send failed for %s: %v", norm, err)
+			s.Cache.Delete(r.Context(), "otp:"+norm)
+			auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "email_delivery_failed"})
+			return
+		}
+	} else {
+		log.Printf("[auth/otp] SMTP not configured; login code for %s: %s (valid 10m)", norm, code)
 	}
 	resp := map[string]any{"ok": true, "message": "Login code sent"}
 	if !s.Cfg.IsProd() {

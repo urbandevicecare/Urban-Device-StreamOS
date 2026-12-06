@@ -1,0 +1,70 @@
+# StreamOS API stack (Go API + Postgres + Redis)
+#
+# Lives on the VPS at:
+#   /var/www/vhosts/urbandevicecare.co.uk/api.streamos.urbandevicecare.co.uk/stack
+# Persistent data sits next to it (outside the public httpdocs docroot):
+#   ../data/postgres (uid 70)  ../data/redis (uid 65533)  ../data/playlists (uid 65532)
+#
+# Usage (as root on the VPS):
+#   cd .../stack && docker compose up -d --build
+name: streamos
+
+services:
+  api:
+    build:
+      context: ./src
+    image: streamos-api:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      APP_ENV: production
+      PLAYLISTS_DIR: /app/playlists
+      DATABASE_URL: postgres://streamos:${POSTGRES_PASSWORD}@postgres:5432/streamos?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ../data/playlists:/app/playlists
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks: [streamos]
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: streamos
+      POSTGRES_USER: streamos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ../data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U streamos -d streamos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [streamos]
+
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    # Dedicated UID: the image default (999) collides with Plesk's psaadm on the host.
+    user: "65533:65533"
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - ../data/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [streamos]
+
+networks:
+  streamos:
+    name: streamos

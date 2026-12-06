@@ -82,13 +82,13 @@ func main() {
 	}()
 
 	httpServer := &http.Server{
-		Addr:              "127.0.0.1:" + cfg.Port,
+		Addr:              cfg.ListenAddr(),
 		Handler:           api.NewRouter(srv),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	go func() {
-		log.Printf("[server] StreamOS Go API listening on http://127.0.0.1:%s (admin=%s)", cfg.Port, cfg.MasterAdminEmail)
+		log.Printf("[server] StreamOS Go API listening on http://%s (admin=%s)", cfg.ListenAddr(), cfg.MasterAdminEmail)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("[server] listen error: %v", err)
 		}

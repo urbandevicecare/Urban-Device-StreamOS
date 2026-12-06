@@ -9,6 +9,10 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "GO_API_URL": "http://127.0.0.1:8080"
-  }
+    "GO_API_URL": "https://api.streamos.urbandevicecare.co.uk"
+  },
+  "routes": [
+    { "pattern": "streamos.urbandevicecare.co.uk", "custom_domain": true }
+  ],
+  "observability": { "enabled": true }
 }

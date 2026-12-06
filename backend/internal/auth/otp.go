@@ -25,7 +25,7 @@ func GenerateAndStoreOTP(ctx context.Context, store cache.Store, email string) (
 	}
 	code := fmt.Sprintf("%06d", 100000+n.Int64())
 	store.Set(ctx, "otp:"+norm, code, otpTTL)
-	log.Printf("[auth/otp] passwordless login code for %s: %s (valid 10m)", norm, code)
+	log.Printf("[auth/otp] generated login code for %s (valid 10m)", norm)
 	return code, nil
 }
 

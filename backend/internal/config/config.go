@@ -2,11 +2,13 @@ package config
 
 import (
 	"bufio"
+	"net"
 	"os"
 	"strings"
 )
 
 type Config struct {
+	Host              string
 	Port              string
 	AppEnv            string
 	DatabaseURL       string
@@ -16,15 +18,32 @@ type Config struct {
 	SupabaseURL       string
 	SupabaseAnonKey   string
 	SupabaseJWTSecret string
-	TMDBAPIKey        string
-	TraktClientID     string
-	TraktClientSecret string
-	PlaylistsDir      string
-	AllowedOrigins    []string
+	TMDBAPIKey             string
+	TraktClientID          string
+	TraktClientSecret      string
+	SMTPHost               string
+	SMTPPort               string
+	SMTPUser               string
+	SMTPPass               string
+	SMTPFrom               string
+	SMTPInsecureSkipVerify bool
+	PlaylistsDir           string
+	AllowedOrigins         []string
+}
+
+// ListenAddr returns the host:port the HTTP server binds to.
+// Defaults to loopback; containers set HOST=0.0.0.0.
+func (c Config) ListenAddr() string {
+	return net.JoinHostPort(c.Host, c.Port)
 }
 
 func (c Config) IsProd() bool {
 	return strings.EqualFold(c.AppEnv, "production")
+}
+
+// SMTPEnabled reports whether an SMTP server and sender address are configured.
+func (c Config) SMTPEnabled() bool {
+	return c.SMTPHost != "" && c.SMTPFrom != ""
 }
 
 func Load() Config {
@@ -39,6 +58,7 @@ func Load() Config {
 	}
 
 	return Config{
+		Host:              envOr("HOST", "127.0.0.1"),
 		Port:              envOr("PORT", "8080"),
 		AppEnv:            envOr("APP_ENV", "development"),
 		DatabaseURL:       envOr("DATABASE_URL", "postgres://slyb.@127.0.0.1:5432/streamflix?sslmode=disable"),
@@ -48,12 +68,23 @@ func Load() Config {
 		SupabaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
 		SupabaseAnonKey:   strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		SupabaseJWTSecret: strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
-		TMDBAPIKey:        strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
-		TraktClientID:     strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
-		TraktClientSecret: strings.TrimSpace(os.Getenv("TRAKT_CLIENT_SECRET")),
-		PlaylistsDir:      envOr("PLAYLISTS_DIR", "./playlists"),
-		AllowedOrigins:    origins,
+		TMDBAPIKey:             strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
+		TraktClientID:          strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
+		TraktClientSecret:      strings.TrimSpace(os.Getenv("TRAKT_CLIENT_SECRET")),
+		SMTPHost:               strings.TrimSpace(os.Getenv("SMTP_HOST")),
+		SMTPPort:               envOr("SMTP_PORT", "587"),
+		SMTPUser:               strings.TrimSpace(os.Getenv("SMTP_USER")),
+		SMTPPass:               strings.TrimSpace(os.Getenv("SMTP_PASS")),
+		SMTPFrom:               envOr("SMTP_FROM", strings.TrimSpace(os.Getenv("SMTP_USER"))),
+		SMTPInsecureSkipVerify: envBool("SMTP_INSECURE_SKIP_VERIFY"),
+		PlaylistsDir:           envOr("PLAYLISTS_DIR", "./playlists"),
+		AllowedOrigins:         origins,
 	}
+}
+
+func envBool(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	return strings.EqualFold(v, "true") || v == "1"
 }
 
 func envOr(key, fallback string) string {
