@@ -1,0 +1,1546 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"streamflix-api/internal/animeengine"
+	"streamflix-api/internal/auth"
+	"streamflix-api/internal/cache"
+	"streamflix-api/internal/config"
+	"streamflix-api/internal/db"
+	"streamflix-api/internal/iptv"
+	"streamflix-api/internal/metadata"
+)
+
+type Server struct {
+	Cfg         config.Config
+	Pool        *pgxpool.Pool
+	Cache       cache.Store
+	AnimeEngine *animeengine.Engine
+
+	traktMu           sync.RWMutex
+	traktClientID     string
+	traktClientSecret string
+	traktSource       string
+	traktCuratedList  string
+}
+
+type UserDTO struct {
+	ID             string `json:"id"`
+	Email          string `json:"email"`
+	DisplayName    string `json:"displayName"`
+	AvatarURL      string `json:"avatarUrl"`
+	AuthProvider   string `json:"authProvider"`
+	Role           string `json:"role"`
+	Status         string `json:"status"`
+	TraktUsername  string `json:"traktUsername"`
+	TraktConnected bool   `json:"traktConnected"`
+	CreatedAt      string `json:"createdAt"`
+}
+
+type MediaSourceDTO struct {
+	ID           string `json:"id"`
+	MediaItemID  string `json:"mediaItemId"`
+	Season       int    `json:"season"`
+	Episode      int    `json:"episode"`
+	EpisodeTitle string `json:"episodeTitle"`
+	SourceType   string `json:"sourceType"`
+	URL          string `json:"url"`
+	Label        string `json:"label"`
+	Quality      string `json:"quality"`
+}
+
+type MediaItemDTO struct {
+	ID            string           `json:"id"`
+	Title         string           `json:"title"`
+	Type          string           `json:"type"`
+	Category      string           `json:"category"`
+	Format        string           `json:"format"`
+	Origin        string           `json:"origin"`
+	Provider      string           `json:"provider"`
+	DetailURL     string           `json:"detailUrl,omitempty"`
+	Badge         string           `json:"badge,omitempty"`
+	Genres        []string         `json:"genres"`
+	Rating        string           `json:"rating"`
+	Year          int              `json:"year"`
+	SeasonsCount  int              `json:"seasonsCount"`
+	EpisodesCount int              `json:"episodesCount"`
+	Duration      string           `json:"duration,omitempty"`
+	Studio        string           `json:"studio"`
+	Quality       string           `json:"quality"`
+	Desc          string           `json:"desc"`
+	Poster        string           `json:"poster"`
+	Backdrop      string           `json:"backdrop"`
+	Ambient         string           `json:"ambient"`
+	TrendingScore   float64          `json:"trendingScore"`
+	PriorityTags    []string         `json:"priorityTags,omitempty"`
+	LatestEpisode   int              `json:"latestEpisode,omitempty"`
+	LatestReleaseAt string           `json:"latestReleaseAt,omitempty"`
+	Sources         []MediaSourceDTO `json:"sources"`
+}
+
+func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
+	pgStatus := "ok"
+	if err := s.Pool.Ping(r.Context()); err != nil {
+		pgStatus = "error: " + err.Error()
+	}
+	var channelCount, mediaCount int
+	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM live_channels WHERE is_alive = TRUE AND admin_disabled = FALSE`).Scan(&channelCount)
+	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM media_items WHERE is_active = TRUE AND admin_disabled = FALSE`).Scan(&mediaCount)
+
+	traktID, traktSecret, _ := s.GetTraktCreds()
+
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":                 pgStatus == "ok",
+		"postgres":           pgStatus,
+		"cache":              s.Cache.BackendName(),
+		"liveChannelsLoaded": channelCount,
+		"mediaItemsCount":    mediaCount,
+		"supabaseEnabled":    s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
+		"tmdbEnabled":        s.Cfg.TMDBAPIKey != "",
+		"traktEnabled":       traktID != "",
+		"traktOAuthEnabled":  traktID != "" && traktSecret != "",
+	})
+}
+
+func (s *Server) HandleOTPRequest(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	code, err := auth.GenerateAndStoreOTP(r.Context(), s.Cache, body.Email)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	resp := map[string]any{"ok": true, "message": "Login code sent"}
+	if !s.Cfg.IsProd() {
+		resp["devCode"] = code
+	}
+	auth.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) HandleOTPVerify(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Email       string `json:"email"`
+		Code        string `json:"code"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if !auth.VerifyOTP(r.Context(), s.Cache, body.Email, body.Code) {
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "invalid_or_expired_code"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(body.Email))
+	name := strings.TrimSpace(body.DisplayName)
+	if name == "" {
+		name = strings.Split(email, "@")[0]
+	}
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, email, name, "", "otp", "")
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
+}
+
+func (s *Server) HandleSupabaseAuth(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		AccessToken string `json:"accessToken"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	ident, err := auth.VerifySupabaseToken(r.Context(), s.Cfg, body.AccessToken)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, ident.Email, ident.DisplayName, ident.AvatarURL, ident.Provider, ident.Sub)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
+}
+
+func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWriter, email, displayName, avatarURL, provider, sub string) (*UserDTO, error) {
+	role := "user"
+	status := "pending"
+	if s.Cfg.MasterAdminEmail != "" && strings.EqualFold(email, s.Cfg.MasterAdminEmail) {
+		role = "admin"
+		status = "approved"
+	}
+
+	var u UserDTO
+	var created time.Time
+	err := s.Pool.QueryRow(ctx, `
+		INSERT INTO users (email, display_name, avatar_url, auth_provider, external_sub, role, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (email) DO UPDATE SET
+			display_name = CASE WHEN users.display_name = '' THEN EXCLUDED.display_name ELSE users.display_name END,
+			avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE users.avatar_url END,
+			auth_provider = EXCLUDED.auth_provider,
+			external_sub = CASE WHEN EXCLUDED.external_sub <> '' THEN EXCLUDED.external_sub ELSE users.external_sub END,
+			updated_at = NOW()
+		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+	`, email, displayName, avatarURL, provider, sub, role, status).Scan(
+		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+	)
+	if err != nil {
+		return nil, err
+	}
+	u.CreatedAt = created.UTC().Format(time.RFC3339)
+
+	tok, err := auth.IssueSessionToken(s.Cfg.JWTSecret, u.ID, u.Email, u.Role, u.Status)
+	if err != nil {
+		return nil, err
+	}
+	auth.SetSessionCookies(w, tok, s.Cfg.IsProd())
+	return &u, nil
+}
+
+func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
+	traktID, traktSecret, _ := s.GetTraktCreds()
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":                true,
+			"authenticated":     false,
+			"user":              nil,
+			"supabaseEnabled":   s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
+			"supabaseUrl":       s.Cfg.SupabaseURL,
+			"supabaseAnonKey":   s.Cfg.SupabaseAnonKey,
+			"traktEnabled":      traktID != "",
+			"traktOAuthEnabled": traktID != "" && traktSecret != "",
+		})
+		return
+	}
+
+	var u UserDTO
+	var created time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+		FROM users WHERE id::text = $1
+	`, claims.UserID).Scan(
+		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+	)
+	if err != nil {
+		auth.ClearSessionCookies(w, s.Cfg.IsProd())
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":                true,
+			"authenticated":     false,
+			"user":              nil,
+			"traktEnabled":      traktID != "",
+			"traktOAuthEnabled": traktID != "" && traktSecret != "",
+		})
+		return
+	}
+	u.CreatedAt = created.UTC().Format(time.RFC3339)
+
+	// Refresh stateless JWT cookie if admin approved/changed role since token was issued
+	if u.Status != claims.Status || u.Role != claims.Role {
+		if tok, err := auth.IssueSessionToken(s.Cfg.JWTSecret, u.ID, u.Email, u.Role, u.Status); err == nil {
+			auth.SetSessionCookies(w, tok, s.Cfg.IsProd())
+		}
+	}
+
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":                true,
+		"authenticated":     true,
+		"user":              u,
+		"supabaseEnabled":   s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
+		"supabaseUrl":       s.Cfg.SupabaseURL,
+		"supabaseAnonKey":   s.Cfg.SupabaseAnonKey,
+		"traktEnabled":      traktID != "",
+		"traktOAuthEnabled": traktID != "" && traktSecret != "",
+	})
+}
+
+func (s *Server) HandleLogout(w http.ResponseWriter, r *http.Request) {
+	auth.ClearSessionCookies(w, s.Cfg.IsProd())
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleProfileUpdate(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		DisplayName   string `json:"displayName"`
+		TraktUsername string `json:"traktUsername"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	var u UserDTO
+	var created time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		UPDATE users SET
+			display_name = CASE WHEN $2 <> '' THEN $2 ELSE display_name END,
+			trakt_username = $3,
+			updated_at = NOW()
+		WHERE id::text = $1
+		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+	`, claims.UserID, strings.TrimSpace(body.DisplayName), strings.TrimSpace(body.TraktUsername)).Scan(
+		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+	)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	u.CreatedAt = created.UTC().Format(time.RFC3339)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": u})
+}
+
+func (s *Server) HandleCatalog(w http.ResponseWriter, r *http.Request) {
+	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	origin := strings.TrimSpace(r.URL.Query().Get("origin"))
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	playableOnly := r.URL.Query().Get("playableOnly") != "false"
+
+	cacheKey := "catalog:" + cat + ":" + origin + ":" + q + ":" + strconv.FormatBool(playableOnly)
+	if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(raw))
+		return
+	}
+
+	items, err := s.queryCatalog(r.Context(), cat, origin, q, playableOnly)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"ok": true, "items": items})
+	s.Cache.Set(r.Context(), cacheKey, string(payload), 2*time.Minute)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playableOnly bool) ([]MediaItemDTO, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT m.id, m.title, m.type, m.category, m.format, m.origin, m.provider, m.detail_url,
+		       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
+		       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
+		       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at
+		FROM media_items m
+		WHERE m.is_active = TRUE
+		  AND m.admin_disabled = FALSE
+		  AND ($1 = '' OR LOWER(m.category) = LOWER($1))
+		  AND ($2 = '' OR LOWER(m.origin) = LOWER($2))
+		  AND ($3 = '' OR m.title ILIKE '%' || $3 || '%' OR array_to_string(m.genres, ',') ILIKE '%' || $3 || '%')
+		  AND ($4 = FALSE OR m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
+		ORDER BY m.trending_score DESC, m.latest_release_at DESC NULLS LAST, m.updated_at DESC, m.title ASC
+		LIMIT 300
+	`, cat, origin, q, playableOnly)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var items []MediaItemDTO
+	itemIndex := make(map[string]int)
+	for rows.Next() {
+		var it MediaItemDTO
+		var relAt *time.Time
+		if err := rows.Scan(
+			&it.ID, &it.Title, &it.Type, &it.Category, &it.Format, &it.Origin, &it.Provider, &it.DetailURL,
+			&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
+			&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
+			&it.PriorityTags, &it.LatestEpisode, &relAt,
+		); err != nil {
+			continue
+		}
+		if relAt != nil {
+			it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
+		}
+		it.Sources = []MediaSourceDTO{}
+		itemIndex[it.ID] = len(items)
+		items = append(items, it)
+	}
+
+	if len(items) > 0 {
+		srcRows, err := s.Pool.Query(ctx, `
+			SELECT id::text, media_item_id, season, episode, episode_title, source_type, url, label, quality
+			FROM media_sources
+			WHERE is_active = TRUE
+			ORDER BY season ASC, episode ASC, created_at ASC
+		`)
+		if err == nil {
+			defer srcRows.Close()
+			for srcRows.Next() {
+				var src MediaSourceDTO
+				if err := srcRows.Scan(&src.ID, &src.MediaItemID, &src.Season, &src.Episode, &src.EpisodeTitle, &src.SourceType, &src.URL, &src.Label, &src.Quality); err == nil {
+					if idx, ok := itemIndex[src.MediaItemID]; ok {
+						items[idx].Sources = append(items[idx].Sources, src)
+					}
+				}
+			}
+		}
+	}
+	return items, nil
+}
+
+func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	isAdmin := ok && claims.Role == "admin" && claims.Status == "approved"
+	var it MediaItemDTO
+	var relAt *time.Time
+	var traktID int
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT id, title, type, category, format, origin, provider, detail_url,
+		       badge, genres, rating, year, seasons_count, episodes_count, duration,
+		       studio, quality, description, poster_url, backdrop_url, ambient_color, trending_score,
+		       priority_tags, COALESCE(latest_episode, 0), latest_release_at, COALESCE(trakt_id, 0)
+		FROM media_items
+		WHERE id = $1
+		  AND ($2 = TRUE OR (is_active = TRUE AND admin_disabled = FALSE))
+	`, id, isAdmin).Scan(
+		&it.ID, &it.Title, &it.Type, &it.Category, &it.Format, &it.Origin, &it.Provider, &it.DetailURL,
+		&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
+		&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
+		&it.PriorityTags, &it.LatestEpisode, &relAt, &traktID,
+	)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
+		return
+	}
+	if relAt != nil {
+		it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
+	}
+	it.Sources = []MediaSourceDTO{}
+	srcRows, err := s.Pool.Query(r.Context(), `
+		SELECT id::text, media_item_id, season, episode, episode_title, source_type, url, label, quality
+		FROM media_sources
+		WHERE media_item_id = $1 AND is_active = TRUE
+		ORDER BY season ASC, episode ASC
+	`, id)
+	if err == nil {
+		defer srcRows.Close()
+		for srcRows.Next() {
+			var src MediaSourceDTO
+			if err := srcRows.Scan(&src.ID, &src.MediaItemID, &src.Season, &src.Episode, &src.EpisodeTitle, &src.SourceType, &src.URL, &src.Label, &src.Quality); err == nil {
+				it.Sources = append(it.Sources, src)
+			}
+		}
+	}
+	resp := map[string]any{"ok": true, "item": it}
+	if related, nextEp := s.fetchCachedDetailTraktExtras(r.Context(), it.ID, it.Format, traktID); len(related) > 0 || nextEp != nil {
+		if len(related) > 0 {
+			resp["relatedItems"] = related
+		}
+		if nextEp != nil {
+			resp["nextEpisode"] = nextEp
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) HandleAnimeCatalog(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("refresh") == "1"
+	res := s.AnimeEngine.LoadCatalog(r.Context(), force)
+	status := http.StatusOK
+	if !res.Ok {
+		status = http.StatusBadGateway
+	}
+	auth.WriteJSON(w, status, res)
+}
+
+func (s *Server) HandleAnimeSearch(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query().Get("q")
+	res := s.AnimeEngine.SearchCatalog(r.Context(), q)
+	auth.WriteJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) HandleAnimeDetails(w http.ResponseWriter, r *http.Request) {
+	provider := r.URL.Query().Get("provider")
+	detailURL := r.URL.Query().Get("url")
+	details, err := s.AnimeEngine.LoadShowDetails(r.Context(), provider, detailURL)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "details": details})
+}
+
+func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
+	provider := r.URL.Query().Get("provider")
+	target := r.URL.Query().Get("target")
+	referer := r.URL.Query().Get("referer")
+	stream, err := s.AnimeEngine.ResolveEpisodeStream(r.Context(), provider, target, referer)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "stream": stream})
+}
+
+func (s *Server) HandleHistoryProgress(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		MediaItemID     string `json:"mediaItemId"`
+		ChannelID       string `json:"channelId"`
+		Season          int    `json:"season"`
+		Episode         int    `json:"episode"`
+		ProgressSeconds int    `json:"progressSeconds"`
+		DurationSeconds int    `json:"durationSeconds"`
+		ProgressPct     int    `json:"progressPct"`
+		Action          string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if body.ChannelID != "" {
+		_, _ = s.Pool.Exec(r.Context(), `
+			INSERT INTO channel_watch_history (user_id, channel_id, watch_count, last_watched_at)
+			VALUES ($1::uuid, $2, 1, NOW())
+			ON CONFLICT (user_id, channel_id) DO UPDATE SET
+				watch_count = channel_watch_history.watch_count + 1,
+				last_watched_at = NOW()
+		`, claims.UserID, body.ChannelID)
+	}
+	if body.MediaItemID != "" {
+		if body.Season <= 0 {
+			body.Season = 1
+		}
+		if body.Episode <= 0 {
+			body.Episode = 1
+		}
+		completed := body.ProgressPct >= 95
+		_, err := s.Pool.Exec(r.Context(), `
+			INSERT INTO watch_history (
+				user_id, media_item_id, channel_id, season, episode,
+				progress_seconds, duration_seconds, progress_pct, completed, watch_count, last_watched_at
+			) VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, 1, NOW())
+			ON CONFLICT (user_id, media_item_id, season, episode) DO UPDATE SET
+				progress_seconds = EXCLUDED.progress_seconds,
+				duration_seconds = GREATEST(watch_history.duration_seconds, EXCLUDED.duration_seconds),
+				progress_pct = EXCLUDED.progress_pct,
+				completed = EXCLUDED.completed,
+				watch_count = watch_history.watch_count + 1,
+				last_watched_at = NOW()
+		`, claims.UserID, body.MediaItemID, body.ChannelID, body.Season, body.Episode,
+			body.ProgressSeconds, body.DurationSeconds, body.ProgressPct, completed)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		scrobbleAction := body.Action
+		if scrobbleAction == "" {
+			if body.ProgressPct >= 90 {
+				scrobbleAction = "stop"
+			} else {
+				scrobbleAction = "start"
+			}
+		}
+		s.asyncScrobbleUser(claims.UserID, body.MediaItemID, scrobbleAction, body.Season, body.Episode, float64(body.ProgressPct))
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleHistoryContinue(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT h.media_item_id, m.title, h.season, h.episode, h.progress_pct, m.duration
+		FROM watch_history h
+		JOIN media_items m ON m.id = h.media_item_id
+		WHERE h.user_id::text = $1 AND h.progress_pct > 0 AND h.progress_pct < 100
+		  AND m.is_active = TRUE AND m.admin_disabled = FALSE
+		ORDER BY h.last_watched_at DESC
+		LIMIT 15
+	`, claims.UserID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	type cwDTO struct {
+		ID        string `json:"id"`
+		Label     string `json:"label"`
+		Remaining string `json:"remaining"`
+		Progress  int    `json:"progress"`
+	}
+	var out []cwDTO
+	for rows.Next() {
+		var id, title, dur string
+		var season, ep, pct int
+		if err := rows.Scan(&id, &title, &season, &ep, &pct, &dur); err == nil {
+			out = append(out, cwDTO{
+				ID:        id,
+				Label:     title + " • S" + strconv.Itoa(season) + " Ep " + strconv.Itoa(ep),
+				Remaining: strconv.Itoa(100-pct) + "% left",
+				Progress:  pct,
+			})
+		}
+	}
+	if out == nil {
+		out = []cwDTO{}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": out})
+}
+
+func (s *Server) HandleHistoryDelete(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	mediaID := r.PathValue("mediaId")
+	_, err := s.Pool.Exec(r.Context(), `DELETE FROM watch_history WHERE user_id::text = $1 AND media_item_id = $2`, claims.UserID, mediaID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleListsGet(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	rows, err := s.Pool.Query(r.Context(), `SELECT media_item_id, list_type FROM user_lists WHERE user_id::text = $1`, claims.UserID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+	myList, favorites := []string{}, []string{}
+	for rows.Next() {
+		var id, lt string
+		if err := rows.Scan(&id, &lt); err == nil {
+			if lt == "mylist" {
+				myList = append(myList, id)
+			} else if lt == "favorite" {
+				favorites = append(favorites, id)
+			}
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "myList": myList, "favorites": favorites})
+}
+
+func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		MediaItemID string `json:"mediaItemId"`
+		ListType    string `json:"listType"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if body.ListType == "" {
+		body.ListType = "mylist"
+	}
+	var exists bool
+	_ = s.Pool.QueryRow(r.Context(), `
+		SELECT EXISTS(SELECT 1 FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3)
+	`, claims.UserID, body.MediaItemID, body.ListType).Scan(&exists)
+
+	if exists {
+		_, _ = s.Pool.Exec(r.Context(), `DELETE FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3`,
+			claims.UserID, body.MediaItemID, body.ListType)
+	} else {
+		_, _ = s.Pool.Exec(r.Context(), `INSERT INTO user_lists (user_id, media_item_id, list_type) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING`,
+			claims.UserID, body.MediaItemID, body.ListType)
+	}
+	s.asyncPushUserListChange(claims.UserID, body.MediaItemID, body.ListType, !exists)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "added": !exists})
+}
+
+func (s *Server) HandleRecommendations(w http.ResponseWriter, r *http.Request) {
+	items, err := s.queryCatalog(r.Context(), "", "", "", true)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	topGenres := []string{}
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		genreWeights := make(map[string]int)
+		rows, err := s.Pool.Query(r.Context(), `
+			SELECT m.genres, h.watch_count
+			FROM watch_history h
+			JOIN media_items m ON m.id = h.media_item_id
+			WHERE h.user_id::text = $1
+		`, claims.UserID)
+		if err == nil {
+			defer rows.Close()
+			for rows.Next() {
+				var gs []string
+				var wc int
+				if err := rows.Scan(&gs, &wc); err == nil {
+					for _, g := range gs {
+						genreWeights[g] += max(1, wc)
+					}
+				}
+			}
+		}
+
+		// Boost with user's Trakt watchlist (public username cache) + OAuth personal recommendations/watchlist
+		traktID, _, _ := s.GetTraktCreds()
+		var traktUser string
+		_ = s.Pool.QueryRow(r.Context(), `SELECT trakt_username FROM users WHERE id::text = $1`, claims.UserID).Scan(&traktUser)
+		traktSet := make(map[string]bool)
+		traktRecSet := make(map[string]bool)
+		if traktID != "" {
+			if accessTok, _, connected := s.getUserTraktToken(r.Context(), claims.UserID); connected {
+				recsNorm, wlNorm := s.fetchCachedTraktPersonalSignals(r.Context(), traktID, accessTok, claims.UserID)
+				for k := range recsNorm {
+					traktRecSet[k] = true
+				}
+				for k := range wlNorm {
+					traktSet[k] = true
+				}
+			} else if traktUser != "" {
+				for _, t := range s.fetchCachedTraktPublicWatchlist(r.Context(), traktID, traktUser) {
+					traktSet[t] = true
+				}
+			}
+		}
+
+		// Exclude completed movies + dismissed recommendations, factor ratings & Trakt signals
+		completedSet := make(map[string]bool)
+		if compRows, cErr := s.Pool.Query(r.Context(), `
+			SELECT media_item_id FROM watch_history WHERE user_id::text = $1 AND completed = TRUE
+		`, claims.UserID); cErr == nil {
+			for compRows.Next() {
+				var mid string
+				if compRows.Scan(&mid) == nil {
+					completedSet[mid] = true
+				}
+			}
+			compRows.Close()
+		}
+
+		dismissedSet := make(map[string]bool)
+		if disRows, dErr := s.Pool.Query(r.Context(), `
+			SELECT media_item_id FROM user_dismissed_recs WHERE user_id::text = $1
+		`, claims.UserID); dErr == nil {
+			for disRows.Next() {
+				var mid string
+				if disRows.Scan(&mid) == nil {
+					dismissedSet[mid] = true
+				}
+			}
+			disRows.Close()
+		}
+
+		likedGenres := make(map[string]bool)
+		dislikedGenres := make(map[string]bool)
+		if ratRows, rErr := s.Pool.Query(r.Context(), `
+			SELECT r.rating, m.genres
+			FROM user_ratings r
+			JOIN media_items m ON m.id = r.media_item_id
+			WHERE r.user_id::text = $1
+		`, claims.UserID); rErr == nil {
+			for ratRows.Next() {
+				var rating int
+				var gs []string
+				if ratRows.Scan(&rating, &gs) == nil {
+					for _, g := range gs {
+						if rating >= 8 {
+							likedGenres[g] = true
+						} else if rating <= 4 {
+							dislikedGenres[g] = true
+						}
+					}
+				}
+			}
+			ratRows.Close()
+		}
+
+		filtered := make([]MediaItemDTO, 0, len(items))
+		for _, it := range items {
+			if (completedSet[it.ID] && it.Format == "movie") || dismissedSet[it.ID] {
+				continue
+			}
+			bonus := 0.0
+			for _, g := range it.Genres {
+				bonus += float64(genreWeights[g]) * 4.0
+			}
+			likedHit, dislikedHit := false, false
+			for _, g := range it.Genres {
+				if likedGenres[g] {
+					likedHit = true
+				}
+				if dislikedGenres[g] {
+					dislikedHit = true
+				}
+			}
+			if likedHit {
+				bonus += 12.0
+			}
+			if dislikedHit {
+				bonus -= 6.0
+			}
+			for _, tag := range it.PriorityTags {
+				switch tag {
+				case "popular_today":
+					bonus += 18.0
+				case "latest_release":
+					bonus += 16.0
+				case "new_series":
+					bonus += 8.0
+				}
+			}
+			if traktRecSet[db.NormalizeTitle(it.Title)] {
+				bonus += 28.0
+			} else if traktSet[db.NormalizeTitle(it.Title)] {
+				bonus += 25.0
+			}
+			it.TrendingScore += bonus
+			filtered = append(filtered, it)
+		}
+		items = filtered
+		for i := 1; i < len(items); i++ {
+			for j := i; j > 0 && items[j].TrendingScore > items[j-1].TrendingScore; j-- {
+				items[j], items[j-1] = items[j-1], items[j]
+			}
+		}
+		for g := range genreWeights {
+			topGenres = append(topGenres, g)
+			if len(topGenres) >= 4 {
+				break
+			}
+		}
+	}
+	if len(items) > 18 {
+		items = items[:18]
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "topGenres": topGenres, "items": items})
+}
+
+func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
+	userID := ""
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		userID = claims.UserID
+	}
+	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	if strings.EqualFold(cat, "All") {
+		cat = ""
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+
+	channels, err := iptv.ListChannels(r.Context(), s.Pool, userID, cat, limit, offset)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "channels": channels})
+}
+
+func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
+	if channelID := strings.TrimSpace(r.URL.Query().Get("channelId")); channelID != "" {
+		row, err := iptv.BuildChannelEPG(r.Context(), s.Pool, channelID)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "channel_not_found"})
+			return
+		}
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "row": row})
+		return
+	}
+	userID := ""
+	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
+		userID = claims.UserID
+	}
+	rows, err := iptv.BuildEPG(r.Context(), s.Pool, userID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "rows": rows})
+}
+
+// --- Master Admin Handlers ---
+
+func (s *Server) HandleAdminListUsers(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+		FROM users
+		ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC
+	`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+	users := []UserDTO{}
+	for rows.Next() {
+		var u UserDTO
+		var created time.Time
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created); err == nil {
+			u.CreatedAt = created.UTC().Format(time.RFC3339)
+			users = append(users, u)
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "users": users})
+}
+
+func (s *Server) HandleAdminUpdateUser(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("id")
+	var body struct {
+		Status string `json:"status"`
+		Role   string `json:"role"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	_, err := s.Pool.Exec(r.Context(), `
+		UPDATE users SET
+			status = CASE WHEN $2 IN ('pending','approved','rejected') THEN $2 ELSE status END,
+			role = CASE WHEN $3 IN ('user','admin') THEN $3 ELSE role END,
+			updated_at = NOW()
+		WHERE id::text = $1
+	`, targetID, body.Status, body.Role)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminDeleteUser(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	targetID := r.PathValue("id")
+	if targetID == claims.UserID {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "cannot_delete_master_admin_self"})
+		return
+	}
+	_, err := s.Pool.Exec(r.Context(), `DELETE FROM users WHERE id::text = $1`, targetID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminUpsertMedia(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID       string   `json:"id"`
+		Title    string   `json:"title"`
+		Type     string   `json:"type"`
+		Category string   `json:"category"`
+		Format   string   `json:"format"`
+		Origin   string   `json:"origin"`
+		Genres   []string `json:"genres"`
+		Year     int      `json:"year"`
+		Poster   string   `json:"poster"`
+		Backdrop string   `json:"backdrop"`
+		Desc     string   `json:"desc"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || strings.TrimSpace(body.Title) == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "title_required"})
+		return
+	}
+	if body.ID == "" {
+		body.ID = strings.ReplaceAll(db.NormalizeTitle(body.Title), " ", "_")
+	}
+	if body.Category == "" {
+		body.Category = "movies"
+	}
+	if body.Format == "" {
+		body.Format = "movie"
+	}
+	if body.Origin == "" {
+		body.Origin = "real"
+	}
+	if body.Type == "" {
+		body.Type = "Movie"
+	}
+	if len(body.Genres) == 0 {
+		body.Genres = []string{"Drama"}
+	}
+	if body.Year == 0 {
+		body.Year = 2025
+	}
+	_, err := s.Pool.Exec(r.Context(), `
+		INSERT INTO media_items (
+			id, title, normalized_title, type, category, format, origin, provider,
+			genres, year, poster_url, backdrop_url, description, trending_score
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,'local',$8,$9,$10,$11,$12,80)
+		ON CONFLICT (id) DO UPDATE SET
+			title = EXCLUDED.title,
+			poster_url = CASE WHEN EXCLUDED.poster_url <> '' THEN EXCLUDED.poster_url ELSE media_items.poster_url END,
+			backdrop_url = CASE WHEN EXCLUDED.backdrop_url <> '' THEN EXCLUDED.backdrop_url ELSE media_items.backdrop_url END,
+			description = CASE WHEN EXCLUDED.description <> '' THEN EXCLUDED.description ELSE media_items.description END,
+			updated_at = NOW()
+	`, body.ID, body.Title, db.NormalizeTitle(body.Title), body.Type, body.Category, body.Format, body.Origin,
+		body.Genres, body.Year, body.Poster, body.Backdrop, body.Desc)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "id": body.ID})
+}
+
+func (s *Server) HandleAdminAddSource(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	var body struct {
+		MediaItemID  string `json:"mediaItemId"`
+		Season       int    `json:"season"`
+		Episode      int    `json:"episode"`
+		EpisodeTitle string `json:"episodeTitle"`
+		SourceType   string `json:"sourceType"`
+		URL          string `json:"url"`
+		Label        string `json:"label"`
+		Quality      string `json:"quality"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if !metadata.ValidateMediaURL(body.URL) {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_http_url"})
+		return
+	}
+	if body.Season <= 0 {
+		body.Season = 1
+	}
+	if body.Episode <= 0 {
+		body.Episode = 1
+	}
+	if body.SourceType == "" {
+		body.SourceType = "iframe"
+	}
+	if body.Quality == "" {
+		body.Quality = "HD"
+	}
+	var srcID string
+	err := s.Pool.QueryRow(r.Context(), `
+		INSERT INTO media_sources (media_item_id, season, episode, episode_title, source_type, url, label, quality, created_by)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::uuid)
+		ON CONFLICT (media_item_id, season, episode, url) DO UPDATE SET is_active = TRUE, label = EXCLUDED.label
+		RETURNING id::text
+	`, body.MediaItemID, body.Season, body.Episode, body.EpisodeTitle, body.SourceType, body.URL, body.Label, body.Quality, claims.UserID).Scan(&srcID)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "id": srcID})
+}
+
+func (s *Server) HandleAdminDeleteSource(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	_, err := s.Pool.Exec(r.Context(), `DELETE FROM media_sources WHERE id::text = $1`, id)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminSyncTrending(w http.ResponseWriter, r *http.Request) {
+	report, err := metadata.SyncTrendingCatalog(r.Context(), s.Pool, s.Cache, s.AnimeEngine, s.EffectiveConfig())
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "report": report})
+}
+
+func (s *Server) HandleAdminSyncAnime(w http.ResponseWriter, r *http.Request) {
+	res, err := s.AnimeEngine.SyncCatalogDeep(r.Context(), s.Pool, true)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"syncedCount": res.TotalSynced,
+		"result":      res,
+	})
+}
+
+func (s *Server) HandleAdminSyncIPTV(w http.ResponseWriter, r *http.Request) {
+	outPath := filepath.Join(s.Cfg.PlaylistsDir, "live_verified.m3u")
+	valSummary, err := iptv.SyncVerifiedPlaylist(r.Context(), iptv.DefaultIPTVSourceURL, outPath, 75)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	loadReport, err := iptv.LoadLocalPlaylists(r.Context(), s.Cfg.PlaylistsDir, s.Pool)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	reverify, _ := iptv.ReverifyExistingChannels(r.Context(), s.Pool, s.Cfg.PlaylistsDir, requestOrigin(r), 3)
+	epgReport, _ := iptv.SyncXMLTVEPG(r.Context(), s.Pool)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"validation": valSummary,
+		"loaded":     loadReport,
+		"reverify":   reverify,
+		"epg":        epgReport,
+	})
+}
+
+func (s *Server) HandleAdminSyncEPG(w http.ResponseWriter, r *http.Request) {
+	report, err := iptv.SyncXMLTVEPG(r.Context(), s.Pool)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "report": report})
+}
+
+func requestOrigin(r *http.Request) string {
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		return orig
+	}
+	return iptv.DefaultBrowserOrigin
+}
+
+func isBrowserUnplayableReason(reason string) bool {
+	lower := strings.ToLower(reason)
+	for _, needle := range []string{
+		"manifestloaderror", "levelloaderror", "fragloaderror",
+		"media_err_src_not_supported", "media_err_network", "media_err_decode",
+		"cors", "playback_timeout", "hls_fatal",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMediaBrokenReason(reason string) bool {
+	lower := strings.ToLower(reason)
+	for _, needle := range []string{
+		"no_episodes", "no_playable_stream", "resolve_failed",
+		"all_mirrors_failed", "media_err_src_not_supported",
+		"playback_timeout", "manifestloaderror", "hls_fatal",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) exportPlaylistAsync() {
+	outPath := filepath.Join(s.Cfg.PlaylistsDir, "live_verified.m3u")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = iptv.ExportActivePlaylist(ctx, s.Pool, outPath)
+	}()
+}
+
+// HandleReportPlaybackHealth receives live player telemetry (ok/failed) and auto-deactivates or deletes dead streams.
+func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind      string `json:"kind"`
+		ID        string `json:"id"`
+		StreamURL string `json:"streamUrl"`
+		Status    string `json:"status"`
+		Reason    string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	kind := strings.ToLower(strings.TrimSpace(body.Kind))
+	id := strings.TrimSpace(body.ID)
+	status := strings.ToLower(strings.TrimSpace(body.Status))
+	if (kind != "channel" && kind != "media") || id == "" || (status != "ok" && status != "failed") {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_health_payload"})
+		return
+	}
+
+	if status == "ok" {
+		if kind == "channel" {
+			_, _ = s.Pool.Exec(r.Context(), `
+				UPDATE live_channels
+				SET is_alive = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_played_ok_at = NOW(), last_checked_at = NOW()
+				WHERE id = $1 AND admin_disabled = FALSE
+			`, id)
+		} else {
+			_, _ = s.Pool.Exec(r.Context(), `
+				UPDATE media_items
+				SET is_active = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_played_ok_at = NOW(), last_checked_at = NOW()
+				WHERE id = $1 AND admin_disabled = FALSE
+			`, id)
+			s.Cache.DeletePrefix(r.Context(), "catalog:")
+		}
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"deactivated":  false,
+			"deleted":      false,
+			"healthStatus": "online",
+		})
+		return
+	}
+
+	// Deduplicate repeated failure reports per (kind, id) for 20s
+	dedupKey := "health:fail:" + kind + ":" + id
+	if _, seen := s.Cache.Get(r.Context(), dedupKey); seen {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"deactivated":  false,
+			"deleted":      false,
+			"healthStatus": "deduplicated",
+		})
+		return
+	}
+	s.Cache.Set(r.Context(), dedupKey, "1", 20*time.Second)
+
+	reason := strings.TrimSpace(body.Reason)
+	if reason == "" {
+		reason = "playback_failed"
+	}
+
+	if kind == "channel" {
+		var streamURL string
+		var adminDisabled bool
+		err := s.Pool.QueryRow(r.Context(), `SELECT stream_url, admin_disabled FROM live_channels WHERE id = $1`, id).Scan(&streamURL, &adminDisabled)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "not_found"})
+			return
+		}
+		if adminDisabled {
+			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": true, "deleted": false, "healthStatus": "disabled"})
+			return
+		}
+
+		probeRes := iptv.ProbeStreamDeep(r.Context(), &http.Client{Timeout: 5 * time.Second}, streamURL, requestOrigin(r))
+		if probeRes.OK && !isBrowserUnplayableReason(reason) {
+			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "online"})
+			return
+		}
+
+		errText := reason
+		if !probeRes.OK && probeRes.Reason != "" {
+			errText = reason + " (" + probeRes.Reason + ")"
+		}
+		var newFail int
+		err = s.Pool.QueryRow(r.Context(), `
+			UPDATE live_channels
+			SET is_alive = FALSE,
+			    health_status = 'offline',
+			    fail_count = fail_count + 1,
+			    last_error = $2,
+			    last_checked_at = NOW()
+			WHERE id = $1
+			RETURNING fail_count
+		`, id, errText).Scan(&newFail)
+		deleted := false
+		if err == nil && newFail >= 3 {
+			if _, delErr := s.Pool.Exec(r.Context(), `DELETE FROM live_channels WHERE id = $1`, id); delErr == nil {
+				deleted = true
+			}
+		}
+		s.exportPlaylistAsync()
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"deactivated":  true,
+			"deleted":      deleted,
+			"healthStatus": "offline",
+		})
+		return
+	}
+
+	// kind == "media"
+	if body.StreamURL != "" {
+		_, _ = s.Pool.Exec(r.Context(), `
+			UPDATE media_sources
+			SET is_active = FALSE, fail_count = fail_count + 1, last_error = $3, last_checked_at = NOW()
+			WHERE media_item_id = $1 AND url = $2
+		`, id, body.StreamURL, reason)
+	}
+
+	var activeSources int
+	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM media_sources WHERE media_item_id = $1 AND is_active = TRUE`, id).Scan(&activeSources)
+
+	var detailURL string
+	var adminDisabled bool
+	err := s.Pool.QueryRow(r.Context(), `SELECT detail_url, admin_disabled FROM media_items WHERE id = $1`, id).Scan(&detailURL, &adminDisabled)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "not_found"})
+		return
+	}
+	if adminDisabled {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": true, "deleted": false, "healthStatus": "disabled"})
+		return
+	}
+
+	deactivated := false
+	deleted := false
+	healthStatus := "online"
+
+	if activeSources == 0 && (detailURL == "" || isMediaBrokenReason(reason)) {
+		var newFail int
+		err = s.Pool.QueryRow(r.Context(), `
+			UPDATE media_items
+			SET is_active = FALSE,
+			    health_status = 'offline',
+			    fail_count = fail_count + 1,
+			    last_error = $2,
+			    last_checked_at = NOW()
+			WHERE id = $1
+			RETURNING fail_count
+		`, id, reason).Scan(&newFail)
+		deactivated = true
+		healthStatus = "offline"
+		if err == nil && newFail >= 3 {
+			if _, delErr := s.Pool.Exec(r.Context(), `DELETE FROM media_items WHERE id = $1`, id); delErr == nil {
+				deleted = true
+			}
+		}
+		s.Cache.DeletePrefix(r.Context(), "catalog:")
+	}
+
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":           true,
+		"deactivated":  deactivated,
+		"deleted":      deleted,
+		"healthStatus": healthStatus,
+	})
+}
+
+func (s *Server) HandleAdminListChannels(w http.ResponseWriter, r *http.Request) {
+	channels, err := iptv.ListAllChannelsForAdmin(r.Context(), s.Pool)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	var online, offline, disabled int
+	for _, ch := range channels {
+		if ch.AdminDisabled || ch.HealthStatus == "disabled" {
+			disabled++
+		} else if ch.IsAlive && ch.HealthStatus == "online" {
+			online++
+		} else {
+			offline++
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"channels": channels,
+		"summary": map[string]int{
+			"total":    len(channels),
+			"online":   online,
+			"offline":  offline,
+			"disabled": disabled,
+		},
+	})
+}
+
+func (s *Server) HandleAdminUpdateChannel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if body.Active {
+		_, err := s.Pool.Exec(r.Context(), `
+			UPDATE live_channels
+			SET admin_disabled = FALSE, is_alive = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_checked_at = NOW()
+			WHERE id = $1
+		`, id)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	} else {
+		_, err := s.Pool.Exec(r.Context(), `
+			UPDATE live_channels
+			SET admin_disabled = TRUE, is_alive = FALSE, health_status = 'disabled', last_checked_at = NOW()
+			WHERE id = $1
+		`, id)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	s.exportPlaylistAsync()
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminProbeChannel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var streamURL string
+	var adminDisabled bool
+	err := s.Pool.QueryRow(r.Context(), `SELECT stream_url, admin_disabled FROM live_channels WHERE id = $1`, id).Scan(&streamURL, &adminDisabled)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "channel_not_found"})
+		return
+	}
+
+	res := iptv.ProbeStreamDeep(r.Context(), &http.Client{Timeout: 6 * time.Second}, streamURL, requestOrigin(r))
+	if res.OK {
+		if !adminDisabled {
+			_, _ = s.Pool.Exec(r.Context(), `
+				UPDATE live_channels
+				SET is_alive = TRUE, health_status = 'online', fail_count = 0, last_error = '', latency_ms = $2, last_checked_at = NOW()
+				WHERE id = $1
+			`, id, res.LatencyMs)
+		}
+	} else {
+		_, _ = s.Pool.Exec(r.Context(), `
+			UPDATE live_channels
+			SET is_alive = FALSE,
+			    health_status = CASE WHEN admin_disabled THEN 'disabled' ELSE 'offline' END,
+			    fail_count = fail_count + 1,
+			    last_error = $2,
+			    last_checked_at = NOW()
+			WHERE id = $1
+		`, id, res.Reason)
+	}
+	s.exportPlaylistAsync()
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"probe":  res,
+		"status": map[bool]string{true: "online", false: "offline"}[res.OK],
+	})
+}
+
+func (s *Server) HandleAdminDeleteChannel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.Pool.Exec(r.Context(), `DELETE FROM live_channels WHERE id = $1`, id); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.exportPlaylistAsync()
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminVerifyAllChannels(w http.ResponseWriter, r *http.Request) {
+	summary, err := iptv.ReverifyExistingChannels(r.Context(), s.Pool, s.Cfg.PlaylistsDir, requestOrigin(r), 3)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "summary": summary})
+}
+
+func (s *Server) HandleAdminPurgeOfflineChannels(w http.ResponseWriter, r *http.Request) {
+	tag, err := s.Pool.Exec(r.Context(), `DELETE FROM live_channels WHERE is_alive = FALSE OR health_status = 'offline'`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.exportPlaylistAsync()
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deletedCount": tag.RowsAffected()})
+}
+
+type AdminMediaHealthDTO struct {
+	ID                string `json:"id"`
+	Title             string `json:"title"`
+	Category          string `json:"category"`
+	Provider          string `json:"provider"`
+	IsActive          bool   `json:"isActive"`
+	AdminDisabled     bool   `json:"adminDisabled"`
+	HealthStatus      string `json:"healthStatus"`
+	FailCount         int    `json:"failCount"`
+	LastError         string `json:"lastError"`
+	ActiveSourceCount int    `json:"activeSourceCount"`
+	LastCheckedAt     string `json:"lastCheckedAt"`
+}
+
+func (s *Server) HandleAdminListMediaHealth(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT m.id, m.title, m.category, m.provider, m.is_active, m.admin_disabled,
+		       m.health_status, m.fail_count, m.last_error, m.last_checked_at,
+		       (SELECT COUNT(*) FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE) AS active_sources
+		FROM media_items m
+		ORDER BY m.is_active ASC, m.fail_count DESC, m.updated_at DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := []AdminMediaHealthDTO{}
+	for rows.Next() {
+		var dto AdminMediaHealthDTO
+		var checked time.Time
+		if err := rows.Scan(
+			&dto.ID, &dto.Title, &dto.Category, &dto.Provider, &dto.IsActive, &dto.AdminDisabled,
+			&dto.HealthStatus, &dto.FailCount, &dto.LastError, &checked, &dto.ActiveSourceCount,
+		); err == nil {
+			dto.LastCheckedAt = checked.UTC().Format(time.RFC3339)
+			items = append(items, dto)
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
+func (s *Server) HandleAdminUpdateMediaHealth(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if body.Active {
+		_, err := s.Pool.Exec(r.Context(), `
+			UPDATE media_items
+			SET admin_disabled = FALSE, is_active = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_checked_at = NOW()
+			WHERE id = $1
+		`, id)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE media_sources SET is_active = TRUE, fail_count = 0, last_error = '' WHERE media_item_id = $1`, id)
+	} else {
+		_, err := s.Pool.Exec(r.Context(), `
+			UPDATE media_items
+			SET admin_disabled = TRUE, is_active = FALSE, health_status = 'disabled', last_checked_at = NOW()
+			WHERE id = $1
+		`, id)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminDeleteMedia(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.Pool.Exec(r.Context(), `DELETE FROM media_items WHERE id = $1`, id); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminPurgeOfflineMedia(w http.ResponseWriter, r *http.Request) {
+	tag, err := s.Pool.Exec(r.Context(), `DELETE FROM media_items WHERE is_active = FALSE OR health_status = 'offline'`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deletedCount": tag.RowsAffected()})
+}

@@ -1,0 +1,82 @@
+name: Build & Release Android TV APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release-android-tv-apk:
+    name: Build Release APK & Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Grant Gradle Wrapper execute permission
+        run: chmod +x android-tv/gradlew
+
+      - name: Run Android TV Unit Tests, Lint & Assemble Release APK
+        working-directory: android-tv
+        run: ./gradlew testReleaseUnitTest lintRelease assembleRelease
+
+      - name: Package Release APK Asset
+        id: pkg
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          APK_SRC="android-tv/app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="StreamOS-AndroidTV-${TAG}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          ls -lh "$APK_OUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "apk=$APK_OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release with APK Download
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
+          name: "StreamOS Android TV ${{ steps.pkg.outputs.tag }}"
+          generate_release_notes: true
+          make_latest: true
+          files: ${{ steps.pkg.outputs.apk }}
+          body: |
+            ## Urban Device StreamOS — Android TV APK (${{ steps.pkg.outputs.tag }})
+
+            ### Direct APK Download & Install on Android TV
+            1. Download **`${{ steps.pkg.outputs.apk }}`** from the **Assets** section below.
+            2. Install on your Android TV / Google TV device:
+               - **Via USB / File Manager / Downloader app:** Open the `.apk` file and allow installs from unknown sources when prompted.
+               - **Via ADB:**
+                 ```bash
+                 adb connect <TV_IP_ADDRESS>:5555
+                 adb install -r ${{ steps.pkg.outputs.apk }}
+                 ```
+            3. Launch **YouTube+** on your TV:
+               - **Double-press `BACK`** (or long-press `BACK`) to open the side-drawer and select **Live TV & Entertainment** to launch **StreamOS**.
+               - Open **StreamOS Server URL** in the drawer anytime to point the TV app to your VPS/Cloudflare deployment or local LAN server.
+
+            ### Included Highlights
+            - Hardware-accelerated YouTube TV Leanback wrapper (`adblock.js` + H.264/AAC codec guard + Background Audio).
+            - Integrated **StreamOS Live TV & Entertainment** hub (`frontend/` + `backend/`).
+            - Cross-origin **Iframe Media Bridge** (`iframe_bridge.js`) syncing D-Pad / TV remote Play, Pause, Rewind, Fast-Forward, and Scrubber controls to embedded players cleanly.

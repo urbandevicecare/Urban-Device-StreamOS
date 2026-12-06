@@ -1,0 +1,1128 @@
+import { useEffect, useState } from 'hono/jsx'
+import {
+  ApiClient,
+  type AdminChannelDTO,
+  type AdminChannelSummary,
+  type AdminMediaHealthDTO,
+  type ApiMediaItem,
+  type AuthUser,
+  type TraktAdminSettings,
+  type TraktDeviceCodeResponse,
+  type TraktProfileResponse,
+} from '../../data/apiClient'
+
+interface AccountViewProps {
+  user: AuthUser | null
+  supabaseEnabled: boolean
+  supabaseUrl?: string
+  traktEnabled?: boolean
+  traktOAuthEnabled?: boolean
+  catalog: ApiMediaItem[]
+  topGenres: string[]
+  loginPrompt?: string
+  onAuthChange: (user: AuthUser | null) => void
+  onTraktConfigChange?: () => void
+  onCatalogRefresh: () => Promise<void>
+}
+
+export default function AccountView({
+  user,
+  supabaseEnabled,
+  supabaseUrl,
+  traktEnabled = false,
+  traktOAuthEnabled = false,
+  catalog,
+  topGenres,
+  loginPrompt,
+  onAuthChange,
+  onTraktConfigChange,
+  onCatalogRefresh,
+}: AccountViewProps) {
+  const [email, setEmail] = useState('')
+  const [otpSent, setOtpSent] = useState(false)
+  const [devCode, setDevCode] = useState('')
+  const [code, setCode] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [authMsg, setAuthMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  // Profile fields
+  const [profName, setProfName] = useState(user?.displayName ?? '')
+  const [profTrakt, setProfTrakt] = useState(user?.traktUsername ?? '')
+
+  // Master Admin state (only loaded/used when user.role === 'admin')
+  const isAdmin = Boolean(user && user.role === 'admin' && user.status === 'approved')
+  const [adminUsers, setAdminUsers] = useState<AuthUser[]>([])
+  const [adminStatusMsg, setAdminStatusMsg] = useState('')
+  const [selectedMediaId, setSelectedMediaId] = useState(catalog[0]?.id ?? 'berserk')
+  const [sourceType, setSourceType] = useState<'iframe' | 'hls' | 'direct_url'>('iframe')
+  const [sourceUrl, setSourceUrl] = useState('')
+  const [sourceLabel, setSourceLabel] = useState('Primary Stream')
+  const [newMediaTitle, setNewMediaTitle] = useState('')
+  const [newMediaCategory, setNewMediaCategory] = useState<'movies' | 'series' | 'anime'>('movies')
+
+  // Live TV & Video Health Trackers (Master Admin only)
+  const [adminChannels, setAdminChannels] = useState<AdminChannelDTO[]>([])
+  const [channelSummary, setChannelSummary] = useState<AdminChannelSummary>({ total: 0, online: 0, offline: 0, disabled: 0 })
+  const [channelFilter, setChannelFilter] = useState<'all' | 'online' | 'offline'>('all')
+  const [channelSearch, setChannelSearch] = useState('')
+  const [adminMediaHealth, setAdminMediaHealth] = useState<AdminMediaHealthDTO[]>([])
+  const [mediaFilter, setMediaFilter] = useState<'offline' | 'all'>('offline')
+
+  // Optional Trakt Integration State
+  const [traktDevice, setTraktDevice] = useState<TraktDeviceCodeResponse | null>(null)
+  const [traktProfile, setTraktProfile] = useState<TraktProfileResponse | null>(null)
+  const [traktSettings, setTraktSettings] = useState<TraktAdminSettings | null>(null)
+  const [traktCidInput, setTraktCidInput] = useState('')
+  const [traktSecInput, setTraktSecInput] = useState('')
+  const [traktCuratedInput, setTraktCuratedInput] = useState('')
+  const [traktTestConn, setTraktTestConn] = useState(true)
+
+  useEffect(() => {
+    setProfName(user?.displayName ?? '')
+    setProfTrakt(user?.traktUsername ?? '')
+  }, [user?.id, user?.displayName, user?.traktUsername])
+
+  const loadAdminUsers = async () => {
+    if (!isAdmin) return
+    try {
+      const res = await ApiClient.adminListUsers()
+      setAdminUsers(res.users ?? [])
+    } catch {
+      // Ignore if unauthorized
+    }
+  }
+
+  const loadHealthTrackers = async () => {
+    if (!isAdmin) return
+    try {
+      const [chRes, medRes] = await Promise.all([
+        ApiClient.adminListChannels(),
+        ApiClient.adminListMediaHealth(),
+      ])
+      setAdminChannels(chRes.channels ?? [])
+      if (chRes.summary) setChannelSummary(chRes.summary)
+      setAdminMediaHealth(medRes.items ?? [])
+    } catch {
+      // Ignore if unauthorized
+    }
+  }
+
+  const loadTraktProfile = async () => {
+    if (!user || user.status !== 'approved' || !user.traktConnected) {
+      setTraktProfile(null)
+      return
+    }
+    try {
+      const res = await ApiClient.traktGetProfile()
+      setTraktProfile(res)
+    } catch {
+      // Ignore if offline or unconfigured
+    }
+  }
+
+  const loadAdminTraktSettings = async () => {
+    if (!isAdmin) return
+    try {
+      const res = await ApiClient.adminGetTraktSettings()
+      setTraktSettings(res)
+      setTraktCuratedInput(res.curatedList ?? '')
+    } catch {
+      // Ignore if unauthorized
+    }
+  }
+
+  useEffect(() => {
+    if (isAdmin) {
+      void loadAdminUsers()
+      void loadHealthTrackers()
+      void loadAdminTraktSettings()
+    }
+  }, [isAdmin])
+
+  useEffect(() => {
+    if (user?.status === 'approved' && user.traktConnected && (traktEnabled || traktOAuthEnabled)) {
+      void loadTraktProfile()
+    } else {
+      setTraktProfile(null)
+    }
+  }, [user?.id, user?.status, user?.traktConnected, traktEnabled, traktOAuthEnabled])
+
+  useEffect(() => {
+    const devCode = traktDevice?.device_code
+    if (!devCode) return
+    const ms = Math.max(3, traktDevice.interval || 5) * 1000
+    const timer = window.setInterval(() => {
+      void ApiClient.traktPollDeviceAuth(devCode)
+        .then(async (res) => {
+          if (res.status === 'connected') {
+            setTraktDevice(null)
+            setAuthMsg(
+              res.traktUsername ? `Connected Trakt.tv as @${res.traktUsername}! Syncing watchlist & history…` : 'Connected Trakt.tv!',
+            )
+            onTraktConfigChange?.()
+            await Promise.all([loadTraktProfile(), onCatalogRefresh()])
+          } else if (res.status === 'expired' || res.status === 'denied' || res.status === 'invalid' || res.status === 'already_used') {
+            setTraktDevice(null)
+            setAuthMsg(`Trakt device authorization ${res.status}.`)
+          }
+        })
+        .catch(() => {})
+    }, ms)
+    return () => window.clearInterval(timer)
+  }, [traktDevice?.device_code])
+
+  const handleRequestOTP = async (e: Event) => {
+    e.preventDefault()
+    if (!email.trim()) return
+    setBusy(true)
+    setAuthMsg('')
+    try {
+      const res = await ApiClient.requestOTP(email.trim())
+      setOtpSent(true)
+      if (res.devCode) {
+        setDevCode(res.devCode)
+        setCode(res.devCode)
+      }
+      setAuthMsg('Enter the 6-digit login code sent to your email.')
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Failed to request code')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleVerifyOTP = async (e: Event) => {
+    e.preventDefault()
+    if (!email.trim() || !code.trim()) return
+    setBusy(true)
+    setAuthMsg('')
+    try {
+      const res = await ApiClient.verifyOTP(email.trim(), code.trim(), displayName.trim())
+      onAuthChange(res.user)
+      setOtpSent(false)
+      setCode('')
+      setDevCode('')
+      setAuthMsg('')
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Invalid code')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleLogout = async () => {
+    setBusy(true)
+    try {
+      await ApiClient.logout()
+      onAuthChange(null)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveProfile = async (e: Event) => {
+    e.preventDefault()
+    setBusy(true)
+    setAuthMsg('')
+    try {
+      const res = await ApiClient.updateProfile(profName, profTrakt)
+      onAuthChange(res.user)
+      setAuthMsg('Profile updated.')
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Update failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSocialLogin = (provider: 'google' | 'github') => {
+    if (!supabaseUrl) return
+    const redirectTo = encodeURIComponent(window.location.origin + '/account')
+    window.location.href = `${supabaseUrl}/auth/v1/authorize?provider=${provider}&redirect_to=${redirectTo}`
+  }
+
+  const handleApproveUser = async (id: string, status: 'approved' | 'rejected') => {
+    try {
+      await ApiClient.adminUpdateUser(id, status)
+      await loadAdminUsers()
+      setAdminStatusMsg(`User ${status}.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Action failed')
+    }
+  }
+
+  const handleDeleteUser = async (id: string) => {
+    try {
+      await ApiClient.adminDeleteUser(id)
+      await loadAdminUsers()
+      setAdminStatusMsg('User deleted.')
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Delete failed')
+    }
+  }
+
+  const handleAddSource = async (e: Event) => {
+    e.preventDefault()
+    if (!sourceUrl.trim()) return
+    setBusy(true)
+    setAdminStatusMsg('')
+    try {
+      await ApiClient.adminAddSource({
+        mediaItemId: selectedMediaId,
+        sourceType,
+        url: sourceUrl.trim(),
+        label: sourceLabel.trim() || 'Stream',
+      })
+      setSourceUrl('')
+      await onCatalogRefresh()
+      setAdminStatusMsg('Source link added & catalog updated.')
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Failed to add source')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCreateTitle = async (e: Event) => {
+    e.preventDefault()
+    if (!newMediaTitle.trim()) return
+    setBusy(true)
+    setAdminStatusMsg('')
+    try {
+      const res = await ApiClient.adminUpsertMedia({
+        title: newMediaTitle.trim(),
+        type: newMediaCategory === 'movies' ? 'Movie' : newMediaCategory === 'anime' ? 'Anime' : 'Series',
+        category: newMediaCategory,
+        format: newMediaCategory === 'movies' ? 'movie' : 'series',
+        origin: newMediaCategory === 'anime' ? 'anime' : 'real',
+        genres: [newMediaCategory === 'anime' ? 'Action' : 'Drama'],
+        year: 2025,
+      })
+      setNewMediaTitle('')
+      setSelectedMediaId(res.id)
+      await onCatalogRefresh()
+      setAdminStatusMsg(`Created "${res.id}". Now attach a playable source link below.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Failed to create title')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const runSync = async (kind: 'trending' | 'anime' | 'iptv' | 'epg') => {
+    setBusy(true)
+    setAdminStatusMsg(`Running ${kind} sync...`)
+    try {
+      if (kind === 'trending') {
+        const res = await ApiClient.adminSyncTrending()
+        setAdminStatusMsg(`Trending sync complete: ${res.report.matchedCount} playable matches boosted.`)
+      } else if (kind === 'anime') {
+        const res = await ApiClient.adminSyncAnime()
+        const r = res.result
+        setAdminStatusMsg(
+          r
+            ? `Synced ${r.totalSynced} titles (AnimeHeaven: ${r.ahCount}, LuciferDonghua: ${r.ldCount}), ${r.newEpisodesDetected} new episodes, ${r.sourcesUpdated} sources updated.`
+            : `AnimeCatalogEngine synced ${res.syncedCount} shows/movies.`,
+        )
+      } else if (kind === 'epg') {
+        const res = await ApiClient.adminSyncEPG()
+        setAdminStatusMsg(
+          `XMLTV EPG synced: ${res.report.feedsFetched} feeds, ${res.report.matchedChannels} channels matched, ${res.report.programsStored} programs stored.`,
+        )
+      } else {
+        const res = await ApiClient.adminSyncIPTV()
+        setAdminStatusMsg(`IPTV sync complete: ${res.validation.verified} live channels verified & saved.`)
+      }
+      await onCatalogRefresh()
+      await loadHealthTrackers()
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Sync failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleToggleChannel = async (ch: AdminChannelDTO) => {
+    setBusy(true)
+    try {
+      const nextActive = ch.adminDisabled || !ch.isAlive
+      await ApiClient.adminUpdateChannel(ch.id, nextActive)
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`Channel "${ch.name}" ${nextActive ? 'activated' : 'deactivated'}.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Channel update failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleProbeChannel = async (ch: AdminChannelDTO) => {
+    setBusy(true)
+    setAdminStatusMsg(`Testing ${ch.name}...`)
+    try {
+      const res = await ApiClient.adminProbeChannel(ch.id)
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(
+        res.probe.ok
+          ? `${ch.name} is ONLINE (${res.probe.latencyMs}ms).`
+          : `${ch.name} failed probe: ${res.probe.reason || 'offline'}`,
+      )
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Probe failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteChannel = async (ch: AdminChannelDTO) => {
+    setBusy(true)
+    try {
+      await ApiClient.adminDeleteChannel(ch.id)
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`Deleted channel "${ch.name}".`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleVerifyAllChannels = async () => {
+    setBusy(true)
+    setAdminStatusMsg('Re-verifying all Live TV channels (CORS + segment check)...')
+    try {
+      const res = await ApiClient.adminVerifyAllChannels()
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(
+        `Verified ${res.summary.total} channels: ${res.summary.online} online, ${res.summary.offline} offline, ${res.summary.deleted} auto-deleted.`,
+      )
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Verification failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePurgeOfflineChannels = async () => {
+    setBusy(true)
+    try {
+      const res = await ApiClient.adminPurgeOfflineChannels()
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`Purged ${res.deletedCount} offline Live TV channels from database & playlist.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Purge failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleToggleMedia = async (item: AdminMediaHealthDTO) => {
+    setBusy(true)
+    try {
+      const nextActive = !item.isActive || item.adminDisabled
+      await ApiClient.adminUpdateMediaHealth(item.id, nextActive)
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`"${item.title}" ${nextActive ? 're-enabled' : 'deactivated & hidden'}.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Update failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteMedia = async (item: AdminMediaHealthDTO) => {
+    setBusy(true)
+    try {
+      await ApiClient.adminDeleteMedia(item.id)
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`Deleted "${item.title}" from catalog.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePurgeOfflineMedia = async () => {
+    setBusy(true)
+    try {
+      const res = await ApiClient.adminPurgeOfflineMedia()
+      await Promise.all([loadHealthTrackers(), onCatalogRefresh()])
+      setAdminStatusMsg(`Purged ${res.deletedCount} offline/broken videos from database.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Purge failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleStartTraktConnect = async () => {
+    setBusy(true)
+    setAuthMsg('')
+    try {
+      const res = await ApiClient.traktStartDeviceAuth()
+      setTraktDevice(res)
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Unable to start Trakt connection')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSyncTraktNow = async () => {
+    setBusy(true)
+    setAuthMsg('Syncing Trakt watchlist, favorites, and progress…')
+    try {
+      const res = await ApiClient.traktSyncNow()
+      setAuthMsg(
+        `Synced from Trakt (@${res.traktUsername || 'connected'}): +${res.importedWatchlist} My List, +${res.importedFavorites} Favorites, +${res.importedProgress} Progress.`,
+      )
+      await Promise.all([loadTraktProfile(), onCatalogRefresh()])
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Trakt sync failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDisconnectTrakt = async () => {
+    setBusy(true)
+    try {
+      await ApiClient.traktDisconnect()
+      setTraktProfile(null)
+      setTraktDevice(null)
+      onTraktConfigChange?.()
+      setAuthMsg('Disconnected Trakt.tv account.')
+    } catch (err) {
+      setAuthMsg(err instanceof Error ? err.message : 'Disconnect failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleSaveTraktSettings = async (e: Event) => {
+    e.preventDefault()
+    setBusy(true)
+    setAdminStatusMsg('')
+    try {
+      const res = await ApiClient.adminSaveTraktSettings({
+        clientId: traktCidInput.trim(),
+        clientSecret: traktSecInput.trim(),
+        curatedList: traktCuratedInput.trim(),
+        testConnection: traktTestConn,
+      })
+      setTraktSettings(res)
+      setTraktCidInput('')
+      setTraktSecInput('')
+      setTraktCuratedInput(res.curatedList ?? '')
+      onTraktConfigChange?.()
+      await onCatalogRefresh()
+      setAdminStatusMsg(
+        `Saved Trakt settings (${res.oauthEnabled ? 'Full OAuth + Public API' : res.configured ? 'Public API only' : 'Unconfigured'}, source=${res.source}).`,
+      )
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Failed to save Trakt credentials')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleClearTraktSettings = async () => {
+    setBusy(true)
+    setAdminStatusMsg('')
+    try {
+      const res = await ApiClient.adminSaveTraktSettings({ clear: true })
+      setTraktSettings(res)
+      setTraktCidInput('')
+      setTraktSecInput('')
+      setTraktCuratedInput('')
+      onTraktConfigChange?.()
+      await onCatalogRefresh()
+      setAdminStatusMsg('Cleared stored Trakt credentials.')
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Failed to clear Trakt credentials')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const visibleChannels = adminChannels.filter((ch) => {
+    if (channelSearch.trim()) {
+      const q = channelSearch.trim().toLowerCase()
+      if (!ch.name.toLowerCase().includes(q) && !ch.category.toLowerCase().includes(q)) {
+        return false
+      }
+    }
+    if (channelFilter === 'online') return ch.isAlive && !ch.adminDisabled && ch.healthStatus === 'online'
+    if (channelFilter === 'offline') return !ch.isAlive || ch.adminDisabled || ch.healthStatus !== 'online'
+    return true
+  })
+
+  const visibleMediaHealth = adminMediaHealth.filter((m) =>
+    mediaFilter === 'offline' ? !m.isActive || m.adminDisabled || m.healthStatus !== 'online' : true,
+  )
+
+  return (
+    <div class="page-stack">
+      <section class="account-panel">
+        <div class="eyebrow-tag">ACCOUNT &amp; SESSION</div>
+        {!user ? (
+          <>
+            <h1 class="page-heading">Sign In to StreamOS</h1>
+            {loginPrompt && <div class="account-feedback">{loginPrompt}</div>}
+            <p class="account-sub">
+              Passwordless email sign-in or social login. Your watch history, recommendations, and lists stay synced across TV &amp; web.
+            </p>
+
+            {!otpSent ? (
+              <form class="account-form" onSubmit={handleRequestOTP}>
+                <input
+                  type="email"
+                  required
+                  class="search-input account-input"
+                  placeholder="Email address (e.g. admin@streamos.local)"
+                  value={email}
+                  onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+                />
+                <input
+                  type="text"
+                  class="search-input account-input"
+                  placeholder="Display name (optional)"
+                  value={displayName}
+                  onInput={(e) => setDisplayName((e.target as HTMLInputElement).value)}
+                />
+                <button type="submit" class="btn-primary" disabled={busy}>
+                  {busy ? 'Sending…' : 'Send Login Code'}
+                </button>
+              </form>
+            ) : (
+              <form class="account-form" onSubmit={handleVerifyOTP}>
+                <input
+                  type="text"
+                  required
+                  class="search-input account-input"
+                  placeholder="6-digit code"
+                  value={code}
+                  onInput={(e) => setCode((e.target as HTMLInputElement).value)}
+                />
+                <button type="submit" class="btn-primary" disabled={busy}>
+                  {busy ? 'Verifying…' : 'Verify & Sign In'}
+                </button>
+                <button type="button" class="btn-ghost" onClick={() => setOtpSent(false)}>
+                  Change Email
+                </button>
+              </form>
+            )}
+
+            {devCode && <div class="dev-code-hint">Dev OTP Code: <strong>{devCode}</strong></div>}
+
+            {supabaseEnabled && supabaseUrl && (
+              <div class="social-auth-row">
+                <button type="button" class="btn-secondary" onClick={() => handleSocialLogin('google')}>
+                  Continue with Google
+                </button>
+                <button type="button" class="btn-secondary" onClick={() => handleSocialLogin('github')}>
+                  Continue with GitHub
+                </button>
+              </div>
+            )}
+
+            {authMsg && <div class="account-feedback">{authMsg}</div>}
+          </>
+        ) : (
+          <>
+            <div class="account-profile-header">
+              <div>
+                <h1 class="page-heading">{user.displayName || user.email}</h1>
+                <div class="account-meta-row">
+                  <span>{user.email}</span>
+                  <span class={`status-badge ${user.status}`}>{user.status.toUpperCase()}</span>
+                  {isAdmin && <span class="status-badge admin">MASTER ADMIN</span>}
+                </div>
+              </div>
+              <button type="button" class="btn-secondary" onClick={handleLogout} disabled={busy}>
+                Sign Out
+              </button>
+            </div>
+
+            {user.status !== 'approved' ? (
+              <div class="pending-notice">
+                Your account is currently <strong>{user.status}</strong>. Once approved by the Master Admin, your personalized recommendations, history, and lists will unlock.
+              </div>
+            ) : (
+              <form class="account-form" onSubmit={handleSaveProfile}>
+                <input
+                  type="text"
+                  class="search-input account-input"
+                  placeholder="Display Name"
+                  value={profName}
+                  onInput={(e) => setProfName((e.target as HTMLInputElement).value)}
+                />
+                {(traktEnabled || traktOAuthEnabled) && (
+                  <input
+                    type="text"
+                    class="search-input account-input"
+                    placeholder="Public Trakt Username (optional)"
+                    value={profTrakt}
+                    onInput={(e) => setProfTrakt((e.target as HTMLInputElement).value)}
+                  />
+                )}
+                <button type="submit" class="btn-primary" disabled={busy}>
+                  Save Profile
+                </button>
+              </form>
+            )}
+
+            {user.status === 'approved' && (traktEnabled || traktOAuthEnabled) && (
+              <div class="admin-card">
+                <div class="admin-tracker-header">
+                  <div>
+                    <h3 class="admin-card-title">Trakt.tv Sync &amp; Scrobbling</h3>
+                    <div class="admin-user-sub">
+                      {user.traktConnected
+                        ? `Connected via OAuth as @${user.traktUsername || traktProfile?.traktUsername || 'trakt'}`
+                        : traktOAuthEnabled
+                          ? 'Link your Trakt account via TV/Web code to sync Watchlist, Favorites, Continue Watching & Scrobbling.'
+                          : 'Public Trakt Watchlist username mode is active.'}
+                    </div>
+                  </div>
+                  <div class="admin-sync-actions">
+                    {traktOAuthEnabled && !user.traktConnected && !traktDevice && (
+                      <button type="button" class="btn-primary compact-btn" disabled={busy} onClick={() => void handleStartTraktConnect()}>
+                        Connect Trakt.tv
+                      </button>
+                    )}
+                    {user.traktConnected && (
+                      <>
+                        <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleSyncTraktNow()}>
+                          Sync Watchlist &amp; Progress
+                        </button>
+                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDisconnectTrakt()}>
+                          Disconnect
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {traktDevice && (
+                  <div class="dev-code-hint">
+                    Open{' '}
+                    <a href={traktDevice.verification_url} target="_blank" rel="noreferrer">
+                      {traktDevice.verification_url}
+                    </a>{' '}
+                    and enter code <strong>{traktDevice.user_code}</strong>. Waiting for approval…{' '}
+                    <button type="button" class="btn-ghost compact-btn" onClick={() => setTraktDevice(null)}>
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {user.traktConnected && traktProfile?.stats && (
+                  <div class="taste-dna-row">
+                    <span class="taste-dna-label">Trakt Stats:</span>
+                    <span class="taste-dna-pill">{traktProfile.stats.moviesWatched} Movies</span>
+                    <span class="taste-dna-pill">{traktProfile.stats.episodesWatched} Episodes</span>
+                    <span class="taste-dna-pill">
+                      {Math.round((traktProfile.stats.moviesMinutes + traktProfile.stats.episodesMinutes) / 60)}h Watched
+                    </span>
+                  </div>
+                )}
+
+                {user.traktConnected && traktProfile?.upcoming && traktProfile.upcoming.length > 0 && (
+                  <div class="admin-tracker-list">
+                    <div class="admin-user-sub">Airing This Week From Your Trakt Shows:</div>
+                    {traktProfile.upcoming.slice(0, 6).map((up, idx) => (
+                      <div key={`${up.showTraktId}-${up.season}-${up.episode}-${idx}`} class="admin-tracker-row">
+                        <div>
+                          <div class="admin-user-email">
+                            {up.showTitle} • S{up.season}E{up.episode}
+                          </div>
+                          <div class="admin-user-sub">
+                            {up.episodeTitle || 'Episode'} • {up.firstAired?.slice(0, 10)}
+                          </div>
+                        </div>
+                        {up.mediaItemId && (
+                          <a href={`/title/${up.mediaItemId}`} class="btn-secondary compact-btn">
+                            Watch
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {topGenres.length > 0 && (
+              <div class="taste-dna-row">
+                <span class="taste-dna-label">Your Taste Profile:</span>
+                {topGenres.map((g) => (
+                  <span key={g} class="taste-dna-pill">
+                    {g}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {authMsg && <div class="account-feedback">{authMsg}</div>}
+          </>
+        )}
+      </section>
+
+      {/* Master Admin Console — strictly hidden from non-admin users */}
+      {isAdmin && (
+        <section class="account-panel admin-panel">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">MASTER ADMIN CONTROLS</div>
+              <h2 class="section-title">Onboarding, Sources &amp; Live Sync</h2>
+            </div>
+            <div class="admin-sync-actions">
+              <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('trending')}>
+                Sync Trending APIs
+              </button>
+              <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('anime')}>
+                Sync AnimeEngine
+              </button>
+              <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('iptv')}>
+                Verify Live IPTV
+              </button>
+              <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('epg')}>
+                Sync Live EPG
+              </button>
+            </div>
+          </div>
+
+          {adminStatusMsg && <div class="account-feedback">{adminStatusMsg}</div>}
+
+          <div class="admin-grid">
+            {/* Users Approval & Management */}
+            <div class="admin-card">
+              <h3 class="admin-card-title">Users &amp; Account Approval ({adminUsers.length})</h3>
+              <div class="admin-user-list">
+                {adminUsers.map((u) => (
+                  <div key={u.id} class="admin-user-row">
+                    <div>
+                      <div class="admin-user-email">
+                        {u.email} <span class={`status-badge ${u.status}`}>{u.status}</span>
+                      </div>
+                      <div class="admin-user-sub">
+                        {u.displayName || 'User'} • {u.role} • {u.authProvider}
+                      </div>
+                    </div>
+                    <div class="admin-user-actions">
+                      {u.status !== 'approved' && (
+                        <button type="button" class="btn-primary compact-btn" onClick={() => handleApproveUser(u.id, 'approved')}>
+                          Approve
+                        </button>
+                      )}
+                      {u.status === 'pending' && (
+                        <button type="button" class="btn-secondary compact-btn" onClick={() => handleApproveUser(u.id, 'rejected')}>
+                          Reject
+                        </button>
+                      )}
+                      {u.id !== user?.id && (
+                        <button type="button" class="saved-remove-pill" onClick={() => handleDeleteUser(u.id)}>
+                          Delete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Catalog & Player Link / Iframe Manager */}
+            <div class="admin-card">
+              <h3 class="admin-card-title">Add Title &amp; Attach Player Link / Iframe</h3>
+              <form class="admin-stack-form" onSubmit={handleCreateTitle}>
+                <div class="admin-inline-row">
+                  <input
+                    type="text"
+                    class="search-input"
+                    placeholder="New Title Name"
+                    value={newMediaTitle}
+                    onInput={(e) => setNewMediaTitle((e.target as HTMLInputElement).value)}
+                  />
+                  <select
+                    class="search-input admin-select"
+                    value={newMediaCategory}
+                    onChange={(e) => setNewMediaCategory((e.target as HTMLSelectElement).value as 'movies' | 'series' | 'anime')}
+                  >
+                    <option value="movies">Movies</option>
+                    <option value="series">Series</option>
+                    <option value="anime">Anime</option>
+                  </select>
+                  <button type="submit" class="btn-secondary compact-btn" disabled={busy}>
+                    Create Title
+                  </button>
+                </div>
+              </form>
+
+              <form class="admin-stack-form" onSubmit={handleAddSource}>
+                <select
+                  class="search-input"
+                  value={selectedMediaId}
+                  onChange={(e) => setSelectedMediaId((e.target as HTMLSelectElement).value)}
+                >
+                  {catalog.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title} ({item.category})
+                    </option>
+                  ))}
+                </select>
+                <div class="admin-inline-row">
+                  <select
+                    class="search-input admin-select"
+                    value={sourceType}
+                    onChange={(e) => setSourceType((e.target as HTMLSelectElement).value as 'iframe' | 'hls' | 'direct_url')}
+                  >
+                    <option value="iframe">Iframe Embed</option>
+                    <option value="hls">HLS (.m3u8)</option>
+                    <option value="direct_url">Direct Video URL</option>
+                  </select>
+                  <input
+                    type="text"
+                    class="search-input"
+                    placeholder="Label (e.g. Server 1)"
+                    value={sourceLabel}
+                    onInput={(e) => setSourceLabel((e.target as HTMLInputElement).value)}
+                  />
+                </div>
+                <input
+                  type="url"
+                  required
+                  class="search-input"
+                  placeholder="https://... (player iframe URL, .m3u8, or MP4)"
+                  value={sourceUrl}
+                  onInput={(e) => setSourceUrl((e.target as HTMLInputElement).value)}
+                />
+                <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                  Attach Source Link
+                </button>
+              </form>
+            </div>
+          </div>
+
+          {/* Live TV Channel Health Tracker */}
+          <div class="admin-card admin-tracker-card">
+            <div class="admin-tracker-header">
+              <div>
+                <h3 class="admin-card-title">Live TV Channel Health Tracker ({channelSummary.total})</h3>
+                <div class="admin-tracker-summary">
+                  <span class="status-badge online">ONLINE: {channelSummary.online}</span>
+                  <span class="status-badge offline">OFFLINE: {channelSummary.offline}</span>
+                  <span class="status-badge disabled">DISABLED: {channelSummary.disabled}</span>
+                </div>
+              </div>
+              <div class="admin-sync-actions">
+                <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={handleVerifyAllChannels}>
+                  Re-verify All Channels
+                </button>
+                <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineChannels}>
+                  Purge Offline
+                </button>
+              </div>
+            </div>
+
+            <div class="admin-tracker-toolbar">
+              <div class="filter-pill">
+                {(['all', 'online', 'offline'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    class={`filter-btn${channelFilter === f ? ' active' : ''}`}
+                    onClick={() => setChannelFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'online' ? 'Online' : 'Offline / Disabled'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="search"
+                class="search-input admin-tracker-search"
+                placeholder="Filter channels by name or category…"
+                value={channelSearch}
+                onInput={(e) => setChannelSearch((e.target as HTMLInputElement).value)}
+              />
+            </div>
+
+            <div class="admin-tracker-list">
+              {visibleChannels.length === 0 ? (
+                <div class="admin-user-sub">No channels match this filter.</div>
+              ) : (
+                visibleChannels.map((ch) => {
+                  const statusClass = ch.adminDisabled ? 'disabled' : ch.isAlive ? 'online' : 'offline'
+                  const statusLabel = ch.adminDisabled ? 'DISABLED' : ch.isAlive ? 'ONLINE' : 'OFFLINE'
+                  return (
+                    <div key={ch.id} class="admin-tracker-row">
+                      <div class="admin-tracker-info">
+                        <div class="admin-user-email">
+                          <span>{ch.name}</span>
+                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                          {ch.latencyMs > 0 && <span class="admin-latency-pill">{ch.latencyMs}ms</span>}
+                        </div>
+                        <div class="admin-user-sub">
+                          {ch.category} • {ch.playlistFile || 'manual'}
+                          {ch.failCount > 0 ? ` • fails=${ch.failCount}` : ''}
+                          {ch.lastError && <span class="admin-err-text"> • {ch.lastError}</span>}
+                        </div>
+                      </div>
+                      <div class="admin-user-actions">
+                        <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleProbeChannel(ch)}>
+                          Test
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-secondary compact-btn"
+                          disabled={busy}
+                          onClick={() => void handleToggleChannel(ch)}
+                        >
+                          {ch.adminDisabled || !ch.isAlive ? 'Activate' : 'Deactivate'}
+                        </button>
+                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteChannel(ch)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Video / VOD Playback Health Tracker */}
+          <div class="admin-card admin-tracker-card">
+            <div class="admin-tracker-header">
+              <div>
+                <h3 class="admin-card-title">Video &amp; VOD Playback Health Tracker ({visibleMediaHealth.length})</h3>
+                <div class="admin-user-sub">
+                  Videos failing in the player are automatically hidden after repeated playback failures and removed after 3 strikes.
+                </div>
+              </div>
+              <div class="admin-sync-actions">
+                <div class="filter-pill">
+                  {(['offline', 'all'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      class={`filter-btn${mediaFilter === f ? ' active' : ''}`}
+                      onClick={() => setMediaFilter(f)}
+                    >
+                      {f === 'offline' ? 'Offline / Disabled' : 'All Videos'}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineMedia}>
+                  Purge Offline Videos
+                </button>
+              </div>
+            </div>
+
+            <div class="admin-tracker-list">
+              {visibleMediaHealth.length === 0 ? (
+                <div class="admin-user-sub">All tracked videos are healthy and playable.</div>
+              ) : (
+                visibleMediaHealth.map((m) => {
+                  const statusClass = m.adminDisabled ? 'disabled' : m.isActive ? 'online' : 'offline'
+                  const statusLabel = m.adminDisabled ? 'DISABLED' : m.isActive ? 'ONLINE' : 'OFFLINE'
+                  return (
+                    <div key={m.id} class="admin-tracker-row">
+                      <div class="admin-tracker-info">
+                        <div class="admin-user-email">
+                          <span>{m.title}</span>
+                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                        </div>
+                        <div class="admin-user-sub">
+                          {m.category} • {m.provider} • sources={m.activeSourceCount}
+                          {m.failCount > 0 ? ` • fails=${m.failCount}` : ''}
+                          {m.lastError && <span class="admin-err-text"> • {m.lastError}</span>}
+                        </div>
+                      </div>
+                      <div class="admin-user-actions">
+                        <button
+                          type="button"
+                          class="btn-secondary compact-btn"
+                          disabled={busy}
+                          onClick={() => void handleToggleMedia(m)}
+                        >
+                          {m.adminDisabled || !m.isActive ? 'Activate' : 'Deactivate'}
+                        </button>
+                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteMedia(m)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Optional Trakt.tv Credentials Settings Card */}
+          <div class="admin-card admin-tracker-card">
+            <div class="admin-tracker-header">
+              <div>
+                <h3 class="admin-card-title">Trakt.tv Integration (Optional Runtime Keys)</h3>
+                <div class="admin-user-sub">
+                  Status:{' '}
+                  <strong>
+                    {traktSettings?.oauthEnabled
+                      ? 'Full OAuth Enabled'
+                      : traktSettings?.configured
+                        ? 'Public API Only'
+                        : 'Not Configured (Site runs independently)'}
+                  </strong>{' '}
+                  • Source: {traktSettings?.source || 'none'}
+                  {traktSettings?.clientIdMasked ? ` • ID: ${traktSettings.clientIdMasked}` : ''}
+                </div>
+              </div>
+              {traktSettings?.configured && (
+                <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleClearTraktSettings()}>
+                  Clear / Disable Trakt
+                </button>
+              )}
+            </div>
+
+            <form class="account-form" onSubmit={handleSaveTraktSettings}>
+              <input
+                type="text"
+                class="search-input account-input"
+                placeholder={traktSettings?.clientIdMasked ? `Trakt Client ID (current: ${traktSettings.clientIdMasked})` : 'Trakt Client ID'}
+                value={traktCidInput}
+                onInput={(e) => setTraktCidInput((e.target as HTMLInputElement).value)}
+              />
+              <input
+                type="password"
+                class="search-input account-input"
+                placeholder={traktSettings?.clientSecretSet ? 'Trakt Client Secret (stored — leave blank to keep)' : 'Trakt Client Secret (optional for OAuth)'}
+                value={traktSecInput}
+                onInput={(e) => setTraktSecInput((e.target as HTMLInputElement).value)}
+              />
+              <input
+                type="text"
+                class="search-input account-input"
+                placeholder="Pinned Curated Trakt List (e.g. popular or username/list-slug)"
+                value={traktCuratedInput}
+                onInput={(e) => setTraktCuratedInput((e.target as HTMLInputElement).value)}
+              />
+              <label class="admin-user-sub">
+                <input
+                  type="checkbox"
+                  checked={traktTestConn}
+                  onChange={(e) => setTraktTestConn((e.target as HTMLInputElement).checked)}
+                />{' '}
+                Test connection with Trakt before saving
+              </label>
+              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                Save Trakt Credentials
+              </button>
+            </form>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}

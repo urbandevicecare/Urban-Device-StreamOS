@@ -1,0 +1,27 @@
+import 'hono'
+
+declare module 'hono' {
+  interface ContextRenderer {
+    (
+      content: string | Promise<string>,
+      props?: { title?: string },
+    ): Response | Promise<Response>
+  }
+}
+
+export interface AndroidHubBridge {
+  switchToYouTubeTV?: () => void
+  openSwitcher?: () => void
+  tapPlayerCenter?: () => void
+  getStreamOsUrl?: () => string
+  configureStreamOsUrl?: () => void
+}
+
+declare global {
+  interface Window {
+    AndroidHub?: AndroidHubBridge
+    handleBack?: () => boolean
+    hubTogglePlayPause?: () => void
+    hubSeekRelative?: (seconds: number) => void
+  }
+}

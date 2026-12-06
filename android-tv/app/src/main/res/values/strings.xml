@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YouTube+</string>
+    <string name="exit_prompt">Press back again to switch</string>
+    <string name="bg_audio_channel_name">Background Audio</string>
+    <string name="bg_audio_channel_desc">Keeps YouTube music playing when YouTube+ is in the background.</string>
+    <string name="bg_audio_title">YouTube+ Playing Audio</string>
+    <string name="bg_audio_sub_normal">Background Play enabled • Select to return</string>
+    <string name="bg_audio_sub_audio_only">Audio-Only mode active • Select to return</string>
+    <string name="bg_audio_action_toggle">Play / Pause</string>
+    <string name="bg_audio_action_stop">Stop</string>
+</resources>

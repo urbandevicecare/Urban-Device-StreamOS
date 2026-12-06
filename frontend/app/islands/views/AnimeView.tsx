@@ -1,0 +1,165 @@
+import { useState, type Child } from 'hono/jsx'
+import type { ApiMediaItem } from '../../data/apiClient'
+import type { TitleItem } from '../../data/catalog'
+import type { TasteProfile } from '../../data/personalization'
+import { rankTitlesByTaste } from '../../data/personalization'
+import type { PlayerLaunchPayload } from './LiveTvView'
+
+interface AnimeViewProps {
+  catalog: ApiMediaItem[]
+  profile: TasteProfile
+  myList: string[]
+  isLoggedIn?: boolean
+  onToggleMyList: (id: string) => void
+  onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
+  onHoverAmbient: (color: string) => void
+  renderCard: (item: TitleItem, opts: { frameClass: string; isSpotlight?: boolean }) => Child
+}
+
+export default function AnimeView({
+  catalog,
+  profile,
+  myList,
+  isLoggedIn = false,
+  onToggleMyList,
+  onPlay,
+  onHoverAmbient,
+  renderCard,
+}: AnimeViewProps) {
+  const [mood, setMood] = useState<string>('All')
+  const [format, setFormat] = useState<'all' | 'series' | 'movie'>('all')
+
+  const animeAll = rankTitlesByTaste(
+    catalog.filter((item) => item.origin === 'anime'),
+    profile,
+  )
+
+  // Always spotlight an active, fresh Popular Today / Latest Release series instead of an older spin-off movie
+  const spotlight =
+    animeAll.find(
+      (i) =>
+        i.format === 'series' &&
+        (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
+    ) ??
+    animeAll.find((i) => i.format === 'series') ??
+    animeAll[0]
+
+  const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
+
+  const filtered = animeAll.filter((item) => {
+    if (format !== 'all' && item.format !== format) return false
+    if (mood !== 'All' && !item.genres.includes(mood)) return false
+    return true
+  })
+
+  const spotlightEp = spotlight ? Math.max(spotlight.latestEpisode ?? 0, spotlight.episodesCount ?? 0, 1) : 1
+  const spotlightBadge = spotlight?.priorityTags?.includes('popular_today')
+    ? `POPULAR TODAY${spotlightEp > 1 ? ` • EP ${spotlightEp}` : ''}`
+    : spotlight?.priorityTags?.includes('latest_release')
+      ? `LATEST RELEASE${spotlightEp > 1 ? ` • EP ${spotlightEp}` : ''}`
+      : 'ANIME SPOTLIGHT'
+
+  return (
+    <div class="page-stack">
+      {/* Asymmetric Editorial Spotlight */}
+      {spotlight && (
+        <section
+          class="anime-spotlight-split"
+          onMouseEnter={() => onHoverAmbient(spotlight.ambient)}
+          onMouseLeave={() => onHoverAmbient('')}
+        >
+          <div class="anime-split-info">
+            <div class="hero-badge-row">
+              <span class="badge-tag">{spotlightBadge}</span>
+              <span class="badge-genre">{spotlight.genres.join(' • ').toUpperCase()}</span>
+            </div>
+            <h1 class="split-hero-title">{spotlight.title}</h1>
+            <div class="hero-meta">
+              {spotlight.studio} &nbsp;•&nbsp; {spotlight.year} &nbsp;•&nbsp;{' '}
+              {spotlight.format === 'series' && spotlightEp > 1 ? `Episode ${spotlightEp} • ` : ''}
+              {spotlight.quality}
+            </div>
+            <p class="hero-desc">{spotlight.desc}</p>
+            <div class="hero-actions">
+              <button
+                type="button"
+                class="btn-primary"
+                onClick={() =>
+                  onPlay(
+                    {
+                      title: spotlight.title,
+                      subtitle: spotlight.format === 'series' ? `Episode ${spotlightEp} • Now Streaming` : 'Feature Film',
+                      backdrop: spotlight.backdrop || spotlight.poster,
+                      progress: 12,
+                      timeText: spotlight.duration ?? '24:00',
+                    },
+                    spotlight,
+                  )
+                }
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                WATCH NOW
+              </button>
+              {isLoggedIn && (
+                <button type="button" class="btn-secondary" onClick={() => onToggleMyList(spotlight.id)}>
+                  {myList.includes(spotlight.id) ? '✓ IN MY LIST' : '+ MY LIST'}
+                </button>
+              )}
+              <a href={`/title/${spotlight.id}`} class="btn-ghost">
+                Episodes &amp; Info
+              </a>
+            </div>
+          </div>
+          <a href={`/title/${spotlight.id}`} class="anime-split-art interactive-card">
+            <img src={spotlight.backdrop || spotlight.poster} alt={spotlight.title} />
+          </a>
+        </section>
+      )}
+
+      {/* Personalized Taste + Popular Today / Latest Release Collection */}
+      <section class="content-section">
+        <div class="section-header">
+          <div>
+            <div class="eyebrow-tag">
+              {profile.topGenres.length > 0
+                ? `ADAPTED TO YOUR TASTE: ${profile.topGenres.join(' • ').toUpperCase()}`
+                : 'POPULAR TODAY & LATEST RELEASES FIRST'}
+            </div>
+            <h2 class="section-title">Anime &amp; Donghua Collection</h2>
+          </div>
+          <div class="filter-pill">
+            {(['all', 'series', 'movie'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                class={`filter-btn${format === f ? ' active' : ''}`}
+                onClick={() => setFormat(f)}
+              >
+                {f === 'all' ? 'All' : f === 'series' ? 'Series' : 'Films'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div class="league-chips-row">
+          {moods.map((m) => (
+            <button
+              key={m}
+              type="button"
+              class={`mood-chip${mood === m ? ' active' : ''}`}
+              onClick={() => setMood(m)}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        <div class="poster-grid">
+          {filtered.map((item, idx) => renderCard(item, { frameClass: 'poster-frame', isSpotlight: idx === 0 }))}
+        </div>
+      </section>
+    </div>
+  )
+}

@@ -1,0 +1,806 @@
+import { useEffect, useRef, useState } from 'hono/jsx'
+import { ApiClient, type ApiMediaItem, type EpgRowDTO, type EpgSlotDTO, type LiveChannelDTO } from '../data/apiClient'
+import type { Episode } from '../data/catalog'
+import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
+import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
+
+export function isTVDevice(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent.toLowerCase()
+  const tvKeywords = ['android tv', 'smarttv', 'smart-tv', 'googletv', 'tizen', 'web0s', 'webos', 'firetv', 'aftb', 'aftm', 'aftt', 'appletv', 'bravia', 'viera']
+  if (tvKeywords.some((k) => ua.includes(k))) return true
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  return coarse && window.innerWidth >= 960
+}
+
+interface WatchPlayerViewProps {
+  initial: ActivePlayerPayload
+  liveChannels: LiveChannelDTO[]
+  liveEpgRows?: EpgRowDTO[]
+  relatedItems: ApiMediaItem[]
+  isLoggedIn?: boolean
+  inMyList: boolean
+  isAdmin?: boolean
+  onToggleMyList: (id: string) => void
+  onSelectChannel: (ch: LiveChannelDTO) => void
+  onSelectItem: (item: ApiMediaItem) => void
+  onItemDeactivated?: (kind: 'channel' | 'media', id: string, deleted?: boolean) => void
+  onClose: () => void
+}
+
+export default function WatchPlayerView({
+  initial,
+  liveChannels,
+  liveEpgRows = [],
+  relatedItems,
+  isLoggedIn = false,
+  inMyList,
+  isAdmin = false,
+  onToggleMyList,
+  onSelectChannel,
+  onSelectItem,
+  onItemDeactivated,
+  onClose,
+}: WatchPlayerViewProps) {
+  const [playerState, setPlayerState] = useState<ActivePlayerPayload>(initial)
+  const [episodes, setEpisodes] = useState<Array<Episode & { target?: string }>>(initial.episodes ?? [])
+  const [activeEpNum, setActiveEpNum] = useState<number>(initial.activeEpNum ?? 1)
+  const [mirrors, setMirrors] = useState<string[]>(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+  const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
+  const [resolving, setResolving] = useState<boolean>(false)
+  const [errorMsg, setErrorMsg] = useState<string>('')
+  const [tvFullscreen, setTvFullscreen] = useState<boolean>(false)
+  const [adminBusy, setAdminBusy] = useState<boolean>(false)
+  const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
+  const [adminNotice, setAdminNotice] = useState<string>('')
+  const [channelEpgSlots, setChannelEpgSlots] = useState<EpgSlotDTO[]>([])
+  const [watchedEpKeys, setWatchedEpKeys] = useState<string[]>([])
+  const [nextUnwatchedEp, setNextUnwatchedEp] = useState<{ season: number; episode: number } | null>(null)
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const epgScrollRef = useRef<HTMLDivElement | null>(null)
+  const retriedAhRef = useRef<boolean>(false)
+
+  const resolveEpisodeTarget = async (
+    provider: string,
+    target: string,
+    referer: string,
+    epNum: number,
+    epTitle: string,
+    baseItem?: ApiMediaItem,
+  ) => {
+    setResolving(true)
+    setErrorMsg('')
+    try {
+      const res = await ApiClient.resolveAnimeStream(provider, target, referer)
+      const urls = res.stream?.urls ?? []
+      if (urls.length === 0) {
+        setErrorMsg('No playable stream returned for this episode.')
+        if (baseItem?.id) {
+          void ApiClient.reportPlaybackHealth({
+            kind: 'media',
+            id: baseItem.id,
+            status: 'failed',
+            reason: 'no_playable_stream',
+          })
+            .then((h) => {
+              if (h.deactivated || h.deleted) {
+                setErrorMsg('Offline or missing stream detected — automatically hidden from catalog.')
+                onItemDeactivated?.('media', baseItem.id, h.deleted)
+              }
+            })
+            .catch(() => {})
+        }
+        return
+      }
+      setMirrors(urls)
+      setActiveMirrorIdx(0)
+      setActiveEpNum(epNum)
+      setPlayerState((prev) => ({
+        ...prev,
+        subtitle: `Episode ${epNum} • ${epTitle}`,
+        streamUrl: urls[0],
+        sourceType: res.stream.streamType,
+        mirrors: urls,
+      }))
+      if (baseItem?.id) {
+        void ApiClient.recordProgress({
+          mediaItemId: baseItem.id,
+          season: 1,
+          episode: epNum,
+          progressPct: 15,
+        }).catch(() => {})
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to resolve episode stream'
+      setErrorMsg(msg)
+      if (baseItem?.id) {
+        void ApiClient.reportPlaybackHealth({
+          kind: 'media',
+          id: baseItem.id,
+          status: 'failed',
+          reason: 'resolve_failed: ' + msg,
+        })
+          .then((h) => {
+            if (h.deactivated || h.deleted) {
+              setErrorMsg('Offline or missing stream detected — automatically hidden from catalog.')
+              onItemDeactivated?.('media', baseItem.id, h.deleted)
+            }
+          })
+          .catch(() => {})
+      }
+    } finally {
+      setResolving(false)
+    }
+  }
+
+  // Sync whenever initial payload changes (user clicked another item/channel)
+  useEffect(() => {
+    setPlayerState(initial)
+    setEpisodes(initial.episodes ?? [])
+    setActiveEpNum(initial.activeEpNum ?? 1)
+    setMirrors(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+    setActiveMirrorIdx(0)
+    setErrorMsg('')
+    retriedAhRef.current = false
+
+    const item = initial.mediaItem
+    if (!initial.streamUrl && item && (item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
+      let cancelled = false
+      const run = async () => {
+        setResolving(true)
+        try {
+          const det = await ApiClient.getAnimeDetails(item.provider!, item.detailUrl!)
+          if (cancelled) return
+          const eps = (det.details?.episodes ?? []).map((e) => ({
+            season: 1,
+            ep: e.numericNum || 1,
+            title: e.title,
+            duration: e.timeAgo || '24m',
+            progress: 0,
+            target: e.target,
+          }))
+          setEpisodes(eps)
+          const targetEp = eps.find((e) => e.ep === (initial.activeEpNum ?? 1)) ?? eps[0]
+          if (targetEp?.target) {
+            await resolveEpisodeTarget(item.provider!, targetEp.target, item.detailUrl!, targetEp.ep, targetEp.title, item)
+          } else {
+            setErrorMsg('No episodes available yet for this title.')
+            setResolving(false)
+            void ApiClient.reportPlaybackHealth({
+              kind: 'media',
+              id: item.id,
+              status: 'failed',
+              reason: 'no_episodes',
+            })
+              .then((h) => {
+                if (h.deactivated || h.deleted) {
+                  setErrorMsg('No playable episodes found — automatically hidden from catalog.')
+                  onItemDeactivated?.('media', item.id, h.deleted)
+                }
+              })
+              .catch(() => {})
+          }
+        } catch (err) {
+          if (!cancelled) {
+            const msg = err instanceof Error ? err.message : 'Unable to load show details'
+            setErrorMsg(msg)
+            setResolving(false)
+            void ApiClient.reportPlaybackHealth({
+              kind: 'media',
+              id: item.id,
+              status: 'failed',
+              reason: 'resolve_failed: ' + msg,
+            })
+              .then((h) => {
+                if (h.deactivated || h.deleted) {
+                  onItemDeactivated?.('media', item.id, h.deleted)
+                }
+              })
+              .catch(() => {})
+          }
+        }
+      }
+      void run()
+      return () => {
+        cancelled = true
+      }
+    } else if (!initial.streamUrl && item?.sources?.length) {
+      const urls = item.sources.map((s) => s.url)
+      setMirrors(urls)
+      setPlayerState((prev) => ({
+        ...prev,
+        streamUrl: item.sources![0].url,
+        sourceType: item.sources![0].sourceType,
+        mirrors: urls,
+      }))
+    }
+  }, [initial.title, initial.streamUrl, initial.mediaItem?.id, initial.channelId, initial.activeEpNum])
+
+  // Auto-enter fullscreen on TV devices + keyboard Escape handler
+  useEffect(() => {
+    const tv = isTVDevice()
+    setTvFullscreen(tv)
+    if (tv && containerRef.current?.requestFullscreen) {
+      void containerRef.current.requestFullscreen().catch(() => {})
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) {
+        onClose()
+      }
+    }
+    const onFsChange = () => {
+      if (!document.fullscreenElement && isTVDevice()) {
+        setTvFullscreen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    document.addEventListener('fullscreenchange', onFsChange)
+    const prevHandleBack = window.handleBack
+    window.handleBack = () => {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {})
+      }
+      onClose()
+      return true
+    }
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      document.removeEventListener('fullscreenchange', onFsChange)
+      window.handleBack = prevHandleBack
+    }
+  }, [])
+
+  const enterFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => {})
+      setTvFullscreen(false)
+      return
+    }
+    setTvFullscreen(true)
+    if (containerRef.current?.requestFullscreen) {
+      void containerRef.current.requestFullscreen().catch(() => {})
+    }
+  }
+
+  const selectMirror = (idx: number) => {
+    if (idx < 0 || idx >= mirrors.length) return
+    setActiveMirrorIdx(idx)
+    setPlayerState((prev) => ({
+      ...prev,
+      streamUrl: mirrors[idx],
+    }))
+  }
+
+  const isLive = Boolean(playerState.channelId) || playerState.timeText === 'LIVE'
+  const mediaItem = playerState.mediaItem
+  const nextWorkingChannel = isLive
+    ? liveChannels.find((ch) => ch.id !== playerState.channelId && Boolean(ch.streamUrl))
+    : undefined
+
+  useEffect(() => {
+    setWatchedEpKeys([])
+    setNextUnwatchedEp(null)
+    const mid = playerState.mediaItem?.id
+    if (!isLoggedIn || isLive || !mid) return
+    let cancelled = false
+    void ApiClient.getShowProgress(mid)
+      .then((res) => {
+        if (cancelled) return
+        const keys = (res.episodes ?? []).filter((e) => e.completed).map((e) => `${e.season}-${e.episode}`)
+        setWatchedEpKeys(keys)
+        setNextUnwatchedEp(res.nextUnwatched ? { season: res.nextUnwatched.season, episode: res.nextUnwatched.episode } : null)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isLoggedIn, isLive, playerState.mediaItem?.id])
+
+  useEffect(() => {
+    setConfirmDelete(false)
+    setAdminNotice('')
+    const chId = playerState.channelId
+    if (!chId) {
+      setChannelEpgSlots([])
+      return
+    }
+    const existingRow = liveEpgRows.find((r) => r.channel.id === chId)
+    setChannelEpgSlots(existingRow?.slots ?? [])
+
+    let cancelled = false
+    void ApiClient.getChannelEPG(chId)
+      .then((res) => {
+        if (!cancelled && res.ok && res.row) {
+          setChannelEpgSlots(res.row.slots ?? [])
+          const ch = res.row.channel
+          if (ch?.nowPlaying) {
+            setPlayerState((prev) => {
+              if (prev.channelId !== chId) return prev
+              return {
+                ...prev,
+                subtitle: ch.nowPlaying || prev.subtitle,
+                backdrop: ch.nowIcon || ch.logoUrl || prev.backdrop,
+                progress: ch.nowProgressPct ?? prev.progress,
+              }
+            })
+          }
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [playerState.channelId])
+
+  const handleAdminHideChannel = async () => {
+    const chId = playerState.channelId
+    if (!isAdmin || !chId || adminBusy) return
+    setAdminBusy(true)
+    setAdminNotice('')
+    try {
+      await ApiClient.adminUpdateChannel(chId, false)
+      onItemDeactivated?.('channel', chId, false)
+      if (nextWorkingChannel) {
+        onSelectChannel(nextWorkingChannel)
+      } else {
+        onClose()
+      }
+    } catch (err) {
+      setAdminNotice(err instanceof Error ? err.message : 'Failed to hide channel')
+    } finally {
+      setAdminBusy(false)
+    }
+  }
+
+  const handleAdminDeleteChannel = async () => {
+    const chId = playerState.channelId
+    if (!isAdmin || !chId || adminBusy) return
+    if (!confirmDelete) {
+      setConfirmDelete(true)
+      return
+    }
+    setAdminBusy(true)
+    setAdminNotice('')
+    try {
+      await ApiClient.adminDeleteChannel(chId)
+      onItemDeactivated?.('channel', chId, true)
+      if (nextWorkingChannel) {
+        onSelectChannel(nextWorkingChannel)
+      } else {
+        onClose()
+      }
+    } catch (err) {
+      setAdminNotice(err instanceof Error ? err.message : 'Failed to remove channel')
+    } finally {
+      setAdminBusy(false)
+    }
+  }
+
+  const EPG_TOTAL_MINS = 360
+  const EPG_PX_PER_MIN = 4.5
+  const epgBaseTime = new Date()
+  epgBaseTime.setMinutes(epgBaseTime.getMinutes() < 30 ? 0 : 30, 0, 0)
+  const epgWindowStartMs = epgBaseTime.getTime()
+  const epgNowOffsetPx = Math.max(
+    0,
+    Math.min(EPG_TOTAL_MINS * EPG_PX_PER_MIN, ((Date.now() - epgWindowStartMs) / 60000) * EPG_PX_PER_MIN),
+  )
+  const epgTicks = Array.from({ length: EPG_TOTAL_MINS / 30 }, (_, i) => i * 30)
+  const scrollEpgTimeline = (dir: -1 | 1) => {
+    epgScrollRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' })
+  }
+  const activeChannelObj = playerState.channelId
+    ? liveChannels.find((c) => c.id === playerState.channelId) ??
+      liveEpgRows.find((r) => r.channel.id === playerState.channelId)?.channel
+    : undefined
+  const activeNowSlot = channelEpgSlots.find((s) => s.isLiveNow) ?? channelEpgSlots[0]
+
+  const handlePlaybackOk = (url: string) => {
+    if (playerState.channelId) {
+      void ApiClient.reportPlaybackHealth({
+        kind: 'channel',
+        id: playerState.channelId,
+        streamUrl: url,
+        status: 'ok',
+      }).catch(() => {})
+    } else if (mediaItem?.id) {
+      void ApiClient.reportPlaybackHealth({
+        kind: 'media',
+        id: mediaItem.id,
+        streamUrl: url,
+        status: 'ok',
+      }).catch(() => {})
+    }
+  }
+
+  const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
+    if (mirrors.length > activeMirrorIdx + 1) {
+      selectMirror(activeMirrorIdx + 1)
+      return
+    }
+    if (!retriedAhRef.current && mediaItem?.provider === 'ah' && mediaItem.detailUrl) {
+      retriedAhRef.current = true
+      try {
+        const det = await ApiClient.getAnimeDetails('ah', mediaItem.detailUrl)
+        const eps = det.details?.episodes ?? []
+        const targetEp = eps.find((e) => (e.numericNum || 1) === activeEpNum) ?? eps[0]
+        if (targetEp?.target) {
+          await resolveEpisodeTarget('ah', targetEp.target, mediaItem.detailUrl, targetEp.numericNum || 1, targetEp.title, mediaItem)
+          return
+        }
+      } catch {
+        // Fall through to normal failure handling
+      }
+    }
+    const kind = playerState.channelId ? 'channel' : mediaItem?.id ? 'media' : null
+    const targetId = playerState.channelId || mediaItem?.id
+    if (!kind || !targetId) return
+    try {
+      const res = await ApiClient.reportPlaybackHealth({
+        kind,
+        id: targetId,
+        streamUrl: failedUrl || playerState.streamUrl,
+        status: 'failed',
+        reason,
+      })
+      if (res.deactivated || res.deleted) {
+        setErrorMsg('Offline stream detected — automatically hidden from catalog.')
+        onItemDeactivated?.(kind, targetId, res.deleted)
+      }
+    } catch {
+      // Ignore network errors during health telemetry
+    }
+  }
+
+  return (
+    <div ref={containerRef} class={tvFullscreen ? 'watch-tv-fullscreen' : 'watch-cinema-page'}>
+      {/* Theater Stage (Full-width Cinema on Laptop, Full-Viewport on TV) */}
+      <div class="cinema-theater-wrap">
+        <div class={tvFullscreen ? 'cinema-topbar tv-hud-overlay' : 'cinema-topbar'}>
+          <div class="cinema-topbar-left">
+            <button type="button" class="btn-secondary compact-btn" onClick={() => {
+              if (document.fullscreenElement) {
+                void document.exitFullscreen().catch(() => {})
+              }
+              onClose()
+            }}>
+              ← Back
+            </button>
+            <div class="cinema-topbar-titles">
+              <span class="cinema-now-title">{playerState.title}</span>
+              <span class="cinema-now-sub">
+                {isLive && <span class="guide-time-pill live">● LIVE</span>} {playerState.subtitle}
+              </span>
+            </div>
+          </div>
+          <div class="cinema-topbar-right">
+            {isAdmin && isLive && playerState.channelId && (
+              <>
+                <button
+                  type="button"
+                  class="btn-secondary compact-btn"
+                  disabled={adminBusy}
+                  onClick={() => void handleAdminHideChannel()}
+                >
+                  Hide Channel
+                </button>
+                <button
+                  type="button"
+                  class="cinema-admin-danger-btn"
+                  disabled={adminBusy}
+                  onClick={() => void handleAdminDeleteChannel()}
+                >
+                  {confirmDelete ? 'Confirm Remove?' : 'Remove Permanently'}
+                </button>
+              </>
+            )}
+            {mirrors.length > 1 && (
+              <div class="filter-pill" aria-label="Server mirrors">
+                {mirrors.map((_, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    class={`filter-btn${activeMirrorIdx === idx ? ' active' : ''}`}
+                    onClick={() => selectMirror(idx)}
+                  >
+                    Server {idx + 1}
+                  </button>
+                ))}
+              </div>
+            )}
+            <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
+              {tvFullscreen ? 'Cinema View' : 'Fullscreen'}
+            </button>
+          </div>
+        </div>
+
+        <div class="cinema-theater-stage">
+          <MediaPlayerStage
+            playerData={playerState}
+            isTV={tvFullscreen || isTVDevice()}
+            loading={resolving}
+            errorMsg={errorMsg}
+            onPlaybackOk={handlePlaybackOk}
+            onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
+            onProgressUpdate={
+              isLoggedIn && !isLive && mediaItem?.id
+                ? (info) => {
+                    void ApiClient.recordProgress({
+                      mediaItemId: mediaItem.id,
+                      season: 1,
+                      episode: activeEpNum,
+                      progressSeconds: Math.floor(info.currentTime),
+                      durationSeconds: Math.floor(info.duration),
+                      progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
+                      action: info.action,
+                    }).catch(() => {})
+                  }
+                : undefined
+            }
+            actionLabel={nextWorkingChannel ? `Switch to ${nextWorkingChannel.name}` : undefined}
+            onAction={nextWorkingChannel ? () => onSelectChannel(nextWorkingChannel) : undefined}
+          />
+        </div>
+      </div>
+
+      {/* Below-Theater YouTube-like Layout (Hidden while in TV Fullscreen) */}
+      {!tvFullscreen && (
+        <div class={isLive ? 'cinema-below-grid cinema-live-single' : 'cinema-below-grid'}>
+          <div class="cinema-main-col">
+            <div class="cinema-info-card">
+              <div class="cinema-info-header">
+                <div>
+                  <h1 class="cinema-title">{playerState.title}</h1>
+                  <div class="cinema-meta-line">
+                    {isLive
+                      ? activeNowSlot?.title
+                        ? `On Now: ${activeNowSlot.title}${activeChannelObj?.category ? ` • ${activeChannelObj.category}` : ''}`
+                        : 'Live TV Broadcast'
+                      : mediaItem
+                        ? `${mediaItem.type} • ${mediaItem.genres.join(' • ')}`
+                        : playerState.subtitle}
+                    {mediaItem?.rating ? ` • ${mediaItem.rating}` : ''}
+                    {mediaItem?.quality ? ` • ${mediaItem.quality}` : ''}
+                  </div>
+                </div>
+                <div class="cinema-actions">
+                  {isAdmin && isLive && playerState.channelId && (
+                    <>
+                      <button
+                        type="button"
+                        class="btn-secondary compact-btn"
+                        disabled={adminBusy}
+                        onClick={() => void handleAdminHideChannel()}
+                      >
+                        Hide Channel
+                      </button>
+                      <button
+                        type="button"
+                        class="cinema-admin-danger-btn"
+                        disabled={adminBusy}
+                        onClick={() => void handleAdminDeleteChannel()}
+                      >
+                        {confirmDelete ? 'Confirm Remove?' : 'Remove Permanently'}
+                      </button>
+                    </>
+                  )}
+                  {mediaItem && (
+                    <>
+                      {isLoggedIn && (
+                        <button type="button" class="btn-secondary compact-btn" onClick={() => onToggleMyList(mediaItem.id)}>
+                          {inMyList ? '✓ In My List' : '+ My List'}
+                        </button>
+                      )}
+                      <a href={`/title/${mediaItem.id}`} class="btn-ghost compact-btn">
+                        Details
+                      </a>
+                    </>
+                  )}
+                </div>
+              </div>
+              {adminNotice && <div class="account-feedback">{adminNotice}</div>}
+              {mediaItem?.desc && <p class="cinema-desc">{mediaItem.desc}</p>}
+            </div>
+
+            {isLive && (
+              <section class="cinema-epg-panel" aria-label="Upcoming 6-hour program timeline">
+                <div class="cinema-epg-header">
+                  <div>
+                    <div class="eyebrow-tag">UPCOMING SCHEDULE • NEXT 6 HOURS</div>
+                    <h2 class="section-title">{playerState.title} Timeline</h2>
+                  </div>
+                  <div class="epg-scroll-controls">
+                    <button type="button" class="genre-cycle-btn" aria-label="Scroll schedule earlier" onClick={() => scrollEpgTimeline(-1)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m15 18-6-6 6-6" />
+                      </svg>
+                    </button>
+                    <button type="button" class="genre-cycle-btn" aria-label="Scroll schedule later" onClick={() => scrollEpgTimeline(1)}>
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="m9 18 6-6-6-6" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div ref={epgScrollRef} class="cinema-epg-scroll">
+                  {channelEpgSlots.length === 0 ? (
+                    <div class="cinema-epg-empty">
+                      Streaming Live • No EPG schedule published for this station
+                    </div>
+                  ) : (
+                    <div class="cinema-epg-canvas" style={`width: ${EPG_TOTAL_MINS * EPG_PX_PER_MIN}px`}>
+                      <div class="cinema-epg-ruler">
+                        {epgTicks.map((mins) => (
+                          <div key={mins} class="cinema-epg-tick" style={`width: ${30 * EPG_PX_PER_MIN}px`}>
+                            <span>{mins === 0 ? `NOW • ${formatSlotTime(epgBaseTime, 0)}` : formatSlotTime(epgBaseTime, mins)}</span>
+                          </div>
+                        ))}
+                      </div>
+                      <div class="cinema-epg-track">
+                        <div class="epg-now-needle" style={`left: ${epgNowOffsetPx}px`} aria-hidden="true" />
+                        {channelEpgSlots.map((slot) => {
+                          const geom = computeTimelineSlotGeometry(
+                            slot.startTime,
+                            slot.endTime,
+                            slot.startOffsetMins,
+                            slot.durationMins,
+                            epgWindowStartMs,
+                            EPG_TOTAL_MINS,
+                            EPG_PX_PER_MIN,
+                          )
+                          if (!geom) return null
+                          return (
+                            <div
+                              key={slot.id}
+                              class={`cinema-epg-slot${geom.isLiveNow ? ' is-now' : ''}`}
+                              style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
+                              title={slot.description || slot.title}
+                            >
+                              <div class="cinema-epg-slot-time">
+                                <span>
+                                  {geom.isLiveNow
+                                    ? `ON NOW • ${geom.startLabel}–${geom.endLabel}`
+                                    : `${geom.startLabel}–${geom.endLabel}`}
+                                </span>
+                                <span>{geom.durationMins}m</span>
+                              </div>
+                              <div class="cinema-epg-slot-title">{slot.title}</div>
+                              {slot.description ? (
+                                <div class="cinema-epg-slot-desc">{slot.description}</div>
+                              ) : (
+                                <div class="cinema-epg-slot-meta">{slot.category}</div>
+                              )}
+                              {geom.isLiveNow && (
+                                <div class="cinema-epg-now-bar">
+                                  <span style={`width: ${geom.progressPct}%`} />
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            {episodes.length > 0 && (
+              <div class="cinema-episodes-panel">
+                <div class="section-header">
+                  <h2 class="section-title">Episodes ({episodes.length})</h2>
+                  {(() => {
+                    const nextEpObj = nextUnwatchedEp
+                      ? episodes.find((e) => e.season === nextUnwatchedEp.season && e.ep === nextUnwatchedEp.episode)
+                      : episodes.find((e) => !watchedEpKeys.includes(`${e.season}-${e.ep}`) && e.ep > activeEpNum)
+                    if (!nextEpObj) return null
+                    return (
+                      <button
+                        type="button"
+                        class="btn-secondary compact-btn"
+                        onClick={() => {
+                          if (nextEpObj.target && mediaItem?.provider && mediaItem.detailUrl) {
+                            void resolveEpisodeTarget(
+                              mediaItem.provider,
+                              nextEpObj.target,
+                              mediaItem.detailUrl,
+                              nextEpObj.ep,
+                              nextEpObj.title,
+                              mediaItem,
+                            )
+                          } else {
+                            setActiveEpNum(nextEpObj.ep)
+                            const matchedSrc = mediaItem?.sources?.find((s) => s.episode === nextEpObj.ep)
+                            if (matchedSrc) {
+                              setPlayerState((prev) => ({
+                                ...prev,
+                                subtitle: `S${nextEpObj.season} E${nextEpObj.ep} • ${nextEpObj.title}`,
+                                streamUrl: matchedSrc.url,
+                                sourceType: matchedSrc.sourceType,
+                              }))
+                            }
+                          }
+                        }}
+                      >
+                        Next Unwatched (E{nextEpObj.ep})
+                      </button>
+                    )
+                  })()}
+                </div>
+                <div class="cinema-episodes-grid">
+                  {episodes.map((ep) => {
+                    const isActive = ep.ep === activeEpNum
+                    const isWatched = watchedEpKeys.includes(`${ep.season}-${ep.ep}`)
+                    return (
+                      <button
+                        key={`${ep.season}-${ep.ep}`}
+                        type="button"
+                        class={`cinema-ep-btn interactive-card${isActive ? ' active' : ''}`}
+                        onClick={() => {
+                          if (ep.target && mediaItem?.provider && mediaItem.detailUrl) {
+                            void resolveEpisodeTarget(
+                              mediaItem.provider,
+                              ep.target,
+                              mediaItem.detailUrl,
+                              ep.ep,
+                              ep.title,
+                              mediaItem,
+                            )
+                          } else {
+                            setActiveEpNum(ep.ep)
+                            const matchedSrc = mediaItem?.sources?.find((s) => s.episode === ep.ep)
+                            if (matchedSrc) {
+                              setPlayerState((prev) => ({
+                                ...prev,
+                                subtitle: `S${ep.season} E${ep.ep} • ${ep.title}`,
+                                streamUrl: matchedSrc.url,
+                                sourceType: matchedSrc.sourceType,
+                              }))
+                            }
+                          }
+                        }}
+                      >
+                        <span class="cinema-ep-num">
+                          {isWatched ? '✓ ' : ''}EP {ep.ep}
+                        </span>
+                        <span class="cinema-ep-title">{ep.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {!isLive && (
+            <aside class="cinema-sidebar" aria-label="Up Next">
+              <h2 class="cinema-sidebar-title">Up Next</h2>
+              <div class="cinema-queue-list">
+                {relatedItems.slice(0, 12).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    class={`cinema-queue-item interactive-card${item.id === mediaItem?.id ? ' active' : ''}`}
+                    onClick={() => onSelectItem(item)}
+                  >
+                    <div class="cinema-q-thumb">
+                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" />
+                    </div>
+                    <div class="cinema-q-info">
+                      <div class="cinema-q-title">{item.title}</div>
+                      <div class="cinema-q-sub">
+                        {item.type} • {item.episodesCount > 1 ? `${item.episodesCount} Eps` : item.duration || item.rating}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </aside>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}

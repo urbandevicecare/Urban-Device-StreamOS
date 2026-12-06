@@ -1,0 +1,71 @@
+import { createRoute } from 'honox/factory'
+import type { ApiMediaItem, TraktNextEpisodeDTO } from '../../data/apiClient'
+import { CATALOG, getTitleById } from '../../data/catalog'
+import DetailApp from '../../islands/DetailApp'
+
+export default createRoute(async (c) => {
+  const id = c.req.param('id') ?? ''
+  const envRecord = c.env as Record<string, unknown> | undefined
+  const goUrl =
+    typeof envRecord?.GO_API_URL === 'string' && envRecord.GO_API_URL.trim() !== ''
+      ? envRecord.GO_API_URL.replace(/\/+$/, '')
+      : 'http://127.0.0.1:8080'
+
+  let item: ApiMediaItem | undefined = getTitleById(id)
+  let suggestions: ApiMediaItem[] = []
+  let traktRelated: ApiMediaItem[] = []
+  let nextEpisode: TraktNextEpisodeDTO | undefined
+
+  try {
+    const [itemRes, catRes] = await Promise.all([
+      fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}`),
+      fetch(`${goUrl}/api/v1/catalog`),
+    ])
+    if (itemRes.ok) {
+      const data = (await itemRes.json()) as {
+        ok?: boolean
+        item?: ApiMediaItem
+        relatedItems?: ApiMediaItem[]
+        nextEpisode?: TraktNextEpisodeDTO
+      }
+      if (data.ok && data.item) {
+        item = {
+          ...item,
+          ...data.item,
+          suggestions: item?.suggestions ?? [],
+          episodes: item?.episodes,
+        }
+      }
+      if (Array.isArray(data.relatedItems)) {
+        traktRelated = data.relatedItems
+      }
+      if (data.nextEpisode) {
+        nextEpisode = data.nextEpisode
+      }
+    }
+    if (catRes.ok) {
+      const catData = (await catRes.json()) as { ok?: boolean; items?: ApiMediaItem[] }
+      if (catData.ok && catData.items) {
+        const seen = new Set([id, ...traktRelated.map((r) => r.id)])
+        suggestions = [...traktRelated, ...catData.items.filter((s) => !seen.has(s.id))].slice(0, 8)
+      }
+    }
+  } catch {
+    // Fallback to static catalog if Go API is offline
+  }
+
+  if (!item) {
+    return c.notFound()
+  }
+
+  if (suggestions.length === 0) {
+    const suggestionIds = item.suggestions ?? CATALOG.slice(0, 5).map((s) => s.id)
+    suggestions = suggestionIds
+      .map((sugId) => getTitleById(sugId))
+      .filter((sug): sug is NonNullable<typeof sug> => Boolean(sug))
+  }
+
+  return c.render(<DetailApp item={item} suggestions={suggestions} nextEpisode={nextEpisode} />, {
+    title: `${item.title} — StreamOS`,
+  })
+})

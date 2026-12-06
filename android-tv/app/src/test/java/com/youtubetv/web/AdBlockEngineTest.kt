@@ -1,0 +1,42 @@
+package com.youtubetv.web
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdBlockEngineTest {
+
+    @Test
+    fun blocksKnownAdHosts() {
+        assertTrue(AdBlockEngine.isBlockedAdUrl("googleads.g.doubleclick.net", "/pagead/id"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("static.doubleclick.net", "/instream/ad_status.js"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("pagead2.googlesyndication.com", "/pagead/js/adsbygoogle.js"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("adservice.google.com", "/adsid/integrator.js"))
+    }
+
+    @Test
+    fun blocksKnownAdPathsOnYouTube() {
+        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/api/stats/ads"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/api/stats/playback/ad"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/pagead/adview"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/ptracking"))
+    }
+
+    @Test
+    fun allowsCoreMediaAuthAndApiRoutes() {
+        assertFalse(AdBlockEngine.isBlockedAdUrl("rr1---sn-abc.googlevideo.com", "/videoplayback"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("i.ytimg.com", "/vi/abc/hqdefault.jpg"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("accounts.google.com", "/ServiceLogin"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("oauth2.googleapis.com", "/token"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/youtubei/v1/player"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/youtubei/v1/browse"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/tv"))
+    }
+
+    @Test
+    fun handlesEmptyAndCaseInsensitiveInputs() {
+        assertFalse(AdBlockEngine.isBlockedAdUrl("", ""))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("DOUBLECLICK.NET", "/PageAd/id"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("GOOGLEVIDEO.COM", "/pagead/not-blocked-whitelist"))
+    }
+}

@@ -1,0 +1,1090 @@
+package com.youtubetv.web
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.media.AudioManager
+import android.media.MediaCodecList
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.SystemClock
+import android.util.DisplayMetrics
+import android.util.Log
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.webkit.ConsoleMessage
+import android.webkit.JavascriptInterface
+import android.webkit.JsResult
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * MainActivity hosting the full-screen hardware-accelerated WebView
+ * for YouTube TV Living Room interface and Anime & Donghua Hub.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var mainContainer: FrameLayout
+    private lateinit var webView: TvWebView
+    private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var adBlockEngine: AdBlockEngine
+    private lateinit var keyHandler: KeyHandler
+
+    private lateinit var tvDrawer: View
+    private lateinit var drawerItemYoutube: View
+    private lateinit var drawerItemAnime: View
+    private lateinit var drawerItemHubUrl: View
+    private lateinit var drawerItemBackground: Button
+    private lateinit var drawerItemAudioOnly: Button
+    private lateinit var drawerItemMinimize: Button
+    private lateinit var drawerItemClose: View
+    private lateinit var drawerItemExit: View
+    private lateinit var offlineOverlay: View
+    private lateinit var offlineSubtitle: TextView
+    private lateinit var btnOfflineRetry: View
+    private lateinit var btnOfflineAnime: Button
+
+    private var customView: View? = null
+    private var customViewCallback: WebChromeClient.CustomViewCallback? = null
+    private var hasDocumentStartScript = false
+    private var displayMaxWidth = 1920
+    private var displayMaxHeight = 1080
+    private var lastWideViewPortApplied: Boolean? = null
+    private lateinit var hwCapsJson: String
+    private var lastFailedUrl: String = YOUTUBE_TV_URL
+    private var mainFrameLoadHadError: Boolean = false
+    private var backgroundPlayEnabled: Boolean = false
+    private var audioOnlyEnabled: Boolean = false
+    private var isExitingApp: Boolean = false
+    private var bgAudioReceiverRegistered: Boolean = false
+    private val animeCatalogEngine = AnimeCatalogEngine()
+    private val catalogExecutor: ExecutorService = Executors.newFixedThreadPool(6)
+
+    private val prefs by lazy {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private val bgAudioControlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BackgroundAudioService.ACTION_CONTROL_BROADCAST) return
+            when (intent.getStringExtra(BackgroundAudioService.EXTRA_CMD)) {
+                BackgroundAudioService.CMD_TOGGLE_PLAY -> {
+                    webView.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(v){if(v.paused)v.play();else v.pause();}})();",
+                        null
+                    )
+                }
+                BackgroundAudioService.CMD_STOP -> {
+                    webView.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})();",
+                        null
+                    )
+                    BackgroundAudioService.stop(this@MainActivity)
+                }
+            }
+        }
+    }
+
+    private val assetLoader: WebViewAssetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(applicationContext))
+            .build()
+    }
+
+    private val emptyVideoPoster: Bitmap by lazy {
+        Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.TRANSPARENT)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            WebView.setWebContentsDebuggingEnabled(true)
+        }
+
+        // Keep default RGBA_8888 window format so Chromium can promote <video> to a
+        // SurfaceControl hardware underlay plane without GPU texture readback/copies.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
+        setContentView(R.layout.activity_main)
+        setupImmersiveMode()
+
+        // Keep TV display active during video playback and route volume keys to media audio
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+
+        mainContainer = findViewById(R.id.main_container)
+        webView = findViewById(R.id.web_view)
+        fullscreenContainer = findViewById(R.id.fullscreen_custom_content)
+
+        tvDrawer = findViewById(R.id.tv_drawer)
+        drawerItemYoutube = findViewById(R.id.drawer_item_youtube)
+        drawerItemAnime = findViewById(R.id.drawer_item_anime)
+        drawerItemHubUrl = findViewById(R.id.drawer_item_hub_url)
+        drawerItemBackground = findViewById(R.id.drawer_item_background)
+        drawerItemAudioOnly = findViewById(R.id.drawer_item_audio_only)
+        drawerItemMinimize = findViewById(R.id.drawer_item_minimize)
+        drawerItemClose = findViewById(R.id.drawer_item_close)
+        drawerItemExit = findViewById(R.id.drawer_item_exit)
+        offlineOverlay = findViewById(R.id.offline_overlay)
+        offlineSubtitle = findViewById(R.id.offline_subtitle)
+        btnOfflineRetry = findViewById(R.id.btn_offline_retry)
+        btnOfflineAnime = findViewById(R.id.btn_offline_anime)
+
+        preventInsetOffset(mainContainer)
+
+        backgroundPlayEnabled = prefs.getBoolean(KEY_BACKGROUND_PLAY, false)
+        audioOnlyEnabled = prefs.getBoolean(KEY_AUDIO_ONLY, false)
+        webView.allowBackgroundPlayback = backgroundPlayEnabled
+
+        ContextCompat.registerReceiver(
+            this,
+            bgAudioControlReceiver,
+            IntentFilter(BackgroundAudioService.ACTION_CONTROL_BROADCAST),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        bgAudioReceiverRegistered = true
+
+        hwCapsJson = detectHardwareVideoCapabilities()
+        adBlockEngine = AdBlockEngine(applicationContext)
+        keyHandler = KeyHandler(this, webView)
+
+        setupDrawer()
+        setupOfflineOverlay()
+        configureWebView()
+
+        // Load YouTube TV Leanback by default
+        if (savedInstanceState == null) {
+            updateScrollLock(YOUTUBE_TV_URL)
+            webView.loadUrl(YOUTUBE_TV_URL)
+        } else {
+            webView.restoreState(savedInstanceState)
+            if (isAnimeHubUrl(webView.url)) {
+                webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+            }
+            updateScrollLock(webView.url)
+        }
+    }
+
+    private fun preventInsetOffset(root: View) {
+        val contentRoot = window.findViewById<View>(android.R.id.content)
+        val listener = View.OnApplyWindowInsetsListener { view, insets ->
+            view.setPadding(0, 0, 0, 0)
+            view.translationX = 0f
+            view.translationY = 0f
+            if (view === contentRoot) {
+                return@OnApplyWindowInsetsListener insets
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsets.CONSUMED
+            } else {
+                @Suppress("DEPRECATION")
+                insets.consumeSystemWindowInsets()
+            }
+        }
+        contentRoot?.setOnApplyWindowInsetsListener(listener)
+        root.setOnApplyWindowInsetsListener(listener)
+        root.requestApplyInsets()
+    }
+
+    private fun detectHardwareVideoCapabilities(): String {
+        // In Android WebView, MediaCodecList often reports VP9/AV1 hardware decoders that
+        // Chromium's internal GPU driver bug list either falls back to CPU libvpx/dav1d for
+        // or cannot composite smoothly at 60fps, causing ~75% dropped frames and 2s stalls.
+        // Verify baseline H.264 + AAC decoder availability via MediaCodecList while capping
+        // WebView MSE to hardware-safe H.264 <=1080p@30fps and clean stereo AAC-LC audio.
+        val hasBaselineAac = hasMediaCodecDecoder("audio/mp4a-latm")
+        val hasBaselineAvc = hasMediaCodecDecoder("video/avc")
+        val (rawW, rawH) = getDisplayDimensions()
+        displayMaxWidth = min(rawW, 1920)
+        displayMaxHeight = min(rawH, 1080)
+        val caps = buildHwCapsJson()
+        Log.d(TAG, "Configured WebView caps (avc=$hasBaselineAvc, aac=$hasBaselineAac): $caps")
+        return caps
+    }
+
+    private fun hasMediaCodecDecoder(mimeType: String): Boolean {
+        return try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                !info.isEncoder && info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaCodecList query failed for $mimeType: ${e.message}")
+            true
+        }
+    }
+
+    private fun buildHwCapsJson(): String {
+        return """{"hwAv1":false,"hwVp9":false,"hwHevc":false,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+    }
+
+    private fun getDisplayDimensions(): Pair<Int, Int> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            Pair(max(bounds.width(), bounds.height()), min(bounds.width(), bounds.height()))
+        } else {
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            Pair(max(dm.widthPixels, dm.heightPixels), min(dm.widthPixels, dm.heightPixels))
+        }
+    }
+
+    private fun setupDrawer() {
+        drawerItemYoutube.setOnClickListener {
+            hideDrawer()
+            switchToYouTube()
+        }
+
+        drawerItemAnime.setOnClickListener {
+            hideDrawer()
+            switchToAnimeHub()
+        }
+
+        drawerItemAnime.setOnLongClickListener {
+            hideDrawer()
+            showStreamOsUrlDialog()
+            true
+        }
+
+        drawerItemHubUrl.setOnClickListener {
+            hideDrawer()
+            showStreamOsUrlDialog()
+        }
+
+        drawerItemBackground.setOnClickListener {
+            backgroundPlayEnabled = !backgroundPlayEnabled
+            prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, backgroundPlayEnabled).apply()
+            webView.allowBackgroundPlayback = backgroundPlayEnabled
+            updatePlaybackModeUi()
+            pushPlaybackModesToWebView()
+            if (!backgroundPlayEnabled) {
+                BackgroundAudioService.stop(this)
+            }
+        }
+
+        drawerItemAudioOnly.setOnClickListener {
+            audioOnlyEnabled = !audioOnlyEnabled
+            prefs.edit().putBoolean(KEY_AUDIO_ONLY, audioOnlyEnabled).apply()
+            updatePlaybackModeUi()
+            pushPlaybackModesToWebView()
+        }
+
+        drawerItemMinimize.setOnClickListener {
+            hideDrawer()
+            startBackgroundAudioServiceIfNeeded()
+            moveTaskToBack(true)
+        }
+
+        drawerItemClose.setOnClickListener {
+            hideDrawer()
+        }
+
+        drawerItemExit.setOnClickListener {
+            isExitingApp = true
+            webView.allowBackgroundPlayback = false
+            BackgroundAudioService.stop(this)
+            webView.evaluateJavascript(
+                "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})();",
+                null
+            )
+            finish()
+        }
+
+        updatePlaybackModeUi()
+
+        keyHandler.onToggleDrawer = { toggleDrawer() }
+        keyHandler.onOpenDrawer = { showDrawer() }
+        keyHandler.isDrawerOpen = { tvDrawer.visibility == View.VISIBLE }
+        keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }
+        keyHandler.onCloseDrawer = { hideDrawer() }
+        keyHandler.onBackIntercept = {
+            if (customView != null) {
+                hideCustomView()
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun updatePlaybackModeUi() {
+        drawerItemBackground.text = if (backgroundPlayEnabled) {
+            "Background Play: ON"
+        } else {
+            "Background Play: OFF"
+        }
+        drawerItemAudioOnly.text = if (audioOnlyEnabled) {
+            "Audio Only: ON"
+        } else {
+            "Audio Only: OFF"
+        }
+        if (backgroundPlayEnabled) {
+            drawerItemMinimize.visibility = View.VISIBLE
+            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_minimize
+            drawerItemClose.nextFocusUpId = R.id.drawer_item_minimize
+        } else {
+            drawerItemMinimize.visibility = View.GONE
+            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_close
+            drawerItemClose.nextFocusUpId = R.id.drawer_item_audio_only
+        }
+        hwCapsJson = buildHwCapsJson()
+    }
+
+    private fun pushPlaybackModesToWebView() {
+        val url = webView.url ?: return
+        if (!url.contains("youtube.com")) return
+        val js = "window.__yt_setPlaybackModes && window.__yt_setPlaybackModes({backgroundPlay:$backgroundPlayEnabled,audioOnly:$audioOnlyEnabled});"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun startBackgroundAudioServiceIfNeeded() {
+        if (!backgroundPlayEnabled || isExitingApp || isAnimeHubUrl(webView.url)) return
+        val pageTitle = webView.title
+            ?.takeIf { it.isNotBlank() && !it.equals("YouTube", ignoreCase = true) }
+        BackgroundAudioService.start(this, pageTitle, audioOnlyEnabled)
+    }
+
+    private fun setupOfflineOverlay() {
+        btnOfflineRetry.setOnClickListener {
+            hideOfflineOverlay()
+            webView.settings.userAgentString = if (isAnimeHubUrl(lastFailedUrl)) {
+                ANDROID_TV_USER_AGENT
+            } else {
+                COBALT_USER_AGENT
+            }
+            updateScrollLock(lastFailedUrl)
+            webView.loadUrl(lastFailedUrl)
+        }
+        btnOfflineAnime.setOnClickListener {
+            if (isAnimeHubUrl(lastFailedUrl)) {
+                showStreamOsUrlDialog()
+            } else {
+                hideOfflineOverlay()
+                switchToAnimeHub()
+            }
+        }
+    }
+
+    private fun showOfflineOverlay(failedUrl: String) {
+        lastFailedUrl = failedUrl.ifBlank { YOUTUBE_TV_URL }
+        if (isAnimeHubUrl(lastFailedUrl)) {
+            offlineSubtitle.text = "Could not reach StreamOS Live TV & Entertainment at $lastFailedUrl. Ensure the server is running or update the Server URL."
+            btnOfflineAnime.text = "Set StreamOS URL"
+        } else {
+            offlineSubtitle.text = "Could not reach YouTube TV. Check your TV Wi-Fi or jump to Live TV & Entertainment."
+            btnOfflineAnime.text = "Live TV & Entertainment"
+        }
+        webView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        webView.isFocusable = false
+        offlineOverlay.visibility = View.VISIBLE
+        if (tvDrawer.visibility != View.VISIBLE) {
+            btnOfflineRetry.requestFocus()
+        }
+    }
+
+    private fun hideOfflineOverlay() {
+        if (offlineOverlay.visibility != View.VISIBLE) return
+        offlineOverlay.visibility = View.GONE
+        if (tvDrawer.visibility != View.VISIBLE) {
+            webView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            webView.isFocusable = true
+            webView.requestFocus()
+        }
+    }
+
+    private fun resolveStreamOsUrl(): String {
+        val saved = prefs.getString(KEY_STREAMOS_URL, null)?.trim()
+        if (!saved.isNullOrEmpty()) {
+            return saved
+        }
+        return defaultStreamOsUrl()
+    }
+
+    private fun defaultStreamOsUrl(): String {
+        return if (isRunningOnEmulator()) {
+            DEFAULT_EMULATOR_STREAMOS_URL
+        } else {
+            DEFAULT_LAN_STREAMOS_URL
+        }
+    }
+
+    private fun isRunningOnEmulator(): Boolean {
+        val fp = Build.FINGERPRINT.lowercase()
+        val model = Build.MODEL.lowercase()
+        val hw = Build.HARDWARE.lowercase()
+        val prod = Build.PRODUCT.lowercase()
+        return fp.contains("generic") ||
+            fp.contains("emulator") ||
+            model.contains("sdk") ||
+            model.contains("emulator") ||
+            hw.contains("ranchu") ||
+            hw.contains("goldfish") ||
+            prod.contains("sdk")
+    }
+
+    private fun isAnimeHubUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val parsed = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return false
+        }
+        val host = parsed.host?.lowercase() ?: return false
+        if (host.contains("youtube.com") || host == "youtu.be") return false
+        val configuredHost = try {
+            Uri.parse(resolveStreamOsUrl()).host?.lowercase()
+        } catch (_: Exception) {
+            null
+        }
+        if (!configuredHost.isNullOrBlank() && host == configuredHost) {
+            return true
+        }
+        return (host == "10.0.2.2" || host == "127.0.0.1" || host == "localhost" || host == "192.168.1.2") &&
+            (parsed.port == 8787 || parsed.port == 5173)
+    }
+
+    private fun showStreamOsUrlDialog() {
+        val input = EditText(this).apply {
+            setText(resolveStreamOsUrl())
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.GRAY)
+            hint = "http://192.168.1.2:8787"
+            setSingleLine(true)
+            setPadding(40, 28, 40, 28)
+        }
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("StreamOS Live TV & Entertainment URL")
+            .setMessage("Enter your StreamOS server URL (e.g. http://192.168.1.2:8787 on Wi-Fi, http://10.0.2.2:8787 on Emulator, or https://...):")
+            .setView(input)
+            .setPositiveButton("Save & Open") { _, _ ->
+                var nextUrl = input.text?.toString()?.trim().orEmpty()
+                if (nextUrl.isNotEmpty() && !nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
+                    nextUrl = "http://$nextUrl"
+                }
+                if (nextUrl.isNotEmpty()) {
+                    prefs.edit().putString(KEY_STREAMOS_URL, nextUrl.trimEnd('/')).apply()
+                    switchToAnimeHub(forceReload = true)
+                }
+            }
+            .setNeutralButton("Reset Default") { _, _ ->
+                prefs.edit().remove(KEY_STREAMOS_URL).apply()
+                switchToAnimeHub(forceReload = true)
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun switchToYouTube() {
+        val wasOffline = offlineOverlay.visibility == View.VISIBLE
+        hideOfflineOverlay()
+        val currentUrl = webView.url ?: ""
+        if (!currentUrl.contains("youtube.com") || wasOffline) {
+            webView.settings.userAgentString = COBALT_USER_AGENT
+            updateScrollLock(YOUTUBE_TV_URL)
+            webView.loadUrl(YOUTUBE_TV_URL)
+        }
+    }
+
+    private fun switchToAnimeHub(forceReload: Boolean = false) {
+        hideOfflineOverlay()
+        val targetUrl = resolveStreamOsUrl()
+        val currentUrl = webView.url ?: ""
+        if (forceReload || !isAnimeHubUrl(currentUrl)) {
+            webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+            updateScrollLock(targetUrl)
+            webView.loadUrl(targetUrl)
+        }
+    }
+
+    private fun toggleDrawer() {
+        if (tvDrawer.visibility == View.VISIBLE) {
+            hideDrawer()
+        } else {
+            showDrawer()
+        }
+    }
+
+    private fun showDrawer() {
+        webView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        webView.isFocusable = false
+        tvDrawer.visibility = View.VISIBLE
+        val isOnAnimeHub = isAnimeHubUrl(webView.url)
+        if (isOnAnimeHub) {
+            drawerItemYoutube.requestFocus()
+        } else {
+            drawerItemAnime.requestFocus()
+        }
+    }
+
+    private fun hideCustomView() {
+        val view = customView ?: return
+        fullscreenContainer.removeView(view)
+        fullscreenContainer.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        customViewCallback?.onCustomViewHidden()
+        customView = null
+        customViewCallback = null
+        webView.requestFocus()
+    }
+
+    private fun hideDrawer() {
+        tvDrawer.visibility = View.GONE
+        if (offlineOverlay.visibility == View.VISIBLE) {
+            btnOfflineRetry.requestFocus()
+        } else {
+            webView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+            webView.isFocusable = true
+            webView.requestFocus()
+        }
+    }
+
+    inner class AndroidHubInterface {
+        @JavascriptInterface
+        fun switchToYouTubeTV() {
+            runOnUiThread {
+                if (isAnimeHubUrl(webView.url)) {
+                    switchToYouTube()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openSwitcher() {
+            runOnUiThread {
+                if (isAnimeHubUrl(webView.url)) {
+                    showDrawer()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun getStreamOsUrl(): String {
+            return resolveStreamOsUrl()
+        }
+
+        @JavascriptInterface
+        fun configureStreamOsUrl() {
+            runOnUiThread {
+                showStreamOsUrlDialog()
+            }
+        }
+
+        @JavascriptInterface
+        fun tapPlayerCenter() {
+            runOnUiThread {
+                if (!isAnimeHubUrl(webView.url)) return@runOnUiThread
+                if (tvDrawer.visibility == View.VISIBLE) return@runOnUiThread
+                val cx = webView.width / 2f
+                val cy = webView.height / 2f
+                if (cx <= 0f || cy <= 0f) return@runOnUiThread
+                val now = SystemClock.uptimeMillis()
+                val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cx, cy, 0)
+                val up = MotionEvent.obtain(now, now + 45L, MotionEvent.ACTION_UP, cx, cy, 0)
+                webView.dispatchTouchEvent(down)
+                webView.dispatchTouchEvent(up)
+                down.recycle()
+                up.recycle()
+            }
+        }
+
+        @JavascriptInterface
+        fun loadCatalog(callbackId: String, forceRefresh: Boolean) {
+            if (!CALLBACK_ID_RE.matches(callbackId)) return
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !isAnimeHubUrl(webView.url)) return@runOnUiThread
+                catalogExecutor.execute {
+                    val json = try {
+                        animeCatalogEngine.loadCatalog(catalogExecutor, forceRefresh)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "loadCatalog failed: ${e.message}")
+                        AnimeCatalogEngine.errorJson("Unable to load catalog")
+                    }
+                    deliverHubCallback(callbackId, json)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun loadShowDetails(callbackId: String, provider: String, detailUrl: String) {
+            if (!CALLBACK_ID_RE.matches(callbackId)) return
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !isAnimeHubUrl(webView.url)) return@runOnUiThread
+                catalogExecutor.execute {
+                    val json = try {
+                        animeCatalogEngine.loadShowDetails(provider, detailUrl)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "loadShowDetails failed: ${e.message}")
+                        AnimeCatalogEngine.errorJson("Unable to load show details")
+                    }
+                    deliverHubCallback(callbackId, json)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun resolveEpisodeStream(callbackId: String, provider: String, episodeTarget: String, refererUrl: String) {
+            if (!CALLBACK_ID_RE.matches(callbackId)) return
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !isAnimeHubUrl(webView.url)) return@runOnUiThread
+                catalogExecutor.execute {
+                    val json = try {
+                        animeCatalogEngine.resolveEpisodeStream(provider, episodeTarget, refererUrl)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "resolveEpisodeStream failed: ${e.message}")
+                        AnimeCatalogEngine.errorJson("Unable to resolve episode stream")
+                    }
+                    deliverHubCallback(callbackId, json)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun searchCatalog(callbackId: String, query: String) {
+            if (!CALLBACK_ID_RE.matches(callbackId)) return
+            runOnUiThread {
+                if (isDestroyed || isFinishing || !isAnimeHubUrl(webView.url)) return@runOnUiThread
+                catalogExecutor.execute {
+                    val json = try {
+                        animeCatalogEngine.searchCatalog(query, catalogExecutor)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "searchCatalog failed: ${e.message}")
+                        AnimeCatalogEngine.errorJson("Search failed")
+                    }
+                    deliverHubCallback(callbackId, json)
+                }
+            }
+        }
+    }
+
+    private fun deliverHubCallback(callbackId: String, jsonPayload: String) {
+        if (!CALLBACK_ID_RE.matches(callbackId)) return
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing && isAnimeHubUrl(webView.url)) {
+                webView.evaluateJavascript(
+                    "window.__onAndroidHubResult && window.__onAndroidHubResult('$callbackId', $jsonPayload);",
+                    null
+                )
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun configureWebView() {
+        // Use LAYER_TYPE_NONE (default Window hardware acceleration) so Chromium composites
+        // video frames directly via hardware surface/overlay without an offscreen FBO copy,
+        // preventing choppy playback and audio/video desync.
+        webView.setLayerType(View.LAYER_TYPE_NONE, null)
+        webView.setBackgroundColor(Color.BLACK)
+        webView.overScrollMode = View.OVER_SCROLL_NEVER
+        webView.isVerticalScrollBarEnabled = false
+        webView.isHorizontalScrollBarEnabled = false
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.requestFocus()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
+
+        val cookieManager = android.webkit.CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.mediaPlaybackRequiresUserGesture = false
+        settings.cacheMode = WebSettings.LOAD_DEFAULT
+        settings.useWideViewPort = false
+        settings.loadWithOverviewMode = false
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(false)
+
+        settings.offscreenPreRaster = false
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
+            WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
+        }
+
+        // User-Agent Spoofing: Cobalt Living Room / PS4 Leanback
+        settings.userAgentString = COBALT_USER_AGENT
+
+        // Mixed-content allowed for cross-origin avatars and streaming auth tokens
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+
+        webView.addJavascriptInterface(AndroidHubInterface(), "AndroidHub")
+
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            adBlockEngine.buildInjectionScript(hwCapsJson)?.let { script ->
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    script,
+                    setOf("https://www.youtube.com", "https://youtube.com", "https://m.youtube.com")
+                )
+                hasDocumentStartScript = true
+            }
+            adBlockEngine.getIframeBridgeScript()?.let { bridgeScript ->
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    bridgeScript,
+                    setOf("*")
+                )
+            }
+        }
+
+        // Custom WebChromeClient for clean video poster, fullscreen handling, and console logging
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                // Return 1x1 transparent bitmap so Chromium never shows its giant grey
+                // default play icon placeholder while videos load or buffer.
+                return emptyVideoPoster
+            }
+
+            override fun getVideoLoadingProgressView(): View {
+                return View(this@MainActivity).apply {
+                    setBackgroundColor(Color.BLACK)
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customView = view
+                customViewCallback = callback
+                webView.visibility = View.GONE
+                fullscreenContainer.visibility = View.VISIBLE
+                fullscreenContainer.addView(
+                    view,
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+            }
+
+            override fun onHideCustomView() {
+                hideCustomView()
+            }
+
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                    consoleMessage?.let {
+                        Log.d(TAG, "[Console] ${it.message()} -- From line ${it.lineNumber()} of ${it.sourceId()}")
+                    }
+                }
+                return true
+            }
+
+            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+                result?.confirm()
+                return true
+            }
+        }
+
+        // Custom WebViewClient for asset serving, early adblock injection, viewport lock, and network filtering
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val uri = request?.url
+                if (uri != null && uri.host == APP_ASSETS_HOST) {
+                    return assetLoader.shouldInterceptRequest(uri)
+                }
+                if (request != null) {
+                    val blocked = adBlockEngine.shouldInterceptRequest(request)
+                    if (blocked != null) return blocked
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (url != null && !url.startsWith("data:") && url != "about:blank") {
+                    mainFrameLoadHadError = false
+                }
+                updateScrollLock(url)
+                if (!hasDocumentStartScript && url != null && url.contains("youtube.com")) {
+                    view?.let { adBlockEngine.inject(it, hwCapsJson) }
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                updateScrollLock(url)
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val targetUri = request?.url
+                if (request?.isForMainFrame == true && isAnimeHubUrl(view?.url)) {
+                    val host = targetUri?.host?.lowercase().orEmpty()
+                    val targetStr = targetUri?.toString().orEmpty()
+                    val isAllowedMainNav = isAnimeHubUrl(targetStr) ||
+                        host == APP_ASSETS_HOST ||
+                        host == "youtube.com" || host.endsWith(".youtube.com") ||
+                        host == "youtu.be" ||
+                        host == "accounts.google.com" ||
+                        host == "myaccount.google.com" ||
+                        host == "gds.google.com" ||
+                        host == "trakt.tv" || host.endsWith(".trakt.tv") ||
+                        host == "github.com" ||
+                        host.endsWith(".supabase.co")
+                    if (!isAllowedMainNav) {
+                        Log.d(TAG, "Blocked external main-frame ad redirect from StreamOS hub: $targetUri")
+                        return true
+                    }
+                }
+                // Keep all YouTube and Google Auth navigations inside the WebView
+                return false
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                updateScrollLock(url)
+                if (!hasDocumentStartScript && url != null && url.contains("youtube.com")) {
+                    view?.let { adBlockEngine.inject(it, hwCapsJson) }
+                }
+                pushPlaybackModesToWebView()
+                if (!mainFrameLoadHadError) {
+                    hideOfflineOverlay()
+                }
+                // Persist authentication and preference cookies
+                android.webkit.CookieManager.getInstance().flush()
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    val failedUrl = request.url?.toString() ?: ""
+                    if (failedUrl.isNotBlank() && failedUrl != "about:blank") {
+                        mainFrameLoadHadError = true
+                        runOnUiThread { showOfflineOverlay(failedUrl) }
+                    }
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView?,
+                detail: RenderProcessGoneDetail?
+            ): Boolean {
+                val didCrash = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    detail?.didCrash()
+                } else {
+                    null
+                }
+                val lastUrl = view?.url ?: YOUTUBE_TV_URL
+                Log.e(TAG, "WebView renderer process gone (didCrash=$didCrash); recreating WebView for $lastUrl")
+                runOnUiThread { recreateWebViewAndLoad(lastUrl) }
+                return true
+            }
+        }
+    }
+
+    private fun recreateWebViewAndLoad(targetUrl: String) {
+        if (customView != null) {
+            hideCustomView()
+        }
+        hideOfflineOverlay()
+
+        val oldWebView = webView
+        mainContainer.removeView(oldWebView)
+        oldWebView.stopLoading()
+        oldWebView.destroy()
+
+        val freshWebView = TvWebView(this).apply {
+            id = R.id.web_view
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        mainContainer.addView(
+            freshWebView,
+            0,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        webView = freshWebView
+        webView.allowBackgroundPlayback = backgroundPlayEnabled
+        hwCapsJson = buildHwCapsJson()
+        hasDocumentStartScript = false
+        lastWideViewPortApplied = null
+        keyHandler.updateWebView(freshWebView)
+        configureWebView()
+
+        if (isAnimeHubUrl(targetUrl)) {
+            webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+        }
+        updateScrollLock(targetUrl)
+        webView.loadUrl(targetUrl)
+    }
+
+    private fun updateScrollLock(url: String?) {
+        val isYouTubeTv = url?.contains("youtube.com/tv") == true
+        webView.lockScrollToOrigin = isYouTubeTv
+        val wantWideViewPort = !isYouTubeTv
+        if (lastWideViewPortApplied != wantWideViewPort) {
+            lastWideViewPortApplied = wantWideViewPort
+            webView.settings.useWideViewPort = wantWideViewPort
+            webView.settings.loadWithOverviewMode = wantWideViewPort
+        }
+    }
+
+    private fun setupImmersiveMode() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            val controller = window.insetsController
+            if (controller != null) {
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior =
+                    WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            setupImmersiveMode()
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Intercept Android TV remote inputs first
+        if (keyHandler.handleKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        isExitingApp = false
+        setupImmersiveMode()
+        webView.allowBackgroundPlayback = backgroundPlayEnabled
+        webView.onResume()
+        webView.resumeTimers()
+        BackgroundAudioService.stop(this)
+    }
+
+    override fun onPause() {
+        keyHandler.cancelPending()
+        android.webkit.CookieManager.getInstance().flush()
+        if (backgroundPlayEnabled && !isFinishing && !isExitingApp && !isAnimeHubUrl(webView.url)) {
+            webView.allowBackgroundPlayback = true
+            webView.resumeTimers()
+            startBackgroundAudioServiceIfNeeded()
+        } else {
+            webView.onPause()
+        }
+        super.onPause()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        webView.saveState(outState)
+    }
+
+    override fun onDestroy() {
+        BackgroundAudioService.stop(this)
+        catalogExecutor.shutdownNow()
+        if (bgAudioReceiverRegistered) {
+            try {
+                unregisterReceiver(bgAudioControlReceiver)
+            } catch (_: Exception) {
+            }
+            bgAudioReceiverRegistered = false
+        }
+        keyHandler.cancelPending()
+        if (customView != null) {
+            fullscreenContainer.removeView(customView)
+            customView = null
+        }
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "YoutubeTVMainActivity"
+        private const val PREFS_NAME = "youtube_tv_prefs"
+        private const val KEY_BACKGROUND_PLAY = "background_play"
+        private const val KEY_AUDIO_ONLY = "audio_only"
+        private const val KEY_STREAMOS_URL = "streamos_hub_url"
+        const val YOUTUBE_TV_URL = "https://www.youtube.com/tv"
+        const val APP_ASSETS_HOST = "appassets.androidplatform.net"
+        const val DEFAULT_EMULATOR_STREAMOS_URL = "http://10.0.2.2:8787"
+        const val DEFAULT_LAN_STREAMOS_URL = "http://192.168.1.2:8787"
+        private val CALLBACK_ID_RE = Regex("^[a-zA-Z0-9_]{1,64}$")
+
+        /**
+         * Cobalt Living Room User-Agent string.
+         * Instructs YouTube servers to deliver the official Leanback TV living room application.
+         */
+        const val COBALT_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 12) Cobalt/22.2.3-gold (PS4)"
+
+        const val ANDROID_TV_USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+}

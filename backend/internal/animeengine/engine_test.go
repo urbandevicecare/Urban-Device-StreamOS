@@ -1,0 +1,128 @@
+package animeengine
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"streamflix-api/internal/cache"
+)
+
+const sampleAHChartHTML = `
+<a href='anime.php?abc123'><img class='bannerimg' src='image.php?ban999'></a>
+<div class='chart bc1'>
+  <a href='anime.php?abc123'><img class='coverimg' src='image.php?cov1' alt='Solo Leveling'></a>
+  <div class='chartepm'>1</div>
+  <div class='chartep'>12</div>
+  <div class='charttitle'><a href='anime.php?abc123'>Solo Leveling</a></div>
+  <div class='charttimer'>2h ago</div>
+</div>
+`
+
+const sampleLDHTML = `
+<article class="bs">
+  <a href="https://luciferdonghua.in/anime/renegade-immortal/" title="Renegade Immortal">
+    <div class="typez">ONA</div>
+    <span class="epx">Ep 64</span>
+    <img src="https://cdn.example.com/renegade.jpg?resize=200,300">
+    <h2 itemprop="headline">Renegade Immortal</h2>
+  </a>
+</article>
+`
+
+const sampleLDStreamHTML = `
+<div id="pembed">
+  <meta itemprop="duration" content="P1200S">
+  <iframe src="https://player.example.com/embed/123"></iframe>
+</div>
+<div class="item video-nav"></div>
+<option value="https://luciferdonghua.in/renegade-ep-64/v/2/">Mirror 2</option>
+`
+
+func TestParsersAndEngine(t *testing.T) {
+	banners := ParseAnimeHeavenBanners(sampleAHChartHTML)
+	if banners["abc123"] != AHBase+"image.php?ban999" {
+		t.Fatalf("unexpected banner: %+v", banners)
+	}
+
+	ahItems := ParseAnimeHeavenChart(sampleAHChartHTML, true, banners)
+	if len(ahItems) != 1 || ahItems[0].ID != "ah_abc123" || ahItems[0].CurrentEp != 12 {
+		t.Fatalf("unexpected ah items: %+v", ahItems)
+	}
+
+	ldItems := ParseLuciferListings(sampleLDHTML, "series", true)
+	if len(ldItems) != 1 || ldItems[0].ID != "ld_renegade-immortal" {
+		t.Fatalf("unexpected ld items: %+v", ldItems)
+	}
+	if strings.Contains(ldItems[0].Poster, "resize=") {
+		t.Fatalf("expected wp resize stripped, got %s", ldItems[0].Poster)
+	}
+
+	stream, mirrors := ParseLuciferEpisodeStream(sampleLDStreamHTML)
+	if stream == nil || stream.StreamType != "iframe" || len(stream.URLs) != 1 || stream.DurationSec != 1200 {
+		t.Fatalf("unexpected stream: %+v", stream)
+	}
+	if len(mirrors) != 1 {
+		t.Fatalf("expected 1 mirror, got %d", len(mirrors))
+	}
+
+	gate := ParseAnimeHeavenGateStreams(`<!-- <source src='https://fake.com/video.mp4'> --><source src='https://cdn.ah/video.mp4'>`)
+	if len(gate.URLs) != 1 || gate.URLs[0] != "https://cdn.ah/video.mp4" {
+		t.Fatalf("unexpected gate urls: %+v", gate.URLs)
+	}
+
+	store := cache.NewMemoryStore()
+	eng := NewEngine(store, func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		if strings.Contains(targetURL, "animeheaven.me") {
+			return sampleAHChartHTML, nil
+		}
+		return sampleLDHTML, nil
+	})
+	cat := eng.LoadCatalog(context.Background(), true)
+	if !cat.Ok || len(cat.Series) < 2 {
+		t.Fatalf("expected merged catalog series >= 2, got %+v", cat)
+	}
+
+	if y := ParseReleaseYear("Renegade Immortal: Battle of Gods – Movie (2005)"); y != 2005 {
+		t.Fatalf("expected year 2005, got %d", y)
+	}
+	if y := ParseReleaseYear("No Year Here"); y != 0 {
+		t.Fatalf("expected year 0, got %d", y)
+	}
+
+	sampleHome := `
+<div class="releases"><h3>Popular Today</h3></div>
+<article class="bs">
+  <a href="https://luciferdonghua.in/renegade-immortal-xian-ni-episode-170-lucifer-donghua/" title="Renegade Immortal [Xian Ni] Episode 170 English Sub">
+    <h2 itemprop="headline">Renegade Immortal [Xian Ni] Episode 170 English Sub</h2>
+  </a>
+</article>
+<div class="releases"><h3>Latest Release</h3></div>
+<article class="bs">
+  <a href="https://luciferdonghua.in/tales-of-herding-gods-2024-episode-112-lucifer-donghua/" title="Tales of Herding Gods (2024) Episode 112 English Sub">
+    <h2 itemprop="headline">Tales of Herding Gods (2024) Episode 112 English Sub</h2>
+  </a>
+</article>
+`
+	popHits, latestHits := ParseLuciferHomepageSections(sampleHome)
+	if len(popHits) != 1 || popHits[0].EpisodeNum != 170 || popHits[0].NormalizedTitle != "renegade immortal xian ni" {
+		t.Fatalf("unexpected popHits: %+v", popHits)
+	}
+	if len(latestHits) != 1 || latestHits[0].EpisodeNum != 112 {
+		t.Fatalf("unexpected latestHits: %+v", latestHits)
+	}
+
+	activeSeries := CatalogItem{
+		Type:         "series",
+		PriorityTags: []string{"popular_today", "latest_release"},
+	}
+	oldMovie := CatalogItem{
+		Type:         "movie",
+		ReleaseYear:  2005,
+		PriorityTags: []string{"top_movies"},
+	}
+	if ScoreCatalogItem(activeSeries, 0) <= ScoreCatalogItem(oldMovie, 0) {
+		t.Fatalf("expected popular_today+latest_release series (%.1f) to outrank 2005 movie (%.1f)",
+			ScoreCatalogItem(activeSeries, 0), ScoreCatalogItem(oldMovie, 0))
+	}
+}

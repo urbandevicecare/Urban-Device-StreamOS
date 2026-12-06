@@ -1,0 +1,49 @@
+name: Monorepo CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-go:
+    name: Go API Vet & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: backend/go.sum
+      - name: Vet & Test Go Backend
+        working-directory: backend
+        run: go vet ./... && go test -v -count=1 ./...
+
+  frontend-honox:
+    name: HonoX Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install, Typecheck, Test & Build
+        working-directory: frontend
+        run: npm ci && npm run typecheck && npm test && npm run build
+
+  android-tv:
+    name: Android TV Release Unit Tests & Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+      - name: Run Unit Tests & Lint
+        working-directory: android-tv
+        run: chmod +x gradlew && ./gradlew testReleaseUnitTest lintRelease

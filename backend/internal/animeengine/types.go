@@ -1,0 +1,79 @@
+package animeengine
+
+const (
+	ProviderAH = "ah"
+	ProviderLD = "ld"
+	AHBase     = "https://animeheaven.me/"
+	LDBase     = "https://luciferdonghua.in/"
+)
+
+type CatalogItem struct {
+	ID               string   `json:"id"`
+	Provider         string   `json:"provider"`
+	Type             string   `json:"type"`
+	Title            string   `json:"title"`
+	Genre            string   `json:"genre"`
+	Rating           string   `json:"rating"`
+	Duration         string   `json:"duration"`
+	Desc             string   `json:"desc"`
+	Poster           string   `json:"poster"`
+	Banner           string   `json:"banner"`
+	DetailURL        string   `json:"detailUrl"`
+	CurrentEp        int      `json:"currentEp"`
+	TotalEps         int      `json:"totalEps"`
+	Badge            string   `json:"badge"`
+	PriorityTags     []string `json:"priorityTags,omitempty"`
+	ReleaseYear      int      `json:"releaseYear,omitempty"`
+	LatestEpisodeURL string   `json:"latestEpisodeUrl,omitempty"`
+}
+
+type SyncResult struct {
+	TotalSynced         int `json:"totalSynced"`
+	AHCount             int `json:"ahCount"`
+	LDCount             int `json:"ldCount"`
+	NewEpisodesDetected int `json:"newEpisodesDetected"`
+	SourcesUpdated      int `json:"sourcesUpdated"`
+}
+
+type EpisodeItem struct {
+	Number     string `json:"number"`
+	NumericNum int    `json:"numericNum"`
+	Title      string `json:"title"`
+	Target     string `json:"target"`
+	TimeAgo    string `json:"timeAgo"`
+}
+
+type ShowDetails struct {
+	ID        string        `json:"id"`
+	Provider  string        `json:"provider"`
+	DetailURL string        `json:"detailUrl"`
+	Title     string        `json:"title"`
+	Desc      string        `json:"desc"`
+	Genre     string        `json:"genre"`
+	Rating    string        `json:"rating"`
+	Year      string        `json:"year"`
+	Poster    string        `json:"poster"`
+	Banner    string        `json:"banner"`
+	TotalEps  int           `json:"totalEps"`
+	Episodes  []EpisodeItem `json:"episodes"`
+}
+
+type StreamResolution struct {
+	StreamType  string   `json:"streamType"`
+	URLs        []string `json:"urls"`
+	DurationSec int      `json:"durationSec"`
+}
+
+type CatalogResponse struct {
+	Ok     bool          `json:"ok"`
+	Series []CatalogItem `json:"series"`
+	Movies []CatalogItem `json:"movies"`
+	Error  string        `json:"error,omitempty"`
+}
+
+type SearchResponse struct {
+	Ok    bool          `json:"ok"`
+	Query string        `json:"query"`
+	Items []CatalogItem `json:"items"`
+	Error string        `json:"error,omitempty"`
+}

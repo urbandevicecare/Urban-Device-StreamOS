@@ -1,0 +1,33 @@
+# macOS / Editors
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Node / HonoX / Vite / Cloudflare Workers
+frontend/node_modules/
+frontend/dist/
+frontend/.wrangler/
+npm-debug.log*
+
+# Go Backend / Secrets
+backend/bin/
+backend/.env
+backend/*.exe
+backend/*.out
+
+# Android TV / Gradle / Local JDK / APKs / Debug Artifacts
+android-tv/.gradle/
+android-tv/.kotlin/
+android-tv/.jdk/
+android-tv/build/
+android-tv/app/build/
+android-tv/local.properties
+android-tv/*.hprof
+android-tv/tv_*.png
+android-tv/YoutubeTVWeb_SOURCE_BUNDLE.md
+*.apk
+*.aab
+*.jks
+*.keystore

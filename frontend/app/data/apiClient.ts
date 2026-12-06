@@ -1,0 +1,532 @@
+import type { ChannelItem, ContinueWatchingItem, TitleItem } from './catalog'
+
+export interface AuthUser {
+  id: string
+  email: string
+  displayName: string
+  avatarUrl: string
+  authProvider: string
+  role: 'user' | 'admin'
+  status: 'pending' | 'approved' | 'rejected'
+  traktUsername: string
+  traktConnected?: boolean
+  createdAt: string
+}
+
+export interface AuthMeResponse {
+  ok: boolean
+  authenticated: boolean
+  user: AuthUser | null
+  supabaseEnabled?: boolean
+  supabaseUrl?: string
+  supabaseAnonKey?: string
+  traktEnabled?: boolean
+  traktOAuthEnabled?: boolean
+}
+
+export interface TraktNextEpisodeDTO {
+  season: number
+  episode: number
+  title: string
+  firstAired: string
+}
+
+export interface TraktAdminSettings {
+  ok: boolean
+  configured: boolean
+  oauthEnabled: boolean
+  clientIdMasked: string
+  clientSecretSet: boolean
+  source: 'db' | 'env' | 'none'
+  curatedList?: string
+}
+
+export interface EpisodeProgressDTO {
+  season: number
+  episode: number
+  progressPct: number
+  completed: boolean
+}
+
+export interface ShowProgressResponse {
+  ok: boolean
+  episodes: EpisodeProgressDTO[]
+  nextUnwatched?: { season: number; episode: number; title?: string } | null
+  traktSynced: boolean
+}
+
+export interface TraktCustomListDTO {
+  name: string
+  slug: string
+  description?: string
+  items: ApiMediaItem[]
+}
+
+export interface CuratedCatalogResponse {
+  ok: boolean
+  enabled: boolean
+  title: string
+  items: ApiMediaItem[]
+}
+
+export interface TraktDeviceCodeResponse {
+  ok: boolean
+  device_code: string
+  user_code: string
+  verification_url: string
+  expires_in: number
+  interval: number
+}
+
+export interface TraktPollResponse {
+  ok: boolean
+  status: string
+  traktUsername?: string
+  error?: string
+}
+
+export interface TraktSyncResponse {
+  ok: boolean
+  importedWatchlist: number
+  importedFavorites: number
+  importedProgress: number
+  traktUsername: string
+}
+
+export interface TraktUserStatsDTO {
+  moviesWatched: number
+  moviesMinutes: number
+  episodesWatched: number
+  episodesMinutes: number
+  showsWatched: number
+}
+
+export interface TraktCalendarEntryDTO {
+  firstAired: string
+  season: number
+  episode: number
+  episodeTitle: string
+  showTitle: string
+  normTitle: string
+  showTraktId: number
+  mediaItemId?: string
+}
+
+export interface TraktProfileResponse {
+  ok: boolean
+  connected: boolean
+  traktUsername: string
+  stats: TraktUserStatsDTO | null
+  upcoming: TraktCalendarEntryDTO[]
+}
+
+export interface MediaSourceDTO {
+  id: string
+  mediaItemId: string
+  season: number
+  episode: number
+  episodeTitle: string
+  sourceType: 'iframe' | 'direct_url' | 'hls' | 'video'
+  url: string
+  label: string
+  quality: string
+}
+
+export interface ApiMediaItem extends TitleItem {
+  provider?: string
+  detailUrl?: string
+  trendingScore?: number
+  priorityTags?: string[]
+  latestEpisode?: number
+  latestReleaseAt?: string
+  sources?: MediaSourceDTO[]
+}
+
+export interface LiveChannelDTO extends ChannelItem {
+  logoUrl?: string
+  streamUrl?: string
+  sourceType?: 'hls' | 'iframe' | 'direct_url'
+  popularityScore?: number
+  hasLiveEpg?: boolean
+  nowStart?: string
+  nowEnd?: string
+  nowProgressPct?: number
+  nowDescription?: string
+  nowIcon?: string
+  nextStart?: string
+}
+
+export interface EpgSlotDTO {
+  id: string
+  title: string
+  description?: string
+  category: string
+  startOffsetMins: number
+  durationMins: number
+  startTime?: string
+  endTime?: string
+  progressPct?: number
+  isLiveNow?: boolean
+  backdrop: string
+  ambient: string
+}
+
+export interface EpgRowDTO {
+  channel: LiveChannelDTO
+  slots: EpgSlotDTO[]
+}
+
+export interface AnimeEpisodeDTO {
+  number: string
+  numericNum: number
+  title: string
+  target: string
+  timeAgo: string
+}
+
+export interface AnimeShowDetailsDTO {
+  id: string
+  provider: string
+  detailUrl: string
+  title: string
+  desc: string
+  genre: string
+  rating: string
+  year: string
+  poster: string
+  banner: string
+  totalEps: number
+  episodes: AnimeEpisodeDTO[]
+}
+
+export interface StreamResolutionDTO {
+  streamType: 'video' | 'iframe' | 'hls'
+  urls: string[]
+  durationSec: number
+}
+
+export interface AdminChannelDTO {
+  id: string
+  name: string
+  logoUrl: string
+  category: string
+  streamUrl: string
+  isAlive: boolean
+  adminDisabled: boolean
+  healthStatus: 'online' | 'offline' | 'disabled' | 'degraded'
+  failCount: number
+  lastError: string
+  latencyMs: number
+  playlistFile: string
+  lastCheckedAt: string
+  lastPlayedOkAt: string
+}
+
+export interface AdminChannelSummary {
+  total: number
+  online: number
+  offline: number
+  disabled: number
+}
+
+export interface AdminMediaHealthDTO {
+  id: string
+  title: string
+  category: string
+  provider: string
+  isActive: boolean
+  adminDisabled: boolean
+  healthStatus: 'online' | 'offline' | 'disabled' | 'degraded'
+  failCount: number
+  lastError: string
+  activeSourceCount: number
+  lastCheckedAt: string
+}
+
+export interface PlaybackHealthReportResponse {
+  ok: boolean
+  deactivated: boolean
+  deleted: boolean
+  healthStatus: string
+}
+
+export function getCSRFCookie(): string {
+  if (typeof document === 'undefined') return ''
+  const parts = document.cookie.split(';').map((s) => s.trim())
+  for (const p of parts) {
+    if (p.startsWith('streamos_csrf=')) {
+      return decodeURIComponent(p.slice('streamos_csrf='.length))
+    }
+  }
+  return ''
+}
+
+export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (!headers.has('Content-Type') && init.body) {
+    headers.set('Content-Type', 'application/json')
+  }
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') {
+    const csrf = getCSRFCookie()
+    if (csrf) headers.set('X-CSRF-Token', csrf)
+  }
+
+  const res = await fetch(path, {
+    ...init,
+    headers,
+    credentials: 'include',
+  })
+  const data = (await res.json()) as T & { ok?: boolean; error?: string }
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`)
+  }
+  return data
+}
+
+export const ApiClient = {
+  getMe: () => apiFetch<AuthMeResponse>('/api/v1/auth/me'),
+  requestOTP: (email: string) =>
+    apiFetch<{ ok: boolean; message: string; devCode?: string }>('/api/v1/auth/otp/request', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  verifyOTP: (email: string, code: string, displayName?: string) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/auth/otp/verify', {
+      method: 'POST',
+      body: JSON.stringify({ email, code, displayName }),
+    }),
+  verifySupabase: (accessToken: string) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/auth/supabase', {
+      method: 'POST',
+      body: JSON.stringify({ accessToken }),
+    }),
+  logout: () => apiFetch<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
+  updateProfile: (displayName: string, traktUsername: string) =>
+    apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/profile', {
+      method: 'PATCH',
+      body: JSON.stringify({ displayName, traktUsername }),
+    }),
+
+  getCatalog: () => apiFetch<{ ok: boolean; items: ApiMediaItem[] }>('/api/v1/catalog'),
+  getCatalogItem: (id: string) =>
+    apiFetch<{ ok: boolean; item: ApiMediaItem; relatedItems?: ApiMediaItem[]; nextEpisode?: TraktNextEpisodeDTO }>(
+      `/api/v1/catalog/${encodeURIComponent(id)}`,
+    ),
+  getRecommendations: () =>
+    apiFetch<{ ok: boolean; topGenres: string[]; items: ApiMediaItem[] }>('/api/v1/recommendations'),
+  getContinueWatching: () =>
+    apiFetch<{ ok: boolean; items: ContinueWatchingItem[] }>('/api/v1/history/continue'),
+  recordProgress: (payload: {
+    mediaItemId?: string
+    channelId?: string
+    season?: number
+    episode?: number
+    progressSeconds?: number
+    durationSeconds?: number
+    progressPct?: number
+    action?: 'start' | 'pause' | 'stop'
+  }) =>
+    apiFetch<{ ok: boolean }>('/api/v1/history/progress', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteHistory: (mediaId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/history/${encodeURIComponent(mediaId)}`, { method: 'DELETE' }),
+  getLists: () => apiFetch<{ ok: boolean; myList: string[]; favorites: string[] }>('/api/v1/lists'),
+  toggleList: (mediaItemId: string, listType: 'mylist' | 'favorite' = 'mylist') =>
+    apiFetch<{ ok: boolean; added: boolean }>('/api/v1/lists/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ mediaItemId, listType }),
+    }),
+
+  getLiveChannels: (category = '', limit = 120, offset = 0) =>
+    apiFetch<{ ok: boolean; channels: LiveChannelDTO[] }>(
+      `/api/v1/livetv/channels?category=${encodeURIComponent(category)}&limit=${limit}&offset=${offset}`,
+    ),
+  getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
+  getChannelEPG: (channelId: string) =>
+    apiFetch<{ ok: boolean; row: EpgRowDTO }>(`/api/v1/livetv/epg?channelId=${encodeURIComponent(channelId)}`),
+
+  getAnimeDetails: (provider: string, url: string) =>
+    apiFetch<{ ok: boolean; details: AnimeShowDetailsDTO }>(
+      `/api/v1/anime/details?provider=${encodeURIComponent(provider)}&url=${encodeURIComponent(url)}`,
+    ),
+  resolveAnimeStream: (provider: string, target: string, referer: string) =>
+    apiFetch<{ ok: boolean; stream: StreamResolutionDTO }>(
+      `/api/v1/anime/stream?provider=${encodeURIComponent(provider)}&target=${encodeURIComponent(target)}&referer=${encodeURIComponent(referer)}`,
+    ),
+
+  // Master Admin API
+  adminListUsers: () => apiFetch<{ ok: boolean; users: AuthUser[] }>('/api/v1/admin/users'),
+  adminUpdateUser: (id: string, status?: string, role?: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status, role }),
+    }),
+  adminDeleteUser: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminUpsertMedia: (payload: {
+    id?: string
+    title: string
+    type: string
+    category: string
+    format: string
+    origin: string
+    genres: string[]
+    year: number
+    poster?: string
+    desc?: string
+  }) =>
+    apiFetch<{ ok: boolean; id: string }>('/api/v1/admin/media', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminAddSource: (payload: {
+    mediaItemId: string
+    season?: number
+    episode?: number
+    sourceType: 'iframe' | 'direct_url' | 'hls' | 'video'
+    url: string
+    label?: string
+    quality?: string
+  }) =>
+    apiFetch<{ ok: boolean; id: string }>('/api/v1/admin/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  adminDeleteSource: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminSyncTrending: () =>
+    apiFetch<{ ok: boolean; report: { providers: Record<string, number>; matchedCount: number } }>(
+      '/api/v1/admin/sync/trending',
+      { method: 'POST' },
+    ),
+  adminSyncAnime: () =>
+    apiFetch<{
+      ok: boolean
+      syncedCount: number
+      result?: {
+        totalSynced: number
+        ahCount: number
+        ldCount: number
+        newEpisodesDetected: number
+        sourcesUpdated: number
+      }
+    }>('/api/v1/admin/sync/anime', { method: 'POST' }),
+  adminSyncIPTV: () =>
+    apiFetch<{ ok: boolean; validation: { verified: number }; loaded: { channelsTotal: number } }>(
+      '/api/v1/admin/sync/iptv',
+      { method: 'POST' },
+    ),
+  adminSyncEPG: () =>
+    apiFetch<{ ok: boolean; report: { feedsFetched: number; matchedChannels: number; programsStored: number } }>(
+      '/api/v1/admin/sync/epg',
+      { method: 'POST' },
+    ),
+
+  // Live Playback Health Detector & Admin Trackers
+  reportPlaybackHealth: (payload: {
+    kind: 'channel' | 'media'
+    id: string
+    streamUrl?: string
+    status: 'ok' | 'failed'
+    reason?: string
+  }) =>
+    apiFetch<PlaybackHealthReportResponse>('/api/v1/health/playback', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  adminListChannels: () =>
+    apiFetch<{ ok: boolean; channels: AdminChannelDTO[]; summary: AdminChannelSummary }>('/api/v1/admin/channels'),
+  adminUpdateChannel: (id: string, active: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/channels/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
+    }),
+  adminProbeChannel: (id: string) =>
+    apiFetch<{ ok: boolean; probe: { ok: boolean; latencyMs: number; reason?: string }; status: string }>(
+      `/api/v1/admin/channels/${encodeURIComponent(id)}/probe`,
+      { method: 'POST' },
+    ),
+  adminDeleteChannel: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/channels/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminVerifyAllChannels: () =>
+    apiFetch<{ ok: boolean; summary: { total: number; online: number; offline: number; deleted: number } }>(
+      '/api/v1/admin/channels/verify-all',
+      { method: 'POST' },
+    ),
+  adminPurgeOfflineChannels: () =>
+    apiFetch<{ ok: boolean; deletedCount: number }>('/api/v1/admin/channels/purge-offline', { method: 'POST' }),
+
+  adminListMediaHealth: () =>
+    apiFetch<{ ok: boolean; items: AdminMediaHealthDTO[] }>('/api/v1/admin/media/health'),
+  adminUpdateMediaHealth: (id: string, active: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/media/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
+    }),
+  adminDeleteMedia: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminPurgeOfflineMedia: () =>
+    apiFetch<{ ok: boolean; deletedCount: number }>('/api/v1/admin/media/purge-offline', { method: 'POST' }),
+
+  // Optional Trakt Integration (Admin Credentials & User Device OAuth / Sync)
+  adminGetTraktSettings: () => apiFetch<TraktAdminSettings>('/api/v1/admin/settings/trakt'),
+  adminSaveTraktSettings: (payload: {
+    clientId?: string
+    clientSecret?: string
+    curatedList?: string
+    clear?: boolean
+    testConnection?: boolean
+  }) =>
+    apiFetch<TraktAdminSettings>('/api/v1/admin/settings/trakt', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getShowProgress: (mediaId: string) =>
+    apiFetch<ShowProgressResponse>(`/api/v1/history/show/${encodeURIComponent(mediaId)}`),
+  setEpisodeWatched: (mediaItemId: string, season: number, episode: number, watched: boolean) =>
+    apiFetch<{ ok: boolean; watched: boolean }>('/api/v1/history/episode-watched', {
+      method: 'POST',
+      body: JSON.stringify({ mediaItemId, season, episode, watched }),
+    }),
+  getRating: (mediaId: string) =>
+    apiFetch<{ ok: boolean; rating: number }>(`/api/v1/ratings/${encodeURIComponent(mediaId)}`),
+  setRating: (mediaItemId: string, rating: number) =>
+    apiFetch<{ ok: boolean; rating: number }>('/api/v1/ratings', {
+      method: 'POST',
+      body: JSON.stringify({ mediaItemId, rating }),
+    }),
+  dismissRecommendation: (mediaItemId: string) =>
+    apiFetch<{ ok: boolean }>('/api/v1/recommendations/dismiss', {
+      method: 'POST',
+      body: JSON.stringify({ mediaItemId }),
+    }),
+  traktGetCustomLists: () =>
+    apiFetch<{ ok: boolean; lists: TraktCustomListDTO[] }>('/api/v1/trakt/lists'),
+  getCuratedCatalog: () =>
+    apiFetch<CuratedCatalogResponse>('/api/v1/catalog/curated'),
+  traktStartDeviceAuth: () =>
+    apiFetch<TraktDeviceCodeResponse>('/api/v1/trakt/device/code', { method: 'POST' }),
+  traktPollDeviceAuth: (deviceCode: string) =>
+    apiFetch<TraktPollResponse>('/api/v1/trakt/device/poll', {
+      method: 'POST',
+      body: JSON.stringify({ deviceCode }),
+    }),
+  traktDisconnect: () => apiFetch<{ ok: boolean }>('/api/v1/trakt/disconnect', { method: 'POST' }),
+  traktSyncNow: () => apiFetch<TraktSyncResponse>('/api/v1/trakt/sync', { method: 'POST' }),
+  traktGetProfile: () => apiFetch<TraktProfileResponse>('/api/v1/trakt/profile'),
+  traktScrobble: (payload: {
+    action: 'start' | 'pause' | 'stop'
+    mediaItemId: string
+    season?: number
+    episode?: number
+    progressPct: number
+  }) =>
+    apiFetch<{ ok: boolean }>('/api/v1/trakt/scrobble', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+}

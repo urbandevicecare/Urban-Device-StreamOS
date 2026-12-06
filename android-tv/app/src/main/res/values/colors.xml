@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="youtube_red">#FFFF0000</color>
+    <color name="youtube_dark_bg">#FF0F0F0F</color>
+    <color name="white">#FFFFFFFF</color>
+</resources>

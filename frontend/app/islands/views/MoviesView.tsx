@@ -1,0 +1,139 @@
+import { useState, type Child } from 'hono/jsx'
+import type { TitleItem } from '../../data/catalog'
+import type { TasteProfile } from '../../data/personalization'
+import { rankTitlesByTaste } from '../../data/personalization'
+import type { PlayerLaunchPayload } from './LiveTvView'
+
+interface MoviesViewProps {
+  catalog: TitleItem[]
+  profile: TasteProfile
+  isLoggedIn?: boolean
+  myList: string[]
+  onToggleMyList: (id: string) => void
+  onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
+  onHoverAmbient: (color: string) => void
+  renderCard: (item: TitleItem, opts: { frameClass: string }) => Child
+}
+
+export default function MoviesView({
+  catalog,
+  profile,
+  isLoggedIn = false,
+  myList,
+  onToggleMyList,
+  onPlay,
+  onHoverAmbient,
+  renderCard,
+}: MoviesViewProps) {
+  const [filter, setFilter] = useState<'all' | 'real' | 'anime' | '4k'>('all')
+
+  const allMovies = rankTitlesByTaste(
+    catalog.filter((item) => item.format === 'movie'),
+    profile,
+  )
+
+  const marquee = allMovies[0]
+
+  const filtered = allMovies.filter((item) => {
+    if (filter === 'real') return item.origin === 'real'
+    if (filter === 'anime') return item.origin === 'anime'
+    if (filter === '4k') return item.quality.toLowerCase().includes('4k')
+    return true
+  })
+
+  return (
+    <div class="page-stack">
+      {/* Theatrical Marquee */}
+      {marquee && (
+        <section
+          class="cinema-marquee"
+          onMouseEnter={() => onHoverAmbient(marquee.ambient)}
+          onMouseLeave={() => onHoverAmbient('')}
+        >
+          <a href={`/title/${marquee.id}`} class="cinema-marquee-poster interactive-card">
+            <img src={marquee.poster} alt={marquee.title} />
+          </a>
+          <div class="cinema-marquee-info">
+            <div class="hero-badge-row">
+              <span class="badge-tag">TONIGHT&apos;S FEATURE</span>
+              <span class="badge-genre">{marquee.quality.toUpperCase()}</span>
+            </div>
+            <h1 class="split-hero-title">{marquee.title}</h1>
+            <div class="hero-meta">
+              {marquee.year} &nbsp;•&nbsp; {marquee.rating} &nbsp;•&nbsp; {marquee.duration ?? '2h+'} &nbsp;•&nbsp;{' '}
+              {marquee.studio}
+            </div>
+            <p class="hero-desc">{marquee.desc}</p>
+            <div class="hero-actions">
+              <button
+                type="button"
+                class="btn-primary"
+                onClick={() =>
+                  onPlay(
+                    {
+                      title: marquee.title,
+                      subtitle: `${marquee.year} • ${marquee.duration ?? 'Feature Film'}`,
+                      backdrop: marquee.backdrop || marquee.poster,
+                      progress: 0,
+                      timeText: marquee.duration ?? '2h 15m',
+                    },
+                    marquee,
+                  )
+                }
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                WATCH FILM
+              </button>
+              {isLoggedIn && (
+                <button type="button" class="btn-secondary" onClick={() => onToggleMyList(marquee.id)}>
+                  {myList.includes(marquee.id) ? '✓ SAVED' : '+ MY LIST'}
+                </button>
+              )}
+              <a href={`/title/${marquee.id}`} class="btn-ghost">
+                Details
+              </a>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Theatrical Poster Gallery */}
+      <section class="content-section">
+        <div class="section-header">
+          <div>
+            <div class="eyebrow-tag">
+              {profile.topGenres.length > 0
+                ? `TAILORED TO YOUR HISTORY: ${profile.topGenres.join(' • ').toUpperCase()}`
+                : 'THEATRICAL GALLERY'}
+            </div>
+            <h2 class="section-title">Movies</h2>
+          </div>
+          <div class="filter-pill">
+            {(
+              [
+                ['all', 'All'],
+                ['real', 'Live Action'],
+                ['anime', 'Animated'],
+                ['4k', '4K HDR'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                class={`filter-btn${filter === key ? ' active' : ''}`}
+                onClick={() => setFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div class="poster-grid">
+          {filtered.map((item) => renderCard(item, { frameClass: 'movie-tall-frame' }))}
+        </div>
+      </section>
+    </div>
+  )
+}

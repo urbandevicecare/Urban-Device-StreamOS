@@ -1,0 +1,1366 @@
+import { useEffect, useRef, useState, type Child } from 'hono/jsx'
+import {
+  ApiClient,
+  type ApiMediaItem,
+  type AuthUser,
+  type EpgRowDTO,
+  type LiveChannelDTO,
+  type TraktCustomListDTO,
+} from '../data/apiClient'
+import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
+import { formatIsoTime } from '../data/epg'
+import {
+  computeTasteProfile,
+  emptyWatchPrefs,
+  loadWatchPrefs,
+  rankTitlesByTaste,
+  recordChannelWatch,
+  recordLeagueWatch,
+  recordTitleWatch,
+  saveWatchPrefs,
+  type WatchPrefs,
+} from '../data/personalization'
+import type { ActivePlayerPayload } from './MediaPlayerStage'
+import WatchPlayerView from './WatchPlayerView'
+import AccountView from './views/AccountView'
+import AnimeView from './views/AnimeView'
+import LiveTvView, { type PlayerLaunchPayload } from './views/LiveTvView'
+import MoviesView from './views/MoviesView'
+import MyListView from './views/MyListView'
+import SeriesView from './views/SeriesView'
+import SportsView from './views/SportsView'
+
+export type NavTab = 'all' | 'channels' | 'sports' | 'anime' | 'series' | 'movies' | 'mylist' | 'account'
+
+const NAV_PATHS: Record<NavTab, string> = {
+  all: '/',
+  channels: '/live-tv',
+  sports: '/sports',
+  anime: '/anime',
+  series: '/series',
+  movies: '/movies',
+  mylist: '/my-list',
+  account: '/account',
+}
+
+function navFromPath(pathname: string): NavTab {
+  const entry = (Object.entries(NAV_PATHS) as Array<[NavTab, string]>).find(([, p]) => p === pathname)
+  return entry ? entry[0] : 'all'
+}
+
+interface BrowseAppProps {
+  catalog: ApiMediaItem[]
+  sportsGames: SportGame[]
+  sportsReplays: SportGame[]
+  initialChannels: ChannelItem[]
+  allLiveChannels: ChannelItem[]
+  liveChannels?: LiveChannelDTO[]
+  liveEpgRows?: EpgRowDTO[]
+  tvGuidePrograms: TvGuideProgram[]
+  initialContinueWatching: ContinueWatchingItem[]
+  initialUser?: AuthUser | null
+  supabaseEnabled?: boolean
+  supabaseUrl?: string
+  initialNav?: NavTab
+}
+
+const DEFAULT_AMBIENT = 'rgba(88, 108, 148, 0.24)'
+
+function setAmbient(color: string) {
+  if (typeof document !== 'undefined') {
+    document.documentElement.style.setProperty('--ambient-color', color || DEFAULT_AMBIENT)
+  }
+}
+
+function ScrollableRow({ children, label }: { children: Child; label: string }) {
+  const trackRef = useRef<HTMLDivElement | null>(null)
+
+  const scrollByDir = (dir: -1 | 1) => {
+    const el = trackRef.current
+    if (!el) return
+    const step = Math.max(320, el.clientWidth * 0.78)
+    if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 8) {
+      el.scrollTo({ left: 0, behavior: 'smooth' })
+    } else if (dir === -1 && el.scrollLeft <= 8) {
+      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' })
+    } else {
+      el.scrollBy({ left: dir * step, behavior: 'smooth' })
+    }
+  }
+
+  return (
+    <div class="row-carousel">
+      <button type="button" class="row-arrow prev" aria-label={`Scroll ${label} left`} onClick={() => scrollByDir(-1)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m15 18-6-6 6-6" />
+        </svg>
+      </button>
+      <div ref={trackRef} class="row-track">
+        {children}
+      </div>
+      <button type="button" class="row-arrow next" aria-label={`Scroll ${label} right`} onClick={() => scrollByDir(1)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m9 18 6-6-6-6" />
+        </svg>
+      </button>
+    </div>
+  )
+}
+
+export default function BrowseApp({
+  catalog: initialCatalog,
+  sportsGames,
+  sportsReplays,
+  initialChannels,
+  allLiveChannels,
+  liveChannels: initialLiveChannels = [],
+  liveEpgRows: initialLiveEpgRows = [],
+  tvGuidePrograms,
+  initialContinueWatching,
+  initialUser = null,
+  supabaseEnabled: initialSupabaseEnabled = false,
+  supabaseUrl: initialSupabaseUrl = undefined,
+  initialNav = 'all',
+}: BrowseAppProps) {
+  const [nav, setNav] = useState<NavTab>(initialNav)
+  const [catalog, setCatalog] = useState<ApiMediaItem[]>(initialCatalog)
+  const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
+  const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
+  const [supabaseEnabled, setSupabaseEnabled] = useState(initialSupabaseEnabled)
+  const [supabaseUrl, setSupabaseUrl] = useState<string | undefined>(initialSupabaseUrl)
+  const [traktEnabled, setTraktEnabled] = useState(false)
+  const [traktOAuthEnabled, setTraktOAuthEnabled] = useState(false)
+  const [traktLists, setTraktLists] = useState<TraktCustomListDTO[]>([])
+  const [dismissedIds, setDismissedIds] = useState<string[]>([])
+  const [curatedSpotlight, setCuratedSpotlight] = useState<{ enabled: boolean; title: string; items: ApiMediaItem[] } | null>(null)
+  const [recTopGenres, setRecTopGenres] = useState<string[]>([])
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
+  const [trendingFilter, setTrendingFilter] = useState<'all' | 'series' | 'movie'>('all')
+  const [seriesFilter, setSeriesFilter] = useState<'all' | 'real' | 'anime'>('all')
+  const [moviesFilter, setMoviesFilter] = useState<'all' | 'real' | 'anime'>('all')
+  const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(initialContinueWatching)
+  const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
+  const [myList, setMyList] = useState<string[]>([])
+  const [favorites, setFavorites] = useState<string[]>([])
+  const [postLoginPath, setPostLoginPath] = useState<string | null>(null)
+  const [loginPrompt, setLoginPrompt] = useState<string | undefined>(undefined)
+  const isLoggedIn = Boolean(currentUser)
+  const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
+  const [clock, setClock] = useState('8:14 PM')
+  const [activeTrendingId, setActiveTrendingId] = useState<string>('')
+  const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
+  const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
+  const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
+  const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
+
+  const channelDialogRef = useRef<HTMLDialogElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+
+  const syncUserState = async (user: AuthUser | null) => {
+    setCurrentUser(user)
+    if (user && user.status === 'approved') {
+      try {
+        const [cwRes, listsRes, recRes] = await Promise.all([
+          ApiClient.getContinueWatching(),
+          ApiClient.getLists(),
+          ApiClient.getRecommendations(),
+        ])
+        if (cwRes.items) setContinueWatching(cwRes.items)
+        if (listsRes.myList) setMyList(listsRes.myList)
+        if (listsRes.favorites) setFavorites(listsRes.favorites)
+        if (recRes.topGenres) setRecTopGenres(recRes.topGenres)
+        if (user.traktConnected) {
+          void ApiClient.traktGetCustomLists()
+            .then((res) => {
+              if (res.ok && Array.isArray(res.lists)) setTraktLists(res.lists)
+            })
+            .catch(() => {})
+        } else {
+          setTraktLists([])
+        }
+      } catch {
+        // Fallback to local state
+      }
+      if (postLoginPath && typeof window !== 'undefined') {
+        const target = postLoginPath
+        setPostLoginPath(null)
+        setLoginPrompt(undefined)
+        setNav(navFromPath(target))
+        window.history.replaceState(null, '', target)
+      }
+    } else if (!user) {
+      setContinueWatching([])
+      setMyList([])
+      setFavorites([])
+      setRecTopGenres([])
+      setTraktLists([])
+      setDismissedIds([])
+    }
+  }
+
+  const refreshAuthConfig = async () => {
+    try {
+      const me = await ApiClient.getMe()
+      setSupabaseEnabled(Boolean(me.supabaseEnabled))
+      setSupabaseUrl(me.supabaseUrl)
+      setTraktEnabled(Boolean(me.traktEnabled))
+      setTraktOAuthEnabled(Boolean(me.traktOAuthEnabled))
+      await syncUserState(me.authenticated && me.user ? me.user : null)
+    } catch {
+      // Ignore offline error
+    }
+  }
+
+  const refreshBackendCatalog = async () => {
+    try {
+      const [catRes, chRes, epgRes, curRes] = await Promise.all([
+        ApiClient.getCatalog(),
+        ApiClient.getLiveChannels('', 120, 0),
+        ApiClient.getLiveEPG(),
+        ApiClient.getCuratedCatalog().catch(() => null),
+      ])
+      if (catRes.ok && Array.isArray(catRes.items)) {
+        setCatalog(catRes.items)
+      }
+      if (chRes.ok && Array.isArray(chRes.channels)) {
+        setLiveChannels(chRes.channels)
+      }
+      if (epgRes.ok && Array.isArray(epgRes.rows)) {
+        setLiveEpgRows(epgRes.rows)
+      }
+      if (curRes && curRes.ok) {
+        setCuratedSpotlight({ enabled: curRes.enabled, title: curRes.title, items: curRes.items ?? [] })
+      }
+    } catch {
+      // Go API offline -> SSR catalog & local channels remain active
+    }
+  }
+
+  useEffect(() => {
+    setWatchPrefs(loadWatchPrefs())
+    if (typeof window !== 'undefined' && window.AndroidHub) {
+      setInAndroidHub(true)
+    }
+    if (typeof window !== 'undefined' && window.location.search) {
+      const params = new URLSearchParams(window.location.search)
+      const nextParam = params.get('next')
+      if (nextParam && nextParam.startsWith('/')) {
+        setPostLoginPath(nextParam)
+        setLoginPrompt('Sign in to access your saved lists and personalized recommendations.')
+      }
+    }
+    try {
+      const rawPinned = localStorage.getItem('streamos_pinned_channels_v1')
+      if (rawPinned) {
+        const parsed = JSON.parse(rawPinned) as unknown
+        if (Array.isArray(parsed)) {
+          setPinnedChannelIds(parsed.filter((x): x is string => typeof x === 'string'))
+        }
+      }
+    } catch {
+      // Ignore invalid localStorage
+    }
+    const onPopState = () => {
+      setNav(navFromPath(window.location.pathname))
+    }
+    window.addEventListener('popstate', onPopState)
+
+    const init = async () => {
+      // Handle Supabase OAuth callback fragment (#access_token=...) if present
+      if (typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
+        const hashParams = new URLSearchParams(window.location.hash.slice(1))
+        const accessToken = hashParams.get('access_token')
+        if (accessToken) {
+          try {
+            const authRes = await ApiClient.verifySupabase(accessToken)
+            window.history.replaceState(null, '', window.location.pathname)
+            await syncUserState(authRes.user)
+          } catch {
+            // Ignore failed token
+          }
+        }
+      }
+
+      try {
+        const me = await ApiClient.getMe()
+        setSupabaseEnabled(Boolean(me.supabaseEnabled))
+        setSupabaseUrl(me.supabaseUrl)
+        setTraktEnabled(Boolean(me.traktEnabled))
+        setTraktOAuthEnabled(Boolean(me.traktOAuthEnabled))
+        if (me.authenticated && me.user) {
+          await syncUserState(me.user)
+        }
+      } catch {
+        // Go API optional offline fallback
+      }
+      await refreshBackendCatalog()
+    }
+    void init()
+
+    // Auto-refresh Live TV & "ON NOW" EPG every 90s so program rollovers stay current
+    const epgRefreshTimer = window.setInterval(() => {
+      void Promise.all([ApiClient.getLiveChannels('', 120, 0), ApiClient.getLiveEPG()])
+        .then(([chRes, epgRes]) => {
+          if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
+          if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
+        })
+        .catch(() => {})
+    }, 90000)
+
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.clearInterval(epgRefreshTimer)
+    }
+  }, [])
+
+  useEffect(() => {
+    const updateClock = () => {
+      setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+    }
+    updateClock()
+    const timer = setInterval(updateClock, 30000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (searchOpen && searchInputRef.current) {
+      searchInputRef.current.focus()
+    }
+  }, [searchOpen])
+
+  // Android TV Remote Back integration (KeyHandler.kt):
+  // Closes open search/dialogs or returns to Home before allowing double-Back Hub Switcher drawer
+  useEffect(() => {
+    if (typeof window === 'undefined' || activeWatch) return
+    window.handleBack = () => {
+      if (channelDialogRef.current?.open) {
+        channelDialogRef.current.close()
+        return true
+      }
+      if (searchOpen || searchQuery.trim() !== '') {
+        setSearchOpen(false)
+        setSearchQuery('')
+        return true
+      }
+      if (nav !== 'all') {
+        switchNav('all')
+        return true
+      }
+      return false
+    }
+    return () => {
+      delete window.handleBack
+    }
+  }, [activeWatch, searchOpen, searchQuery, nav])
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim()
+    if (trimmed.length < 2) {
+      setRemoteSearchItems([])
+      return
+    }
+    const timer = setTimeout(() => {
+      void fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
+        .then(async (r) => {
+          if (!r.ok) return null
+          return (await r.json()) as {
+            ok?: boolean
+            items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
+          }
+        })
+        .then((res) => {
+          if (!res?.ok || !res.items) return
+          const mapped: ApiMediaItem[] = res.items.map((it) => ({
+            id: it.id,
+            title: it.title,
+            type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
+            category: it.type === 'movie' ? 'movies' : 'anime',
+            format: it.type === 'movie' ? 'movie' : 'series',
+            origin: 'anime',
+            provider: it.provider,
+            detailUrl: it.detailUrl,
+            badge: it.badge,
+            genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
+            rating: it.rating || 'HD',
+            year: 2025,
+            episodesCount: it.totalEps || 1,
+            duration: it.duration,
+            studio: it.provider === 'ld' ? 'LuciferDonghua' : 'AnimeHeaven',
+            quality: 'HD',
+            desc: it.desc,
+            poster: it.poster,
+            backdrop: it.banner || it.poster,
+            ambient: 'rgba(88, 108, 148, 0.28)',
+            suggestions: [],
+          }))
+          setRemoteSearchItems(mapped)
+        })
+        .catch(() => {})
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [searchQuery])
+
+  const togglePinChannel = (id: string) => {
+    setPinnedChannelIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+      try {
+        localStorage.setItem('streamos_pinned_channels_v1', JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      return next
+    })
+  }
+
+  const homeChannels = (() => {
+    if (pinnedChannelIds.length === 0) return liveChannels.slice(0, 7)
+    const pinned = pinnedChannelIds
+      .map((id) => liveChannels.find((c) => c.id === id))
+      .filter((c): c is LiveChannelDTO => Boolean(c))
+    const rest = liveChannels.filter((c) => !pinnedChannelIds.includes(c.id))
+    return [...pinned, ...rest].slice(0, 7)
+  })()
+
+  const homeOnNowItems = (() => {
+    const withRealSlots = liveEpgRows
+      .filter((row) => row.slots && row.slots.length > 0)
+      .map((row) => {
+        const slot = row.slots.find((s) => s.isLiveNow) ?? row.slots[0]
+        return {
+          id: slot.id,
+          channelId: row.channel.id,
+          channelName: row.channel.name,
+          title: slot.title,
+          backdrop: slot.backdrop || row.channel.nowIcon || row.channel.logoUrl || '',
+          ambient: slot.ambient || 'rgba(56, 102, 184, 0.28)',
+          isLiveNow: Boolean(slot.isLiveNow ?? true),
+          timeSlot: slot.isLiveNow ? 'ON NOW' : formatIsoTime(slot.startTime) || 'UPCOMING',
+          endLabel: formatIsoTime(slot.endTime),
+          progressPct: slot.progressPct ?? 0,
+          streamUrl: row.channel.streamUrl,
+          sourceType: row.channel.sourceType ?? 'hls',
+        }
+      })
+    if (withRealSlots.length > 0) return withRealSlots.slice(0, 4)
+
+    // Fallback to channels that already have lateral nowPlaying metadata
+    return liveChannels
+      .filter((ch) => Boolean(ch.nowPlaying))
+      .slice(0, 4)
+      .map((ch) => ({
+        id: ch.id,
+        channelId: ch.id,
+        channelName: ch.name,
+        title: ch.nowPlaying || ch.name,
+        backdrop: ch.nowIcon || ch.logoUrl || '',
+        ambient: 'rgba(56, 102, 184, 0.28)',
+        isLiveNow: true,
+        timeSlot: 'ON NOW',
+        endLabel: formatIsoTime(ch.nowEnd),
+        progressPct: ch.nowProgressPct ?? 0,
+        streamUrl: ch.streamUrl,
+        sourceType: ch.sourceType ?? 'hls',
+      }))
+  })()
+
+  const byId = (id: string) => catalog.find((item) => item.id === id)
+  const heroItem =
+    catalog.find(
+      (i) =>
+        i.format === 'series' &&
+        (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
+    ) ??
+    catalog[0] ??
+    byId('berserk')
+  const heroBadgeLabel = heroItem?.priorityTags?.includes('popular_today')
+    ? 'POPULAR TODAY'
+    : heroItem?.priorityTags?.includes('latest_release')
+      ? 'LATEST RELEASE'
+      : 'FEATURED'
+
+  const liveSportsChannels = liveChannels.filter((c) => (c.category ?? '').toLowerCase() === 'sports' && Boolean(c.streamUrl))
+  const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
+
+  const q = searchQuery.trim().toLowerCase()
+  const localSearchResults = q
+    ? catalog.filter(
+        (item) =>
+          item.title.toLowerCase().includes(q) ||
+          item.genres.some((g) => g.toLowerCase().includes(q)) ||
+          item.type.toLowerCase().includes(q),
+      )
+    : []
+  const searchResults = q
+    ? [
+        ...localSearchResults,
+        ...remoteSearchItems.filter((r) => !localSearchResults.some((l) => l.id === r.id)),
+      ]
+    : []
+
+  const trendingItems = catalog
+    .filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter))
+    .slice(0, 14)
+
+  const seriesItems = catalog
+    .filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter))
+
+  const movieItems = catalog
+    .filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter))
+
+  const genreBuckets = [
+    { label: 'Dark Fantasy & Action', match: (i: TitleItem) => i.genres.includes('Dark Fantasy') || i.genres.includes('Action') },
+    { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => i.genres.includes('Sci-Fi') || i.genres.includes('Thriller') },
+    { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
+    { label: 'Top Rated Animation', match: (i: TitleItem) => i.origin === 'anime' },
+    { label: 'Romance', match: (i: TitleItem) => i.genres.includes('Romance') },
+    { label: 'Action', match: (i: TitleItem) => i.genres.includes('Action') },
+  ]
+  const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
+  const genreItems = catalog.filter(currentGenre.match)
+
+  const favoriteItems = catalog.filter((item) => favorites.includes(item.id))
+
+  const toggleMyList = (id: string) => {
+    setMyList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    if (currentUser?.status === 'approved') {
+      void ApiClient.toggleList(id, 'mylist').catch(() => {})
+    }
+  }
+
+  const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
+
+  const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
+    const apiItem = (item ?? (data.mediaItemId ? byId(data.mediaItemId) : undefined)) as ApiMediaItem | undefined
+    const primarySource = apiItem?.sources?.[0]
+    const enriched: ActivePlayerPayload = {
+      ...data,
+      mediaItemId: item?.id ?? data.mediaItemId,
+      mediaItem: apiItem,
+      streamUrl: data.streamUrl ?? primarySource?.url,
+      sourceType: data.sourceType ?? primarySource?.sourceType,
+    }
+    setWatchPrefs((prev) => {
+      let next = prev
+      if (item) next = recordTitleWatch(next, item)
+      if (data.channelId) next = recordChannelWatch(next, data.channelId)
+      if (data.league) next = recordLeagueWatch(next, data.league)
+      saveWatchPrefs(next)
+      return next
+    })
+    if (currentUser?.status === 'approved') {
+      void ApiClient.recordProgress({
+        mediaItemId: enriched.mediaItemId,
+        channelId: enriched.channelId,
+        progressPct: Math.max(15, enriched.progress || 15),
+      }).catch(() => {})
+    }
+    setActiveWatch(enriched)
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const switchNav = (nextNav: NavTab) => {
+    setActiveWatch(null)
+    if (nextNav === 'mylist' && !isLoggedIn) {
+      setPostLoginPath('/my-list')
+      setLoginPrompt('Sign in to view and manage My List.')
+      setNav('account')
+      if (typeof window !== 'undefined') {
+        window.history.pushState({ nav: 'account' }, '', '/account?next=%2Fmy-list')
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
+      return
+    }
+    if (nextNav === nav) return
+    setNav(nextNav)
+    if (typeof window !== 'undefined') {
+      const targetPath = NAV_PATHS[nextNav]
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({ nav: nextNav }, '', targetPath)
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  const renderPosterCard = (
+    item: TitleItem,
+    opts: { frameClass: string; showHeart?: boolean; isSpotlight?: boolean; showSeriesOverlay?: boolean; onHighlight?: () => void },
+  ) => {
+    const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
+    return (
+      <a
+        key={item.id}
+        href={`/title/${item.id}`}
+        class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
+        onMouseEnter={() => {
+          setAmbient(item.ambient)
+          opts.onHighlight?.()
+        }}
+        onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
+        onFocus={() => {
+          setAmbient(item.ambient)
+          opts.onHighlight?.()
+        }}
+        onBlur={() => setAmbient(DEFAULT_AMBIENT)}
+      >
+        <div class={`card-frame ${opts.frameClass}`}>
+          <img src={item.poster} alt={item.title} loading="lazy" />
+          {opts.showHeart ? (
+            <span class="heart-badge">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="#fff">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+              </svg>
+            </span>
+          ) : item.badge ? (
+            <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>
+          ) : null}
+
+          {opts.showSeriesOverlay ? (
+            <div class="series-wide-overlay">
+              <div class="series-wide-title">{item.title}</div>
+              <div class="series-wide-meta">
+                {item.genres[0]} • {item.seasonsCount} Season{(item.seasonsCount ?? 1) > 1 ? 's' : ''} • {item.episodesCount} Episodes
+              </div>
+            </div>
+          ) : (
+            <div class="hover-overlay">
+              <div class="hover-overlay-meta">
+                {item.year} • {item.rating}
+              </div>
+              <div class="hover-overlay-sub">
+                {item.genres.join(' • ')} • {detailText}
+              </div>
+            </div>
+          )}
+        </div>
+        {!opts.showSeriesOverlay && <div class="poster-name">{item.title}</div>}
+      </a>
+    )
+  }
+
+  const pageBackdrop = (() => {
+    if (nav === 'channels' || nav === 'sports') {
+      return liveEpgRows[0]?.slots[0]?.backdrop || heroItem?.backdrop || ''
+    }
+    if (nav === 'anime') {
+      const top = rankTitlesByTaste(catalog.filter((i) => i.origin === 'anime'), tasteProfile)[0]
+      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
+    }
+    if (nav === 'series') {
+      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'series'), tasteProfile)[0]
+      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
+    }
+    if (nav === 'movies') {
+      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'movie'), tasteProfile)[0]
+      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
+    }
+    if (nav === 'mylist') {
+      const topId = activeCW[0]?.id ?? myList[0] ?? favorites[0]
+      const top = topId ? byId(topId) : undefined
+      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
+    }
+    return heroItem?.backdrop || ''
+  })()
+
+  return (
+    <>
+      <header class="topbar">
+        <nav class="nav-group" aria-label="Primary navigation">
+          <button
+            type="button"
+            class="icon-btn"
+            aria-label="Search titles"
+            onClick={() => {
+              if (searchOpen) setSearchQuery('')
+              setSearchOpen(!searchOpen)
+            }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+          </button>
+
+          {searchOpen && (
+            <div class="search-wrap">
+              <input
+                ref={searchInputRef}
+                type="search"
+                class="search-input"
+                placeholder="Search anime, series, movies..."
+                value={searchQuery}
+                onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+              />
+            </div>
+          )}
+
+          <div class="nav-pills" role="tablist">
+            {(
+              [
+                ['all', 'Home'],
+                ['channels', 'Live TV'],
+                ['sports', 'Sports'],
+                ['anime', 'Anime'],
+                ['series', 'Series'],
+                ['movies', 'Movies'],
+                ...(isLoggedIn ? ([['mylist', 'My List']] as const) : []),
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                class={`nav-pill${nav === key ? ' active' : ''}`}
+                role="tab"
+                aria-selected={nav === key}
+                onClick={() => switchNav(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </nav>
+
+        <div class="status-right">
+          {inAndroidHub && (
+            <button
+              type="button"
+              class="nav-pill"
+              onClick={() => window.AndroidHub?.openSwitcher?.()}
+            >
+              ⇄ YouTube TV
+            </button>
+          )}
+          <button
+            type="button"
+            class={`nav-pill account-nav-pill${nav === 'account' ? ' active' : ''}`}
+            onClick={() => switchNav('account')}
+          >
+            {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
+            {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
+          </button>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+            <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+            <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+            <line x1="12" y1="20" x2="12.01" y2="20" />
+          </svg>
+          <span>{clock}</span>
+        </div>
+      </header>
+
+      <main class="view-container">
+        {activeWatch ? (
+          <WatchPlayerView
+            initial={activeWatch}
+            liveChannels={liveChannels}
+            liveEpgRows={liveEpgRows}
+            relatedItems={catalog.filter((c) => c.id !== activeWatch.mediaItemId)}
+            isLoggedIn={isLoggedIn}
+            inMyList={Boolean(activeWatch.mediaItemId && myList.includes(activeWatch.mediaItemId))}
+            isAdmin={Boolean(currentUser && currentUser.role === 'admin' && currentUser.status === 'approved')}
+            onToggleMyList={toggleMyList}
+            onSelectChannel={(ch) =>
+              openPlayer({
+                title: ch.name,
+                subtitle: ch.nowPlaying || 'Live Broadcast',
+                backdrop: ch.nowIcon || ch.logoUrl || '',
+                progress: ch.nowProgressPct ?? 100,
+                timeText: 'LIVE',
+                channelId: ch.id,
+                streamUrl: ch.streamUrl,
+                sourceType: ch.sourceType ?? 'hls',
+              })
+            }
+            onSelectItem={(item) =>
+              openPlayer(
+                {
+                  title: item.title,
+                  subtitle: item.format === 'series' ? 'Episode 1' : item.type,
+                  backdrop: item.backdrop || item.poster,
+                  progress: 15,
+                  timeText: item.duration || 'HD',
+                },
+                item,
+              )
+            }
+            onItemDeactivated={(kind, id) => {
+              if (kind === 'channel') {
+                setLiveChannels((prev) => prev.filter((c) => c.id !== id))
+                setLiveEpgRows((prev) => prev.filter((r) => r.channel.id !== id))
+              } else {
+                setCatalog((prev) => prev.filter((m) => m.id !== id))
+                setContinueWatching((prev) => prev.filter((cw) => cw.id !== id))
+              }
+            }}
+            onClose={() => setActiveWatch(null)}
+          />
+        ) : (
+        <div key={q ? 'search' : nav} class="page-transition-stage">
+        {nav !== 'all' && !q && (
+          <div class="hero-art page-hero-art" aria-hidden="true">
+            <img src={pageBackdrop} alt="" />
+          </div>
+        )}
+        {nav === 'all' && !q && heroItem && (
+          <section class="hero" aria-label="Featured title">
+            <div class="hero-art">
+              <img src={heroItem.backdrop} alt={heroItem.title} />
+            </div>
+            <div class="hero-content">
+              <div class="hero-badge-row">
+                <span class="badge-tag">{heroBadgeLabel}</span>
+                <span class="badge-genre">{heroItem.genres.join(' • ').toUpperCase()}</span>
+              </div>
+              <h1 class="hero-title">{heroItem.title}</h1>
+              <div class="hero-meta">
+                {heroItem.rating} &nbsp;•&nbsp; {heroItem.year} &nbsp;•&nbsp; {heroItem.seasonsCount ?? 1} Season &nbsp;•&nbsp; {heroItem.episodesCount} Episodes
+              </div>
+              <p class="hero-desc">{heroItem.desc}</p>
+              <div class="hero-actions">
+                <button
+                  type="button"
+                  class="btn-primary"
+                  onClick={() =>
+                    openPlayer(
+                      {
+                        title: heroItem.title,
+                        subtitle: heroItem.format === 'series' ? 'Episode 1 • Stream Now' : heroItem.type,
+                        backdrop: heroItem.backdrop,
+                        progress: 15,
+                        timeText: heroItem.duration || 'HD',
+                      },
+                      heroItem,
+                    )
+                  }
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                  PLAY
+                </button>
+                {isLoggedIn && (
+                  <button type="button" class="btn-secondary" onClick={() => toggleMyList(heroItem.id)}>
+                    <span>{myList.includes(heroItem.id) ? '✓' : '+'}</span>{' '}
+                    <span>{myList.includes(heroItem.id) ? 'IN MY LIST' : 'MY LIST'}</span>
+                  </button>
+                )}
+                <a href={`/title/${heroItem.id}`} class="btn-ghost">
+                  Details
+                </a>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Search Results</h2>
+              <span class="section-count">
+                {searchResults.length} result{searchResults.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div class="poster-grid">
+              {searchResults.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </div>
+          </section>
+        )}
+
+        {/* Continue Watching — hidden automatically if empty or logged out */}
+        {isLoggedIn && activeCW.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Continue Watching</h2>
+            </div>
+            <ScrollableRow label="Continue Watching">
+              {activeCW.map((cw) => {
+                const item = byId(cw.id)
+                if (!item) return null
+                return (
+                  <div
+                    key={cw.id}
+                    class="cw-card interactive-card"
+                    onMouseEnter={() => setAmbient(item.ambient)}
+                    onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                  >
+                    <a href={`/title/${item.id}`} class="cw-thumb" aria-label={`Resume ${cw.label}`}>
+                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" />
+                      <div class="cw-play-dot">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
+                          <polygon points="6 4 20 12 6 20 6 4" />
+                        </svg>
+                      </div>
+                      <div class="cw-progress-track">
+                        <div class="cw-progress-fill" style={`width: ${cw.progress}%`} />
+                      </div>
+                    </a>
+                    <button
+                      type="button"
+                      class="cw-remove-btn"
+                      title="Remove from Continue Watching"
+                      aria-label={`Remove ${item.title} from Continue Watching`}
+                      onClick={() => setContinueWatching((prev) => prev.filter((x) => x.id !== cw.id))}
+                    >
+                      ×
+                    </button>
+                    <div class="cw-label">
+                      <span>{cw.label}</span>
+                      <span class="cw-sub">{cw.remaining}</span>
+                    </div>
+                  </div>
+                )
+              })}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* My Channels & Live TV */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">My Channels &amp; Live TV</h2>
+            </div>
+            <div class="channels-row">
+              <button type="button" class="channel-tile" onClick={() => channelDialogRef.current?.showModal()}>
+                <div class="channel-box add-tile">+</div>
+                <div class="ch-name">Add Channel</div>
+              </button>
+              {homeChannels.map((ch) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  class="channel-tile"
+                  onClick={() =>
+                    openPlayer({
+                      title: ch.name,
+                      subtitle: ch.nowPlaying || 'Live Broadcast',
+                      backdrop: ch.nowIcon || ch.logoUrl || '',
+                      progress: ch.nowProgressPct ?? 100,
+                      timeText: 'LIVE',
+                      channelId: ch.id,
+                      streamUrl: ch.streamUrl,
+                      sourceType: ch.sourceType ?? (ch.streamUrl ? 'hls' : undefined),
+                    })
+                  }
+                >
+                  <div class="channel-box">
+                    <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                    {ch.logoUrl ? (
+                      <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" />
+                    ) : (
+                      <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                    )}
+                  </div>
+                  <div class="ch-name">{ch.name}</div>
+                </button>
+              ))}
+            </div>
+            <div class="home-guide-strip">
+              {homeOnNowItems.map((prog) => (
+                <button
+                  key={prog.id}
+                  type="button"
+                  class="home-guide-pill interactive-card"
+                  onMouseEnter={() => setAmbient(prog.ambient)}
+                  onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                  onClick={() =>
+                    openPlayer({
+                      title: `${prog.channelName} — ${prog.title}`,
+                      subtitle: prog.endLabel ? `${prog.channelName} • until ${prog.endLabel}` : prog.channelName,
+                      backdrop: prog.backdrop,
+                      progress: prog.progressPct || 100,
+                      timeText: prog.isLiveNow ? 'LIVE' : prog.timeSlot,
+                      channelId: prog.channelId,
+                      streamUrl: prog.streamUrl,
+                      sourceType: prog.sourceType,
+                    })
+                  }
+                >
+                  <span class={`guide-time-pill${prog.isLiveNow ? ' live' : ''}`}>
+                    {prog.isLiveNow ? '● ON NOW' : prog.timeSlot}
+                  </span>
+                  <span class="home-guide-title">{prog.title}</span>
+                  <span class="home-guide-ch">{prog.channelName}</span>
+                  {prog.endLabel && <span class="home-guide-end">until {prog.endLabel}</span>}
+                  {prog.isLiveNow && prog.progressPct > 0 && (
+                    <span class="home-guide-progress" aria-hidden="true">
+                      <span style={`width: ${prog.progressPct}%`} />
+                    </span>
+                  )}
+                </button>
+              ))}
+              <button type="button" class="home-guide-more interactive-card" onClick={() => switchNav('channels')}>
+                Full Guide →
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Live Sports & Matchday — driven strictly by verified Live Sports streams */}
+        {liveSportsChannels.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Live Sports &amp; Matchday</h2>
+            </div>
+            <ScrollableRow label="Live Sports">
+              {liveSportsChannels.slice(0, 10).map((ch, idx) => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  class={`sport-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
+                  onMouseEnter={() => setAmbient('rgba(16, 135, 92, 0.32)')}
+                  onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                  onClick={() =>
+                    openPlayer({
+                      title: ch.name,
+                      subtitle: ch.nowPlaying || 'Live Sports Broadcast',
+                      backdrop: ch.nowIcon || ch.logoUrl || '',
+                      progress: ch.nowProgressPct ?? 100,
+                      timeText: 'LIVE',
+                      channelId: ch.id,
+                      league: 'Sports',
+                      streamUrl: ch.streamUrl,
+                      sourceType: ch.sourceType ?? 'hls',
+                    })
+                  }
+                >
+                  <span class="sport-status-pill live">● LIVE</span>
+                  <div class="sport-title">{ch.name}</div>
+                  <div class="sport-sub">{ch.nowPlaying || 'Live Broadcast'}</div>
+                </button>
+              ))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* My Favorites (1:1 Boxed Square Ratio) */}
+        {isLoggedIn && favoriteItems.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">My Favorites</h2>
+            </div>
+            <ScrollableRow label="My Favorites">
+              {favoriteItems.map((item) => renderPosterCard(item, { frameClass: 'fav-frame', showHeart: true }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Curated Pinned Trakt List Spotlight (only shown when Admin configures Trakt + Pinned List) */}
+        {curatedSpotlight?.enabled && curatedSpotlight.items.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Curated Spotlight: {curatedSpotlight.title}</h2>
+            </div>
+            <ScrollableRow label={`Curated Spotlight: ${curatedSpotlight.title}`}>
+              {curatedSpotlight.items.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Trending Anime & Donghua */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Trending Anime &amp; Donghua</h2>
+              <div class="filter-pill">
+                {(['all', 'series', 'movie'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    class={`filter-btn${trendingFilter === f ? ' active' : ''}`}
+                    onClick={() => setTrendingFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'series' ? 'Series' : 'Movies'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ScrollableRow label="Trending Anime and Donghua">
+              {trendingItems.map((item, idx) => {
+                const isActive = trendingItems.some((t) => t.id === activeTrendingId)
+                  ? item.id === activeTrendingId
+                  : idx === 0
+                return renderPosterCard(item, {
+                  frameClass: 'poster-frame',
+                  isSpotlight: isActive,
+                  onHighlight: () => setActiveTrendingId(item.id),
+                })
+              })}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Series (Wide 16:9 Cards) */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Series</h2>
+              <div class="filter-pill">
+                {(['all', 'real', 'anime'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    class={`filter-btn${seriesFilter === f ? ' active' : ''}`}
+                    onClick={() => setSeriesFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'real' ? 'Real' : 'Anime'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ScrollableRow label="Series">
+              {seriesItems.map((item) =>
+                renderPosterCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }),
+              )}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Movies (Tall Theatrical 2:3 Posters) */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Movies</h2>
+              <div class="filter-pill">
+                {(['all', 'real', 'anime'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    class={`filter-btn${moviesFilter === f ? ' active' : ''}`}
+                    onClick={() => setMoviesFilter(f)}
+                  >
+                    {f === 'all' ? 'All' : f === 'real' ? 'Real' : 'Anime'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <ScrollableRow label="Movies">
+              {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Explore by Genre Row (with Genre Pills + Cycle Controls) */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Explore by Genre</h2>
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Previous genre"
+                onClick={() => {
+                  setGenreDir('prev')
+                  setActiveGenreIdx((i) => (i - 1 + genreBuckets.length) % genreBuckets.length)
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <div class="filter-pill" role="tablist" aria-label="Genre filter">
+                {genreBuckets.map((g, idx) => (
+                  <button
+                    key={g.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === activeGenreIdx}
+                    class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
+                    onClick={() => {
+                      setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
+                      setActiveGenreIdx(idx)
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Next genre"
+                onClick={() => {
+                  setGenreDir('next')
+                  setActiveGenreIdx((i) => (i + 1) % genreBuckets.length)
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+            <div key={currentGenre.label} class={genreDir === 'next' ? 'genre-stage-next' : 'genre-stage-prev'}>
+              <ScrollableRow label={currentGenre.label}>
+                {genreItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              </ScrollableRow>
+            </div>
+          </section>
+        )}
+
+        {/* Dedicated Minimalist Pages for Each Menu Item */}
+        {nav === 'channels' && !q && (
+          <LiveTvView
+            allChannels={allLiveChannels}
+            liveChannels={liveChannels}
+            liveEpgRows={liveEpgRows}
+            guidePrograms={[]}
+            liveAndUpcomingSports={[]}
+            recentReplays={[]}
+            profile={tasteProfile}
+            onPlay={(payload) => openPlayer(payload)}
+            onManageChannels={() => channelDialogRef.current?.showModal()}
+            onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+          />
+        )}
+
+        {nav === 'sports' && !q && (
+          <SportsView
+            liveChannels={liveChannels}
+            liveAndUpcoming={[]}
+            replays={[]}
+            profile={tasteProfile}
+            onPlay={(payload) => openPlayer(payload)}
+            onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+          />
+        )}
+
+        {nav === 'anime' && !q && (
+          <AnimeView
+            catalog={catalog}
+            profile={tasteProfile}
+            isLoggedIn={isLoggedIn}
+            myList={myList}
+            onToggleMyList={toggleMyList}
+            onPlay={openPlayer}
+            onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+            renderCard={(item, opts) => renderPosterCard(item, opts)}
+          />
+        )}
+
+        {nav === 'series' && !q && (
+          <SeriesView
+            catalog={catalog}
+            continueWatching={activeCW}
+            profile={tasteProfile}
+            onPlay={openPlayer}
+            onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+            renderCard={(item, opts) => renderPosterCard(item, opts)}
+          />
+        )}
+
+        {nav === 'movies' && !q && (
+          <MoviesView
+            catalog={catalog}
+            profile={tasteProfile}
+            isLoggedIn={isLoggedIn}
+            myList={myList}
+            onToggleMyList={toggleMyList}
+            onPlay={openPlayer}
+            onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+            renderCard={(item, opts) => renderPosterCard(item, opts)}
+          />
+        )}
+
+        {nav === 'mylist' && !q && (
+          isLoggedIn ? (
+            <MyListView
+              catalog={catalog}
+              continueWatching={activeCW}
+              myList={myList}
+              favorites={favorites}
+              traktLists={traktLists}
+              dismissedIds={dismissedIds}
+              profile={tasteProfile}
+              onRemoveContinueWatching={(id) => {
+                setContinueWatching((prev) => prev.filter((x) => x.id !== id))
+                if (currentUser?.status === 'approved') {
+                  void ApiClient.deleteHistory(id).catch(() => {})
+                }
+              }}
+              onToggleMyList={toggleMyList}
+              onDismissRecommendation={(id) => {
+                setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+                if (currentUser?.status === 'approved') {
+                  void ApiClient.dismissRecommendation(id).catch(() => {})
+                }
+              }}
+              onPlay={openPlayer}
+              onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
+              renderCard={(item, opts) => renderPosterCard(item, opts)}
+            />
+          ) : (
+            <AccountView
+              user={currentUser}
+              supabaseEnabled={supabaseEnabled}
+              supabaseUrl={supabaseUrl}
+              traktEnabled={traktEnabled}
+              traktOAuthEnabled={traktOAuthEnabled}
+              catalog={catalog}
+              topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
+              loginPrompt={loginPrompt || 'Sign in to view and manage My List.'}
+              onAuthChange={(u) => void syncUserState(u)}
+              onTraktConfigChange={() => void refreshAuthConfig()}
+              onCatalogRefresh={refreshBackendCatalog}
+            />
+          )
+        )}
+
+        {nav === 'account' && !q && (
+          <AccountView
+            user={currentUser}
+            supabaseEnabled={supabaseEnabled}
+            supabaseUrl={supabaseUrl}
+            traktEnabled={traktEnabled}
+            traktOAuthEnabled={traktOAuthEnabled}
+            catalog={catalog}
+            topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
+            loginPrompt={loginPrompt}
+            onAuthChange={(u) => void syncUserState(u)}
+            onTraktConfigChange={() => void refreshAuthConfig()}
+            onCatalogRefresh={refreshBackendCatalog}
+          />
+        )}
+        </div>
+        )}
+      </main>
+
+      {/* Add Channel Dialog */}
+      <dialog ref={channelDialogRef} class="modal-dialog channel-dialog" closedby="any" aria-labelledby="channelDialogTitle">
+        <div class="channel-modal-shell">
+          <div class="player-top">
+            <h2 class="player-title" id="channelDialogTitle">
+              Manage Live Channels
+            </h2>
+            <button type="button" class="icon-btn" aria-label="Close channel manager" onClick={() => channelDialogRef.current?.close()}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div class="channel-picker-list">
+            {liveChannels.map((ch) => {
+              const pinned = pinnedChannelIds.includes(ch.id)
+              return (
+                <div key={ch.id} class="channel-picker-item">
+                  <span>{ch.name}</span>
+                  <button
+                    type="button"
+                    class={`channel-toggle-btn${pinned ? ' active' : ''}`}
+                    onClick={() => togglePinChannel(ch.id)}
+                  >
+                    {pinned ? 'Pinned' : 'Pin'}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      </dialog>
+    </>
+  )
+}

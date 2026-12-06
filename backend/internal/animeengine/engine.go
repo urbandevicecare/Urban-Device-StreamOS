@@ -1,0 +1,826 @@
+package animeengine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"streamflix-api/internal/cache"
+)
+
+const (
+	catalogTTL = 5 * time.Minute
+	detailsTTL = 15 * time.Minute
+	streamTTL  = 2 * time.Minute
+	userAgent  = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+)
+
+type FetchFunc func(ctx context.Context, targetURL string, headers map[string]string) (string, error)
+
+type Engine struct {
+	fetcher FetchFunc
+	cache   cache.Store
+	mu      sync.Mutex
+}
+
+func NewEngine(store cache.Store, fetcher FetchFunc) *Engine {
+	if fetcher == nil {
+		fetcher = defaultHTTPGet
+	}
+	return &Engine{
+		fetcher: fetcher,
+		cache:   store,
+	}
+}
+
+func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return "", fmt.Errorf("HTTP %d for %s", resp.StatusCode, targetURL)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return "", err
+	}
+	return string(body), nil
+}
+
+func (e *Engine) safeFetch(ctx context.Context, targetURL string, headers map[string]string) string {
+	body, err := e.fetcher(ctx, targetURL, headers)
+	if err != nil {
+		log.Printf("[animeengine] fetch failed for %s: %v", targetURL, err)
+		return ""
+	}
+	return body
+}
+
+func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResponse {
+	const cacheKey = "animeengine:catalog:v1"
+	if !forceRefresh {
+		if raw, ok := e.cache.Get(ctx, cacheKey); ok {
+			var cached CatalogResponse
+			if json.Unmarshal([]byte(raw), &cached) == nil && cached.Ok {
+				return cached
+			}
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !forceRefresh {
+		if raw, ok := e.cache.Get(ctx, cacheKey); ok {
+			var cached CatalogResponse
+			if json.Unmarshal([]byte(raw), &cached) == nil && cached.Ok {
+				return cached
+			}
+		}
+	}
+
+	var ahPopularHTML, ahNewHTML, ahMoviesHTML string
+	var ldRecentHTML, ldPopularHTML, ldMoviesHTML string
+	var wg sync.WaitGroup
+
+	fetchInto := func(dst *string, target string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fCtx, cancel := context.WithTimeout(ctx, 11*time.Second)
+			defer cancel()
+			*dst = e.safeFetch(fCtx, target, nil)
+		}()
+	}
+
+	fetchInto(&ahPopularHTML, AHBase+"popular.php")
+	fetchInto(&ahNewHTML, AHBase+"new.php")
+	fetchInto(&ahMoviesHTML, AHBase+"tags.php?tag=Movie")
+	fetchInto(&ldRecentHTML, LDBase+"anime/?status=&type=&order=update")
+	fetchInto(&ldPopularHTML, LDBase+"anime/?status=&type=&order=popular")
+	fetchInto(&ldMoviesHTML, LDBase+"anime/?status=&type=Movie&order=popular")
+	wg.Wait()
+
+	ahBanners := make(map[string]string)
+	for k, v := range ParseAnimeHeavenBanners(ahPopularHTML) {
+		ahBanners[k] = v
+	}
+	for k, v := range ParseAnimeHeavenBanners(ahNewHTML) {
+		ahBanners[k] = v
+	}
+
+	ahRecentList := ParseAnimeHeavenChart(ahNewHTML, true, ahBanners)
+	ahPopularList := ParseAnimeHeavenChart(ahPopularHTML, false, ahBanners)
+	ahCombined := DedupeByID(InterleaveTwo(ahPopularList, ahRecentList))
+
+	ldRecentList := ParseLuciferListings(ldRecentHTML, "series", false)
+	ldPopularList := ParseLuciferListings(ldPopularHTML, "series", true)
+	ldCombined := DedupeByID(InterleaveTwo(ldRecentList, ldPopularList))
+
+	series := MergeAndInterleave(ahCombined, ldCombined, 40)
+
+	ahMovies := ParseAnimeHeavenGrid(ahMoviesHTML, "movie")
+	ldMovies := ParseLuciferListings(ldMoviesHTML, "movie", true)
+	movies := MergeAndInterleave(ahMovies, ldMovies, 30)
+
+	if len(series) == 0 && len(movies) == 0 {
+		return CatalogResponse{Ok: false, Error: "Unable to reach live anime/donghua providers"}
+	}
+
+	resp := CatalogResponse{Ok: true, Series: series, Movies: movies}
+	if b, err := json.Marshal(resp); err == nil {
+		e.cache.Set(ctx, cacheKey, string(b), catalogTTL)
+	}
+	return resp
+}
+
+func (e *Engine) SearchCatalog(ctx context.Context, query string) SearchResponse {
+	trimmed := strings.TrimSpace(query)
+	if len(trimmed) < 2 {
+		return SearchResponse{Ok: true, Query: trimmed, Items: []CatalogItem{}}
+	}
+	encoded := url.QueryEscape(trimmed)
+	var ahItems, ldItems []CatalogItem
+	var wg sync.WaitGroup
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if htmlBody := e.safeFetch(fCtx, AHBase+"search.php?s="+encoded, nil); htmlBody != "" {
+			ahItems = ParseAnimeHeavenGrid(htmlBody, "")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if htmlBody := e.safeFetch(fCtx, LDBase+"?s="+encoded, nil); htmlBody != "" {
+			ldItems = ParseLuciferListings(htmlBody, "auto", false)
+		}
+	}()
+	wg.Wait()
+
+	merged := MergeAndInterleave(ahItems, ldItems, 30)
+	return SearchResponse{Ok: true, Query: trimmed, Items: merged}
+}
+
+func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string) (*ShowDetails, error) {
+	if !IsValidDetailURL(provider, detailURL) {
+		return nil, fmt.Errorf("invalid show detail URL")
+	}
+	cacheKey := fmt.Sprintf("animeengine:details:%s|%s", provider, detailURL)
+	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
+		var d ShowDetails
+		if json.Unmarshal([]byte(raw), &d) == nil && d.ID != "" {
+			return &d, nil
+		}
+	}
+
+	htmlBody := e.safeFetch(ctx, detailURL, nil)
+	if htmlBody == "" {
+		return nil, fmt.Errorf("failed to load show details")
+	}
+
+	var details ShowDetails
+	switch provider {
+	case ProviderAH:
+		details = ParseAnimeHeavenDetails(detailURL, htmlBody)
+	case ProviderLD:
+		details = ParseLuciferDetails(detailURL, htmlBody)
+	default:
+		return nil, fmt.Errorf("unsupported provider")
+	}
+
+	if b, err := json.Marshal(details); err == nil {
+		e.cache.Set(ctx, cacheKey, string(b), detailsTTL)
+	}
+	return &details, nil
+}
+
+func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarget, refererURL string) (*StreamResolution, error) {
+	if !IsValidEpisodeTarget(provider, episodeTarget) {
+		return nil, fmt.Errorf("invalid episode target")
+	}
+	cacheKey := fmt.Sprintf("animeengine:stream:%s|%s", provider, episodeTarget)
+	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
+		var s StreamResolution
+		if json.Unmarshal([]byte(raw), &s) == nil && len(s.URLs) > 0 {
+			return &s, nil
+		}
+	}
+
+	var res *StreamResolution
+	switch provider {
+	case ProviderAH:
+		safeRef := AHBase
+		if IsValidDetailURL(ProviderAH, refererURL) {
+			safeRef = refererURL
+		}
+		htmlBody := e.safeFetch(ctx, AHBase+"gate.php", map[string]string{
+			"Cookie":  "key=" + episodeTarget,
+			"Referer": safeRef,
+		})
+		if htmlBody != "" {
+			parsed := ParseAnimeHeavenGateStreams(htmlBody)
+			if len(parsed.URLs) > 0 {
+				res = &parsed
+			}
+		}
+	case ProviderLD:
+		res = e.resolveLuciferWithMirrors(ctx, episodeTarget)
+	default:
+		return nil, fmt.Errorf("unsupported provider")
+	}
+
+	if res == nil || len(res.URLs) == 0 {
+		return nil, fmt.Errorf("no playable stream found for episode")
+	}
+
+	if b, err := json.Marshal(res); err == nil {
+		e.cache.Set(ctx, cacheKey, string(b), streamTTL)
+	}
+	return res, nil
+}
+
+func (e *Engine) resolveLuciferWithMirrors(ctx context.Context, episodeURL string) *StreamResolution {
+	primaryHTML := e.safeFetch(ctx, episodeURL, map[string]string{"Referer": LDBase})
+	if primaryHTML == "" {
+		return nil
+	}
+	primary, mirrors := ParseLuciferEpisodeStream(primaryHTML)
+	if primary != nil && len(primary.URLs) > 0 {
+		return primary
+	}
+	limit := min(2, len(mirrors))
+	for _, mirrorURL := range mirrors[:limit] {
+		if !IsValidEpisodeTarget(ProviderLD, mirrorURL) {
+			continue
+		}
+		mirrorHTML := e.safeFetch(ctx, mirrorURL, map[string]string{"Referer": episodeURL})
+		if mirrorHTML == "" {
+			continue
+		}
+		mirrorStream, _ := ParseLuciferEpisodeStream(mirrorHTML)
+		if mirrorStream != nil && len(mirrorStream.URLs) > 0 {
+			return mirrorStream
+		}
+	}
+	return nil
+}
+
+func hasPriorityTag(tags []string, want string) bool {
+	for _, t := range tags {
+		if t == want {
+			return true
+		}
+	}
+	return false
+}
+
+func addPriorityTag(tags []string, tag string) []string {
+	if tag == "" || hasPriorityTag(tags, tag) {
+		return tags
+	}
+	return append(tags, tag)
+}
+
+// ScoreCatalogItem computes freshness-first trending score prioritizing active Popular Today & Latest Release shows.
+func ScoreCatalogItem(item CatalogItem, rank int) float64 {
+	isPopToday := hasPriorityTag(item.PriorityTags, "popular_today")
+	isLatest := hasPriorityTag(item.PriorityTags, "latest_release")
+	isNewSeries := hasPriorityTag(item.PriorityTags, "new_series")
+	isPopular := hasPriorityTag(item.PriorityTags, "popular")
+
+	var score float64
+	switch {
+	case isPopToday && isLatest:
+		score = 145.0 - float64(rank)*0.4
+	case isLatest:
+		score = 125.0 - float64(rank)*0.35
+	case isPopToday:
+		score = 118.0 - float64(rank)*0.35
+	case isNewSeries:
+		score = 108.0 - float64(rank)*0.25
+	case isPopular:
+		score = 98.0 - float64(rank)*0.2
+	default:
+		score = 90.0 - float64(rank)*0.2
+	}
+
+	if item.Type == "series" {
+		score += 6.0
+	} else {
+		if item.ReleaseYear >= 2025 {
+			score += 8.0
+		} else if item.ReleaseYear > 0 && item.ReleaseYear < 2023 {
+			score -= 18.0
+		}
+	}
+	if score < 35.0 {
+		score = 35.0
+	}
+	return score
+}
+
+func buildItemBadge(item CatalogItem) string {
+	ep := max(item.CurrentEp, item.TotalEps)
+	if hasPriorityTag(item.PriorityTags, "popular_today") && ep > 1 {
+		return fmt.Sprintf("Popular Today • Ep %d", ep)
+	}
+	if hasPriorityTag(item.PriorityTags, "latest_release") && ep > 1 {
+		return fmt.Sprintf("New • Ep %d", ep)
+	}
+	if hasPriorityTag(item.PriorityTags, "popular_today") {
+		return "Popular Today • HD"
+	}
+	if item.Type == "movie" {
+		if item.ReleaseYear > 0 {
+			return fmt.Sprintf("Movie • %d", item.ReleaseYear)
+		}
+		return "Movie • HD"
+	}
+	if hasPriorityTag(item.PriorityTags, "popular") {
+		return "Popular • HD"
+	}
+	return firstNonEmpty(item.Badge, "HD • Sub")
+}
+
+// harvestDeepCatalog fetches paginated & homepage feeds from AnimeHeaven + LuciferDonghua
+// without artificial 40/30 truncation and enriches every item with priority tags & release year.
+func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, int, error) {
+	var ahPopHTML, ahNewHTML, ahMovHTML, ahHomeHTML string
+	var ldHomeHTML string
+	var ldUpd1, ldUpd2, ldUpd3 string
+	var ldPop1, ldPop2, ldPop3 string
+	var ldMovUpd, ldMovPop string
+
+	var wg sync.WaitGroup
+	fetchInto := func(dst *string, target string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fCtx, cancel := context.WithTimeout(ctx, 13*time.Second)
+			defer cancel()
+			*dst = e.safeFetch(fCtx, target, nil)
+		}()
+	}
+
+	fetchInto(&ahPopHTML, AHBase+"popular.php")
+	fetchInto(&ahNewHTML, AHBase+"new.php")
+	fetchInto(&ahMovHTML, AHBase+"tags.php?tag=Movie")
+	fetchInto(&ahHomeHTML, AHBase)
+
+	fetchInto(&ldHomeHTML, LDBase)
+	fetchInto(&ldUpd1, LDBase+"anime/?status=&type=&order=update")
+	fetchInto(&ldUpd2, LDBase+"anime/?page=2&order=update")
+	fetchInto(&ldUpd3, LDBase+"anime/?page=3&order=update")
+	fetchInto(&ldPop1, LDBase+"anime/?status=&type=&order=popular")
+	fetchInto(&ldPop2, LDBase+"anime/?page=2&order=popular")
+	fetchInto(&ldPop3, LDBase+"anime/?page=3&order=popular")
+	fetchInto(&ldMovUpd, LDBase+"anime/?status=&type=Movie&order=update")
+	fetchInto(&ldMovPop, LDBase+"anime/?status=&type=Movie&order=popular")
+	wg.Wait()
+
+	ahBanners := make(map[string]string)
+	for k, v := range ParseAnimeHeavenBanners(ahPopHTML) {
+		ahBanners[k] = v
+	}
+	for k, v := range ParseAnimeHeavenBanners(ahNewHTML) {
+		ahBanners[k] = v
+	}
+	for k, v := range ParseAnimeHeavenBanners(ahHomeHTML) {
+		ahBanners[k] = v
+	}
+
+	byID := make(map[string]CatalogItem)
+	order := make([]string, 0, 256)
+
+	mergeSlice := func(items []CatalogItem, tagForAll string, tagTopN int, topN int, tagTopName string) {
+		_ = tagTopN
+		for idx, it := range items {
+			if it.ReleaseYear == 0 {
+				it.ReleaseYear = ParseReleaseYear(it.Title)
+			}
+			existing, exists := byID[it.ID]
+			if !exists {
+				existing = it
+				order = append(order, it.ID)
+			} else {
+				if it.CurrentEp > existing.CurrentEp {
+					existing.CurrentEp = it.CurrentEp
+				}
+				if it.TotalEps > existing.TotalEps {
+					existing.TotalEps = it.TotalEps
+				}
+				if existing.Banner == existing.Poster && it.Banner != "" && it.Banner != it.Poster {
+					existing.Banner = it.Banner
+				}
+				if existing.ReleaseYear == 0 && it.ReleaseYear > 0 {
+					existing.ReleaseYear = it.ReleaseYear
+				}
+				if existing.Desc == "" && it.Desc != "" {
+					existing.Desc = it.Desc
+				}
+			}
+			if tagForAll != "" {
+				existing.PriorityTags = addPriorityTag(existing.PriorityTags, tagForAll)
+			}
+			if tagTopName != "" && idx < topN {
+				existing.PriorityTags = addPriorityTag(existing.PriorityTags, tagTopName)
+			}
+			byID[it.ID] = existing
+		}
+	}
+
+	ahNew := ParseAnimeHeavenChart(ahNewHTML, true, ahBanners)
+	ahPop := ParseAnimeHeavenChart(ahPopHTML, false, ahBanners)
+	ahMov := ParseAnimeHeavenGrid(ahMovHTML, "movie")
+	ahHome := ParseAnimeHeavenHome(ahHomeHTML)
+
+	mergeSlice(ahNew, "new_series", 30, 30, "latest_release")
+	mergeSlice(ahPop, "popular", 15, 15, "popular_today")
+	mergeSlice(ahMov, "top_movies", 0, 0, "")
+	mergeSlice(ahHome, "", 0, 0, "")
+
+	ldUpd1List := ParseLuciferListings(ldUpd1, "series", false)
+	ldUpd2List := ParseLuciferListings(ldUpd2, "series", false)
+	ldUpd3List := ParseLuciferListings(ldUpd3, "series", false)
+	ldPop1List := ParseLuciferListings(ldPop1, "series", true)
+	ldPop2List := ParseLuciferListings(ldPop2, "series", true)
+	ldPop3List := ParseLuciferListings(ldPop3, "series", true)
+	ldMovUpdList := ParseLuciferListings(ldMovUpd, "movie", false)
+	ldMovPopList := ParseLuciferListings(ldMovPop, "movie", true)
+
+	mergeSlice(ldUpd1List, "latest_release", 0, 0, "")
+	mergeSlice(ldUpd1List, "new_series", 0, 0, "")
+	mergeSlice(ldUpd2List, "new_series", 0, 0, "")
+	mergeSlice(ldUpd3List, "", 0, 0, "")
+	mergeSlice(ldPop1List, "popular", 10, 10, "popular_today")
+	mergeSlice(ldPop2List, "popular", 0, 0, "")
+	mergeSlice(ldPop3List, "popular", 0, 0, "")
+	mergeSlice(ldMovUpdList, "top_movies", 10, 10, "latest_release")
+	mergeSlice(ldMovPopList, "top_movies", 0, 0, "")
+
+	// Overlay exact homepage "Popular Today" and "Latest Release" episode hits from LuciferDonghua
+	popHits, latestHits := ParseLuciferHomepageSections(ldHomeHTML)
+	ldByNorm := make(map[string]string)
+	for _, id := range order {
+		it := byID[id]
+		if it.Provider == ProviderLD {
+			if n := NormalizeTitle(it.Title); n != "" {
+				ldByNorm[n] = id
+			}
+		}
+	}
+	applyLDHits := func(hits []LuciferSectionHit, tag string) {
+		for _, hit := range hits {
+			id, ok := ldByNorm[hit.NormalizedTitle]
+			if !ok {
+				for normK, candID := range ldByNorm {
+					if len(hit.NormalizedTitle) >= 6 && strings.Contains(normK, hit.NormalizedTitle) {
+						id = candID
+						ok = true
+						break
+					}
+				}
+			}
+			if !ok {
+				continue
+			}
+			it := byID[id]
+			it.PriorityTags = addPriorityTag(it.PriorityTags, tag)
+			if hit.EpisodeNum > it.CurrentEp {
+				it.CurrentEp = hit.EpisodeNum
+			}
+			if hit.EpisodeNum > it.TotalEps {
+				it.TotalEps = hit.EpisodeNum
+			}
+			if hit.EpisodeURL != "" && it.LatestEpisodeURL == "" {
+				it.LatestEpisodeURL = hit.EpisodeURL
+			}
+			byID[id] = it
+		}
+	}
+	applyLDHits(popHits, "popular_today")
+	applyLDHits(latestHits, "latest_release")
+
+	if len(order) == 0 {
+		return nil, 0, 0, fmt.Errorf("unable to reach live anime/donghua providers")
+	}
+
+	out := make([]CatalogItem, 0, len(order))
+	ahCount, ldCount := 0, 0
+	for _, id := range order {
+		it := byID[id]
+		if it.PriorityTags == nil {
+			it.PriorityTags = []string{}
+		}
+		if it.Provider == ProviderAH {
+			ahCount++
+		} else if it.Provider == ProviderLD {
+			ldCount++
+		}
+		out = append(out, it)
+	}
+	return out, ahCount, ldCount, nil
+}
+
+// SyncCatalogDeep harvests paginated AnimeHeaven + LuciferDonghua feeds, updates priority scores & tags,
+// and resolves latest episode iframes/links into Postgres media_sources automatically.
+func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceRefresh bool) (*SyncResult, error) {
+	if forceRefresh {
+		e.cache.DeletePrefix(ctx, "animeengine:catalog:")
+	}
+
+	all, ahCount, ldCount, err := e.harvestDeepCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	_, _ = pool.Exec(ctx, `
+		UPDATE media_items
+		SET priority_tags = '{}',
+		    trending_score = LEAST(trending_score, 82)
+		WHERE provider IN ('ah', 'ld')
+	`)
+
+	// Read previous latest_episode to detect newly released episodes
+	prevEps := make(map[string]int)
+	if rows, qErr := pool.Query(ctx, `SELECT id, COALESCE(latest_episode, episodes_count) FROM media_items WHERE origin = 'anime'`); qErr == nil {
+		for rows.Next() {
+			var id string
+			var ep int
+			if rows.Scan(&id, &ep) == nil {
+				prevEps[id] = ep
+			}
+		}
+		rows.Close()
+	}
+
+	type indexedItem struct {
+		item  CatalogItem
+		score float64
+		isNew bool
+	}
+	ranked := make([]indexedItem, 0, len(all))
+	for idx, it := range all {
+		sc := ScoreCatalogItem(it, idx)
+		it.Badge = buildItemBadge(it)
+		epNow := max(it.CurrentEp, it.TotalEps)
+		isNew := false
+		if prev, seen := prevEps[it.ID]; !seen || epNow > prev {
+			isNew = true
+			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:%s|%s", it.Provider, it.DetailURL))
+		}
+		ranked = append(ranked, indexedItem{item: it, score: sc, isNew: isNew})
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		return ranked[i].score > ranked[j].score
+	})
+
+	result := &SyncResult{
+		AHCount: ahCount,
+		LDCount: ldCount,
+	}
+	var sourceTargets []CatalogItem
+
+	for _, entry := range ranked {
+		item := entry.item
+		category := "anime"
+		format := "series"
+		itemType := "Anime"
+		if strings.Contains(strings.ToLower(item.Genre), "donghua") || item.Provider == ProviderLD {
+			itemType = "Donghua"
+		}
+		if item.Type == "movie" {
+			category = "movies"
+			format = "movie"
+		}
+		genres := []string{"Anime", "Action"}
+		if itemType == "Donghua" {
+			genres = []string{"Donghua", "Fantasy", "Action"}
+		} else if hasPriorityTag(item.PriorityTags, "latest_release") {
+			genres = []string{"Anime", "Dark Fantasy", "Action"}
+		}
+		studioName := "AnimeHeaven"
+		if item.Provider == ProviderLD {
+			studioName = "LuciferDonghua"
+		}
+		eps := max(1, max(item.CurrentEp, item.TotalEps))
+		yr := item.ReleaseYear
+		if yr == 0 && (hasPriorityTag(item.PriorityTags, "popular_today") || hasPriorityTag(item.PriorityTags, "latest_release") || hasPriorityTag(item.PriorityTags, "new_series")) {
+			yr = 2025
+		}
+
+		_, err := pool.Exec(ctx, `
+			INSERT INTO media_items (
+				id, title, normalized_title, type, category, format, origin, provider, detail_url,
+				badge, genres, rating, year, seasons_count, episodes_count, duration,
+				studio, quality, description, poster_url, backdrop_url, trending_score,
+				priority_tags, latest_episode, latest_release_at, updated_at
+			) VALUES (
+				$1,$2,$3,$4,$5,$6,'anime',$7,$8,$9,$10,$11,$12,1,$13,$14,$15,'HD',$16,$17,$18,$19,
+				$20,$13,NOW(),NOW()
+			)
+			ON CONFLICT (id) DO UPDATE SET
+				title = EXCLUDED.title,
+				normalized_title = EXCLUDED.normalized_title,
+				detail_url = EXCLUDED.detail_url,
+				badge = EXCLUDED.badge,
+				genres = EXCLUDED.genres,
+				studio = EXCLUDED.studio,
+				year = CASE WHEN EXCLUDED.year > 0 THEN EXCLUDED.year ELSE media_items.year END,
+				episodes_count = GREATEST(media_items.episodes_count, EXCLUDED.episodes_count),
+				latest_episode = GREATEST(media_items.latest_episode, EXCLUDED.latest_episode),
+				priority_tags = EXCLUDED.priority_tags,
+				trending_score = EXCLUDED.trending_score,
+				poster_url = CASE WHEN EXCLUDED.poster_url <> '' THEN EXCLUDED.poster_url ELSE media_items.poster_url END,
+				backdrop_url = CASE WHEN EXCLUDED.backdrop_url <> '' THEN EXCLUDED.backdrop_url ELSE media_items.backdrop_url END,
+				latest_release_at = CASE
+					WHEN EXCLUDED.latest_episode > media_items.latest_episode
+					  OR 'latest_release' = ANY(EXCLUDED.priority_tags)
+					THEN NOW()
+					ELSE COALESCE(media_items.latest_release_at, NOW())
+				END,
+				updated_at = NOW()
+		`,
+			item.ID, item.Title, NormalizeTitle(item.Title), itemType, category, format,
+			item.Provider, item.DetailURL, item.Badge, genres, item.Rating, yr, eps, item.Duration,
+			studioName, item.Desc, item.Poster, item.Banner, entry.score, item.PriorityTags,
+		)
+		if err != nil {
+			continue
+		}
+		result.TotalSynced++
+		if entry.isNew {
+			result.NewEpisodesDetected++
+		}
+		if entry.isNew || hasPriorityTag(item.PriorityTags, "popular_today") || hasPriorityTag(item.PriorityTags, "latest_release") {
+			sourceTargets = append(sourceTargets, item)
+		}
+	}
+
+	if len(sourceTargets) > 0 {
+		result.SourcesUpdated = e.SyncLatestEpisodeSources(ctx, pool, sourceTargets, 16)
+	}
+	e.cache.DeletePrefix(ctx, "catalog:")
+	return result, nil
+}
+
+// SyncLatestEpisodeSources resolves playable stream/iframe links for newly detected or top-priority shows
+// and stores them into Postgres media_sources so every release has a ready playable source in DB.
+func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Pool, targets []CatalogItem, maxItems int) int {
+	if maxItems <= 0 {
+		maxItems = 16
+	}
+	var filtered []CatalogItem
+	for _, it := range targets {
+		ep := max(1, max(it.CurrentEp, it.TotalEps))
+		var exists bool
+		_ = pool.QueryRow(ctx, `
+			SELECT EXISTS(
+				SELECT 1 FROM media_sources
+				WHERE media_item_id = $1 AND episode = $2 AND is_active = TRUE
+			)
+		`, it.ID, ep).Scan(&exists)
+		if exists {
+			continue
+		}
+		filtered = append(filtered, it)
+		if len(filtered) >= maxItems {
+			break
+		}
+	}
+	if len(filtered) == 0 {
+		return 0
+	}
+
+	type resolvedSource struct {
+		mediaID    string
+		epNum      int
+		epTitle    string
+		sourceType string
+		urls       []string
+	}
+	jobs := make(chan CatalogItem, len(filtered))
+	results := make(chan resolvedSource, len(filtered))
+	for _, t := range filtered {
+		jobs <- t
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	workers := 4
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for it := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				epNum := max(1, max(it.CurrentEp, it.TotalEps))
+				epTitle := fmt.Sprintf("Episode %d", epNum)
+				var stream *StreamResolution
+				var err error
+
+				if it.Provider == ProviderLD && it.LatestEpisodeURL != "" && IsValidEpisodeTarget(ProviderLD, it.LatestEpisodeURL) {
+					stream, err = e.ResolveEpisodeStream(ctx, ProviderLD, it.LatestEpisodeURL, it.DetailURL)
+				} else if it.DetailURL != "" {
+					details, dErr := e.LoadShowDetails(ctx, it.Provider, it.DetailURL)
+					if dErr == nil && details != nil && len(details.Episodes) > 0 {
+						latestEp := details.Episodes[0]
+						for _, ep := range details.Episodes {
+							if ep.NumericNum > latestEp.NumericNum {
+								latestEp = ep
+							}
+						}
+						if latestEp.NumericNum > epNum {
+							epNum = latestEp.NumericNum
+						}
+						if latestEp.Title != "" {
+							epTitle = latestEp.Title
+						}
+						if latestEp.Target != "" {
+							stream, err = e.ResolveEpisodeStream(ctx, it.Provider, latestEp.Target, it.DetailURL)
+						}
+					}
+				}
+				if err == nil && stream != nil && len(stream.URLs) > 0 {
+					results <- resolvedSource{
+						mediaID:    it.ID,
+						epNum:      epNum,
+						epTitle:    epTitle,
+						sourceType: stream.StreamType,
+						urls:       stream.URLs,
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	updated := 0
+	for r := range results {
+		for idx, rawURL := range r.urls {
+			if idx >= 3 {
+				break
+			}
+			label := fmt.Sprintf("Auto Mirror %d", idx+1)
+			_, err := pool.Exec(ctx, `
+				INSERT INTO media_sources (
+					media_item_id, season, episode, episode_title, source_type, url, label, quality, is_active
+				) VALUES ($1, 1, $2, $3, $4, $5, $6, 'HD', TRUE)
+				ON CONFLICT (media_item_id, season, episode, url) DO UPDATE SET
+					is_active = TRUE,
+					episode_title = EXCLUDED.episode_title,
+					last_checked_at = NOW(),
+					last_error = ''
+			`, r.mediaID, r.epNum, r.epTitle, r.sourceType, rawURL, label)
+			if err == nil {
+				updated++
+			}
+		}
+		_, _ = pool.Exec(ctx, `
+			UPDATE media_items SET
+				episodes_count = GREATEST(episodes_count, $2),
+				latest_episode = GREATEST(latest_episode, $2)
+			WHERE id = $1
+		`, r.mediaID, r.epNum)
+	}
+	return updated
+}
+
+// SyncToDB loads deep AnimeHeaven + LuciferDonghua catalog items and upserts them into Postgres media_items.
+func (e *Engine) SyncToDB(ctx context.Context, pool *pgxpool.Pool, forceRefresh bool) (int, error) {
+	res, err := e.SyncCatalogDeep(ctx, pool, forceRefresh)
+	if err != nil {
+		return 0, err
+	}
+	return res.TotalSynced, nil
+}

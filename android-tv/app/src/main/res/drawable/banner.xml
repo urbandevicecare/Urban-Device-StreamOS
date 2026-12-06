@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Dark Background -->
+    <path
+        android:fillColor="#0F0F0F"
+        android:pathData="M0,0h320v180h-320z" />
+
+    <!-- YouTube Red Rounded Play Pill -->
+    <path
+        android:fillColor="#FF0000"
+        android:pathData="M108,65 C108,55 118,54 160,54 C202,54 212,55 212,65 L212,115 C212,125 202,126 160,126 C118,126 108,125 108,115 Z" />
+
+    <!-- White Play Triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M150,75 L176,90 L150,105 Z" />
+
+    <!-- Crisp Plus (+) Badge at Top-Right Shoulder -->
+    <path
+        android:fillColor="#0F0F0F"
+        android:pathData="M210,41 A16,16 0 1,1 209.99,41 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M210,44 A13,13 0 1,1 209.99,44 Z" />
+    <path
+        android:fillColor="#FF0000"
+        android:pathData="M208,49 L212,49 L212,55 L218,55 L218,59 L212,59 L212,65 L208,65 L208,59 L202,59 L202,55 L208,55 Z" />
+</vector>

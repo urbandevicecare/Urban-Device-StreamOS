@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Official YouTube red rounded play rectangle -->
+    <path
+        android:fillColor="#FF0000"
+        android:pathData="M24,42 C24,35 28,33 52,33 C76,33 80,35 80,42 L80,66 C80,73 76,75 52,75 C28,75 24,73 24,66 Z" />
+
+    <!-- White play triangle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M47,46 L61,54 L47,62 Z" />
+
+    <!-- Crisp dark badge + white plus (+) at top-right shoulder -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M78,24 A11,11 0 1,1 77.99,24 Z" />
+    <path
+        android:fillColor="#111111"
+        android:pathData="M78,26 A9,9 0 1,1 77.99,26 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M76.7,30 L79.3,30 L79.3,33.7 L83,33.7 L83,36.3 L79.3,36.3 L79.3,40 L76.7,40 L76.7,36.3 L73,36.3 L73,33.7 L76.7,33.7 Z" />
+</vector>

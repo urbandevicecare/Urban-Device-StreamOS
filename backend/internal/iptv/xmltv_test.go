@@ -1,0 +1,73 @@
+package iptv
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestXMLTVParserAndMatching(t *testing.T) {
+	ts, err := parseXMLTVTime("20261206153000 +0000")
+	if err != nil {
+		t.Fatalf("parseXMLTVTime failed: %v", err)
+	}
+	if ts.Year() != 2026 || ts.Hour() != 15 || ts.Minute() != 30 {
+		t.Fatalf("unexpected parsed time: %v", ts)
+	}
+
+	if got := normalizeChannelKey("Fox Sports 1 (720p)"); got != "fs1" {
+		t.Fatalf("expected 'fs1', got %q", got)
+	}
+	if got := normalizeChannelKey("ABC News Live 3 (1080p)"); got != "abcnewslive" {
+		t.Fatalf("expected 'abcnewslive', got %q", got)
+	}
+	if got := normalizeChannelKey("CNN.HD.us2"); got != "cnn" {
+		t.Fatalf("expected 'cnn', got %q", got)
+	}
+
+	now := time.Now().UTC().Truncate(time.Minute)
+	startStr := now.Add(-15 * time.Minute).Format("20060102150405 +0000")
+	stopStr := now.Add(45 * time.Minute).Format("20060102150405 +0000")
+	oldStart := now.Add(-4 * time.Hour).Format("20060102150405 +0000")
+	oldStop := now.Add(-3 * time.Hour).Format("20060102150405 +0000")
+
+	sampleXML := `<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <channel id="ESPN.HD.us2">
+    <display-name>ESPN</display-name>
+  </channel>
+  <channel id="Unmatched.xx">
+    <display-name>Unknown Station</display-name>
+  </channel>
+  <programme start="` + startStr + `" stop="` + stopStr + `" channel="ESPN.HD.us2">
+    <title>SportsCenter Live</title>
+    <desc>Highlights and live scores.</desc>
+    <category>Sports</category>
+    <icon src="https://img.example.com/sc.jpg" />
+  </programme>
+  <programme start="` + oldStart + `" stop="` + oldStop + `" channel="ESPN.HD.us2">
+    <title>Old Show</title>
+  </programme>
+  <programme start="` + startStr + `" stop="` + stopStr + `" channel="Unmatched.xx">
+    <title>Ignored Show</title>
+  </programme>
+</tv>`
+
+	matchFn := func(xmlID string, displayNames []string) []string {
+		if normalizeChannelKey(xmlID) == "espn" {
+			return []string{"ch_espn"}
+		}
+		return nil
+	}
+
+	recs, err := ParseXMLTVStream(strings.NewReader(sampleXML), matchFn, now.Add(-30*time.Minute), now.Add(6*time.Hour))
+	if err != nil {
+		t.Fatalf("ParseXMLTVStream error: %v", err)
+	}
+	if len(recs) != 1 {
+		t.Fatalf("expected 1 in-window matched record, got %d", len(recs))
+	}
+	if recs[0].ChannelID != "ch_espn" || recs[0].Title != "SportsCenter Live" || recs[0].Category != "Sports" || recs[0].IconURL != "https://img.example.com/sc.jpg" {
+		t.Fatalf("unexpected record: %+v", recs[0])
+	}
+}

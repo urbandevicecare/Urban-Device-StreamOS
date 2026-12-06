@@ -1,0 +1,628 @@
+package iptv
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+type LoadReport struct {
+	FilesLoaded   int `json:"filesLoaded"`
+	ChannelsTotal int `json:"channelsTotal"`
+}
+
+type AdminChannelDTO struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	LogoURL        string `json:"logoUrl"`
+	Category       string `json:"category"`
+	StreamURL      string `json:"streamUrl"`
+	IsAlive        bool   `json:"isAlive"`
+	AdminDisabled  bool   `json:"adminDisabled"`
+	HealthStatus   string `json:"healthStatus"`
+	FailCount      int    `json:"failCount"`
+	LastError      string `json:"lastError"`
+	LatencyMs      int    `json:"latencyMs"`
+	PlaylistFile   string `json:"playlistFile"`
+	LastCheckedAt  string `json:"lastCheckedAt"`
+	LastPlayedOkAt string `json:"lastPlayedOkAt"`
+}
+
+type ReverifySummary struct {
+	Total   int `json:"total"`
+	Online  int `json:"online"`
+	Offline int `json:"offline"`
+	Deleted int `json:"deleted"`
+}
+
+type LiveChannelDTO struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	LogoText        string `json:"logoText"`
+	LogoURL         string `json:"logoUrl"`
+	LogoClass       string `json:"logoClass"`
+	Dot             string `json:"dot"`
+	Active          bool   `json:"active"`
+	Category        string `json:"category"`
+	Popular         bool   `json:"popular"`
+	HasLiveEpg      bool   `json:"hasLiveEpg"`
+	NowPlaying      string `json:"nowPlaying"`
+	NowStart        string `json:"nowStart,omitempty"`
+	NowEnd          string `json:"nowEnd,omitempty"`
+	NowProgressPct  int    `json:"nowProgressPct"`
+	NowDescription  string `json:"nowDescription,omitempty"`
+	NowIcon         string `json:"nowIcon,omitempty"`
+	NextUp          string `json:"nextUp"`
+	NextStart       string `json:"nextStart,omitempty"`
+	Number          int    `json:"number"`
+	StreamURL       string `json:"streamUrl"`
+	SourceType      string `json:"sourceType"`
+	PopularityScore int    `json:"popularityScore"`
+}
+
+type EPGSlotDTO struct {
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	Description     string `json:"description,omitempty"`
+	Category        string `json:"category"`
+	StartOffsetMins int    `json:"startOffsetMins"`
+	DurationMins    int    `json:"durationMins"`
+	StartTime       string `json:"startTime"`
+	EndTime         string `json:"endTime"`
+	ProgressPct     int    `json:"progressPct"`
+	IsLiveNow       bool   `json:"isLiveNow"`
+	Backdrop        string `json:"backdrop"`
+	Ambient         string `json:"ambient"`
+}
+
+type EPGRowDTO struct {
+	Channel LiveChannelDTO `json:"channel"`
+	Slots   []EPGSlotDTO   `json:"slots"`
+}
+
+// LoadLocalPlaylists scans dir for all .m3u / .m3u8 files and upserts channels into Postgres.
+func LoadLocalPlaylists(ctx context.Context, dir string, pool *pgxpool.Pool) (*LoadReport, error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	report := &LoadReport{}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(entry.Name())
+		if !strings.HasSuffix(lower, ".m3u") && !strings.HasSuffix(lower, ".m3u8") {
+			continue
+		}
+		fullPath := filepath.Join(dir, entry.Name())
+		f, err := os.Open(fullPath)
+		if err != nil {
+			continue
+		}
+		parsed, err := ParseM3U(f)
+		f.Close()
+		if err != nil {
+			continue
+		}
+
+		report.FilesLoaded++
+		for idx, ch := range parsed {
+			popScore := max(10, 100-idx)
+			_, err := pool.Exec(ctx, `
+				INSERT INTO live_channels (
+					id, tvg_id, name, logo_url, group_title, language, stream_url,
+					is_alive, admin_disabled, health_status, fail_count, last_error, latency_ms, playlist_file, popularity_score, last_checked_at
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE,FALSE,'online',0,'',$8,$9,$10,NOW())
+				ON CONFLICT (stream_url) DO UPDATE SET
+					name = EXCLUDED.name,
+					logo_url = CASE WHEN EXCLUDED.logo_url <> '' THEN EXCLUDED.logo_url ELSE live_channels.logo_url END,
+					group_title = EXCLUDED.group_title,
+					is_alive = CASE WHEN live_channels.admin_disabled THEN FALSE ELSE TRUE END,
+					health_status = CASE WHEN live_channels.admin_disabled THEN 'disabled' ELSE 'online' END,
+					fail_count = CASE WHEN live_channels.admin_disabled THEN live_channels.fail_count ELSE 0 END,
+					last_error = CASE WHEN live_channels.admin_disabled THEN live_channels.last_error ELSE '' END,
+					playlist_file = EXCLUDED.playlist_file,
+					popularity_score = GREATEST(live_channels.popularity_score, EXCLUDED.popularity_score),
+					last_checked_at = NOW()
+			`, ch.ID, ch.TvgID, ch.Name, ch.LogoURL, ch.GroupTitle, ch.Language, ch.StreamURL, ch.LatencyMs, entry.Name(), popScore)
+			if err == nil {
+				report.ChannelsTotal++
+			}
+		}
+	}
+	return report, nil
+}
+
+func ambientByCategory(grp string) string {
+	switch strings.ToLower(strings.TrimSpace(grp)) {
+	case "sports":
+		return "rgba(16, 135, 92, 0.30)"
+	case "news":
+		return "rgba(148, 36, 48, 0.28)"
+	case "anime":
+		return "rgba(92, 74, 168, 0.30)"
+	case "documentary":
+		return "rgba(46, 128, 118, 0.28)"
+	case "movies":
+		return "rgba(180, 128, 62, 0.28)"
+	default:
+		return "rgba(56, 102, 184, 0.28)"
+	}
+}
+
+func computeProgressPct(now, start, end time.Time) int {
+	total := end.Sub(start).Seconds()
+	if total <= 0 {
+		return 0
+	}
+	elapsed := now.Sub(start).Seconds()
+	if elapsed <= 0 {
+		return 0
+	}
+	pct := int((elapsed / total) * 100.0)
+	if pct > 100 {
+		return 100
+	}
+	return pct
+}
+
+func ListChannels(ctx context.Context, pool *pgxpool.Pool, userID, category string, limit, offset int) ([]LiveChannelDTO, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+
+	rows, err := pool.Query(ctx, `
+		SELECT c.id, c.name, c.logo_url, c.group_title, c.stream_url, c.popularity_score,
+		       COALESCE(cw.watch_count, 0) AS user_watches,
+		       COALESCE(nowp.title, '') AS now_title,
+		       COALESCE(nowp.description, '') AS now_desc,
+		       COALESCE(nowp.icon_url, '') AS now_icon,
+		       nowp.start_time AS now_start,
+		       nowp.end_time AS now_end,
+		       COALESCE(nextp.title, '') AS next_title,
+		       nextp.start_time AS next_start
+		FROM live_channels c
+		LEFT JOIN channel_watch_history cw ON cw.channel_id = c.id AND cw.user_id::text = $1
+		LEFT JOIN LATERAL (
+			SELECT title, description, icon_url, start_time, end_time
+			FROM epg_programs ep
+			WHERE ep.channel_id = c.id AND ep.start_time <= NOW() AND ep.end_time > NOW()
+			ORDER BY ep.start_time DESC
+			LIMIT 1
+		) nowp ON TRUE
+		LEFT JOIN LATERAL (
+			SELECT title, start_time
+			FROM epg_programs ep2
+			WHERE ep2.channel_id = c.id AND ep2.start_time >= NOW()
+			ORDER BY ep2.start_time ASC
+			LIMIT 1
+		) nextp ON TRUE
+		WHERE c.is_alive = TRUE
+		  AND c.admin_disabled = FALSE
+		  AND ($2 = '' OR LOWER(c.group_title) = LOWER($2))
+		ORDER BY (nowp.title IS NOT NULL) DESC, user_watches DESC, c.popularity_score DESC, c.name ASC
+		LIMIT $3 OFFSET $4
+	`, userID, category, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	now := time.Now().UTC()
+	logoClasses := []string{"ch-ps1", "ch-bbc", "ch-animax", "ch-disc", "ch-cn", "ch-espn"}
+	var out []LiveChannelDTO
+	idx := 0
+	for rows.Next() {
+		var id, name, logoURL, grp, streamURL string
+		var popScore, userWatches int
+		var nowTitle, nowDesc, nowIcon, nextTitle string
+		var nowStart, nowEnd, nextStart *time.Time
+		if err := rows.Scan(
+			&id, &name, &logoURL, &grp, &streamURL, &popScore, &userWatches,
+			&nowTitle, &nowDesc, &nowIcon, &nowStart, &nowEnd, &nextTitle, &nextStart,
+		); err != nil {
+			continue
+		}
+		shortText := name
+		if len(shortText) > 12 {
+			shortText = strings.TrimSpace(shortText[:12])
+		}
+		dot := "green"
+		if strings.EqualFold(grp, "News") {
+			dot = "red"
+		}
+		dto := LiveChannelDTO{
+			ID:              id,
+			Name:            name,
+			LogoText:        strings.ToUpper(shortText),
+			LogoURL:         logoURL,
+			LogoClass:       logoClasses[idx%len(logoClasses)],
+			Dot:             dot,
+			Active:          true,
+			Category:        grp,
+			Popular:         popScore >= 70 || userWatches > 0,
+			HasLiveEpg:      nowTitle != "",
+			NowPlaying:      nowTitle,
+			NowDescription:  nowDesc,
+			NowIcon:         nowIcon,
+			NextUp:          nextTitle,
+			Number:          101 + offset + idx,
+			StreamURL:       streamURL,
+			SourceType:      "hls",
+			PopularityScore: popScore,
+		}
+		if nowStart != nil && nowEnd != nil {
+			dto.NowStart = nowStart.UTC().Format(time.RFC3339)
+			dto.NowEnd = nowEnd.UTC().Format(time.RFC3339)
+			dto.NowProgressPct = computeProgressPct(now, *nowStart, *nowEnd)
+		}
+		if nextStart != nil {
+			dto.NextStart = nextStart.UTC().Format(time.RFC3339)
+		}
+		out = append(out, dto)
+		idx++
+	}
+	return out, nil
+}
+
+func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDTO, now time.Time) []EPGSlotDTO {
+	winEnd := now.Add(6 * time.Hour)
+	rows, err := pool.Query(ctx, `
+		SELECT id, title, description, category, icon_url, start_time, end_time
+		FROM epg_programs
+		WHERE channel_id = $1 AND end_time > $2 AND start_time < $3
+		ORDER BY start_time ASC
+		LIMIT 24
+	`, ch.ID, now, winEnd)
+	if err != nil {
+		return []EPGSlotDTO{}
+	}
+	defer rows.Close()
+
+	amb := ambientByCategory(ch.Category)
+	slots := []EPGSlotDTO{}
+	for rows.Next() {
+		var progID int64
+		var title, desc, cat, iconURL string
+		var startT, endT time.Time
+		if err := rows.Scan(&progID, &title, &desc, &cat, &iconURL, &startT, &endT); err != nil {
+			continue
+		}
+		visStart := startT
+		if visStart.Before(now) {
+			visStart = now
+		}
+		visEnd := endT
+		if visEnd.After(winEnd) {
+			visEnd = winEnd
+		}
+		startOffset := int(visStart.Sub(now).Minutes())
+		if startOffset < 0 {
+			startOffset = 0
+		}
+		durMins := int(visEnd.Sub(visStart).Minutes())
+		if durMins < 15 {
+			durMins = 15
+		}
+		isLiveNow := !startT.After(now) && endT.After(now)
+		progPct := 0
+		if isLiveNow {
+			progPct = computeProgressPct(now, startT, endT)
+		}
+		slotCat := cat
+		if slotCat == "" {
+			slotCat = ch.Category
+		}
+		backdrop := iconURL
+		if backdrop == "" {
+			backdrop = ch.LogoURL
+		}
+		slots = append(slots, EPGSlotDTO{
+			ID:              ch.ID + "-" + strconv.FormatInt(progID, 10),
+			Title:           title,
+			Description:     desc,
+			Category:        slotCat,
+			StartOffsetMins: startOffset,
+			DurationMins:    durMins,
+			StartTime:       startT.UTC().Format(time.RFC3339),
+			EndTime:         endT.UTC().Format(time.RFC3339),
+			ProgressPct:     progPct,
+			IsLiveNow:       isLiveNow,
+			Backdrop:        backdrop,
+			Ambient:         amb,
+		})
+	}
+	return slots
+}
+
+func BuildEPG(ctx context.Context, pool *pgxpool.Pool, userID string) ([]EPGRowDTO, error) {
+	// ListChannels already sorts channels with real active EPG (nowp.title IS NOT NULL) first!
+	channels, err := ListChannels(ctx, pool, userID, "", 30, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	now := time.Now().UTC()
+	var withRealSlots []EPGRowDTO
+	var fallbackEmpty []EPGRowDTO
+
+	for _, ch := range channels {
+		slots := queryRealEPGSlots(ctx, pool, ch, now)
+		if len(slots) > 0 {
+			withRealSlots = append(withRealSlots, EPGRowDTO{Channel: ch, Slots: slots})
+			if len(withRealSlots) >= 25 {
+				break
+			}
+		} else if len(fallbackEmpty) < 7 {
+			fallbackEmpty = append(fallbackEmpty, EPGRowDTO{Channel: ch, Slots: []EPGSlotDTO{}})
+		}
+	}
+
+	if len(withRealSlots) > 0 {
+		return withRealSlots, nil
+	}
+	return fallbackEmpty, nil
+}
+
+// BuildChannelEPG builds a real 6-hour timeline EPG row (360 mins) for a single channel ID from epg_programs.
+func BuildChannelEPG(ctx context.Context, pool *pgxpool.Pool, channelID string) (*EPGRowDTO, error) {
+	channels, err := ListChannels(ctx, pool, "", "", 150, 0)
+	if err == nil {
+		for _, ch := range channels {
+			if ch.ID == channelID {
+				slots := queryRealEPGSlots(ctx, pool, ch, time.Now().UTC())
+				row := EPGRowDTO{Channel: ch, Slots: slots}
+				return &row, nil
+			}
+		}
+	}
+
+	var id, name, logoURL, grp, streamURL string
+	var popScore int
+	err = pool.QueryRow(ctx, `
+		SELECT id, name, logo_url, group_title, stream_url, popularity_score
+		FROM live_channels
+		WHERE id = $1
+	`, channelID).Scan(&id, &name, &logoURL, &grp, &streamURL, &popScore)
+	if err != nil {
+		return nil, err
+	}
+
+	shortText := name
+	if len(shortText) > 12 {
+		shortText = strings.TrimSpace(shortText[:12])
+	}
+	dot := "green"
+	if strings.EqualFold(grp, "News") {
+		dot = "red"
+	}
+	ch := LiveChannelDTO{
+		ID:              id,
+		Name:            name,
+		LogoText:        strings.ToUpper(shortText),
+		LogoURL:         logoURL,
+		LogoClass:       "ch-ps1",
+		Dot:             dot,
+		Active:          true,
+		Category:        grp,
+		Popular:         popScore >= 70,
+		Number:          101,
+		StreamURL:       streamURL,
+		SourceType:      "hls",
+		PopularityScore: popScore,
+	}
+	slots := queryRealEPGSlots(ctx, pool, ch, time.Now().UTC())
+	if len(slots) > 0 && slots[0].IsLiveNow {
+		ch.HasLiveEpg = true
+		ch.NowPlaying = slots[0].Title
+		ch.NowDescription = slots[0].Description
+		ch.NowStart = slots[0].StartTime
+		ch.NowEnd = slots[0].EndTime
+		ch.NowProgressPct = slots[0].ProgressPct
+	}
+	row := EPGRowDTO{Channel: ch, Slots: slots}
+	return &row, nil
+}
+
+// ListAllChannelsForAdmin returns all live_channels rows (online, offline, and admin-disabled) for the admin tracker.
+func ListAllChannelsForAdmin(ctx context.Context, pool *pgxpool.Pool) ([]AdminChannelDTO, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT id, name, logo_url, group_title, stream_url, is_alive, admin_disabled,
+		       health_status, fail_count, last_error, latency_ms, playlist_file,
+		       last_checked_at, last_played_ok_at
+		FROM live_channels
+		ORDER BY
+			CASE health_status
+				WHEN 'offline' THEN 0
+				WHEN 'degraded' THEN 1
+				WHEN 'disabled' THEN 2
+				ELSE 3
+			END,
+			fail_count DESC,
+			popularity_score DESC,
+			name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []AdminChannelDTO{}
+	for rows.Next() {
+		var dto AdminChannelDTO
+		var checkedAt time.Time
+		var okAt *time.Time
+		if err := rows.Scan(
+			&dto.ID, &dto.Name, &dto.LogoURL, &dto.Category, &dto.StreamURL,
+			&dto.IsAlive, &dto.AdminDisabled, &dto.HealthStatus, &dto.FailCount,
+			&dto.LastError, &dto.LatencyMs, &dto.PlaylistFile, &checkedAt, &okAt,
+		); err != nil {
+			continue
+		}
+		dto.LastCheckedAt = checkedAt.UTC().Format(time.RFC3339)
+		if okAt != nil {
+			dto.LastPlayedOkAt = okAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, dto)
+	}
+	return out, nil
+}
+
+// ExportActivePlaylist rewrites outPath atomically from currently active, non-disabled live_channels.
+func ExportActivePlaylist(ctx context.Context, pool *pgxpool.Pool, outPath string) (int, error) {
+	rows, err := pool.Query(ctx, `
+		SELECT id, tvg_id, name, logo_url, group_title, language, stream_url, latency_ms
+		FROM live_channels
+		WHERE is_alive = TRUE AND admin_disabled = FALSE
+		ORDER BY popularity_score DESC, name ASC
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	var entries []ChannelEntry
+	for rows.Next() {
+		var ch ChannelEntry
+		if err := rows.Scan(&ch.ID, &ch.TvgID, &ch.Name, &ch.LogoURL, &ch.GroupTitle, &ch.Language, &ch.StreamURL, &ch.LatencyMs); err == nil {
+			entries = append(entries, ch)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return 0, err
+	}
+	tmpPath := outPath + ".tmp"
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		return 0, err
+	}
+	if err := WriteM3U(f, entries); err != nil {
+		f.Close()
+		_ = os.Remove(tmpPath)
+		return 0, err
+	}
+	if err := f.Close(); err != nil {
+		return 0, err
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		return 0, err
+	}
+	return len(entries), nil
+}
+
+// ReverifyExistingChannels probes every stored channel concurrently with strict browser CORS+segment checks,
+// deactivates failing channels, auto-deletes channels hitting autoDeleteThreshold, and rewrites live_verified.m3u.
+func ReverifyExistingChannels(ctx context.Context, pool *pgxpool.Pool, playlistsDir, origin string, autoDeleteThreshold int) (*ReverifySummary, error) {
+	type chRow struct {
+		id            string
+		streamURL     string
+		adminDisabled bool
+	}
+	rows, err := pool.Query(ctx, `SELECT id, stream_url, admin_disabled FROM live_channels`)
+	if err != nil {
+		return nil, err
+	}
+	var list []chRow
+	for rows.Next() {
+		var r chRow
+		if err := rows.Scan(&r.id, &r.streamURL, &r.adminDisabled); err == nil {
+			list = append(list, r)
+		}
+	}
+	rows.Close()
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			MaxIdleConns:        40,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     10 * time.Second,
+		},
+	}
+
+	type outcome struct {
+		row chRow
+		res ProbeResult
+	}
+	jobs := make(chan chRow, len(list))
+	results := make(chan outcome, len(list))
+	for _, item := range list {
+		jobs <- item
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	workers := 24
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for item := range jobs {
+				if item.adminDisabled {
+					results <- outcome{row: item, res: ProbeResult{OK: false, Reason: "admin_disabled"}}
+					continue
+				}
+				results <- outcome{row: item, res: ProbeStreamDeep(ctx, client, item.streamURL, origin)}
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	summary := &ReverifySummary{Total: len(list)}
+	for out := range results {
+		if out.row.adminDisabled {
+			continue
+		}
+		if out.res.OK {
+			summary.Online++
+			_, _ = pool.Exec(ctx, `
+				UPDATE live_channels
+				SET is_alive = TRUE, health_status = 'online', fail_count = 0, last_error = '',
+				    latency_ms = $2, last_checked_at = NOW()
+				WHERE id = $1 AND admin_disabled = FALSE
+			`, out.row.id, out.res.LatencyMs)
+			continue
+		}
+
+		var newFails int
+		err := pool.QueryRow(ctx, `
+			UPDATE live_channels
+			SET is_alive = FALSE,
+			    health_status = 'offline',
+			    fail_count = fail_count + 1,
+			    last_error = $2,
+			    last_checked_at = NOW()
+			WHERE id = $1 AND admin_disabled = FALSE
+			RETURNING fail_count
+		`, out.row.id, out.res.Reason).Scan(&newFails)
+		if err == nil && autoDeleteThreshold > 0 && newFails >= autoDeleteThreshold {
+			if _, delErr := pool.Exec(ctx, `DELETE FROM live_channels WHERE id = $1`, out.row.id); delErr == nil {
+				summary.Deleted++
+				continue
+			}
+		}
+		summary.Offline++
+	}
+
+	if playlistsDir != "" {
+		_, _ = ExportActivePlaylist(ctx, pool, filepath.Join(playlistsDir, "live_verified.m3u"))
+	}
+	return summary, nil
+}

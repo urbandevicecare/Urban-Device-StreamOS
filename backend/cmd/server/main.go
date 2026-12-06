@@ -1,0 +1,155 @@
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"streamflix-api/internal/animeengine"
+	"streamflix-api/internal/api"
+	"streamflix-api/internal/cache"
+	"streamflix-api/internal/config"
+	"streamflix-api/internal/db"
+	"streamflix-api/internal/iptv"
+	"streamflix-api/internal/metadata"
+)
+
+func main() {
+	ctx := context.Background()
+	cfg := config.Load()
+
+	pool, err := db.ConnectAndMigrate(ctx, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("[server] postgres error: %v", err)
+	}
+	defer pool.Close()
+
+	if err := db.SeedInitialData(ctx, pool, cfg.MasterAdminEmail); err != nil {
+		log.Fatalf("[server] seed error: %v", err)
+	}
+
+	store := cache.NewStore(ctx, cfg.RedisURL)
+	log.Printf("[server] cache backend: %s", store.BackendName())
+
+	animeEng := animeengine.NewEngine(store, nil)
+
+	srv := &api.Server{
+		Cfg:         cfg,
+		Pool:        pool,
+		Cache:       store,
+		AnimeEngine: animeEng,
+	}
+	srv.LoadRuntimeSettings(ctx)
+
+	// Load all local .m3u / .m3u8 files from PLAYLISTS_DIR on startup
+	if report, err := iptv.LoadLocalPlaylists(ctx, cfg.PlaylistsDir, pool); err != nil {
+		log.Printf("[server] warning loading local playlists from %s: %v", cfg.PlaylistsDir, err)
+	} else {
+		log.Printf("[server] loaded %d local playlists (%d channels) from %s", report.FilesLoaded, report.ChannelsTotal, cfg.PlaylistsDir)
+	}
+
+	// Warm AnimeCatalogEngine + Trending APIs & XMLTV EPG into DB asynchronously so startup is instant
+	go func() {
+		warmCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if res, err := animeEng.SyncCatalogDeep(warmCtx, pool, false); err != nil {
+			log.Printf("[server] animeengine warmup skipped: %v", err)
+		} else {
+			log.Printf("[server] animeengine synced %d items (ah=%d ld=%d new_eps=%d sources=%d)",
+				res.TotalSynced, res.AHCount, res.LDCount, res.NewEpisodesDetected, res.SourcesUpdated)
+		}
+		if rep, err := metadata.SyncTrendingCatalog(warmCtx, pool, store, nil, srv.EffectiveConfig()); err == nil {
+			log.Printf("[server] trending APIs boosted %d playable titles", rep.MatchedCount)
+		}
+	}()
+
+	go func() {
+		var activeEpg int
+		_ = pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM epg_programs WHERE end_time > NOW()`).Scan(&activeEpg)
+		if activeEpg < 10 {
+			epgCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			if rep, err := iptv.SyncXMLTVEPG(epgCtx, pool); err != nil {
+				log.Printf("[epg/xmltv] warmup error: %v", err)
+			} else {
+				log.Printf("[epg/xmltv] warmed %d feeds, %d matched channels, %d programs", rep.FeedsFetched, rep.MatchedChannels, rep.ProgramsStored)
+			}
+		}
+	}()
+
+	httpServer := &http.Server{
+		Addr:              "127.0.0.1:" + cfg.Port,
+		Handler:           api.NewRouter(srv),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	go func() {
+		log.Printf("[server] StreamOS Go API listening on http://127.0.0.1:%s (admin=%s)", cfg.Port, cfg.MasterAdminEmail)
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("[server] listen error: %v", err)
+		}
+	}()
+
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+
+	// Periodic background Live TV health, Hourly Anime/Trending freshness & XMLTV EPG monitor
+	monitorCtx, cancelMonitor := context.WithCancel(context.Background())
+	defer cancelMonitor()
+	go func() {
+		chTicker := time.NewTicker(30 * time.Minute)
+		animeTicker := time.NewTicker(1 * time.Hour)
+		epgTicker := time.NewTicker(4 * time.Hour)
+		defer chTicker.Stop()
+		defer animeTicker.Stop()
+		defer epgTicker.Stop()
+		for {
+			select {
+			case <-monitorCtx.Done():
+				return
+			case <-chTicker.C:
+				checkCtx, cancel := context.WithTimeout(monitorCtx, 45*time.Second)
+				summary, err := iptv.ReverifyExistingChannels(checkCtx, pool, cfg.PlaylistsDir, iptv.DefaultBrowserOrigin, 3)
+				cancel()
+				if err != nil {
+					log.Printf("[health-monitor] channel reverify error: %v", err)
+				} else {
+					log.Printf("[health-monitor] channels checked=%d online=%d offline=%d deleted=%d",
+						summary.Total, summary.Online, summary.Offline, summary.Deleted)
+				}
+			case <-animeTicker.C:
+				syncCtx, cancel := context.WithTimeout(monitorCtx, 90*time.Second)
+				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)
+				if err == nil {
+					_, _ = metadata.SyncTrendingCatalog(syncCtx, pool, store, nil, srv.EffectiveConfig())
+					store.DeletePrefix(syncCtx, "catalog:")
+					log.Printf("[freshness-monitor] hourly anime sync total=%d ah=%d ld=%d new_eps=%d sources=%d",
+						res.TotalSynced, res.AHCount, res.LDCount, res.NewEpisodesDetected, res.SourcesUpdated)
+				} else {
+					log.Printf("[freshness-monitor] hourly anime sync error: %v", err)
+				}
+				cancel()
+			case <-epgTicker.C:
+				epgCtx, cancel := context.WithTimeout(monitorCtx, 60*time.Second)
+				rep, err := iptv.SyncXMLTVEPG(epgCtx, pool)
+				cancel()
+				if err != nil {
+					log.Printf("[epg/xmltv] periodic sync error: %v", err)
+				} else {
+					log.Printf("[epg/xmltv] periodic sync matched=%d programs=%d", rep.MatchedChannels, rep.ProgramsStored)
+				}
+			}
+		}
+	}()
+
+	<-stop
+	cancelMonitor()
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutCtx)
+}

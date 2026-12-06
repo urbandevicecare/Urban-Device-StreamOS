@@ -1,0 +1,297 @@
+package com.youtubetv.web
+
+import android.app.Activity
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.webkit.WebView
+import android.widget.Toast
+
+/**
+ * Handles Android TV remote D-Pad, Media keys, Hub Switcher triggers, and Back navigation.
+ * Translates Android TV key events to Cobalt/HTML5 Leanback inputs.
+ */
+class KeyHandler(
+    private val activity: Activity,
+    private var webView: WebView
+) {
+    var onToggleDrawer: (() -> Unit)? = null
+    var onOpenDrawer: (() -> Unit)? = null
+    var isDrawerOpen: (() -> Boolean)? = null
+    var onCloseDrawer: (() -> Unit)? = null
+    var onBackIntercept: (() -> Boolean)? = null
+    var isOfflineOverlayOpen: (() -> Boolean)? = null
+
+    fun updateWebView(newWebView: WebView) {
+        this.webView = newWebView
+    }
+
+    private var lastBackPressTime: Long = 0L
+    private var backToast: Toast? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var backLongPressTriggered = false
+    private val backLongPressRunnable = Runnable {
+        backLongPressTriggered = true
+        lastBackPressTime = 0L
+        backToast?.cancel()
+        onToggleDrawer?.invoke()
+    }
+
+    /**
+     * Cancels any pending long-press callbacks (e.g., on pause/destroy).
+     */
+    fun cancelPending() {
+        mainHandler.removeCallbacks(backLongPressRunnable)
+        backLongPressTriggered = false
+    }
+
+    /**
+     * Dispatches key events from MainActivity.dispatchKeyEvent.
+     * Returns true if event was consumed.
+     */
+    fun handleKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        val action = event.action
+
+        when (keyCode) {
+            KeyEvent.KEYCODE_MENU,
+            KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU,
+            KeyEvent.KEYCODE_INFO,
+            KeyEvent.KEYCODE_GUIDE,
+            KeyEvent.KEYCODE_BOOKMARK,
+            KeyEvent.KEYCODE_PROG_BLUE -> {
+                if (action == KeyEvent.ACTION_UP) {
+                    onToggleDrawer?.invoke()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_BACK -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (event.repeatCount == 0) {
+                        backLongPressTriggered = false
+                        mainHandler.removeCallbacks(backLongPressRunnable)
+                        mainHandler.postDelayed(backLongPressRunnable, LONG_PRESS_BACK_MS)
+                    }
+                    return true
+                } else if (action == KeyEvent.ACTION_UP) {
+                    mainHandler.removeCallbacks(backLongPressRunnable)
+                    if (backLongPressTriggered) {
+                        backLongPressTriggered = false
+                        return true
+                    }
+                    if (isDrawerOpen?.invoke() == true) {
+                        onCloseDrawer?.invoke()
+                    } else if (onBackIntercept?.invoke() == true) {
+                        lastBackPressTime = 0L
+                    } else {
+                        handleBackPress()
+                    }
+                    return true
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER -> {
+                if (isDrawerOpen?.invoke() == true || isOfflineOverlayOpen?.invoke() == true) {
+                    return false
+                }
+                // Remap DPAD_CENTER to KEYCODE_ENTER (scanCode = 0) for reliable selection in Leanback
+                val remappedEvent = KeyEvent(
+                    event.downTime,
+                    event.eventTime,
+                    action,
+                    KeyEvent.KEYCODE_ENTER,
+                    event.repeatCount,
+                    event.metaState,
+                    event.deviceId,
+                    0,
+                    event.flags,
+                    event.source
+                )
+                return webView.dispatchKeyEvent(remappedEvent)
+            }
+
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (action == KeyEvent.ACTION_UP) {
+                    togglePlayPause()
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                if (action == KeyEvent.ACTION_UP) {
+                    seekRelative(10)
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if (action == KeyEvent.ACTION_UP) {
+                    seekRelative(-10)
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (isDrawerOpen?.invoke() == true) {
+                    if (action == KeyEvent.ACTION_UP) {
+                        onCloseDrawer?.invoke()
+                    }
+                    return true
+                }
+                if (isOfflineOverlayOpen?.invoke() == true) {
+                    return false
+                }
+                return webView.dispatchKeyEvent(event)
+            }
+
+            // Directional D-pad and Enter: direct forwarding to WebView when overlays are closed
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_ENTER -> {
+                if (isDrawerOpen?.invoke() == true || isOfflineOverlayOpen?.invoke() == true) {
+                    return false
+                }
+                return webView.dispatchKeyEvent(event)
+            }
+
+            else -> return false
+        }
+    }
+
+    /**
+     * Back button logic (single IPC round-trip for instant response):
+     * 1. If Anime Hub player or custom modal is open -> close it immediately.
+     * 2. If in a YouTube TV sub-view or dialog -> send synthetic Escape to go back.
+     * 3. At root (home screen):
+     *    - 1st Back: moves YouTube focus to sidebar (unless already there/account picker) and shows switcher prompt.
+     *    - 2nd Back within 2000ms: opens the Hub Switcher drawer cleanly instead of exiting.
+     */
+    private fun handleBackPress() {
+        val jsBack = """
+            (function() {
+                if (typeof window.handleBack === 'function' && window.handleBack()) {
+                    window.__yt_root_back_ts = 0;
+                    return 'handled';
+                }
+                const hash = window.location.hash || '';
+                const isSubView = hash.startsWith('#/watch') ||
+                    hash.includes('search') ||
+                    hash.includes('results') ||
+                    hash.includes('browse') ||
+                    hash.includes('shorts') ||
+                    hash.includes('settings');
+                const hasDialog = !!document.querySelector('ytlr-dialog, ytlr-overlay-stage[open], [role="dialog"]');
+                if (isSubView || hasDialog) {
+                    window.__yt_root_back_ts = 0;
+                    document.dispatchEvent(new KeyboardEvent('keydown', {
+                        key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                    }));
+                    document.dispatchEvent(new KeyboardEvent('keyup', {
+                        key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                    }));
+                    return 'handled';
+                }
+                const now = Date.now();
+                if (window.__yt_root_back_ts && (now - window.__yt_root_back_ts) < $DOUBLE_BACK_DELAY_MS) {
+                    window.__yt_root_back_ts = 0;
+                    return 'open_drawer';
+                }
+                window.__yt_root_back_ts = now;
+                const isYoutubeTv = window.location.hostname.includes('youtube.com');
+                if (isYoutubeTv) {
+                    const active = document.activeElement;
+                    const inGuideOrPicker = !!(active && active.closest(
+                        'ytlr-guide-entry-renderer, ytlr-who-is-watching, ytlr-account-selector, ytlr-tile-renderer'
+                    ));
+                    if (!inGuideOrPicker) {
+                        document.dispatchEvent(new KeyboardEvent('keydown', {
+                            key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                        }));
+                        document.dispatchEvent(new KeyboardEvent('keyup', {
+                            key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                        }));
+                    }
+                }
+                return 'prime';
+            })();
+        """.trimIndent()
+
+        webView.evaluateJavascript(jsBack) { result ->
+            when (result?.trim('"')) {
+                "handled" -> lastBackPressTime = 0L
+                "open_drawer" -> {
+                    backToast?.cancel()
+                    lastBackPressTime = 0L
+                    (onOpenDrawer ?: onToggleDrawer)?.invoke()
+                }
+                else -> {
+                    val currentTime = SystemClock.elapsedRealtime()
+                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
+                        backToast?.cancel()
+                        lastBackPressTime = 0L
+                        (onOpenDrawer ?: onToggleDrawer)?.invoke()
+                    } else {
+                        lastBackPressTime = currentTime
+                        backToast?.cancel()
+                        backToast = Toast.makeText(activity, R.string.exit_prompt, Toast.LENGTH_SHORT)
+                        backToast?.show()
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Toggles play/pause state of the active HTML5 video element.
+     */
+    private fun togglePlayPause() {
+        val js = """
+            (function() {
+                if (typeof window.hubTogglePlayPause === 'function') {
+                    window.hubTogglePlayPause();
+                    return;
+                }
+                const video = document.querySelector('video');
+                if (video) {
+                    if (video.paused) {
+                        video.play();
+                    } else {
+                        video.pause();
+                    }
+                }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
+
+    /**
+     * Seeks relative by seconds (positive or negative).
+     */
+    private fun seekRelative(seconds: Int) {
+        val js = """
+            (function() {
+                if (typeof window.hubSeekRelative === 'function') {
+                    window.hubSeekRelative($seconds);
+                    return;
+                }
+                const video = document.querySelector('video');
+                if (video && !isNaN(video.duration)) {
+                    video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + ($seconds)));
+                }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+    }
+
+    companion object {
+        private const val DOUBLE_BACK_DELAY_MS = 2000L
+        private const val LONG_PRESS_BACK_MS = 500L
+    }
+}
