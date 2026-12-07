@@ -3746,16 +3746,145 @@ input:focus-visible,
   animation: detailPlayerSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Vertical Season Accordion (Left) + Episode Pills (Right) */
+.season-episodes-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 270px) minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 14px;
+  align-items: start;
+}
+
+.season-accordion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.season-accordion-item {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.03);
+  overflow: hidden;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.season-accordion-item.is-selected,
+.season-accordion-item.is-open {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.season-accordion-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+}
+
+.season-accordion-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.season-accordion-label {
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.season-accordion-subtitle {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.56);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.season-accordion-right-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.season-count-pill {
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.season-chevron {
+  opacity: 0.7;
+  transition: transform 0.15s ease;
+}
+
+.season-accordion-body {
+  padding: 0 13px 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.season-accordion-stats {
+  padding-top: 8px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.season-episodes-right {
+  min-width: 0;
+}
+
+.season-episodes-empty {
+  padding: 20px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.6);
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .season-episodes-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+}
+
+.admin-notif-card {
+  margin-bottom: 18px;
+}
+
+.admin-tracker-row.is-unread {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: rgba(250, 204, 21, 0.05);
+}
+
 .cinema-episodes-grid.detail-episodes-grid {
   grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
   gap: 8px;
-  max-height: none;
-  overflow: visible;
+  margin-top: 0;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .cinema-ep-btn.compact-ep-pill {
   padding: 7px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   align-items: center;
   justify-content: center;
   text-align: center;
@@ -3909,6 +4038,8 @@ html.tv-mode .season-select:focus-visible,
 html.tv-mode .season-select:focus,
 html.tv-mode .cinema-ep-btn:focus-visible,
 html.tv-mode .cinema-ep-btn:focus,
+html.tv-mode .season-accordion-trigger:focus-visible,
+html.tv-mode .season-accordion-trigger:focus,
 html.tv-mode .home-guide-pill:focus-visible,
 html.tv-mode .home-guide-pill:focus,
 html.tv-mode .home-guide-more:focus-visible,
@@ -3928,6 +4059,8 @@ html.tv-mode .filter-btn:focus {
 
 html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-num,
 html.tv-mode .cinema-ep-btn:focus .cinema-ep-num,
+html.tv-mode .season-accordion-trigger:focus-visible *,
+html.tv-mode .season-accordion-trigger:focus *,
 html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-title,
 html.tv-mode .cinema-ep-btn:focus .cinema-ep-title,
 html.tv-mode .home-guide-pill:focus-visible *,

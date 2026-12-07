@@ -36,26 +36,29 @@ type SyncResult struct {
 }
 
 type EpisodeItem struct {
-	Number     string `json:"number"`
-	NumericNum int    `json:"numericNum"`
-	Title      string `json:"title"`
-	Target     string `json:"target"`
-	TimeAgo    string `json:"timeAgo"`
+	Season      int    `json:"season"`
+	SeasonLabel string `json:"seasonLabel,omitempty"`
+	Number      string `json:"number"`
+	NumericNum  int    `json:"numericNum"`
+	Title       string `json:"title"`
+	Target      string `json:"target"`
+	TimeAgo     string `json:"timeAgo"`
 }
 
 type ShowDetails struct {
-	ID        string        `json:"id"`
-	Provider  string        `json:"provider"`
-	DetailURL string        `json:"detailUrl"`
-	Title     string        `json:"title"`
-	Desc      string        `json:"desc"`
-	Genre     string        `json:"genre"`
-	Rating    string        `json:"rating"`
-	Year      string        `json:"year"`
-	Poster    string        `json:"poster"`
-	Banner    string        `json:"banner"`
-	TotalEps  int           `json:"totalEps"`
-	Episodes  []EpisodeItem `json:"episodes"`
+	ID           string        `json:"id"`
+	Provider     string        `json:"provider"`
+	DetailURL    string        `json:"detailUrl"`
+	Title        string        `json:"title"`
+	Desc         string        `json:"desc"`
+	Genre        string        `json:"genre"`
+	Rating       string        `json:"rating"`
+	Year         string        `json:"year"`
+	Poster       string        `json:"poster"`
+	Banner       string        `json:"banner"`
+	SeasonsCount int           `json:"seasonsCount"`
+	TotalEps     int           `json:"totalEps"`
+	Episodes     []EpisodeItem `json:"episodes"`
 }
 
 type StreamResolution struct {

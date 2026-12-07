@@ -3,7 +3,9 @@ import {
   ApiClient,
   type AdminChannelDTO,
   type AdminChannelSummary,
+  type AdminEpisodeHealthDTO,
   type AdminMediaHealthDTO,
+  type AdminNotificationDTO,
   type ApiMediaItem,
   type AuthUser,
   type TraktAdminSettings,
@@ -61,13 +63,17 @@ export default function AccountView({
   const [newMediaTitle, setNewMediaTitle] = useState('')
   const [newMediaCategory, setNewMediaCategory] = useState<'movies' | 'series' | 'anime'>('movies')
 
-  // Live TV & Video Health Trackers (Master Admin only)
+  // Live TV, Episode & Video Health Trackers (Master Admin only)
   const [adminChannels, setAdminChannels] = useState<AdminChannelDTO[]>([])
   const [channelSummary, setChannelSummary] = useState<AdminChannelSummary>({ total: 0, online: 0, offline: 0, disabled: 0 })
   const [channelFilter, setChannelFilter] = useState<'all' | 'online' | 'offline'>('all')
   const [channelSearch, setChannelSearch] = useState('')
   const [adminMediaHealth, setAdminMediaHealth] = useState<AdminMediaHealthDTO[]>([])
   const [mediaFilter, setMediaFilter] = useState<'offline' | 'all'>('offline')
+  const [adminEpisodeHealth, setAdminEpisodeHealth] = useState<AdminEpisodeHealthDTO[]>([])
+  const [epFilter, setEpFilter] = useState<'offline' | 'all'>('offline')
+  const [adminNotifications, setAdminNotifications] = useState<AdminNotificationDTO[]>([])
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0)
 
   // Optional Trakt Integration State
   const [traktDevice, setTraktDevice] = useState<TraktDeviceCodeResponse | null>(null)
@@ -96,13 +102,18 @@ export default function AccountView({
   const loadHealthTrackers = async () => {
     if (!isAdmin) return
     try {
-      const [chRes, medRes] = await Promise.all([
+      const [chRes, medRes, epRes, notifRes] = await Promise.all([
         ApiClient.adminListChannels(),
         ApiClient.adminListMediaHealth(),
+        ApiClient.adminListEpisodeHealth(),
+        ApiClient.adminListNotifications(),
       ])
       setAdminChannels(chRes.channels ?? [])
       if (chRes.summary) setChannelSummary(chRes.summary)
       setAdminMediaHealth(medRes.items ?? [])
+      setAdminEpisodeHealth(epRes.episodes ?? [])
+      setAdminNotifications(notifRes.notifications ?? [])
+      setUnreadNotifCount(notifRes.unreadCount ?? 0)
     } catch {
       // Ignore if unauthorized
     }
@@ -483,6 +494,70 @@ export default function AccountView({
     }
   }
 
+  const handleVerifyEpisodes = async () => {
+    setBusy(true)
+    try {
+      const res = await ApiClient.adminVerifyEpisodes()
+      await loadHealthTrackers()
+      setAdminStatusMsg(
+        `Episode Check Complete: ${res.summary.online} online, ${res.summary.hidden} hidden, ${res.summary.deleted} auto-deleted.`,
+      )
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Episode verify failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleToggleEpisode = async (ep: AdminEpisodeHealthDTO) => {
+    setBusy(true)
+    try {
+      const nextActive = ep.isHidden || ep.adminDisabled || ep.healthStatus !== 'online'
+      await ApiClient.adminUpdateEpisodeHealth(ep.id, nextActive)
+      await loadHealthTrackers()
+      setAdminStatusMsg(`${ep.mediaTitle} (S${ep.season} E${ep.episode}) ${nextActive ? 'restored online' : 'hidden'}.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Update failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteEpisodeHealth = async (ep: AdminEpisodeHealthDTO) => {
+    setBusy(true)
+    try {
+      await ApiClient.adminDeleteEpisodeHealth(ep.id)
+      await loadHealthTrackers()
+      setAdminStatusMsg(`Removed tracking & dead sources for ${ep.mediaTitle} (S${ep.season} E${ep.episode}).`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handlePurgeOfflineEpisodes = async () => {
+    setBusy(true)
+    try {
+      const res = await ApiClient.adminPurgeOfflineEpisodes()
+      await loadHealthTrackers()
+      setAdminStatusMsg(`Purged ${res.deletedCount} offline/deleted missing episode records & dead sources.`)
+    } catch (err) {
+      setAdminStatusMsg(err instanceof Error ? err.message : 'Purge failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleMarkNotificationsRead = async (id?: string) => {
+    try {
+      await ApiClient.adminMarkNotificationsRead(id ? { id } : { all: true })
+      await loadHealthTrackers()
+    } catch {
+      // Ignore transient error
+    }
+  }
+
   const handleStartTraktConnect = async () => {
     setBusy(true)
     setAuthMsg('')
@@ -587,6 +662,10 @@ export default function AccountView({
 
   const visibleMediaHealth = adminMediaHealth.filter((m) =>
     mediaFilter === 'offline' ? !m.isActive || m.adminDisabled || m.healthStatus !== 'online' : true,
+  )
+
+  const visibleEpisodeHealth = adminEpisodeHealth.filter((ep) =>
+    epFilter === 'offline' ? ep.isHidden || ep.adminDisabled || ep.healthStatus !== 'online' : true,
   )
 
   return (
@@ -822,6 +901,62 @@ export default function AccountView({
           </div>
 
           {adminStatusMsg && <div class="account-feedback">{adminStatusMsg}</div>}
+
+          {/* Backend Health Notifications (Missing Episodes + Live TV Alerts) */}
+          <div class="admin-card admin-tracker-card admin-notif-card">
+            <div class="admin-tracker-header">
+              <div>
+                <h3 class="admin-card-title">
+                  Backend Alerts &amp; Notifications ({unreadNotifCount} unread)
+                </h3>
+                <div class="admin-user-sub">
+                  Automatic alerts when missing/broken episodes or Live TV channels are auto-hidden or removed.
+                </div>
+              </div>
+              {unreadNotifCount > 0 && (
+                <button
+                  type="button"
+                  class="btn-secondary compact-btn"
+                  disabled={busy}
+                  onClick={() => void handleMarkNotificationsRead()}
+                >
+                  Mark All Read
+                </button>
+              )}
+            </div>
+            <div class="admin-tracker-list">
+              {adminNotifications.length === 0 ? (
+                <div class="admin-user-sub">No backend alerts yet.</div>
+              ) : (
+                adminNotifications.slice(0, 20).map((n) => (
+                  <div key={n.id} class={`admin-tracker-row${n.isRead ? '' : ' is-unread'}`}>
+                    <div class="admin-tracker-info">
+                      <div class="admin-user-email">
+                        <span>{n.title}</span>
+                        <span class={`status-badge ${n.severity === 'critical' ? 'offline' : n.severity === 'warning' ? 'pending' : 'online'}`}>
+                          {n.kind}
+                        </span>
+                      </div>
+                      <div class="admin-user-sub">
+                        {n.message} • {new Date(n.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                    {!n.isRead && (
+                      <div class="admin-user-actions">
+                        <button
+                          type="button"
+                          class="btn-secondary compact-btn"
+                          onClick={() => void handleMarkNotificationsRead(n.id)}
+                        >
+                          Mark Read
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
 
           <div class="admin-grid">
             {/* Users Approval & Management */}
@@ -1077,6 +1212,86 @@ export default function AccountView({
                           {m.adminDisabled || !m.isActive ? 'Activate' : 'Deactivate'}
                         </button>
                         <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteMedia(m)}>
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+
+          {/* Missing & Broken Episodes Health Tracker (Like Live TV Channel Tracker) */}
+          <div class="admin-card admin-tracker-card">
+            <div class="admin-tracker-header">
+              <div>
+                <h3 class="admin-card-title">Episode Playback Health Tracker ({visibleEpisodeHealth.length})</h3>
+                <div class="admin-user-sub">
+                  Missing or broken episodes are automatically hidden on failure, purged at 3 strikes, and logged to Admin Alerts.
+                </div>
+              </div>
+              <div class="admin-sync-actions">
+                <div class="filter-pill">
+                  {(['offline', 'all'] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      class={`filter-btn${epFilter === f ? ' active' : ''}`}
+                      onClick={() => setEpFilter(f)}
+                    >
+                      {f === 'offline' ? 'Hidden / Missing' : 'All Episodes'}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleVerifyEpisodes()}>
+                  Verify Episodes
+                </button>
+                <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handlePurgeOfflineEpisodes()}>
+                  Purge Offline Episodes
+                </button>
+              </div>
+            </div>
+
+            <div class="admin-tracker-list">
+              {visibleEpisodeHealth.length === 0 ? (
+                <div class="admin-user-sub">No hidden or missing episodes detected right now.</div>
+              ) : (
+                visibleEpisodeHealth.map((ep) => {
+                  const statusClass =
+                    ep.adminDisabled ? 'disabled' : ep.healthStatus === 'online' ? 'online' : 'offline'
+                  const statusLabel = ep.healthStatus.toUpperCase()
+                  return (
+                    <div key={ep.id} class="admin-tracker-row">
+                      <div class="admin-tracker-info">
+                        <div class="admin-user-email">
+                          <span>
+                            {ep.mediaTitle} • S{ep.season} E{ep.episode}
+                          </span>
+                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                        </div>
+                        <div class="admin-user-sub">
+                          {ep.provider || 'local'}
+                          {ep.episodeTitle ? ` • ${ep.episodeTitle}` : ''}
+                          {ep.failCount > 0 ? ` • fails=${ep.failCount}` : ''}
+                          {ep.lastError && <span class="admin-err-text"> • {ep.lastError}</span>}
+                        </div>
+                      </div>
+                      <div class="admin-user-actions">
+                        <button
+                          type="button"
+                          class="btn-secondary compact-btn"
+                          disabled={busy}
+                          onClick={() => void handleToggleEpisode(ep)}
+                        >
+                          {ep.isHidden || ep.adminDisabled ? 'Restore' : 'Hide'}
+                        </button>
+                        <button
+                          type="button"
+                          class="saved-remove-pill"
+                          disabled={busy}
+                          onClick={() => void handleDeleteEpisodeHealth(ep)}
+                        >
                           Delete
                         </button>
                       </div>

@@ -114,13 +114,20 @@ func main() {
 			case <-chTicker.C:
 				checkCtx, cancel := context.WithTimeout(monitorCtx, 45*time.Second)
 				summary, err := iptv.ReverifyExistingChannels(checkCtx, pool, cfg.PlaylistsDir, iptv.DefaultBrowserOrigin, 3)
-				cancel()
 				if err != nil {
 					log.Printf("[health-monitor] channel reverify error: %v", err)
 				} else {
 					log.Printf("[health-monitor] channels checked=%d online=%d offline=%d deleted=%d",
 						summary.Total, summary.Online, summary.Offline, summary.Deleted)
+					srv.NotifyLiveTVMonitorSummary(checkCtx, summary.Online, summary.Offline, summary.Deleted)
 				}
+				if epSum, epErr := srv.VerifyTrackedEpisodes(checkCtx); epErr != nil {
+					log.Printf("[health-monitor] episode reverify error: %v", epErr)
+				} else if epSum.Total > 0 {
+					log.Printf("[health-monitor] episodes checked=%d online=%d hidden=%d deleted=%d",
+						epSum.Total, epSum.Online, epSum.Hidden, epSum.Deleted)
+				}
+				cancel()
 			case <-animeTicker.C:
 				syncCtx, cancel := context.WithTimeout(monitorCtx, 90*time.Second)
 				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)

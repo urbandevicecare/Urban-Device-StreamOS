@@ -1,15 +1,29 @@
-import { useEffect, useRef, useState } from 'hono/jsx'
-import { ApiClient, type AnimeEpisodeDTO, type ApiMediaItem, type TraktNextEpisodeDTO } from '../data/apiClient'
-import type { Episode } from '../data/catalog'
+import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
+import {
+  ApiClient,
+  type ApiMediaItem,
+  type HiddenEpisodeKeyDTO,
+  type SeasonGroupDTO,
+  type TraktNextEpisodeDTO,
+} from '../data/apiClient'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
+import {
+  buildSeasonAccordionGroups,
+  filterSeasonEpisodes,
+  isEpisodeHidden,
+  mapAnimeDetailsToEpisodes,
+  type SeasonAccordionGroup,
+  type SeasonEpisode,
+} from '../data/seasons'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
-import FilterSelect from './FilterSelect'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
 interface DetailAppProps {
   item: ApiMediaItem
   suggestions: ApiMediaItem[]
   nextEpisode?: TraktNextEpisodeDTO
+  initialSeasons?: SeasonGroupDTO[]
+  initialHiddenEpisodes?: HiddenEpisodeKeyDTO[]
 }
 
 function setAmbient(color: string) {
@@ -19,12 +33,42 @@ function setAmbient(color: string) {
   }
 }
 
-export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppProps) {
-  const seasons = item.episodes ? [...new Set(item.episodes.map((ep) => ep.season))] : []
-  const [activeSeason, setActiveSeason] = useState<number>(seasons[0] ?? 1)
-  const [episodePage, setEpisodePage] = useState<number>(0)
+export default function DetailApp({
+  item,
+  suggestions,
+  nextEpisode,
+  initialSeasons = [],
+  initialHiddenEpisodes = [],
+}: DetailAppProps) {
+  const [hiddenEpisodesState, setHiddenEpisodesState] = useState<HiddenEpisodeKeyDTO[]>(initialHiddenEpisodes)
+  const [seasonEpsCache, setSeasonEpsCache] = useState<Record<string, SeasonEpisode[]>>({})
+  const [episodesState, setEpisodesState] = useState<SeasonEpisode[]>(() =>
+    (item.episodes ?? []).map((ep) => ({
+      ...ep,
+      mediaItemId: item.id,
+      provider: item.provider,
+      detailUrl: item.detailUrl,
+    })),
+  )
+
+  const seasonGroups = useMemo<SeasonAccordionGroup[]>(
+    () =>
+      buildSeasonAccordionGroups({
+        item,
+        baseEpisodes: episodesState,
+        apiSeasons: initialSeasons,
+        episodesByKey: seasonEpsCache,
+        hiddenEpisodes: hiddenEpisodesState,
+      }),
+    [item, episodesState, initialSeasons, seasonEpsCache, hiddenEpisodesState],
+  )
+
+  const defaultSeasonGroup = seasonGroups.find((g) => g.isCurrent) ?? seasonGroups[0]
+  const [activeSeasonKey, setActiveSeasonKey] = useState<string>(defaultSeasonGroup?.key ?? 's1')
+  const [expandedSeasonKey, setExpandedSeasonKey] = useState<string | null>(defaultSeasonGroup?.key ?? 's1')
+  const [loadingSeasonKey, setLoadingSeasonKey] = useState<string | null>(null)
+  const [activeSeason, setActiveSeason] = useState<number>(defaultSeasonGroup?.seasonNumber ?? 1)
   const [episodeQuery, setEpisodeQuery] = useState<string>('')
-  const [episodesState, setEpisodesState] = useState<Array<Episode & { target?: string }>>(item.episodes ?? [])
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false)
   const [inMyList, setInMyList] = useState<boolean>(false)
   const [isFavorite, setIsFavorite] = useState<boolean>(false)
@@ -34,6 +78,8 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
 
   const [playerState, setPlayerState] = useState<ActivePlayerPayload | null>(null)
   const [activeEpNum, setActiveEpNum] = useState<number>(1)
+  const [activeEpSeason, setActiveEpSeason] = useState<number>(defaultSeasonGroup?.seasonNumber ?? 1)
+  const [activePlayEpMeta, setActivePlayEpMeta] = useState<SeasonEpisode | undefined>(undefined)
   const [mirrors, setMirrors] = useState<string[]>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
   const [resolving, setResolving] = useState<boolean>(false)
@@ -81,21 +127,58 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     if ((item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
       void ApiClient.getAnimeDetails(item.provider, item.detailUrl)
         .then((res) => {
-          const mapped = (res.details?.episodes ?? []).map((e: AnimeEpisodeDTO) => ({
-            season: 1,
-            ep: e.numericNum || 1,
-            title: e.title,
-            duration: e.timeAgo || '24m',
-            progress: 0,
-            target: e.target,
-          }))
+          if (!res.details) return
+          const mapped = mapAnimeDetailsToEpisodes(res.details, {
+            mediaItemId: item.id,
+            provider: item.provider,
+            detailUrl: item.detailUrl,
+            hiddenEpisodes: hiddenEpisodesState,
+          })
           if (mapped.length > 0) {
             setEpisodesState(mapped)
+            const curSeasonBuckets: Record<string, SeasonEpisode[]> = {}
+            for (const g of initialSeasons.filter((s) => s.mediaItemId === item.id)) {
+              const bucket = mapped.filter((ep) => {
+                if (g.minEp && ep.ep < g.minEp) return false
+                if (g.maxEp && ep.ep > g.maxEp) return false
+                return ep.season === g.seasonNumber
+              })
+              if (bucket.length > 0) {
+                curSeasonBuckets[g.seasonKey] = bucket
+              }
+            }
+            if (Object.keys(curSeasonBuckets).length > 0) {
+              setSeasonEpsCache((prev) => ({ ...prev, ...curSeasonBuckets }))
+            }
           }
         })
         .catch(() => {})
     }
   }, [item.id, item.ambient, item.provider, item.detailUrl])
+
+  const loadSeasonGroupEpisodes = async (group: SeasonAccordionGroup) => {
+    if (group.episodes.length > 0) return
+    if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld')) return
+    setLoadingSeasonKey(group.key)
+    try {
+      const res = await ApiClient.getAnimeDetails(group.provider, group.detailUrl)
+      if (!res.details) return
+      const mapped = mapAnimeDetailsToEpisodes(res.details, {
+        mediaItemId: group.mediaItemId,
+        provider: group.provider,
+        detailUrl: group.detailUrl,
+        fallbackSeason: group.seasonNumber,
+        minEp: group.minEp,
+        maxEp: group.maxEp,
+        hiddenEpisodes: hiddenEpisodesState,
+      })
+      setSeasonEpsCache((prev) => ({ ...prev, [group.key]: mapped }))
+    } catch {
+      // Leave empty gracefully
+    } finally {
+      setLoadingSeasonKey((prev) => (prev === group.key ? null : prev))
+    }
+  }
 
   const closePlayer = () => {
     if (typeof document !== 'undefined' && document.fullscreenElement) {
@@ -160,40 +243,61 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     }
   }, [playerState, playerFullscreen])
 
+  const effectiveSeasonsCount = Math.max(item.seasonsCount || 0, seasonGroups.length)
   const metaParts: (string | number)[] = [item.rating, item.year]
-  if (item.seasonsCount) metaParts.push(`${item.seasonsCount} Season${item.seasonsCount > 1 ? 's' : ''}`)
+  if (effectiveSeasonsCount > 0 && item.format !== 'movie') {
+    metaParts.push(`${effectiveSeasonsCount} Season${effectiveSeasonsCount > 1 ? 's' : ''}`)
+  }
   if (item.episodesCount > 1) metaParts.push(`${item.episodesCount} Episodes`)
   if (item.duration) metaParts.push(item.duration)
 
+  const markEpisodeHiddenLocally = (mediaItemId: string, season: number, episode: number, target?: string) => {
+    setHiddenEpisodesState((prev) => {
+      if (isEpisodeHidden(season, episode, target, mediaItemId, prev)) return prev
+      return [...prev, { mediaItemId, season, episode, target }]
+    })
+  }
+
   const startEpisodePlayback = async (
     data: { title: string; subtitle: string; progress: number; timeText: string },
-    ep?: Episode & { target?: string },
+    ep?: SeasonEpisode,
   ) => {
-    let activeEps = episodesState
-    if (activeEps.length === 0 && (item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
+    const activeGroup =
+      seasonGroups.find((g) => g.key === activeSeasonKey) ??
+      seasonGroups.find((g) => g.isCurrent) ??
+      seasonGroups[0]
+    let activeEps = ep ? activeGroup?.episodes ?? episodesState : episodesState
+    const epMediaId = ep?.mediaItemId ?? activeGroup?.mediaItemId ?? item.id
+    const epProvider = ep?.provider ?? activeGroup?.provider ?? item.provider
+    const epDetailUrl = ep?.detailUrl ?? activeGroup?.detailUrl ?? item.detailUrl
+
+    if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld') && epDetailUrl) {
       setResolving(true)
       setPlayerError('')
       setPlayerState({
         ...data,
         backdrop: item.backdrop || item.poster,
-        mediaItemId: item.id,
-        mediaItem: item,
+        mediaItemId: epMediaId,
+        mediaItem: { ...item, id: epMediaId, provider: epProvider, detailUrl: epDetailUrl },
         episodes: [],
         activeEpNum: 1,
       })
       try {
-        const res = await ApiClient.getAnimeDetails(item.provider, item.detailUrl)
-        const mapped = (res.details?.episodes ?? []).map((e: AnimeEpisodeDTO) => ({
-          season: 1,
-          ep: e.numericNum || 1,
-          title: e.title,
-          duration: e.timeAgo || '24m',
-          progress: 0,
-          target: e.target,
-        }))
-        if (mapped.length > 0) {
-          activeEps = mapped
-          setEpisodesState(mapped)
+        const res = await ApiClient.getAnimeDetails(epProvider, epDetailUrl)
+        if (res.details) {
+          const mapped = mapAnimeDetailsToEpisodes(res.details, {
+            mediaItemId: epMediaId,
+            provider: epProvider,
+            detailUrl: epDetailUrl,
+            fallbackSeason: activeGroup?.seasonNumber,
+            minEp: activeGroup?.minEp,
+            maxEp: activeGroup?.maxEp,
+            hiddenEpisodes: hiddenEpisodesState,
+          })
+          if (mapped.length > 0) {
+            activeEps = mapped
+            setEpisodesState((prev) => (epMediaId === item.id ? mapped : prev))
+          }
         }
       } catch {
         // Fallback to direct mediaItem.sources below
@@ -207,14 +311,22 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
 
     retriedAhRef.current = false
     setActiveEpNum(epNum)
+    setActiveEpSeason(epSeason)
+    setActivePlayEpMeta(targetEp)
     setPlayerError('')
-    setResolving(Boolean(targetEp?.target && (item.provider === 'ah' || item.provider === 'ld')))
+    const playbackItem: ApiMediaItem = {
+      ...item,
+      id: epMediaId,
+      provider: epProvider,
+      detailUrl: epDetailUrl,
+    }
+    setResolving(Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld')))
     setPlayerState({
       ...data,
-      subtitle: targetEp ? `S${targetEp.season} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
+      subtitle: targetEp ? `S${epSeason} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
       backdrop: item.backdrop || item.poster,
-      mediaItemId: item.id,
-      mediaItem: item,
+      mediaItemId: epMediaId,
+      mediaItem: playbackItem,
       episodes: activeEps,
       activeEpNum: epNum,
       streamUrl: undefined,
@@ -228,24 +340,28 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
 
     let resolvedEp = targetEp
     let outcome = await resolveEpisodePlayback({
-      provider: item.provider,
+      provider: epProvider,
       target: targetEp?.target,
-      referer: item.detailUrl ?? '',
-      mediaItem: item,
+      referer: epDetailUrl ?? '',
+      mediaItem: playbackItem,
       episode: targetEp,
       fallbackSeason: epSeason,
       fallbackEpNum: epNum,
     })
 
+    if (outcome.episodeHidden || outcome.episodeDeleted) {
+      markEpisodeHiddenLocally(epMediaId, epSeason, epNum, targetEp?.target)
+    }
+
     // When clicking general PLAY and Ep 1 has only dead embeds, fall back to latest episode or synced sources
     if (!ep && (!outcome.ok || outcome.urls.length === 0)) {
       const latestEp = activeEps[0]
-      if (latestEp && latestEp.ep !== epNum && latestEp.target && (item.provider === 'ah' || item.provider === 'ld')) {
+      if (latestEp && latestEp.ep !== epNum && latestEp.target && (epProvider === 'ah' || epProvider === 'ld')) {
         const latestOutcome = await resolveEpisodePlayback({
-          provider: item.provider,
+          provider: epProvider,
           target: latestEp.target,
-          referer: item.detailUrl ?? '',
-          mediaItem: item,
+          referer: epDetailUrl ?? '',
+          mediaItem: playbackItem,
           episode: latestEp,
           fallbackSeason: latestEp.season ?? epSeason,
           fallbackEpNum: latestEp.ep,
@@ -254,6 +370,10 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
           resolvedEp = latestEp
           outcome = latestOutcome
           setActiveEpNum(latestEp.ep)
+          setActiveEpSeason(latestEp.season ?? epSeason)
+          setActivePlayEpMeta(latestEp)
+        } else if (latestOutcome.episodeHidden || latestOutcome.episodeDeleted) {
+          markEpisodeHiddenLocally(epMediaId, latestEp.season ?? epSeason, latestEp.ep, latestEp.target)
         }
       }
       if ((!outcome.ok || outcome.urls.length === 0) && item.sources && item.sources.length > 0) {
@@ -319,13 +439,18 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     )
   }, [episodesState.length, item.id])
 
-  const orderedAsc = sortEpisodesAscending(episodesState)
+  const activeGroupForNav =
+    seasonGroups.find((g) => g.key === activeSeasonKey) ??
+    seasonGroups.find((g) => g.isCurrent) ??
+    seasonGroups[0]
+  const currentGroupEps = activeGroupForNav && activeGroupForNav.episodes.length > 0 ? activeGroupForNav.episodes : episodesState
+  const orderedAsc = sortEpisodesAscending(currentGroupEps)
   const curEpIdx = orderedAsc.findIndex((e) => e.ep === activeEpNum)
   const prevEp = curEpIdx > 0 ? orderedAsc[curEpIdx - 1] : undefined
   const nextEp = curEpIdx >= 0 && curEpIdx < orderedAsc.length - 1 ? orderedAsc[curEpIdx + 1] : undefined
   const nextSuggestion = !nextEp ? suggestions[0] : undefined
 
-  const playEpisodeObj = (ep: Episode & { target?: string }) => {
+  const playEpisodeObj = (ep: SeasonEpisode) => {
     void startEpisodePlayback(
       {
         title: item.title,
@@ -357,26 +482,32 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
       selectMirror(activeMirrorIdx + 1)
       return
     }
-    if (!retriedAhRef.current && item.provider === 'ah' && item.detailUrl) {
+    const targetMediaId = activePlayEpMeta?.mediaItemId ?? item.id
+    const targetProvider = activePlayEpMeta?.provider ?? item.provider
+    const targetDetailUrl = activePlayEpMeta?.detailUrl ?? item.detailUrl
+    if (!retriedAhRef.current && targetProvider === 'ah' && targetDetailUrl) {
       retriedAhRef.current = true
       try {
-        const det = await ApiClient.getAnimeDetails('ah', item.detailUrl)
+        const det = await ApiClient.getAnimeDetails('ah', targetDetailUrl)
         const targetEp = (det.details?.episodes ?? []).find((e) => (e.numericNum || 1) === activeEpNum)
         if (targetEp?.target) {
           await startEpisodePlayback(
             {
               title: item.title,
-              subtitle: `S1 E${targetEp.numericNum || 1} • ${targetEp.title}`,
+              subtitle: `S${activeEpSeason} E${targetEp.numericNum || 1} • ${targetEp.title}`,
               progress: 15,
               timeText: targetEp.timeAgo || '24m',
             },
             {
-              season: 1,
+              season: activeEpSeason,
               ep: targetEp.numericNum || 1,
               title: targetEp.title,
               duration: targetEp.timeAgo || '24m',
               progress: 0,
               target: targetEp.target,
+              mediaItemId: targetMediaId,
+              provider: targetProvider,
+              detailUrl: targetDetailUrl,
             },
           )
           return
@@ -387,13 +518,20 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     }
     void ApiClient.reportPlaybackHealth({
       kind: 'media',
-      id: item.id,
+      id: targetMediaId,
       streamUrl: failedUrl || playerState?.streamUrl,
       status: 'failed',
       reason,
+      season: activeEpSeason,
+      episode: activeEpNum,
+      episodeTitle: activePlayEpMeta?.title,
+      target: activePlayEpMeta?.target,
     })
       .then((res) => {
-        if (res.deactivated || res.deleted) {
+        if (res.episodeHidden || res.episodeDeleted) {
+          markEpisodeHiddenLocally(targetMediaId, activeEpSeason, activeEpNum, activePlayEpMeta?.target)
+          setPlayerError(`Missing/broken episode (S${activeEpSeason} E${activeEpNum}) automatically hidden and admin notified.`)
+        } else if (res.deactivated || res.deleted) {
           setPlayerError('Offline stream detected — automatically hidden from catalog.')
         }
       })
@@ -611,9 +749,11 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                   onPlaybackOk={(url) => {
                     void ApiClient.reportPlaybackHealth({
                       kind: 'media',
-                      id: item.id,
+                      id: activePlayEpMeta?.mediaItemId ?? item.id,
                       streamUrl: url,
                       status: 'ok',
+                      season: activeEpSeason,
+                      episode: activeEpNum,
                     }).catch(() => {})
                   }}
                   onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
@@ -622,7 +762,7 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                       ? (info) => {
                           void ApiClient.recordProgress({
                             mediaItemId: item.id,
-                            season: 1,
+                            season: activeEpSeason,
                             episode: activeEpNum,
                             progressSeconds: Math.floor(info.currentTime),
                             durationSeconds: Math.floor(info.duration),
@@ -639,26 +779,20 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
         </div>
       </div>
 
-      {/* Compact Pill-Shaped Episodes Panel (Right-click toggles watched) */}
-      {episodesState.length > 0 && (() => {
-        const seasonEps = episodesState.filter((ep) => ep.season === activeSeason)
-        const PAGE_SIZE = 24
-        const totalPages = Math.ceil(seasonEps.length / PAGE_SIZE)
-        const q = episodeQuery.trim().toLowerCase()
-        const filteredEps = q
-          ? seasonEps.filter(
-              (ep) =>
-                String(ep.ep) === q ||
-                `e${ep.ep}`.includes(q) ||
-                ep.title.toLowerCase().includes(q),
-            )
-          : seasonEps.slice(episodePage * PAGE_SIZE, (episodePage + 1) * PAGE_SIZE)
+      {/* Vertical Left-Side Season Accordion + Right-Side Compact Episode Pills */}
+      {seasonGroups.length > 0 && (item.format !== 'movie' || episodesState.length > 1) && (() => {
+        const activeGroup =
+          seasonGroups.find((g) => g.key === activeSeasonKey) ??
+          seasonGroups.find((g) => g.isCurrent) ??
+          seasonGroups[0]
+        const seasonEps = activeGroup?.episodes ?? []
+        const filteredEps = filterSeasonEpisodes(seasonEps, episodeQuery)
 
         const toggleWatched = (season: number, epNum: number) => {
           const key = `${season}-${epNum}`
           const existingProg = showProgressMap[key]?.completed
             ? 100
-            : (showProgressMap[key]?.progressPct ?? episodesState.find((ep) => ep.season === season && ep.ep === epNum)?.progress ?? 0)
+            : (showProgressMap[key]?.progressPct ?? seasonEps.find((ep) => ep.season === season && ep.ep === epNum)?.progress ?? 0)
           const nextWatched = existingProg !== 100
           setShowProgressMap((prev) => ({
             ...prev,
@@ -676,78 +810,145 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
           }
         }
 
+        const handleSeasonAccordionClick = (group: SeasonAccordionGroup) => {
+          const isAlreadyOpen = expandedSeasonKey === group.key && activeSeasonKey === group.key
+          if (isAlreadyOpen && seasonGroups.length > 1) {
+            setExpandedSeasonKey(null)
+            return
+          }
+          setExpandedSeasonKey(group.key)
+          setActiveSeasonKey(group.key)
+          setActiveSeason(group.seasonNumber)
+          setEpisodeQuery('')
+          void loadSeasonGroupEpisodes(group)
+        }
+
         return (
-          <section class="detail-section cinema-episodes-panel">
+          <section class="detail-section cinema-episodes-panel" aria-label="Seasons and episodes">
             <div class="section-header">
-              <h2 class="section-title">Episodes ({seasonEps.length})</h2>
+              <h2 class="section-title">
+                Seasons &amp; Episodes
+                {activeGroup ? ` • ${activeGroup.label} (${seasonEps.length || activeGroup.episodesCount})` : ''}
+              </h2>
               <div class="episode-controls">
-                {seasons.length > 1 ? (
-                  <FilterSelect
-                    label="Select season"
-                    value={String(activeSeason)}
-                    options={seasons.map((s) => ({ value: String(s), label: `Season ${s}` }))}
-                    onChange={(val) => {
-                      setActiveSeason(Number(val))
-                      setEpisodePage(0)
-                      setEpisodeQuery('')
-                    }}
-                  />
-                ) : (
-                  <span class="badge-tag">Season {activeSeason}</span>
-                )}
-
-                {totalPages > 1 && !q && (
-                  <FilterSelect
-                    label="Episode range"
-                    value={String(episodePage)}
-                    options={Array.from({ length: totalPages }, (_, idx) => {
-                      const start = idx * PAGE_SIZE + 1
-                      const end = Math.min((idx + 1) * PAGE_SIZE, seasonEps.length)
-                      return { value: String(idx), label: `Episodes ${start}–${end}` }
-                    })}
-                    onChange={(val) => setEpisodePage(Number(val))}
-                  />
-                )}
-
-                {seasonEps.length > 12 && (
+                {(seasonEps.length > 6 || episodeQuery.trim() !== '') && (
                   <input
                     type="search"
                     class="episode-jump-input"
                     placeholder="Jump to Ep # or title..."
-                    aria-label="Jump to episode number or title"
+                    aria-label="Search episode number or title"
                     value={episodeQuery}
                     onInput={(e) => setEpisodeQuery((e.target as HTMLInputElement).value)}
                   />
                 )}
               </div>
             </div>
-            <div class="cinema-episodes-grid detail-episodes-grid">
-              {filteredEps.map((ep) => {
-                const rowKey = `${ep.season}-${ep.ep}`
-                const synced = showProgressMap[rowKey]
-                const effProg = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
-                const isWatched = effProg === 100
-                const inProgress = effProg > 0 && effProg < 100
-                const isActive = isPlayingInline && ep.ep === activeEpNum
-                return (
-                  <button
-                    key={rowKey}
-                    type="button"
-                    class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
-                    title={`${ep.title} • Click to play • Right-click to toggle watched`}
-                    aria-label={`Episode ${ep.ep}: ${ep.title}`}
-                    onContextMenu={(e) => {
-                      e.preventDefault()
-                      toggleWatched(ep.season, ep.ep)
-                    }}
-                    onClick={() => playEpisodeObj(ep)}
-                  >
-                    <span class="cinema-ep-num">
-                      {isWatched ? '✓ ' : ''}EP {ep.ep}
-                    </span>
-                  </button>
-                )
-              })}
+
+            <div class="season-episodes-layout">
+              {/* Vertical Season Accordion (Left Column) */}
+              <div class="season-accordion-list" role="tablist" aria-label="Seasons">
+                {seasonGroups.map((group) => {
+                  const isOpen = expandedSeasonKey === group.key
+                  const isSelected = activeSeasonKey === group.key
+                  const epTotal = group.episodes.length > 0 ? group.episodes.length : group.episodesCount
+                  const watchedCount = group.episodes.reduce((acc, ep) => {
+                    const rowKey = `${ep.season}-${ep.ep}`
+                    const synced = showProgressMap[rowKey]
+                    const prog = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
+                    return acc + (prog === 100 ? 1 : 0)
+                  }, 0)
+
+                  return (
+                    <div
+                      key={group.key}
+                      class={`season-accordion-item${isOpen ? ' is-open' : ''}${isSelected ? ' is-selected' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        aria-expanded={isOpen}
+                        class="season-accordion-trigger interactive-card"
+                        onClick={() => handleSeasonAccordionClick(group)}
+                      >
+                        <span class="season-accordion-title-wrap">
+                          <span class="season-accordion-label">{group.label}</span>
+                          {group.subtitle && <span class="season-accordion-subtitle">{group.subtitle}</span>}
+                        </span>
+                        <span class="season-accordion-right-meta">
+                          <span class="season-count-pill">{epTotal} eps</span>
+                          <svg
+                            class="season-chevron"
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="2.2"
+                            aria-hidden="true"
+                          >
+                            <path d={isOpen ? 'm18 15-6-6-6 6' : 'm9 18 6-6-6-6'} />
+                          </svg>
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div class="season-accordion-body">
+                          <div class="season-accordion-stats">
+                            <span>{epTotal} Episode{epTotal === 1 ? '' : 's'}</span>
+                            {watchedCount > 0 && <span> • {watchedCount} watched</span>}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+
+              {/* Episode Number Pills Reveal Panel (Right Column) */}
+              <div class="season-episodes-right" role="tabpanel">
+                {expandedSeasonKey === null ? (
+                  <div class="season-episodes-empty">
+                    Select a season on the left to reveal its episodes.
+                  </div>
+                ) : loadingSeasonKey === activeGroup?.key && filteredEps.length === 0 ? (
+                  <div class="season-episodes-empty">
+                    Loading {activeGroup?.label} episodes...
+                  </div>
+                ) : filteredEps.length === 0 ? (
+                  <div class="season-episodes-empty">
+                    No episodes match your search in {activeGroup?.label ?? 'this season'}.
+                  </div>
+                ) : (
+                  <div class="cinema-episodes-grid detail-episodes-grid">
+                    {filteredEps.map((ep) => {
+                      const rowKey = `${ep.season}-${ep.ep}`
+                      const synced = showProgressMap[rowKey]
+                      const effProg = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
+                      const isWatched = effProg === 100
+                      const isActive = isPlayingInline && ep.ep === activeEpNum && ep.season === activeEpSeason
+                      return (
+                        <button
+                          key={rowKey}
+                          type="button"
+                          class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
+                          title={`${ep.title} • Click to play • Right-click to toggle watched`}
+                          aria-label={`Season ${ep.season} Episode ${ep.ep}: ${ep.title}`}
+                          onContextMenu={(e) => {
+                            e.preventDefault()
+                            toggleWatched(ep.season, ep.ep)
+                          }}
+                          onClick={() => playEpisodeObj(ep)}
+                        >
+                          <span class="cinema-ep-num">
+                            {isWatched ? '✓ ' : ''}EP {ep.ep}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
         )

@@ -1,0 +1,790 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"streamflix-api/internal/animeengine"
+	"streamflix-api/internal/auth"
+)
+
+type SeasonGroupDTO struct {
+	SeasonKey     string           `json:"seasonKey"`
+	SeasonNumber  int              `json:"seasonNumber"`
+	PartNumber    int              `json:"partNumber,omitempty"`
+	Label         string           `json:"label"`
+	Subtitle      string           `json:"subtitle,omitempty"`
+	MediaItemID   string           `json:"mediaItemId"`
+	Provider      string           `json:"provider"`
+	DetailURL     string           `json:"detailUrl,omitempty"`
+	EpisodesCount int              `json:"episodesCount"`
+	MinEp         int              `json:"minEp,omitempty"`
+	MaxEp         int              `json:"maxEp,omitempty"`
+	IsCurrent     bool             `json:"isCurrent"`
+	Sources       []MediaSourceDTO `json:"sources,omitempty"`
+}
+
+type HiddenEpisodeKeyDTO struct {
+	MediaItemID string `json:"mediaItemId"`
+	Season      int    `json:"season"`
+	Episode     int    `json:"episode"`
+	Target      string `json:"target,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+type AdminEpisodeHealthDTO struct {
+	ID            string `json:"id"`
+	MediaItemID   string `json:"mediaItemId"`
+	MediaTitle    string `json:"mediaTitle"`
+	Provider      string `json:"provider"`
+	Season        int    `json:"season"`
+	Episode       int    `json:"episode"`
+	EpisodeTitle  string `json:"episodeTitle"`
+	Target        string `json:"target"`
+	IsHidden      bool   `json:"isHidden"`
+	AdminDisabled bool   `json:"adminDisabled"`
+	HealthStatus  string `json:"healthStatus"`
+	FailCount     int    `json:"failCount"`
+	LastError     string `json:"lastError"`
+	LastCheckedAt string `json:"lastCheckedAt"`
+	DeletedAt     string `json:"deletedAt,omitempty"`
+}
+
+type AdminNotificationDTO struct {
+	ID          string `json:"id"`
+	Kind        string `json:"kind"`
+	Severity    string `json:"severity"`
+	Title       string `json:"title"`
+	Message     string `json:"message"`
+	MediaItemID string `json:"mediaItemId,omitempty"`
+	Season      int    `json:"season,omitempty"`
+	Episode     int    `json:"episode,omitempty"`
+	IsRead      bool   `json:"isRead"`
+	CreatedAt   string `json:"createdAt"`
+}
+
+type EpisodeVerifySummary struct {
+	Total   int `json:"total"`
+	Online  int `json:"online"`
+	Hidden  int `json:"hidden"`
+	Deleted int `json:"deleted"`
+}
+
+type rawMediaCandidate struct {
+	ID            string
+	Title         string
+	Provider      string
+	DetailURL     string
+	SeasonsCount  int
+	EpisodesCount int
+}
+
+// AssembleSeasonGroups groups sibling multi-season series items sharing a base series key
+// into chronologically ordered SeasonGroupDTO entries.
+func AssembleSeasonGroups(current MediaItemDTO, candidates []rawMediaCandidate, hiddenCounts map[string]int) []SeasonGroupDTO {
+	if current.Format == "movie" {
+		return nil
+	}
+	baseKey := animeengine.BaseSeriesKey(current.Title)
+	seen := make(map[string]bool)
+	var groups []SeasonGroupDTO
+
+	addItemAsGroup := func(cand rawMediaCandidate, isCurrent bool) {
+		info := animeengine.InferSeasonInfo(cand.Title, "", 1)
+		hidden := hiddenCounts[cand.ID]
+		adjustedEps := max(0, cand.EpisodesCount-hidden)
+		lower := strings.ToLower(cand.Title)
+
+		if (strings.Contains(lower, "season 2 & 3") || strings.Contains(lower, "season 2&3")) && cand.EpisodesCount > 26 {
+			s2Key := cand.ID + ":s2"
+			s3Key := cand.ID + ":s3"
+			if !seen[s2Key] {
+				seen[s2Key] = true
+				groups = append(groups, SeasonGroupDTO{
+					SeasonKey:     s2Key,
+					SeasonNumber:  2,
+					Label:         "Season 2",
+					MediaItemID:   cand.ID,
+					Provider:      cand.Provider,
+					DetailURL:     cand.DetailURL,
+					EpisodesCount: 26,
+					MinEp:         1,
+					MaxEp:         26,
+					IsCurrent:     isCurrent,
+				})
+			}
+			if !seen[s3Key] {
+				seen[s3Key] = true
+				groups = append(groups, SeasonGroupDTO{
+					SeasonKey:     s3Key,
+					SeasonNumber:  3,
+					Label:         "Season 3",
+					MediaItemID:   cand.ID,
+					Provider:      cand.Provider,
+					DetailURL:     cand.DetailURL,
+					EpisodesCount: max(1, adjustedEps-26),
+					MinEp:         27,
+					IsCurrent:     false,
+				})
+			}
+			return
+		}
+
+		key := fmt.Sprintf("s%d-p%d-%s", info.Season, info.Part, cand.ID)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+
+		sources := []MediaSourceDTO(nil)
+		if isCurrent && len(current.Sources) > 0 {
+			sources = current.Sources
+		}
+
+		groups = append(groups, SeasonGroupDTO{
+			SeasonKey:     key,
+			SeasonNumber:  info.Season,
+			PartNumber:    info.Part,
+			Label:         info.Label,
+			Subtitle:      info.Subtitle,
+			MediaItemID:   cand.ID,
+			Provider:      cand.Provider,
+			DetailURL:     cand.DetailURL,
+			EpisodesCount: max(1, adjustedEps),
+			IsCurrent:     isCurrent,
+			Sources:       sources,
+		})
+	}
+
+	curCand := rawMediaCandidate{
+		ID:            current.ID,
+		Title:         current.Title,
+		Provider:      current.Provider,
+		DetailURL:     current.DetailURL,
+		SeasonsCount:  current.SeasonsCount,
+		EpisodesCount: current.EpisodesCount,
+	}
+	addItemAsGroup(curCand, true)
+
+	if baseKey != "" {
+		for _, cand := range candidates {
+			if cand.ID == current.ID {
+				continue
+			}
+			if animeengine.BaseSeriesKey(cand.Title) != baseKey {
+				continue
+			}
+			addItemAsGroup(cand, false)
+		}
+	}
+
+	sort.SliceStable(groups, func(i, j int) bool {
+		if groups[i].SeasonNumber != groups[j].SeasonNumber {
+			return groups[i].SeasonNumber < groups[j].SeasonNumber
+		}
+		if groups[i].PartNumber != groups[j].PartNumber {
+			return groups[i].PartNumber < groups[j].PartNumber
+		}
+		return groups[i].EpisodesCount > groups[j].EpisodesCount
+	})
+	return groups
+}
+
+func (s *Server) buildSeasonGroupsAndHidden(ctx context.Context, current MediaItemDTO) ([]SeasonGroupDTO, []HiddenEpisodeKeyDTO) {
+	if current.Format == "movie" {
+		return nil, nil
+	}
+
+	var candidates []rawMediaCandidate
+	rows, err := s.Pool.Query(ctx, `
+		SELECT id, title, provider, detail_url, seasons_count, episodes_count
+		FROM media_items
+		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
+	`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var c rawMediaCandidate
+			if rows.Scan(&c.ID, &c.Title, &c.Provider, &c.DetailURL, &c.SeasonsCount, &c.EpisodesCount) == nil {
+				candidates = append(candidates, c)
+			}
+		}
+	}
+
+	baseKey := animeengine.BaseSeriesKey(current.Title)
+	relatedIDs := []string{current.ID}
+	idSet := map[string]bool{current.ID: true}
+	if baseKey != "" {
+		for _, c := range candidates {
+			if !idSet[c.ID] && animeengine.BaseSeriesKey(c.Title) == baseKey {
+				idSet[c.ID] = true
+				relatedIDs = append(relatedIDs, c.ID)
+			}
+		}
+	}
+
+	var hidden []HiddenEpisodeKeyDTO
+	hiddenCounts := make(map[string]int)
+	hRows, hErr := s.Pool.Query(ctx, `
+		SELECT media_item_id, season, episode, target, last_error
+		FROM episode_health
+		WHERE media_item_id = ANY($1)
+		  AND (is_hidden = TRUE OR admin_disabled = TRUE OR health_status IN ('offline', 'deleted'))
+	`, relatedIDs)
+	if hErr == nil {
+		defer hRows.Close()
+		for hRows.Next() {
+			var h HiddenEpisodeKeyDTO
+			if hRows.Scan(&h.MediaItemID, &h.Season, &h.Episode, &h.Target, &h.Reason) == nil {
+				hidden = append(hidden, h)
+				hiddenCounts[h.MediaItemID]++
+			}
+		}
+	}
+
+	groups := AssembleSeasonGroups(current, candidates, hiddenCounts)
+	return groups, hidden
+}
+
+func (s *Server) filterVisibleAnimeDetails(ctx context.Context, details *animeengine.ShowDetails) {
+	if details == nil || len(details.Episodes) == 0 {
+		return
+	}
+	var mediaID string
+	_ = s.Pool.QueryRow(ctx, `SELECT id FROM media_items WHERE id = $1 OR detail_url = $2 LIMIT 1`, details.ID, details.DetailURL).Scan(&mediaID)
+	if mediaID == "" {
+		mediaID = details.ID
+	}
+
+	rows, err := s.Pool.Query(ctx, `
+		SELECT season, episode, target
+		FROM episode_health
+		WHERE media_item_id = $1
+		  AND (is_hidden = TRUE OR admin_disabled = TRUE OR health_status IN ('offline', 'deleted'))
+	`, mediaID)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+
+	hiddenPairs := make(map[string]bool)
+	hiddenTargets := make(map[string]bool)
+	for rows.Next() {
+		var sNum, eNum int
+		var target string
+		if rows.Scan(&sNum, &eNum, &target) == nil {
+			hiddenPairs[fmt.Sprintf("%d:%d", sNum, eNum)] = true
+			if target != "" {
+				hiddenTargets[target] = true
+			}
+		}
+	}
+	if len(hiddenPairs) == 0 && len(hiddenTargets) == 0 {
+		return
+	}
+
+	filtered := make([]animeengine.EpisodeItem, 0, len(details.Episodes))
+	maxEp := 0
+	for _, ep := range details.Episodes {
+		key := fmt.Sprintf("%d:%d", max(1, ep.Season), ep.NumericNum)
+		if hiddenPairs[key] || (ep.Target != "" && hiddenTargets[ep.Target]) {
+			continue
+		}
+		filtered = append(filtered, ep)
+		if ep.NumericNum > maxEp {
+			maxEp = ep.NumericNum
+		}
+	}
+	details.Episodes = filtered
+	if maxEp > 0 {
+		details.TotalEps = maxEp
+	}
+}
+
+func shouldTreatReasonAsMissing(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	if lower == "" {
+		return true
+	}
+	for _, kw := range []string{
+		"no_playable_stream",
+		"resolve_failed",
+		"playback_failed",
+		"404",
+		"410",
+		"not_found",
+		"missing",
+		"unavailable",
+		"removed",
+		"blank",
+		"video_error",
+		"hls_fatal",
+		"network",
+		"timeout",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// NotifyLiveTVMonitorSummary logs an admin notification when periodic Live TV reverification hides or deletes channels.
+func (s *Server) NotifyLiveTVMonitorSummary(ctx context.Context, online, offline, deleted int) {
+	if offline == 0 && deleted == 0 {
+		return
+	}
+	severity := "warning"
+	if deleted > 0 {
+		severity = "critical"
+	}
+	s.notifyAdmin(
+		ctx,
+		"channel_offline",
+		severity,
+		fmt.Sprintf("Live TV health scan: %d offline, %d deleted", offline, deleted),
+		fmt.Sprintf("Periodic Live TV check completed (online=%d, hidden offline=%d, auto-deleted=%d).", online, offline, deleted),
+		"livetv_monitor",
+		0,
+		0,
+	)
+}
+
+func (s *Server) notifyAdmin(ctx context.Context, kind, severity, title, message, mediaItemID string, season, episode int) {
+	dedupKey := fmt.Sprintf("admin:notif:dedup:%s:%s:%d:%d", kind, mediaItemID, season, episode)
+	if _, seen := s.Cache.Get(ctx, dedupKey); seen {
+		return
+	}
+	s.Cache.Set(ctx, dedupKey, "1", 6*time.Hour)
+
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO admin_notifications (kind, severity, title, message, media_item_id, season, episode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+	`, kind, severity, title, message, mediaItemID, season, episode)
+
+	emailKey := fmt.Sprintf("admin:email:dedup:%s:%s:%d:%d", kind, mediaItemID, season, episode)
+	if s.Cfg.SMTPEnabled() && s.Cfg.MasterAdminEmail != "" {
+		if _, emailed := s.Cache.Get(ctx, emailKey); !emailed {
+			s.Cache.Set(ctx, emailKey, "1", 1*time.Hour)
+			go func() {
+				sendCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				_ = auth.SendAdminNotificationEmail(sendCtx, s.Cfg, s.Cfg.MasterAdminEmail, "[StreamOS] "+title, message)
+			}()
+		}
+	}
+}
+
+func (s *Server) recordEpisodeOnline(ctx context.Context, mediaItemID string, season, episode int) {
+	if mediaItemID == "" || episode <= 0 {
+		return
+	}
+	if season <= 0 {
+		season = 1
+	}
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE episode_health
+		SET is_hidden = FALSE,
+		    health_status = 'online',
+		    fail_count = 0,
+		    last_error = '',
+		    deleted_at = NULL,
+		    last_played_ok_at = NOW(),
+		    last_checked_at = NOW()
+		WHERE media_item_id = $1 AND season = $2 AND episode = $3 AND admin_disabled = FALSE AND health_status <> 'online'
+	`, mediaItemID, season, episode)
+	if err == nil && tag.RowsAffected() > 0 {
+		s.Cache.DeletePrefix(ctx, "catalog:")
+		s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+	}
+}
+
+func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, season, episode int, epTitle, target, streamURL, reason string) (hidden bool, deleted bool, status string) {
+	if mediaItemID == "" || episode <= 0 {
+		return false, false, "skipped"
+	}
+	if season <= 0 {
+		season = 1
+	}
+	if reason == "" {
+		reason = "episode_missing_or_unplayable"
+	}
+
+	var showTitle string
+	if err := s.Pool.QueryRow(ctx, `SELECT title FROM media_items WHERE id = $1`, mediaItemID).Scan(&showTitle); err != nil {
+		return false, false, "not_found"
+	}
+
+	if streamURL != "" {
+		_, _ = s.Pool.Exec(ctx, `
+			UPDATE media_sources
+			SET is_active = FALSE, fail_count = fail_count + 1, last_error = $3, last_checked_at = NOW()
+			WHERE media_item_id = $1 AND url = $2
+		`, mediaItemID, streamURL, reason)
+	}
+
+	var newFail int
+	var adminDisabled bool
+	var healthStatus string
+	err := s.Pool.QueryRow(ctx, `
+		INSERT INTO episode_health (
+			media_item_id, season, episode, episode_title, target,
+			is_hidden, health_status, fail_count, last_error, last_checked_at
+		) VALUES ($1, $2, $3, $4, $5, TRUE, 'offline', 1, $6, NOW())
+		ON CONFLICT (media_item_id, season, episode) DO UPDATE SET
+			episode_title = CASE WHEN EXCLUDED.episode_title <> '' THEN EXCLUDED.episode_title ELSE episode_health.episode_title END,
+			target = CASE WHEN EXCLUDED.target <> '' THEN EXCLUDED.target ELSE episode_health.target END,
+			is_hidden = TRUE,
+			health_status = CASE
+				WHEN episode_health.admin_disabled THEN 'disabled'
+				WHEN episode_health.fail_count + 1 >= 3 THEN 'deleted'
+				ELSE 'offline'
+			END,
+			fail_count = episode_health.fail_count + 1,
+			last_error = EXCLUDED.last_error,
+			deleted_at = CASE WHEN NOT episode_health.admin_disabled AND episode_health.fail_count + 1 >= 3 THEN NOW() ELSE episode_health.deleted_at END,
+			last_checked_at = NOW()
+		RETURNING fail_count, admin_disabled, health_status
+	`, mediaItemID, season, episode, epTitle, target, reason).Scan(&newFail, &adminDisabled, &healthStatus)
+	if err != nil {
+		return false, false, "error"
+	}
+	if adminDisabled {
+		return true, false, "disabled"
+	}
+
+	epLabel := fmt.Sprintf("%s (S%d E%d)", showTitle, season, episode)
+	if newFail >= 3 {
+		_, _ = s.Pool.Exec(ctx, `DELETE FROM media_sources WHERE media_item_id = $1 AND season = $2 AND episode = $3`, mediaItemID, season, episode)
+		s.notifyAdmin(
+			ctx,
+			"episode_deleted",
+			"critical",
+			fmt.Sprintf("Deleted missing episode: %s", epLabel),
+			fmt.Sprintf("Episode %s failed %d verification checks (%s) and was automatically removed from playback and sources.", epLabel, newFail, reason),
+			mediaItemID,
+			season,
+			episode,
+		)
+		s.Cache.DeletePrefix(ctx, "catalog:")
+		s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+		return true, true, "deleted"
+	}
+
+	s.notifyAdmin(
+		ctx,
+		"episode_hidden",
+		"warning",
+		fmt.Sprintf("Hidden broken/missing episode: %s", epLabel),
+		fmt.Sprintf("Episode %s failed playback/stream probe (%s). Automatically hidden (strike %d/3 before permanent delete).", epLabel, reason, newFail),
+		mediaItemID,
+		season,
+		episode,
+	)
+	s.Cache.DeletePrefix(ctx, "catalog:")
+	s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+	return true, false, healthStatus
+}
+
+// VerifyTrackedEpisodes re-verifies previously hidden/offline episodes just like Live TV ReverifyExistingChannels,
+// restoring recovered streams or escalating repeated failures to deleted status + admin notification.
+func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummary, error) {
+	type checkRow struct {
+		id          string
+		mediaItemID string
+		season      int
+		episode     int
+		epTitle     string
+		target      string
+		provider    string
+		detailURL   string
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT eh.id::text, eh.media_item_id, eh.season, eh.episode, eh.episode_title, eh.target, m.provider, m.detail_url
+		FROM episode_health eh
+		JOIN media_items m ON m.id = eh.media_item_id
+		WHERE eh.admin_disabled = FALSE AND eh.health_status = 'offline' AND eh.deleted_at IS NULL
+		ORDER BY eh.last_checked_at ASC
+		LIMIT 20
+	`)
+	if err != nil {
+		return EpisodeVerifySummary{}, err
+	}
+	var list []checkRow
+	for rows.Next() {
+		var r checkRow
+		if rows.Scan(&r.id, &r.mediaItemID, &r.season, &r.episode, &r.epTitle, &r.target, &r.provider, &r.detailURL) == nil {
+			list = append(list, r)
+		}
+	}
+	rows.Close()
+
+	var summary EpisodeVerifySummary
+	summary.Total = len(list)
+	for _, r := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		if r.target != "" && (r.provider == "ah" || r.provider == "ld") {
+			stream, resolveErr := s.AnimeEngine.ResolveEpisodeStream(ctx, r.provider, r.target, r.detailURL)
+			if resolveErr == nil && stream != nil && len(stream.URLs) > 0 {
+				s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
+				summary.Online++
+				continue
+			}
+			errMsg := "no_playable_stream"
+			if resolveErr != nil {
+				errMsg = resolveErr.Error()
+			}
+			_, del, _ := s.recordEpisodeFailure(ctx, r.mediaItemID, r.season, r.episode, r.epTitle, r.target, "", errMsg)
+			if del {
+				summary.Deleted++
+			} else {
+				summary.Hidden++
+			}
+			continue
+		}
+
+		// Local / DB source probe
+		var activeSrcCount int
+		_ = s.Pool.QueryRow(ctx, `
+			SELECT COUNT(*) FROM media_sources
+			WHERE media_item_id = $1 AND season = $2 AND episode = $3 AND is_active = TRUE
+		`, r.mediaItemID, r.season, r.episode).Scan(&activeSrcCount)
+		if activeSrcCount > 0 {
+			s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
+			summary.Online++
+		} else {
+			_, del, _ := s.recordEpisodeFailure(ctx, r.mediaItemID, r.season, r.episode, r.epTitle, r.target, "", "no_active_sources")
+			if del {
+				summary.Deleted++
+			} else {
+				summary.Hidden++
+			}
+		}
+	}
+
+	// Proactively spot-check latest & first episodes of top trending active series (like Live TV periodic health scan)
+	type trendRow struct {
+		id        string
+		provider  string
+		detailURL string
+	}
+	tRows, tErr := s.Pool.Query(ctx, `
+		SELECT id, provider, detail_url
+		FROM media_items
+		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
+		  AND provider IN ('ah', 'ld') AND detail_url <> ''
+		ORDER BY trending_score DESC, updated_at DESC
+		LIMIT 6
+	`)
+	if tErr == nil {
+		var trends []trendRow
+		for tRows.Next() {
+			var tr trendRow
+			if tRows.Scan(&tr.id, &tr.provider, &tr.detailURL) == nil {
+				trends = append(trends, tr)
+			}
+		}
+		tRows.Close()
+
+		for _, tr := range trends {
+			if ctx.Err() != nil {
+				break
+			}
+			details, dErr := s.AnimeEngine.LoadShowDetails(ctx, tr.provider, tr.detailURL)
+			if dErr != nil || details == nil || len(details.Episodes) == 0 {
+				continue
+			}
+			// Spot-check up to 2 boundary episodes (latest & episode 1) per show to detect missing episodes early
+			probes := []animeengine.EpisodeItem{details.Episodes[0]}
+			if lastIdx := len(details.Episodes) - 1; lastIdx > 0 {
+				probes = append(probes, details.Episodes[lastIdx])
+			}
+			for _, ep := range probes {
+				if ep.Target == "" || ctx.Err() != nil {
+					continue
+				}
+				summary.Total++
+				epSeason := max(1, ep.Season)
+				stream, sErr := s.AnimeEngine.ResolveEpisodeStream(ctx, tr.provider, ep.Target, tr.detailURL)
+				if sErr != nil || stream == nil || len(stream.URLs) == 0 {
+					reason := "no_playable_stream"
+					if sErr != nil {
+						reason = sErr.Error()
+					}
+					_, del, _ := s.recordEpisodeFailure(ctx, tr.id, epSeason, ep.NumericNum, ep.Title, ep.Target, "", reason)
+					if del {
+						summary.Deleted++
+					} else {
+						summary.Hidden++
+					}
+				} else {
+					s.recordEpisodeOnline(ctx, tr.id, epSeason, ep.NumericNum)
+					summary.Online++
+				}
+			}
+		}
+	}
+
+	return summary, nil
+}
+
+func (s *Server) HandleAdminListNotifications(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT id::text, kind, severity, title, message, media_item_id, season, episode, is_read, created_at
+		FROM admin_notifications
+		ORDER BY created_at DESC
+		LIMIT 100
+	`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	notifs := []AdminNotificationDTO{}
+	unread := 0
+	for rows.Next() {
+		var dto AdminNotificationDTO
+		var ts time.Time
+		if rows.Scan(&dto.ID, &dto.Kind, &dto.Severity, &dto.Title, &dto.Message, &dto.MediaItemID, &dto.Season, &dto.Episode, &dto.IsRead, &ts) == nil {
+			dto.CreatedAt = ts.UTC().Format(time.RFC3339)
+			if !dto.IsRead {
+				unread++
+			}
+			notifs = append(notifs, dto)
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "unreadCount": unread, "notifications": notifs})
+}
+
+func (s *Server) HandleAdminMarkNotificationsRead(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ID  string `json:"id"`
+		All bool   `json:"all"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.All || strings.TrimSpace(body.ID) == "" {
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE admin_notifications SET is_read = TRUE WHERE is_read = FALSE`)
+	} else {
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE admin_notifications SET is_read = TRUE WHERE id::text = $1`, strings.TrimSpace(body.ID))
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminListEpisodeHealth(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.Pool.Query(r.Context(), `
+		SELECT eh.id::text, eh.media_item_id, COALESCE(m.title, eh.media_item_id), COALESCE(m.provider, ''),
+		       eh.season, eh.episode, eh.episode_title, eh.target, eh.is_hidden, eh.admin_disabled,
+		       eh.health_status, eh.fail_count, eh.last_error, eh.last_checked_at, eh.deleted_at
+		FROM episode_health eh
+		LEFT JOIN media_items m ON m.id = eh.media_item_id
+		ORDER BY eh.is_hidden DESC, eh.fail_count DESC, eh.last_checked_at DESC
+		LIMIT 200
+	`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := []AdminEpisodeHealthDTO{}
+	for rows.Next() {
+		var dto AdminEpisodeHealthDTO
+		var checked time.Time
+		var deleted *time.Time
+		if rows.Scan(
+			&dto.ID, &dto.MediaItemID, &dto.MediaTitle, &dto.Provider,
+			&dto.Season, &dto.Episode, &dto.EpisodeTitle, &dto.Target, &dto.IsHidden, &dto.AdminDisabled,
+			&dto.HealthStatus, &dto.FailCount, &dto.LastError, &checked, &deleted,
+		) == nil {
+			dto.LastCheckedAt = checked.UTC().Format(time.RFC3339)
+			if deleted != nil {
+				dto.DeletedAt = deleted.UTC().Format(time.RFC3339)
+			}
+			items = append(items, dto)
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "episodes": items})
+}
+
+func (s *Server) HandleAdminUpdateEpisodeHealth(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var body struct {
+		Active bool `json:"active"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if body.Active {
+		var mediaID string
+		var season, ep int
+		err := s.Pool.QueryRow(r.Context(), `
+			UPDATE episode_health
+			SET admin_disabled = FALSE, is_hidden = FALSE, health_status = 'online', fail_count = 0, last_error = '', deleted_at = NULL, last_checked_at = NOW()
+			WHERE id::text = $1
+			RETURNING media_item_id, season, episode
+		`, id).Scan(&mediaID, &season, &ep)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		_, _ = s.Pool.Exec(r.Context(), `UPDATE media_sources SET is_active = TRUE, fail_count = 0, last_error = '' WHERE media_item_id = $1 AND season = $2 AND episode = $3`, mediaID, season, ep)
+	} else {
+		_, err := s.Pool.Exec(r.Context(), `
+			UPDATE episode_health
+			SET admin_disabled = TRUE, is_hidden = TRUE, health_status = 'disabled', last_checked_at = NOW()
+			WHERE id::text = $1
+		`, id)
+		if err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	s.Cache.DeletePrefix(r.Context(), "animeengine:details:v2:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminDeleteEpisodeHealth(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var mediaID string
+	var season, ep int
+	err := s.Pool.QueryRow(r.Context(), `DELETE FROM episode_health WHERE id::text = $1 RETURNING media_item_id, season, episode`, id).Scan(&mediaID, &season, &ep)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_, _ = s.Pool.Exec(r.Context(), `DELETE FROM media_sources WHERE media_item_id = $1 AND season = $2 AND episode = $3`, mediaID, season, ep)
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	s.Cache.DeletePrefix(r.Context(), "animeengine:details:v2:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) HandleAdminVerifyEpisodes(w http.ResponseWriter, r *http.Request) {
+	summary, err := s.VerifyTrackedEpisodes(r.Context())
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "summary": summary})
+}
+
+func (s *Server) HandleAdminPurgeOfflineEpisodes(w http.ResponseWriter, r *http.Request) {
+	tag, err := s.Pool.Exec(r.Context(), `DELETE FROM episode_health WHERE is_hidden = TRUE OR health_status IN ('offline', 'deleted')`)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	_, _ = s.Pool.Exec(r.Context(), `DELETE FROM media_sources WHERE is_active = FALSE`)
+	s.Cache.DeletePrefix(r.Context(), "catalog:")
+	s.Cache.DeletePrefix(r.Context(), "animeengine:details:v2:")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deletedCount": tag.RowsAffected()})
+}

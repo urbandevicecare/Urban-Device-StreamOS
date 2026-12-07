@@ -255,7 +255,7 @@ func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string
 	if !IsValidDetailURL(provider, detailURL) {
 		return nil, fmt.Errorf("invalid show detail URL")
 	}
-	cacheKey := fmt.Sprintf("animeengine:details:%s|%s", provider, detailURL)
+	cacheKey := fmt.Sprintf("animeengine:details:v2:%s|%s", provider, detailURL)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 		var d ShowDetails
 		if json.Unmarshal([]byte(raw), &d) == nil && d.ID != "" {
@@ -662,7 +662,11 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 			id, ok := ldByNorm[hit.NormalizedTitle]
 			if !ok {
 				for normK, candID := range ldByNorm {
-					if len(hit.NormalizedTitle) >= 6 && strings.Contains(normK, hit.NormalizedTitle) {
+					if byID[candID].Type == "movie" {
+						continue
+					}
+					if len(hit.NormalizedTitle) >= 6 && strings.Contains(normK, hit.NormalizedTitle) &&
+						InferSeasonInfo(normK, "", 1).Season == InferSeasonInfo(hit.NormalizedTitle, "", 1).Season {
 						id = candID
 						ok = true
 						break
@@ -673,6 +677,9 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 				continue
 			}
 			it := byID[id]
+			if it.Type == "movie" {
+				continue
+			}
 			it.PriorityTags = addPriorityTag(it.PriorityTags, tag)
 			if hit.EpisodeNum > it.CurrentEp {
 				it.CurrentEp = hit.EpisodeNum
@@ -755,7 +762,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		isNew := false
 		if prev, seen := prevEps[it.ID]; !seen || epNow > prev {
 			isNew = true
-			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:%s|%s", it.Provider, it.DetailURL))
+			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:v2:%s|%s", it.Provider, it.DetailURL))
 		}
 		ranked = append(ranked, indexedItem{item: it, score: sc, isNew: isNew})
 	}
@@ -792,6 +799,16 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 			studioName = "LuciferDonghua"
 		}
 		eps := max(1, max(item.CurrentEp, item.TotalEps))
+		if format == "movie" {
+			eps = 1
+		}
+		showSeasonInfo := InferSeasonInfo(item.Title, "", 1)
+		seasonsCount := max(1, showSeasonInfo.Season)
+		if format == "movie" {
+			seasonsCount = 1
+		} else if strings.Contains(strings.ToLower(item.Title), "season 2 & 3") || strings.Contains(strings.ToLower(item.Title), "season 2&3") {
+			seasonsCount = max(seasonsCount, 3)
+		}
 		yr := item.ReleaseYear
 		if yr == 0 && (hasPriorityTag(item.PriorityTags, "popular_today") || hasPriorityTag(item.PriorityTags, "latest_release") || hasPriorityTag(item.PriorityTags, "new_series")) {
 			yr = 2025
@@ -804,8 +821,8 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 				studio, quality, description, poster_url, backdrop_url, trending_score,
 				priority_tags, latest_episode, latest_release_at, updated_at
 			) VALUES (
-				$1,$2,$3,$4,$5,$6,'anime',$7,$8,$9,$10,$11,$12,1,$13,$14,$15,'HD',$16,$17,$18,$19,
-				$20,$13,NOW(),NOW()
+				$1,$2,$3,$4,$5,$6,'anime',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,'HD',$17,$18,$19,$20,
+				$21,$14,NOW(),NOW()
 			)
 			ON CONFLICT (id) DO UPDATE SET
 				title = EXCLUDED.title,
@@ -815,8 +832,9 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 				genres = EXCLUDED.genres,
 				studio = EXCLUDED.studio,
 				year = CASE WHEN EXCLUDED.year > 0 THEN EXCLUDED.year ELSE media_items.year END,
-				episodes_count = GREATEST(media_items.episodes_count, EXCLUDED.episodes_count),
-				latest_episode = GREATEST(media_items.latest_episode, EXCLUDED.latest_episode),
+				seasons_count = GREATEST(media_items.seasons_count, EXCLUDED.seasons_count),
+				episodes_count = CASE WHEN EXCLUDED.format = 'movie' THEN 1 ELSE GREATEST(media_items.episodes_count, EXCLUDED.episodes_count) END,
+				latest_episode = CASE WHEN EXCLUDED.format = 'movie' THEN 1 ELSE GREATEST(media_items.latest_episode, EXCLUDED.latest_episode) END,
 				priority_tags = EXCLUDED.priority_tags,
 				trending_score = EXCLUDED.trending_score,
 				poster_url = CASE WHEN EXCLUDED.poster_url <> '' THEN EXCLUDED.poster_url ELSE media_items.poster_url END,
@@ -830,11 +848,21 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 				updated_at = NOW()
 		`,
 			item.ID, item.Title, NormalizeTitle(item.Title), itemType, category, format,
-			item.Provider, item.DetailURL, item.Badge, genres, item.Rating, yr, eps, item.Duration,
+			item.Provider, item.DetailURL, item.Badge, genres, item.Rating, yr, seasonsCount, eps, item.Duration,
 			studioName, item.Desc, item.Poster, item.Banner, entry.score, item.PriorityTags,
 		)
 		if err != nil {
 			continue
+		}
+		if showSeasonInfo.Season > 1 && format != "movie" {
+			_, _ = pool.Exec(ctx, `
+				UPDATE media_sources SET season = $2
+				WHERE media_item_id = $1 AND season = 1
+				  AND NOT EXISTS (
+					SELECT 1 FROM media_sources s2
+					WHERE s2.media_item_id = $1 AND s2.season = $2 AND s2.episode = media_sources.episode AND s2.url = media_sources.url
+				  )
+			`, item.ID, showSeasonInfo.Season)
 		}
 		result.TotalSynced++
 		if entry.isNew {
@@ -882,6 +910,7 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 
 	type resolvedSource struct {
 		mediaID    string
+		seasonNum  int
 		epNum      int
 		epTitle    string
 		sourceType string
@@ -905,6 +934,7 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 					return
 				}
 				epNum := max(1, max(it.CurrentEp, it.TotalEps))
+				epSeason := InferSeasonInfo(it.Title, "", 1).Season
 				epTitle := fmt.Sprintf("Episode %d", epNum)
 				var stream *StreamResolution
 				var err error
@@ -923,6 +953,9 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 						if latestEp.NumericNum > epNum {
 							epNum = latestEp.NumericNum
 						}
+						if latestEp.Season > 0 {
+							epSeason = latestEp.Season
+						}
 						if latestEp.Title != "" {
 							epTitle = latestEp.Title
 						}
@@ -934,6 +967,7 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 				if err == nil && stream != nil && len(stream.URLs) > 0 {
 					results <- resolvedSource{
 						mediaID:    it.ID,
+						seasonNum:  max(1, epSeason),
 						epNum:      epNum,
 						epTitle:    epTitle,
 						sourceType: stream.StreamType,
@@ -956,13 +990,13 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 			_, err := pool.Exec(ctx, `
 				INSERT INTO media_sources (
 					media_item_id, season, episode, episode_title, source_type, url, label, quality, is_active
-				) VALUES ($1, 1, $2, $3, $4, $5, $6, 'HD', TRUE)
+				) VALUES ($1, $2, $3, $4, $5, $6, $7, 'HD', TRUE)
 				ON CONFLICT (media_item_id, season, episode, url) DO UPDATE SET
 					is_active = TRUE,
 					episode_title = EXCLUDED.episode_title,
 					last_checked_at = NOW(),
 					last_error = ''
-			`, r.mediaID, r.epNum, r.epTitle, r.sourceType, rawURL, label)
+			`, r.mediaID, max(1, r.seasonNum), r.epNum, r.epTitle, r.sourceType, rawURL, label)
 			if err == nil {
 				updated++
 			}

@@ -166,3 +166,107 @@ func TestResolveLuciferWithMirrorsCollectsAndPrioritizesWorkingMirrors(t *testin
 		t.Fatalf("expected mirror duration 943, got %d", res.DurationSec)
 	}
 }
+
+func TestInferSeasonInfoAndBaseSeriesKey(t *testing.T) {
+	cases := []struct {
+		title     string
+		epTitle   string
+		wantSeas  int
+		wantPart  int
+		wantLabel string
+		wantKey   string
+	}{
+		{
+			title:     "Solo Leveling Season 2: Arise from the Shadow",
+			epTitle:   "Solo Leveling Season 2: Arise from the Shadow - Episode 1",
+			wantSeas:  2,
+			wantLabel: "Season 2",
+			wantKey:   "solo leveling",
+		},
+		{
+			title:     "The Apothecary Diaries 3rd Season",
+			wantSeas:  3,
+			wantLabel: "Season 3",
+			wantKey:   "the apothecary diaries",
+		},
+		{
+			title:     "Attack on Titan 3rd Season: Part II",
+			wantSeas:  3,
+			wantPart:  2,
+			wantLabel: "Season 3 • Part 2",
+			wantKey:   "attack on titan",
+		},
+		{
+			title:     "Attack on Titan The Final Season: Part II",
+			wantSeas:  4,
+			wantPart:  2,
+			wantLabel: "Final Season • Part 2",
+			wantKey:   "attack on titan",
+		},
+		{
+			title:     "Swallowed Star Season 4 (2023)",
+			epTitle:   "Swallowed Star Season 4 Episode 168 [253] English Sub",
+			wantSeas:  4,
+			wantLabel: "Season 4",
+			wantKey:   "swallowed star",
+		},
+	}
+
+	for _, tc := range cases {
+		info := InferSeasonInfo(tc.title, tc.epTitle, 1)
+		if info.Season != tc.wantSeas || info.Part != tc.wantPart || info.Label != tc.wantLabel {
+			t.Fatalf("InferSeasonInfo(%q) = %+v, want season=%d part=%d label=%q",
+				tc.title, info, tc.wantSeas, tc.wantPart, tc.wantLabel)
+		}
+		if gotKey := BaseSeriesKey(tc.title); gotKey != tc.wantKey {
+			t.Fatalf("BaseSeriesKey(%q) = %q, want %q", tc.title, gotKey, tc.wantKey)
+		}
+	}
+}
+
+func TestParseLuciferDetailsFixesCumulativeNumbersAndCombinedSeasons(t *testing.T) {
+	s4HTML := `
+<h1>Swallowed Star Season 4 (2023)</h1>
+<ul>
+  <li data-index="0">
+    <a href="https://luciferdonghua.in/swallowed-ep-169/">
+      <div class="epl-num">169</div>
+      <div class="epl-title">Swallowed Star Season 4 Episode 169 [254] English Sub</div>
+    </a>
+  </li>
+  <li data-index="1">
+    <a href="https://luciferdonghua.in/swallowed-ep-168/">
+      <div class="epl-num">253</div>
+      <div class="epl-title">Swallowed Star Season 4 Episode 168 [253] English Sub</div>
+    </a>
+  </li>
+</ul>`
+	det4 := ParseLuciferDetails("https://luciferdonghua.in/anime/swallowed-star-season-4-new/", s4HTML)
+	if det4.SeasonsCount != 4 || det4.TotalEps != 169 || len(det4.Episodes) != 2 {
+		t.Fatalf("unexpected s4 details: %+v", det4)
+	}
+	if det4.Episodes[1].NumericNum != 168 || det4.Episodes[1].Season != 4 {
+		t.Fatalf("expected cumulative [253] normalized to ep 168 season 4, got %+v", det4.Episodes[1])
+	}
+
+	s23HTML := `
+<h1>Swallowed Star Season 2 & 3</h1>
+<ul>
+  <li data-index="0">
+    <a href="https://luciferdonghua.in/ss-27/">
+      <div class="epl-num">27</div>
+      <div class="epl-title">Swallowed Star Season 2 Episode 27 [53] English Sub</div>
+    </a>
+  </li>
+  <li data-index="1">
+    <a href="https://luciferdonghua.in/ss-26/">
+      <div class="epl-num">26</div>
+      <div class="epl-title">Swallowed Star Season 2 Episode 26 [52] English Sub</div>
+    </a>
+  </li>
+</ul>`
+	det23 := ParseLuciferDetails("https://luciferdonghua.in/anime/swallowed-star-season-2/", s23HTML)
+	if det23.SeasonsCount != 3 || det23.Episodes[0].Season != 3 || det23.Episodes[1].Season != 2 {
+		t.Fatalf("expected combined S2&3 split cleanly into S3 (>26) and S2 (<=26), got %+v", det23.Episodes)
+	}
+}

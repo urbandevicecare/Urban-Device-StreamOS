@@ -25,8 +25,8 @@ func parseEnvelopeAddress(from string) (string, error) {
 	return addr.Address, nil
 }
 
-func buildOTPMessage(fromHeader, toEmail, code string) (string, error) {
-	if strings.ContainsAny(fromHeader, "\r\n") || strings.ContainsAny(toEmail, "\r\n") || strings.ContainsAny(code, "\r\n") {
+func buildPlainEmailMessage(fromHeader, toEmail, subject, bodyText string) (string, error) {
+	if strings.ContainsAny(fromHeader, "\r\n") || strings.ContainsAny(toEmail, "\r\n") || strings.ContainsAny(subject, "\r\n") {
 		return "", fmt.Errorf("invalid header character")
 	}
 	fromAddr, err := mail.ParseAddress(strings.TrimSpace(fromHeader))
@@ -41,18 +41,28 @@ func buildOTPMessage(fromHeader, toEmail, code string) (string, error) {
 	var b strings.Builder
 	b.WriteString("From: " + strings.TrimSpace(fromHeader) + "\r\n")
 	b.WriteString("To: " + toAddr.Address + "\r\n")
-	b.WriteString("Subject: Your StreamOS login code\r\n")
+	b.WriteString("Subject: " + strings.TrimSpace(subject) + "\r\n")
 	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
 	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
 	b.WriteString("\r\n")
-	b.WriteString("Your StreamOS one-time login code is: " + code + "\r\n\r\n")
-	b.WriteString("This code expires in 10 minutes. If you did not request it, you can ignore this email.\r\n")
+	b.WriteString(bodyText)
+	if !strings.HasSuffix(bodyText, "\n") {
+		b.WriteString("\r\n")
+	}
 	return b.String(), nil
 }
 
-// SendOTPEmail delivers the 6-digit login code over SMTP (STARTTLS or implicit TLS on port 465).
-func SendOTPEmail(ctx context.Context, cfg config.Config, toEmail, code string) error {
+func buildOTPMessage(fromHeader, toEmail, code string) (string, error) {
+	if strings.ContainsAny(code, "\r\n") {
+		return "", fmt.Errorf("invalid header character")
+	}
+	body := "Your StreamOS one-time login code is: " + code + "\r\n\r\n" +
+		"This code expires in 10 minutes. If you did not request it, you can ignore this email.\r\n"
+	return buildPlainEmailMessage(fromHeader, toEmail, "Your StreamOS login code", body)
+}
+
+func deliverSMTPMessage(ctx context.Context, cfg config.Config, toEmail, msg string) error {
 	if !cfg.SMTPEnabled() {
 		return fmt.Errorf("smtp not configured")
 	}
@@ -63,10 +73,6 @@ func SendOTPEmail(ctx context.Context, cfg config.Config, toEmail, code string) 
 	toParsed, err := mail.ParseAddress(strings.TrimSpace(toEmail))
 	if err != nil || toParsed.Address == "" {
 		return fmt.Errorf("invalid recipient address")
-	}
-	msg, err := buildOTPMessage(cfg.SMTPFrom, toParsed.Address, code)
-	if err != nil {
-		return err
 	}
 
 	addr := net.JoinHostPort(cfg.SMTPHost, cfg.SMTPPort)
@@ -142,4 +148,22 @@ func SendOTPEmail(ctx context.Context, cfg config.Config, toEmail, code string) 
 		return fmt.Errorf("smtp quit: %w", err)
 	}
 	return nil
+}
+
+// SendOTPEmail delivers the 6-digit login code over SMTP (STARTTLS or implicit TLS on port 465).
+func SendOTPEmail(ctx context.Context, cfg config.Config, toEmail, code string) error {
+	msg, err := buildOTPMessage(cfg.SMTPFrom, toEmail, code)
+	if err != nil {
+		return err
+	}
+	return deliverSMTPMessage(ctx, cfg, toEmail, msg)
+}
+
+// SendAdminNotificationEmail delivers a health/missing-episode alert to the master admin when SMTP is configured.
+func SendAdminNotificationEmail(ctx context.Context, cfg config.Config, toEmail, subject, bodyText string) error {
+	msg, err := buildPlainEmailMessage(cfg.SMTPFrom, toEmail, subject, bodyText)
+	if err != nil {
+		return err
+	}
+	return deliverSMTPMessage(ctx, cfg, toEmail, msg)
 }

@@ -69,7 +69,12 @@ var (
 	ldReleasesHdrRe = regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*releases[^"']*["'][^>]*>([\s\S]*?)</div>`)
 	ldEpisodeNumRe  = regexp.MustCompile(`(?i)(?:episode|ep)\s*(\d+)`)
 	ldEpSlugNumRe   = regexp.MustCompile(`(?i)-episode-(\d+)`)
-	ldStripEpTailRe = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*english\s*(?:sub|dub)[\s\S]*$`)
+	ldStripEpTailRe   = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*english\s*(?:sub|dub)[\s\S]*$`)
+	seasonExplicitRe  = regexp.MustCompile(`(?i)(?:\bseason\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season\b|\b(first|second|third|fourth|fifth|sixth)\s+season\b|\bs(\d{1,2})(?:e\d+|\b))`)
+	seasonFinalRe     = regexp.MustCompile(`(?i)\b(?:the\s+)?final\s+season\b`)
+	seasonPartRe      = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(iv|iii|ii|i|\d+)\b`)
+	seasonSubtitleRe  = regexp.MustCompile(`(?i)(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+season)(?:\s*[-–:]\s*part\s*(?:iv|iii|ii|i|\d+))?\s*[:\-–]\s*(.+)$`)
+	seriesBaseStripRe = regexp.MustCompile(`(?i)(?:[:\-–\s]+(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season|(?:the\s+)?final\s+season|part\s*(?:iv|iii|ii|i|\d+)|cour\s*\d+|s\d+\b)[\s\S]*$|\s+(?:(?:the\s+)?final\s+season|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season)\b[\s\S]*$)`)
 )
 
 func IsValidDetailURL(provider, rawURL string) bool {
@@ -157,6 +162,123 @@ func parseFirstInt(text string, fallback int) int {
 
 func NormalizeTitle(title string) string {
 	return strings.TrimSpace(titleNormRe.ReplaceAllString(strings.ToLower(title), " "))
+}
+
+type SeasonInfo struct {
+	Season   int
+	Part     int
+	Label    string
+	Subtitle string
+}
+
+func wordOrdinalToInt(word string) int {
+	switch strings.ToLower(strings.TrimSpace(word)) {
+	case "first":
+		return 1
+	case "second":
+		return 2
+	case "third":
+		return 3
+	case "fourth":
+		return 4
+	case "fifth":
+		return 5
+	case "sixth":
+		return 6
+	default:
+		return 0
+	}
+}
+
+func parseRomanOrInt(raw string) int {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "i":
+		return 1
+	case "ii":
+		return 2
+	case "iii":
+		return 3
+	case "iv":
+		return 4
+	default:
+		return parseFirstInt(raw, 0)
+	}
+}
+
+func InferSeasonInfo(showTitle, epTitle string, fallbackSeason int) SeasonInfo {
+	if fallbackSeason <= 0 {
+		fallbackSeason = 1
+	}
+	season := 0
+	isFinal := false
+	for _, src := range []string{epTitle, showTitle} {
+		trimmed := strings.TrimSpace(src)
+		if trimmed == "" {
+			continue
+		}
+		if m := seasonExplicitRe.FindStringSubmatch(trimmed); len(m) >= 5 {
+			switch {
+			case m[1] != "":
+				season = parseFirstInt(m[1], 0)
+			case m[2] != "":
+				season = parseFirstInt(m[2], 0)
+			case m[3] != "":
+				season = wordOrdinalToInt(m[3])
+			case m[4] != "":
+				season = parseFirstInt(m[4], 0)
+			}
+			if season > 0 {
+				break
+			}
+		}
+		if seasonFinalRe.MatchString(trimmed) {
+			isFinal = true
+			season = 4
+			break
+		}
+	}
+	if season <= 0 {
+		season = fallbackSeason
+	}
+
+	part := 0
+	if pm := seasonPartRe.FindStringSubmatch(showTitle); len(pm) >= 2 {
+		part = parseRomanOrInt(pm[1])
+	}
+
+	subtitle := ""
+	if !looksLikeMovieTitle(showTitle) {
+		cleanTitle := strings.TrimSpace(yearParenRe.ReplaceAllString(showTitle, ""))
+		if sm := seasonSubtitleRe.FindStringSubmatch(cleanTitle); len(sm) >= 2 {
+			cand := strings.TrimSpace(bracketRe.ReplaceAllString(sm[1], ""))
+			if cand != "" && !seasonPartRe.MatchString(cand) {
+				subtitle = cand
+			}
+		}
+	}
+
+	label := fmt.Sprintf("Season %d", season)
+	if isFinal {
+		label = "Final Season"
+	}
+	if part > 1 {
+		label = fmt.Sprintf("%s • Part %d", label, part)
+	}
+	return SeasonInfo{
+		Season:   season,
+		Part:     part,
+		Label:    label,
+		Subtitle: subtitle,
+	}
+}
+
+// BaseSeriesKey extracts a canonical series key across multi-season titles so separate season entries can be grouped together.
+func BaseSeriesKey(title string) string {
+	clean := strings.TrimSpace(yearParenRe.ReplaceAllString(title, ""))
+	clean = strings.TrimSpace(bracketRe.ReplaceAllString(clean, ""))
+	clean = strings.ReplaceAll(clean, "’", "'")
+	clean = strings.TrimSpace(seriesBaseStripRe.ReplaceAllString(clean, ""))
+	return NormalizeTitle(clean)
 }
 
 func looksLikeMovieTitle(title string) bool {
@@ -427,6 +549,9 @@ func ParseAnimeHeavenDetails(detailURL, htmlBody string) ShowDetails {
 		rating = "★ " + rawScore
 	}
 
+	showSeasonInfo := InferSeasonInfo(title, "", 1)
+	maxSeason := showSeasonInfo.Season
+
 	var episodes []EpisodeItem
 	maxEp := 1
 	for _, m := range ahEpisodeRe.FindAllStringSubmatch(htmlBody, -1) {
@@ -444,28 +569,35 @@ func ParseAnimeHeavenDetails(detailURL, htmlBody string) ShowDetails {
 		if title != "" {
 			epTitle = fmt.Sprintf("%s - Episode %s", title, epLabel)
 		}
+		epSeasonInfo := InferSeasonInfo(title, epTitle, showSeasonInfo.Season)
+		if epSeasonInfo.Season > maxSeason {
+			maxSeason = epSeasonInfo.Season
+		}
 		episodes = append(episodes, EpisodeItem{
-			Number:     epLabel,
-			NumericNum: num,
-			Title:      epTitle,
-			Target:     hash,
-			TimeAgo:    timeAgo,
+			Season:      epSeasonInfo.Season,
+			SeasonLabel: epSeasonInfo.Label,
+			Number:      epLabel,
+			NumericNum:  num,
+			Title:       epTitle,
+			Target:      hash,
+			TimeAgo:     timeAgo,
 		})
 	}
 
 	return ShowDetails{
-		ID:        "ah_" + showID,
-		Provider:  ProviderAH,
-		DetailURL: detailURL,
-		Title:     title,
-		Desc:      desc,
-		Genre:     genre,
-		Rating:    rating,
-		Year:      year,
-		Poster:    poster,
-		Banner:    poster,
-		TotalEps:  maxEp,
-		Episodes:  episodes,
+		ID:           "ah_" + showID,
+		Provider:     ProviderAH,
+		DetailURL:    detailURL,
+		Title:        title,
+		Desc:         desc,
+		Genre:        genre,
+		Rating:       rating,
+		Year:         year,
+		Poster:       poster,
+		Banner:       poster,
+		SeasonsCount: max(1, maxSeason),
+		TotalEps:     maxEp,
+		Episodes:     episodes,
 	}
 }
 
@@ -722,6 +854,10 @@ func ParseLuciferDetails(detailURL, htmlBody string) ShowDetails {
 		desc = "Watch in HD with English subtitles."
 	}
 
+	showSeasonInfo := InferSeasonInfo(title, "", 1)
+	maxSeason := showSeasonInfo.Season
+	isCombinedS23 := strings.Contains(strings.ToLower(title), "season 2 & 3") || strings.Contains(strings.ToLower(title), "season 2&3")
+
 	var episodes []EpisodeItem
 	maxEp := 1
 	for _, m := range ldEpListItemRe.FindAllStringSubmatch(htmlBody, -1) {
@@ -736,32 +872,53 @@ func ParseLuciferDetails(detailURL, htmlBody string) ShowDetails {
 			cleanLabel = epNumRaw
 		}
 		num := parseFirstInt(cleanLabel, 1)
+		// LuciferDonghua occasionally places cumulative brackets [253] into epl-num; prefer the season Episode N number from title.
+		if !strings.Contains(strings.ToLower(cleanLabel), "part") && !strings.Contains(cleanLabel, ".") {
+			if em := ldEpisodeNumRe.FindStringSubmatch(epTitle); len(em) >= 2 {
+				if titleNum := parseFirstInt(em[1], 0); titleNum > 0 && titleNum != num && strings.Contains(epTitle, fmt.Sprintf("[%d]", num)) {
+					num = titleNum
+					cleanLabel = strconv.Itoa(titleNum)
+				}
+			}
+		}
 		if num > maxEp {
 			maxEp = num
 		}
 		if epTitle == "" {
 			epTitle = "Episode " + cleanLabel
 		}
+		epSeasonInfo := InferSeasonInfo(title, epTitle, showSeasonInfo.Season)
+		if isCombinedS23 && epSeasonInfo.Season == 2 && num > 26 {
+			epSeasonInfo.Season = 3
+			epSeasonInfo.Label = "Season 3"
+		}
+		if epSeasonInfo.Season > maxSeason {
+			maxSeason = epSeasonInfo.Season
+		}
 		episodes = append(episodes, EpisodeItem{
-			Number:     cleanLabel,
-			NumericNum: num,
-			Title:      epTitle,
-			Target:     epURL,
+			Season:      epSeasonInfo.Season,
+			SeasonLabel: epSeasonInfo.Label,
+			Number:      cleanLabel,
+			NumericNum:  num,
+			Title:       epTitle,
+			Target:      epURL,
 		})
 	}
 
 	return ShowDetails{
-		ID:        "ld_" + slug,
-		Provider:  ProviderLD,
-		DetailURL: detailURL,
-		Title:     title,
-		Desc:      desc,
-		Genre:     genre,
-		Rating:    rating,
-		Poster:    poster,
-		Banner:    poster,
-		TotalEps:  maxEp,
-		Episodes:  episodes,
+		ID:           "ld_" + slug,
+		Provider:     ProviderLD,
+		DetailURL:    detailURL,
+		Title:        title,
+		Desc:         desc,
+		Genre:        genre,
+		Rating:       rating,
+		Year:         strconv.Itoa(max(2020, ParseReleaseYear(title))),
+		Poster:       poster,
+		Banner:       poster,
+		SeasonsCount: max(1, maxSeason),
+		TotalEps:     maxEp,
+		Episodes:     episodes,
 	}
 }
 

@@ -8,11 +8,13 @@ export interface EpisodeResolveOutcome {
   errorMsg?: string
   deactivated?: boolean
   deleted?: boolean
+  episodeHidden?: boolean
+  episodeDeleted?: boolean
 }
 
 /**
  * Resolves playable stream URLs + mirrors for a title episode, handling AnimeHeaven/LuciferDonghua
- * providers as well as direct item sources, and reports broken media items to health tracking.
+ * providers as well as direct item sources, and reports broken episodes/media items to health tracking.
  */
 export async function resolveEpisodePlayback(opts: {
   provider?: string
@@ -26,23 +28,37 @@ export async function resolveEpisodePlayback(opts: {
   const { provider, target, referer, mediaItem, episode } = opts
   const epNum = episode?.ep ?? opts.fallbackEpNum ?? 1
   const season = episode?.season ?? opts.fallbackSeason ?? 1
+  const epTitle = episode?.title
 
   if (target && (provider === 'ah' || provider === 'ld')) {
     try {
-      const res = await ApiClient.resolveAnimeStream(provider, target, referer ?? '')
+      const res = await ApiClient.resolveAnimeStream(provider, target, referer ?? '', {
+        mediaId: mediaItem?.id,
+        season,
+        episode: epNum,
+        episodeTitle: epTitle,
+      })
       const urls = res.stream?.urls ?? []
       if (urls.length === 0) {
         let deactivated = false
         let deleted = false
+        let episodeHidden = false
+        let episodeDeleted = false
         if (mediaItem?.id) {
           const h = await ApiClient.reportPlaybackHealth({
             kind: 'media',
             id: mediaItem.id,
             status: 'failed',
             reason: 'no_playable_stream',
+            season,
+            episode: epNum,
+            episodeTitle: epTitle,
+            target,
           }).catch(() => null)
           deactivated = Boolean(h?.deactivated)
           deleted = Boolean(h?.deleted)
+          episodeHidden = Boolean(h?.episodeHidden)
+          episodeDeleted = Boolean(h?.episodeDeleted)
         }
         return {
           ok: false,
@@ -50,10 +66,14 @@ export async function resolveEpisodePlayback(opts: {
           sourceType: undefined,
           deactivated,
           deleted,
+          episodeHidden,
+          episodeDeleted,
           errorMsg:
-            deactivated || deleted
-              ? 'Offline or missing stream detected — automatically hidden from catalog.'
-              : 'No playable stream returned for this episode.',
+            episodeHidden || episodeDeleted
+              ? 'Episode stream is unavailable or missing — automatically hidden and admin notified.'
+              : deactivated || deleted
+                ? 'Offline or missing stream detected — automatically hidden from catalog.'
+                : 'No playable stream returned for this episode.',
         }
       }
       if (mediaItem?.id) {
@@ -73,15 +93,23 @@ export async function resolveEpisodePlayback(opts: {
       const msg = err instanceof Error ? err.message : 'Failed to resolve episode stream'
       let deactivated = false
       let deleted = false
+      let episodeHidden = false
+      let episodeDeleted = false
       if (mediaItem?.id) {
         const h = await ApiClient.reportPlaybackHealth({
           kind: 'media',
           id: mediaItem.id,
           status: 'failed',
           reason: `resolve_failed: ${msg}`,
+          season,
+          episode: epNum,
+          episodeTitle: epTitle,
+          target,
         }).catch(() => null)
         deactivated = Boolean(h?.deactivated)
         deleted = Boolean(h?.deleted)
+        episodeHidden = Boolean(h?.episodeHidden)
+        episodeDeleted = Boolean(h?.episodeDeleted)
       }
       return {
         ok: false,
@@ -89,10 +117,14 @@ export async function resolveEpisodePlayback(opts: {
         sourceType: undefined,
         deactivated,
         deleted,
+        episodeHidden,
+        episodeDeleted,
         errorMsg:
-          deactivated || deleted
-            ? 'Offline or missing stream detected — automatically hidden from catalog.'
-            : msg,
+          episodeHidden || episodeDeleted
+            ? 'Episode stream is unavailable or missing — automatically hidden and admin notified.'
+            : deactivated || deleted
+              ? 'Offline or missing stream detected — automatically hidden from catalog.'
+              : msg,
       }
     }
   }

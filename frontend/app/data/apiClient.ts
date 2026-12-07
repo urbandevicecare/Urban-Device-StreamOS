@@ -176,7 +176,33 @@ export interface EpgRowDTO {
   slots: EpgSlotDTO[]
 }
 
+export interface SeasonGroupDTO {
+  seasonKey: string
+  seasonNumber: number
+  partNumber?: number
+  label: string
+  subtitle?: string
+  mediaItemId: string
+  provider: string
+  detailUrl?: string
+  episodesCount: number
+  minEp?: number
+  maxEp?: number
+  isCurrent: boolean
+  sources?: MediaSourceDTO[]
+}
+
+export interface HiddenEpisodeKeyDTO {
+  mediaItemId: string
+  season: number
+  episode: number
+  target?: string
+  reason?: string
+}
+
 export interface AnimeEpisodeDTO {
+  season?: number
+  seasonLabel?: string
   number: string
   numericNum: number
   title: string
@@ -195,6 +221,7 @@ export interface AnimeShowDetailsDTO {
   year: string
   poster: string
   banner: string
+  seasonsCount?: number
   totalEps: number
   episodes: AnimeEpisodeDTO[]
 }
@@ -243,10 +270,43 @@ export interface AdminMediaHealthDTO {
   lastCheckedAt: string
 }
 
+export interface AdminEpisodeHealthDTO {
+  id: string
+  mediaItemId: string
+  mediaTitle: string
+  provider: string
+  season: number
+  episode: number
+  episodeTitle: string
+  target: string
+  isHidden: boolean
+  adminDisabled: boolean
+  healthStatus: 'online' | 'offline' | 'disabled' | 'deleted'
+  failCount: number
+  lastError: string
+  lastCheckedAt: string
+  deletedAt?: string
+}
+
+export interface AdminNotificationDTO {
+  id: string
+  kind: string
+  severity: 'info' | 'warning' | 'critical'
+  title: string
+  message: string
+  mediaItemId?: string
+  season?: number
+  episode?: number
+  isRead: boolean
+  createdAt: string
+}
+
 export interface PlaybackHealthReportResponse {
   ok: boolean
   deactivated: boolean
   deleted: boolean
+  episodeHidden?: boolean
+  episodeDeleted?: boolean
   healthStatus: string
 }
 
@@ -352,10 +412,19 @@ export const ApiClient = {
     apiFetch<{ ok: boolean; details: AnimeShowDetailsDTO }>(
       `/api/v1/anime/details?provider=${encodeURIComponent(provider)}&url=${encodeURIComponent(url)}`,
     ),
-  resolveAnimeStream: (provider: string, target: string, referer: string) =>
-    apiFetch<{ ok: boolean; stream: StreamResolutionDTO }>(
-      `/api/v1/anime/stream?provider=${encodeURIComponent(provider)}&target=${encodeURIComponent(target)}&referer=${encodeURIComponent(referer)}`,
-    ),
+  resolveAnimeStream: (
+    provider: string,
+    target: string,
+    referer: string,
+    meta?: { mediaId?: string; season?: number; episode?: number; episodeTitle?: string },
+  ) => {
+    const params = new URLSearchParams({ provider, target, referer })
+    if (meta?.mediaId) params.set('mediaId', meta.mediaId)
+    if (meta?.season && meta.season > 0) params.set('season', String(meta.season))
+    if (meta?.episode && meta.episode > 0) params.set('episode', String(meta.episode))
+    if (meta?.episodeTitle) params.set('episodeTitle', meta.episodeTitle)
+    return apiFetch<{ ok: boolean; stream: StreamResolutionDTO }>(`/api/v1/anime/stream?${params.toString()}`)
+  },
 
   // Master Admin API
   adminListUsers: () => apiFetch<{ ok: boolean; users: AuthUser[] }>('/api/v1/admin/users'),
@@ -432,6 +501,10 @@ export const ApiClient = {
     streamUrl?: string
     status: 'ok' | 'failed'
     reason?: string
+    season?: number
+    episode?: number
+    episodeTitle?: string
+    target?: string
   }) =>
     apiFetch<PlaybackHealthReportResponse>('/api/v1/health/playback', {
       method: 'POST',
@@ -471,6 +544,31 @@ export const ApiClient = {
     apiFetch<{ ok: boolean }>(`/api/v1/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   adminPurgeOfflineMedia: () =>
     apiFetch<{ ok: boolean; deletedCount: number }>('/api/v1/admin/media/purge-offline', { method: 'POST' }),
+
+  adminListEpisodeHealth: () =>
+    apiFetch<{ ok: boolean; episodes: AdminEpisodeHealthDTO[] }>('/api/v1/admin/episodes/health'),
+  adminUpdateEpisodeHealth: (id: string, active: boolean) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/episodes/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
+    }),
+  adminDeleteEpisodeHealth: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/admin/episodes/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminVerifyEpisodes: () =>
+    apiFetch<{ ok: boolean; summary: { total: number; online: number; hidden: number; deleted: number } }>(
+      '/api/v1/admin/episodes/verify',
+      { method: 'POST' },
+    ),
+  adminPurgeOfflineEpisodes: () =>
+    apiFetch<{ ok: boolean; deletedCount: number }>('/api/v1/admin/episodes/purge-offline', { method: 'POST' }),
+
+  adminListNotifications: () =>
+    apiFetch<{ ok: boolean; unreadCount: number; notifications: AdminNotificationDTO[] }>('/api/v1/admin/notifications'),
+  adminMarkNotificationsRead: (payload?: { id?: string; all?: boolean }) =>
+    apiFetch<{ ok: boolean }>('/api/v1/admin/notifications/read', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? { all: true }),
+    }),
 
   // Optional Trakt Integration (Admin Credentials & User Device OAuth / Sync)
   adminGetTraktSettings: () => apiFetch<TraktAdminSettings>('/api/v1/admin/settings/trakt'),

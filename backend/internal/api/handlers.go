@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -460,6 +462,28 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	resp := map[string]any{"ok": true, "item": it}
+	if seasons, hiddenEps := s.buildSeasonGroupsAndHidden(r.Context(), it); len(seasons) > 0 || len(hiddenEps) > 0 {
+		if len(seasons) > 0 {
+			resp["seasons"] = seasons
+		}
+		if len(hiddenEps) > 0 {
+			resp["hiddenEpisodes"] = hiddenEps
+			filteredSources := make([]MediaSourceDTO, 0, len(it.Sources))
+			hiddenSet := make(map[string]bool, len(hiddenEps))
+			for _, h := range hiddenEps {
+				if h.MediaItemID == it.ID {
+					hiddenSet[fmt.Sprintf("%d:%d", h.Season, h.Episode)] = true
+				}
+			}
+			for _, src := range it.Sources {
+				if !hiddenSet[fmt.Sprintf("%d:%d", max(1, src.Season), src.Episode)] {
+					filteredSources = append(filteredSources, src)
+				}
+			}
+			it.Sources = filteredSources
+			resp["item"] = it
+		}
+	}
 	if related, nextEp := s.fetchCachedDetailTraktExtras(r.Context(), it.ID, it.Format, traktID); len(related) > 0 || nextEp != nil {
 		if len(related) > 0 {
 			resp["relatedItems"] = related
@@ -495,6 +519,7 @@ func (s *Server) HandleAnimeDetails(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	s.filterVisibleAnimeDetails(r.Context(), details)
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "details": details})
 }
 
@@ -502,10 +527,28 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 	provider := r.URL.Query().Get("provider")
 	target := r.URL.Query().Get("target")
 	referer := r.URL.Query().Get("referer")
+	mediaID := strings.TrimSpace(r.URL.Query().Get("mediaId"))
+	seasonNum, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("season")))
+	epNum, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("episode")))
+	epTitle := strings.TrimSpace(r.URL.Query().Get("episodeTitle"))
+
+	if mediaID == "" && referer != "" {
+		_ = s.Pool.QueryRow(r.Context(), `SELECT id FROM media_items WHERE detail_url = $1 LIMIT 1`, referer).Scan(&mediaID)
+	}
+	if epNum > 0 && seasonNum <= 0 {
+		seasonNum = animeengine.InferSeasonInfo(epTitle, referer, 1).Season
+	}
+
 	stream, err := s.AnimeEngine.ResolveEpisodeStream(r.Context(), provider, target, referer)
 	if err != nil {
+		if mediaID != "" && epNum > 0 && !errors.Is(err, context.Canceled) && r.Context().Err() == nil && shouldTreatReasonAsMissing(err.Error()) {
+			_, _, _ = s.recordEpisodeFailure(r.Context(), mediaID, seasonNum, epNum, epTitle, target, "", err.Error())
+		}
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	if mediaID != "" && epNum > 0 {
+		s.recordEpisodeOnline(r.Context(), mediaID, seasonNum, epNum)
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "stream": stream})
 }
@@ -1166,11 +1209,15 @@ func (s *Server) exportPlaylistAsync() {
 // HandleReportPlaybackHealth receives live player telemetry (ok/failed) and auto-deactivates or deletes dead streams.
 func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Kind      string `json:"kind"`
-		ID        string `json:"id"`
-		StreamURL string `json:"streamUrl"`
-		Status    string `json:"status"`
-		Reason    string `json:"reason"`
+		Kind         string `json:"kind"`
+		ID           string `json:"id"`
+		StreamURL    string `json:"streamUrl"`
+		Status       string `json:"status"`
+		Reason       string `json:"reason"`
+		Season       int    `json:"season"`
+		Episode      int    `json:"episode"`
+		EpisodeTitle string `json:"episodeTitle"`
+		Target       string `json:"target"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
@@ -1197,6 +1244,9 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 				SET is_active = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_played_ok_at = NOW(), last_checked_at = NOW()
 				WHERE id = $1 AND admin_disabled = FALSE
 			`, id)
+			if body.Episode > 0 {
+				s.recordEpisodeOnline(r.Context(), id, body.Season, body.Episode)
+			}
 			s.Cache.DeletePrefix(r.Context(), "catalog:")
 		}
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1208,8 +1258,8 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Deduplicate repeated failure reports per (kind, id) for 20s
-	dedupKey := "health:fail:" + kind + ":" + id
+	// Deduplicate repeated failure reports per (kind, id, season, episode) for 20s
+	dedupKey := fmt.Sprintf("health:fail:%s:%s:%d:%d", kind, id, body.Season, body.Episode)
 	if _, seen := s.Cache.Get(r.Context(), dedupKey); seen {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,
@@ -1227,9 +1277,9 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	}
 
 	if kind == "channel" {
-		var streamURL string
+		var chName, streamURL string
 		var adminDisabled bool
-		err := s.Pool.QueryRow(r.Context(), `SELECT stream_url, admin_disabled FROM live_channels WHERE id = $1`, id).Scan(&streamURL, &adminDisabled)
+		err := s.Pool.QueryRow(r.Context(), `SELECT name, stream_url, admin_disabled FROM live_channels WHERE id = $1`, id).Scan(&chName, &streamURL, &adminDisabled)
 		if err != nil {
 			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "not_found"})
 			return
@@ -1266,6 +1316,17 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 				deleted = true
 			}
 		}
+		if deleted {
+			s.notifyAdmin(r.Context(), "channel_deleted", "critical",
+				fmt.Sprintf("Deleted dead Live TV channel: %s", chName),
+				fmt.Sprintf("Live channel %s failed %d checks (%s) and was removed.", chName, newFail, errText),
+				id, 0, 0)
+		} else {
+			s.notifyAdmin(r.Context(), "channel_offline", "warning",
+				fmt.Sprintf("Live TV channel hidden offline: %s", chName),
+				fmt.Sprintf("Live channel %s failed check (%s), strike %d/3.", chName, errText, newFail),
+				id, 0, 0)
+		}
 		s.exportPlaylistAsync()
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,
@@ -1288,9 +1349,10 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	var activeSources int
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM media_sources WHERE media_item_id = $1 AND is_active = TRUE`, id).Scan(&activeSources)
 
-	var detailURL string
+	var detailURL, format, title string
+	var epCount int
 	var adminDisabled bool
-	err := s.Pool.QueryRow(r.Context(), `SELECT detail_url, admin_disabled FROM media_items WHERE id = $1`, id).Scan(&detailURL, &adminDisabled)
+	err := s.Pool.QueryRow(r.Context(), `SELECT title, detail_url, format, episodes_count, admin_disabled FROM media_items WHERE id = $1`, id).Scan(&title, &detailURL, &format, &epCount, &adminDisabled)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "not_found"})
 		return
@@ -1300,11 +1362,26 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	epHidden := false
+	epDeleted := false
+	healthStatus := "online"
+	if body.Episode > 0 && format != "movie" && shouldTreatReasonAsMissing(reason) {
+		epHidden, epDeleted, healthStatus = s.recordEpisodeFailure(
+			r.Context(),
+			id,
+			max(1, body.Season),
+			body.Episode,
+			body.EpisodeTitle,
+			body.Target,
+			body.StreamURL,
+			reason,
+		)
+	}
+
 	deactivated := false
 	deleted := false
-	healthStatus := "online"
-
-	if activeSources == 0 && (detailURL == "" || isMediaBrokenReason(reason)) {
+	shouldHideShow := (format == "movie" || epCount <= 1) && activeSources == 0 && (detailURL == "" || isMediaBrokenReason(reason))
+	if shouldHideShow {
 		var newFail int
 		err = s.Pool.QueryRow(r.Context(), `
 			UPDATE media_items
@@ -1323,14 +1400,20 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 				deleted = true
 			}
 		}
+		s.notifyAdmin(r.Context(), "media_offline", "warning",
+			fmt.Sprintf("Hidden broken title: %s", title),
+			fmt.Sprintf("Title %s failed playback (%s) with no active sources (strike %d/3).", title, reason, newFail),
+			id, body.Season, body.Episode)
 		s.Cache.DeletePrefix(r.Context(), "catalog:")
 	}
 
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":           true,
-		"deactivated":  deactivated,
-		"deleted":      deleted,
-		"healthStatus": healthStatus,
+		"ok":             true,
+		"deactivated":    deactivated,
+		"deleted":        deleted,
+		"episodeHidden":  epHidden,
+		"episodeDeleted": epDeleted,
+		"healthStatus":   healthStatus,
 	})
 }
 

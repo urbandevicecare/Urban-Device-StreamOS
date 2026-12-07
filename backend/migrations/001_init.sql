@@ -187,3 +187,42 @@ CREATE TABLE IF NOT EXISTS user_dismissed_recs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, media_item_id)
 );
+
+-- Per-Episode Health Tracking (Auto-Hide / Auto-Delete Missing & Broken Episodes)
+CREATE TABLE IF NOT EXISTS episode_health (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+  season INT NOT NULL DEFAULT 1,
+  episode INT NOT NULL DEFAULT 1,
+  episode_title TEXT NOT NULL DEFAULT '',
+  target TEXT NOT NULL DEFAULT '',
+  is_hidden BOOLEAN NOT NULL DEFAULT FALSE,
+  admin_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+  health_status TEXT NOT NULL DEFAULT 'online',
+  fail_count INT NOT NULL DEFAULT 0,
+  last_error TEXT NOT NULL DEFAULT '',
+  deleted_at TIMESTAMPTZ,
+  last_checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_played_ok_at TIMESTAMPTZ,
+  UNIQUE (media_item_id, season, episode)
+);
+
+CREATE INDEX IF NOT EXISTS idx_episode_health_status
+  ON episode_health (is_hidden, admin_disabled, health_status, last_checked_at DESC);
+
+-- Admin Backend Alerts (Missing/Hidden/Deleted Episodes & Offline Live TV Channels)
+CREATE TABLE IF NOT EXISTS admin_notifications (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  kind TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'warning',
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  media_item_id TEXT NOT NULL DEFAULT '',
+  season INT NOT NULL DEFAULT 0,
+  episode INT NOT NULL DEFAULT 0,
+  is_read BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_unread
+  ON admin_notifications (is_read ASC, created_at DESC);

@@ -1,5 +1,10 @@
 import { createRoute } from 'honox/factory'
-import type { ApiMediaItem, TraktNextEpisodeDTO } from '../../data/apiClient'
+import type {
+  ApiMediaItem,
+  HiddenEpisodeKeyDTO,
+  SeasonGroupDTO,
+  TraktNextEpisodeDTO,
+} from '../../data/apiClient'
 import { CATALOG, getTitleById } from '../../data/catalog'
 import DetailApp from '../../islands/DetailApp'
 
@@ -15,6 +20,8 @@ export default createRoute(async (c) => {
   let suggestions: ApiMediaItem[] = []
   let traktRelated: ApiMediaItem[] = []
   let nextEpisode: TraktNextEpisodeDTO | undefined
+  let initialSeasons: SeasonGroupDTO[] = []
+  let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
 
   try {
     const [itemRes, catRes] = await Promise.all([
@@ -27,6 +34,8 @@ export default createRoute(async (c) => {
         item?: ApiMediaItem
         relatedItems?: ApiMediaItem[]
         nextEpisode?: TraktNextEpisodeDTO
+        seasons?: SeasonGroupDTO[]
+        hiddenEpisodes?: HiddenEpisodeKeyDTO[]
       }
       if (data.ok && data.item) {
         item = {
@@ -41,6 +50,12 @@ export default createRoute(async (c) => {
       }
       if (data.nextEpisode) {
         nextEpisode = data.nextEpisode
+      }
+      if (Array.isArray(data.seasons)) {
+        initialSeasons = data.seasons
+      }
+      if (Array.isArray(data.hiddenEpisodes)) {
+        initialHiddenEpisodes = data.hiddenEpisodes
       }
     }
     if (catRes.ok) {
@@ -65,7 +80,16 @@ export default createRoute(async (c) => {
       .filter((sug): sug is NonNullable<typeof sug> => Boolean(sug))
   }
 
-  return c.render(<DetailApp item={item} suggestions={suggestions} nextEpisode={nextEpisode} />, {
-    title: `${item.title} — StreamOS`,
-  })
+  return c.render(
+    <DetailApp
+      item={item}
+      suggestions={suggestions}
+      nextEpisode={nextEpisode}
+      initialSeasons={initialSeasons}
+      initialHiddenEpisodes={initialHiddenEpisodes}
+    />,
+    {
+      title: `${item.title} — StreamOS`,
+    },
+  )
 })

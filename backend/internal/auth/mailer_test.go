@@ -162,3 +162,24 @@ func TestSendOTPEmailLocalMockSMTP(t *testing.T) {
 		t.Fatal("timed out waiting for mock SMTP DATA")
 	}
 }
+
+func TestSendAdminNotificationEmail(t *testing.T) {
+	msg, err := buildPlainEmailMessage(
+		"StreamOS <streamos@urbandevicecare.co.uk>",
+		"admin@urbandevicecare.co.uk",
+		"[StreamOS] Missing Episode Hidden: Swallowed Star S4 E12",
+		"Missing stream detected for Swallowed Star Season 4 Episode 12.",
+	)
+	if err != nil {
+		t.Fatalf("buildPlainEmailMessage error: %v", err)
+	}
+	for _, want := range []string{
+		"Subject: [StreamOS] Missing Episode Hidden: Swallowed Star S4 E12\r\n",
+		"To: admin@urbandevicecare.co.uk\r\n",
+		"Swallowed Star Season 4 Episode 12",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("admin alert email missing %q:\n%s", want, msg)
+		}
+	}
+}
