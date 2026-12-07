@@ -16,10 +16,7 @@ class KeyHandler(
     private val activity: Activity,
     private var webView: WebView
 ) {
-    var onToggleDrawer: (() -> Unit)? = null
-    var onOpenDrawer: (() -> Unit)? = null
-    var isDrawerOpen: (() -> Boolean)? = null
-    var onCloseDrawer: (() -> Unit)? = null
+    var onOpenSidebar: ((toggle: Boolean) -> Unit)? = null
     var onBackIntercept: (() -> Boolean)? = null
     var isOfflineOverlayOpen: (() -> Boolean)? = null
 
@@ -36,7 +33,7 @@ class KeyHandler(
         backLongPressTriggered = true
         lastBackPressTime = 0L
         backToast?.cancel()
-        onToggleDrawer?.invoke()
+        onOpenSidebar?.invoke(false)
     }
 
     /**
@@ -63,7 +60,7 @@ class KeyHandler(
             KeyEvent.KEYCODE_BOOKMARK,
             KeyEvent.KEYCODE_PROG_BLUE -> {
                 if (action == KeyEvent.ACTION_UP) {
-                    onToggleDrawer?.invoke()
+                    onOpenSidebar?.invoke(true)
                 }
                 return true
             }
@@ -82,9 +79,7 @@ class KeyHandler(
                         backLongPressTriggered = false
                         return true
                     }
-                    if (isDrawerOpen?.invoke() == true) {
-                        onCloseDrawer?.invoke()
-                    } else if (onBackIntercept?.invoke() == true) {
+                    if (onBackIntercept?.invoke() == true) {
                         lastBackPressTime = 0L
                     } else {
                         handleBackPress()
@@ -95,7 +90,7 @@ class KeyHandler(
             }
 
             KeyEvent.KEYCODE_DPAD_CENTER -> {
-                if (isDrawerOpen?.invoke() == true || isOfflineOverlayOpen?.invoke() == true) {
+                if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
                 // Remap DPAD_CENTER to KEYCODE_ENTER (scanCode = 0) for reliable selection in Leanback
@@ -137,25 +132,13 @@ class KeyHandler(
                 return true
             }
 
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (isDrawerOpen?.invoke() == true) {
-                    if (action == KeyEvent.ACTION_UP) {
-                        onCloseDrawer?.invoke()
-                    }
-                    return true
-                }
-                if (isOfflineOverlayOpen?.invoke() == true) {
-                    return false
-                }
-                return webView.dispatchKeyEvent(event)
-            }
-
             // Directional D-pad and Enter: direct forwarding to WebView when overlays are closed
+            KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT,
             KeyEvent.KEYCODE_ENTER -> {
-                if (isDrawerOpen?.invoke() == true || isOfflineOverlayOpen?.invoke() == true) {
+                if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
                 return webView.dispatchKeyEvent(event)
@@ -170,8 +153,8 @@ class KeyHandler(
      * 1. If Anime Hub player or custom modal is open -> close it immediately.
      * 2. If in a YouTube TV sub-view or dialog -> send synthetic Escape to go back.
      * 3. At root (home screen):
-     *    - 1st Back: moves YouTube focus to sidebar (unless already there/account picker) and shows switcher prompt.
-     *    - 2nd Back within 2000ms: opens the Hub Switcher drawer cleanly instead of exiting.
+     *    - 1st Back: moves YouTube focus to sidebar (unless already there/account picker).
+     *    - 2nd Back within 2000ms: opens YouTube's sidebar (or switches from StreamOS back to YouTube).
      */
     private fun handleBackPress() {
         val jsBack = """
@@ -201,15 +184,18 @@ class KeyHandler(
                 const now = Date.now();
                 if (window.__yt_root_back_ts && (now - window.__yt_root_back_ts) < $DOUBLE_BACK_DELAY_MS) {
                     window.__yt_root_back_ts = 0;
-                    return 'open_drawer';
+                    return 'open_sidebar';
                 }
                 window.__yt_root_back_ts = now;
                 const isYoutubeTv = window.location.hostname.includes('youtube.com');
                 if (isYoutubeTv) {
                     const active = document.activeElement;
-                    const inGuideOrPicker = !!(active && active.closest(
-                        'ytlr-guide-entry-renderer, ytlr-who-is-watching, ytlr-account-selector, ytlr-tile-renderer'
-                    ));
+                    const inGuideOrPicker = !!(
+                        document.querySelector('ytlr-guide-response:not(.jrEMd)') ||
+                        (active && active.closest(
+                            'ytlr-guide-entry-renderer, ytlr-who-is-watching, ytlr-account-selector, ytlr-tile-renderer'
+                        ))
+                    );
                     if (!inGuideOrPicker) {
                         document.dispatchEvent(new KeyboardEvent('keydown', {
                             key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
@@ -218,6 +204,7 @@ class KeyHandler(
                             key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
                         }));
                     }
+                    return 'prime_youtube';
                 }
                 return 'prime';
             })();
@@ -226,17 +213,26 @@ class KeyHandler(
         webView.evaluateJavascript(jsBack) { result ->
             when (result?.trim('"')) {
                 "handled" -> lastBackPressTime = 0L
-                "open_drawer" -> {
+                "open_sidebar" -> {
                     backToast?.cancel()
                     lastBackPressTime = 0L
-                    (onOpenDrawer ?: onToggleDrawer)?.invoke()
+                    onOpenSidebar?.invoke(false)
+                }
+                "prime_youtube" -> {
+                    val currentTime = SystemClock.elapsedRealtime()
+                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
+                        lastBackPressTime = 0L
+                        onOpenSidebar?.invoke(false)
+                    } else {
+                        lastBackPressTime = currentTime
+                    }
                 }
                 else -> {
                     val currentTime = SystemClock.elapsedRealtime()
                     if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
                         backToast?.cancel()
                         lastBackPressTime = 0L
-                        (onOpenDrawer ?: onToggleDrawer)?.invoke()
+                        onOpenSidebar?.invoke(false)
                     } else {
                         lastBackPressTime = currentTime
                         backToast?.cancel()

@@ -66,16 +66,6 @@ class MainActivity : Activity() {
     private lateinit var adBlockEngine: AdBlockEngine
     private lateinit var keyHandler: KeyHandler
 
-    private lateinit var tvDrawer: View
-    private lateinit var drawerItemYoutube: View
-    private lateinit var drawerItemAnime: View
-    private lateinit var drawerItemHubUrl: View
-    private lateinit var drawerItemBackground: Button
-    private lateinit var drawerItemAudioOnly: Button
-    private lateinit var drawerItemMinimize: Button
-    private lateinit var drawerItemUpdate: View
-    private lateinit var drawerItemClose: View
-    private lateinit var drawerItemExit: View
     private lateinit var offlineOverlay: View
     private lateinit var offlineTitle: TextView
     private lateinit var offlineSubtitle: TextView
@@ -91,7 +81,9 @@ class MainActivity : Activity() {
     private lateinit var hwCapsJson: String
     private var lastFailedUrl: String = YOUTUBE_TV_URL
     private var mainFrameLoadHadError: Boolean = false
+    @Volatile
     private var backgroundPlayEnabled: Boolean = false
+    @Volatile
     private var audioOnlyEnabled: Boolean = false
     private var isExitingApp: Boolean = false
     private var bgAudioReceiverRegistered: Boolean = false
@@ -167,16 +159,6 @@ class MainActivity : Activity() {
         webView = findViewById(R.id.web_view)
         fullscreenContainer = findViewById(R.id.fullscreen_custom_content)
 
-        tvDrawer = findViewById(R.id.tv_drawer)
-        drawerItemYoutube = findViewById(R.id.drawer_item_youtube)
-        drawerItemAnime = findViewById(R.id.drawer_item_anime)
-        drawerItemHubUrl = findViewById(R.id.drawer_item_hub_url)
-        drawerItemBackground = findViewById(R.id.drawer_item_background)
-        drawerItemAudioOnly = findViewById(R.id.drawer_item_audio_only)
-        drawerItemMinimize = findViewById(R.id.drawer_item_minimize)
-        drawerItemUpdate = findViewById(R.id.drawer_item_update)
-        drawerItemClose = findViewById(R.id.drawer_item_close)
-        drawerItemExit = findViewById(R.id.drawer_item_exit)
         offlineOverlay = findViewById(R.id.offline_overlay)
         offlineTitle = findViewById(R.id.offline_title)
         offlineSubtitle = findViewById(R.id.offline_subtitle)
@@ -201,7 +183,7 @@ class MainActivity : Activity() {
         adBlockEngine = AdBlockEngine(applicationContext)
         keyHandler = KeyHandler(this, webView)
 
-        setupDrawer()
+        setupKeyHandler()
         setupOfflineOverlay()
         configureWebView()
 
@@ -284,80 +266,17 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setupDrawer() {
-        drawerItemYoutube.setOnClickListener {
-            hideDrawer()
-            switchToYouTube()
-        }
+    private fun setupKeyHandler() {
+        hwCapsJson = buildHwCapsJson()
 
-        drawerItemAnime.setOnClickListener {
-            hideDrawer()
-            switchToAnimeHub()
-        }
-
-        drawerItemAnime.setOnLongClickListener {
-            hideDrawer()
-            showStreamOsUrlDialog()
-            true
-        }
-
-        drawerItemHubUrl.setOnClickListener {
-            hideDrawer()
-            showStreamOsUrlDialog()
-        }
-
-        drawerItemBackground.setOnClickListener {
-            backgroundPlayEnabled = !backgroundPlayEnabled
-            prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, backgroundPlayEnabled).apply()
-            webView.allowBackgroundPlayback = backgroundPlayEnabled
-            updatePlaybackModeUi()
-            pushPlaybackModesToWebView()
-            if (!backgroundPlayEnabled) {
-                BackgroundAudioService.stop(this)
+        keyHandler.onOpenSidebar = { toggle ->
+            if (isAnimeHubUrl(webView.url)) {
+                switchToYouTube()
+            } else {
+                openYouTubeSidebar(toggle)
             }
         }
-
-        drawerItemAudioOnly.setOnClickListener {
-            audioOnlyEnabled = !audioOnlyEnabled
-            prefs.edit().putBoolean(KEY_AUDIO_ONLY, audioOnlyEnabled).apply()
-            updatePlaybackModeUi()
-            pushPlaybackModesToWebView()
-        }
-
-        drawerItemMinimize.setOnClickListener {
-            hideDrawer()
-            startBackgroundAudioServiceIfNeeded()
-            moveTaskToBack(true)
-        }
-
-        drawerItemUpdate.setOnClickListener {
-            hideDrawer()
-            Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
-            checkAppUpdates(manual = true)
-        }
-
-        drawerItemClose.setOnClickListener {
-            hideDrawer()
-        }
-
-        drawerItemExit.setOnClickListener {
-            isExitingApp = true
-            webView.allowBackgroundPlayback = false
-            BackgroundAudioService.stop(this)
-            webView.evaluateJavascript(
-                "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})();",
-                null
-            )
-            finish()
-        }
-
-        updatePlaybackModeUi()
-
-        keyHandler.onToggleDrawer = { toggleDrawer() }
-        keyHandler.onOpenDrawer = { showDrawer() }
-        keyHandler.isDrawerOpen = { tvDrawer.visibility == View.VISIBLE }
         keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }
-        keyHandler.onCloseDrawer = { hideDrawer() }
         keyHandler.onBackIntercept = {
             if (customView != null) {
                 hideCustomView()
@@ -368,27 +287,16 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updatePlaybackModeUi() {
-        drawerItemBackground.text = if (backgroundPlayEnabled) {
-            "Background Play: ON"
-        } else {
-            "Background Play: OFF"
-        }
-        drawerItemAudioOnly.text = if (audioOnlyEnabled) {
-            "Audio Only: ON"
-        } else {
-            "Audio Only: OFF"
-        }
-        if (backgroundPlayEnabled) {
-            drawerItemMinimize.visibility = View.VISIBLE
-            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_minimize
-            drawerItemUpdate.nextFocusUpId = R.id.drawer_item_minimize
-        } else {
-            drawerItemMinimize.visibility = View.GONE
-            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_update
-            drawerItemUpdate.nextFocusUpId = R.id.drawer_item_audio_only
-        }
+    private fun openYouTubeSidebar(toggle: Boolean) {
+        val url = webView.url ?: return
+        if (!url.contains("youtube.com")) return
+        val js = "window.__yt_openSidebar && window.__yt_openSidebar($toggle);"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun updateHwCapsAndModes() {
         hwCapsJson = buildHwCapsJson()
+        pushPlaybackModesToWebView()
     }
 
     private fun pushPlaybackModesToWebView() {
@@ -440,19 +348,15 @@ class MainActivity : Activity() {
         webView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
         webView.isFocusable = false
         offlineOverlay.visibility = View.VISIBLE
-        if (tvDrawer.visibility != View.VISIBLE) {
-            btnOfflineRetry.requestFocus()
-        }
+        btnOfflineRetry.requestFocus()
     }
 
     private fun hideOfflineOverlay() {
         if (offlineOverlay.visibility != View.VISIBLE) return
         offlineOverlay.visibility = View.GONE
-        if (tvDrawer.visibility != View.VISIBLE) {
-            webView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            webView.isFocusable = true
-            webView.requestFocus()
-        }
+        webView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        webView.isFocusable = true
+        webView.requestFocus()
     }
 
     private fun resolveStreamOsUrl(): String {
@@ -652,26 +556,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun toggleDrawer() {
-        if (tvDrawer.visibility == View.VISIBLE) {
-            hideDrawer()
-        } else {
-            showDrawer()
-        }
-    }
-
-    private fun showDrawer() {
-        webView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        webView.isFocusable = false
-        tvDrawer.visibility = View.VISIBLE
-        val isOnAnimeHub = isAnimeHubUrl(webView.url)
-        if (isOnAnimeHub) {
-            drawerItemYoutube.requestFocus()
-        } else {
-            drawerItemAnime.requestFocus()
-        }
-    }
-
     private fun hideCustomView() {
         val view = customView ?: return
         fullscreenContainer.removeView(view)
@@ -681,17 +565,6 @@ class MainActivity : Activity() {
         customView = null
         customViewCallback = null
         webView.requestFocus()
-    }
-
-    private fun hideDrawer() {
-        tvDrawer.visibility = View.GONE
-        if (offlineOverlay.visibility == View.VISIBLE) {
-            btnOfflineRetry.requestFocus()
-        } else {
-            webView.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
-            webView.isFocusable = true
-            webView.requestFocus()
-        }
     }
 
     inner class AndroidHubInterface {
@@ -705,11 +578,59 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun switchToLiveTv() {
+            runOnUiThread {
+                switchToAnimeHub()
+            }
+        }
+
+        @JavascriptInterface
         fun openSwitcher() {
             runOnUiThread {
                 if (isAnimeHubUrl(webView.url)) {
-                    showDrawer()
+                    switchToYouTube()
+                } else {
+                    openYouTubeSidebar(false)
                 }
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleBackgroundPlay(): Boolean {
+            backgroundPlayEnabled = !backgroundPlayEnabled
+            prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, backgroundPlayEnabled).apply()
+            val next = backgroundPlayEnabled
+            runOnUiThread {
+                webView.allowBackgroundPlayback = next
+                updateHwCapsAndModes()
+                if (!next) {
+                    BackgroundAudioService.stop(this@MainActivity)
+                }
+            }
+            return next
+        }
+
+        @JavascriptInterface
+        fun toggleAudioOnly(): Boolean {
+            audioOnlyEnabled = !audioOnlyEnabled
+            prefs.edit().putBoolean(KEY_AUDIO_ONLY, audioOnlyEnabled).apply()
+            val next = audioOnlyEnabled
+            runOnUiThread {
+                updateHwCapsAndModes()
+            }
+            return next
+        }
+
+        @JavascriptInterface
+        fun getPlaybackModesJson(): String {
+            return """{"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+        }
+
+        @JavascriptInterface
+        fun checkForUpdates() {
+            runOnUiThread {
+                Toast.makeText(this@MainActivity, "Checking for updates…", Toast.LENGTH_SHORT).show()
+                checkAppUpdates(manual = true)
             }
         }
 
@@ -729,7 +650,6 @@ class MainActivity : Activity() {
         fun tapPlayerCenter() {
             runOnUiThread {
                 if (!isAnimeHubUrl(webView.url)) return@runOnUiThread
-                if (tvDrawer.visibility == View.VISIBLE) return@runOnUiThread
                 val cx = webView.width / 2f
                 val cy = webView.height / 2f
                 if (cx <= 0f || cy <= 0f) return@runOnUiThread
@@ -1229,7 +1149,7 @@ class MainActivity : Activity() {
             "Mozilla/5.0 (Linux; Android 12) Cobalt/22.2.3-gold (PS4)"
 
         const val ANDROID_TV_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 StreamOSTV/1.0"
 
         internal fun shouldShowErrorForHttpStatus(statusCode: Int): Boolean = statusCode >= 400
     }

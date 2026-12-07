@@ -26,6 +26,17 @@
 
     let bgPlayEnabled = !!HW_CAPS.backgroundPlay;
     let audioOnlyEnabled = !!HW_CAPS.audioOnly;
+    try {
+        if (typeof window !== 'undefined' && window.AndroidHub &&
+            typeof window.AndroidHub.getPlaybackModesJson === 'function') {
+            const liveModes = JSON.parse(window.AndroidHub.getPlaybackModesJson());
+            if (liveModes && typeof liveModes === 'object') {
+                if (typeof liveModes.backgroundPlay === 'boolean') bgPlayEnabled = liveModes.backgroundPlay;
+                if (typeof liveModes.audioOnly === 'boolean') audioOnlyEnabled = liveModes.audioOnly;
+            }
+        }
+    } catch (e) {
+    }
 
     // 0a. Background Playback Visibility Guard (prevents YouTube from pausing when backgrounded)
     try {
@@ -1030,6 +1041,205 @@
         }
     }
 
+    // 1. StreamOS Sidebar Guide Injection (after Settings + divider)
+    const STREAMOS_GUIDE_ITEMS = [
+        { id: 'live_tv', iconType: 'TV', getLabel: () => 'Live TV & Entertainment' },
+        { id: 'server_url', iconType: 'LINK', getLabel: () => 'StreamOS Server URL' },
+        { id: 'bg_play', iconType: 'HEADSET', getLabel: () => 'Background Play: ' + (bgPlayEnabled ? 'ON' : 'OFF') },
+        { id: 'audio_only', iconType: 'AUDIOTRACK', getLabel: () => 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF') },
+        { id: 'update_app', iconType: 'SYSTEM_UPDATE', getLabel: () => 'Update App' }
+    ];
+    const injectedGuideEntries = {
+        bg_play: null,
+        audio_only: null
+    };
+
+    function hasGuideStringHint(text) {
+        return typeof text === 'string' && text.includes('"guideSectionRenderer"');
+    }
+
+    function isSettingsGuideEntry(item) {
+        const ger = item && item.guideEntryRenderer;
+        if (!ger) return false;
+        const iconType = ger.icon && ger.icon.iconType;
+        const nav = ger.navigationEndpoint;
+        return iconType === 'SETTINGS' || !!(nav && nav.applicationSettingsEndpoint);
+    }
+
+    function matchStreamOsGuideLabel(label) {
+        if (!label || typeof label !== 'string') return '';
+        const text = label.trim();
+        if (text === 'Live TV & Entertainment') return 'live_tv';
+        if (text === 'StreamOS Server URL') return 'server_url';
+        if (text.startsWith('Background Play:')) return 'bg_play';
+        if (text.startsWith('Audio Only:')) return 'audio_only';
+        if (text === 'Update App') return 'update_app';
+        return '';
+    }
+
+    function updateGuideEntryDomLabel(prefix, newLabel) {
+        const entries = document.querySelectorAll('ytlr-guide-entry-renderer');
+        for (let i = 0; i < entries.length; i++) {
+            const el = entries[i];
+            const currentAria = (el.getAttribute('aria-label') || '').trim();
+            if (!currentAria.startsWith(prefix)) continue;
+            el.setAttribute('aria-label', newLabel);
+            try {
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
+                let node;
+                while ((node = walker.nextNode())) {
+                    if (node.nodeValue && node.nodeValue.trim().startsWith(prefix)) {
+                        node.nodeValue = newLabel;
+                        break;
+                    }
+                }
+            } catch (e) {
+            }
+        }
+    }
+
+    function syncStreamOsGuideLabels() {
+        const bgLabel = 'Background Play: ' + (bgPlayEnabled ? 'ON' : 'OFF');
+        const audioLabel = 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF');
+        if (injectedGuideEntries.bg_play && injectedGuideEntries.bg_play.formattedTitle) {
+            injectedGuideEntries.bg_play.formattedTitle.simpleText = bgLabel;
+        }
+        if (injectedGuideEntries.audio_only && injectedGuideEntries.audio_only.formattedTitle) {
+            injectedGuideEntries.audio_only.formattedTitle.simpleText = audioLabel;
+        }
+        if (typeof document !== 'undefined') {
+            updateGuideEntryDomLabel('Background Play:', bgLabel);
+            updateGuideEntryDomLabel('Audio Only:', audioLabel);
+        }
+    }
+
+    function buildStreamOsGuideEntries() {
+        const out = [];
+        for (let i = 0; i < STREAMOS_GUIDE_ITEMS.length; i++) {
+            const spec = STREAMOS_GUIDE_ITEMS[i];
+            const ger = {
+                icon: { iconType: spec.iconType },
+                formattedTitle: { simpleText: spec.getLabel() },
+                navigationEndpoint: { commandExecutorCommand: { commands: [] } }
+            };
+            if (spec.id === 'bg_play' || spec.id === 'audio_only') {
+                injectedGuideEntries[spec.id] = ger;
+            }
+            out.push({ guideEntryRenderer: ger });
+        }
+        return out;
+    }
+
+    function injectStreamOsGuideItems(data) {
+        if (!data || typeof data !== 'object' || data.__streamOsGuideInjected) return;
+        const hasFooter = !!(data.footer && data.footer.guideSectionRenderer && Array.isArray(data.footer.guideSectionRenderer.items));
+        const hasItems = Array.isArray(data.items);
+        if (!hasFooter && !hasItems) return;
+
+        let targetItems = null;
+        let settingsIdx = -1;
+
+        if (hasFooter) {
+            const footerItems = data.footer.guideSectionRenderer.items;
+            for (let i = 0; i < footerItems.length; i++) {
+                if (isSettingsGuideEntry(footerItems[i])) {
+                    targetItems = footerItems;
+                    settingsIdx = i;
+                    break;
+                }
+            }
+        }
+
+        if (!targetItems && hasItems) {
+            for (let s = 0; s < data.items.length; s++) {
+                const sec = data.items[s] && data.items[s].guideSectionRenderer;
+                if (!sec || !Array.isArray(sec.items)) continue;
+                for (let i = 0; i < sec.items.length; i++) {
+                    if (isSettingsGuideEntry(sec.items[i])) {
+                        targetItems = sec.items;
+                        settingsIdx = i;
+                        break;
+                    }
+                }
+                if (targetItems) break;
+            }
+        }
+
+        if (!targetItems && hasFooter) {
+            targetItems = data.footer.guideSectionRenderer.items;
+            settingsIdx = targetItems.length - 1;
+        }
+        if (!targetItems) return;
+
+        const alreadyInjected = targetItems.some((it) => {
+            const title = it && it.guideEntryRenderer && it.guideEntryRenderer.formattedTitle &&
+                it.guideEntryRenderer.formattedTitle.simpleText;
+            return title === 'Live TV & Entertainment';
+        });
+
+        if (!alreadyInjected) {
+            if (settingsIdx >= 0 && targetItems[settingsIdx] && targetItems[settingsIdx].guideEntryRenderer) {
+                targetItems[settingsIdx].guideEntryRenderer.dividerStyle = 'GUIDE_ENTRY_RENDERER_DIVIDER_STYLE_PADDED_BAR';
+            }
+            const customEntries = buildStreamOsGuideEntries();
+            const insertAt = settingsIdx >= 0 ? settingsIdx + 1 : targetItems.length;
+            Array.prototype.splice.apply(targetItems, [insertAt, 0].concat(customEntries));
+        }
+
+        // Ensure scrollable footer mode so all 6 footer entries scroll cleanly without overlapping body items
+        if (hasItems && data.items.length > 0) {
+            let hasScrollSection = false;
+            for (let s = 0; s < data.items.length; s++) {
+                const sec = data.items[s] && data.items[s].guideSectionRenderer;
+                if (sec && sec.overflowBehavior === 'OVERFLOW_BEHAVIOR_VERTICAL_SCROLL') {
+                    hasScrollSection = true;
+                    break;
+                }
+            }
+            if (!hasScrollSection && data.items[0] && data.items[0].guideSectionRenderer) {
+                data.items[0].guideSectionRenderer.overflowBehavior = 'OVERFLOW_BEHAVIOR_VERTICAL_SCROLL';
+            }
+        }
+
+        try {
+            Object.defineProperty(data, '__streamOsGuideInjected', {
+                value: true,
+                configurable: true
+            });
+        } catch (e) {
+            data.__streamOsGuideInjected = true;
+        }
+    }
+
+    function executeStreamOsGuideAction(action) {
+        const hub = typeof window !== 'undefined' ? window.AndroidHub : null;
+        if (!hub) return;
+        if (action === 'live_tv') {
+            if (typeof hub.switchToLiveTv === 'function') hub.switchToLiveTv();
+        } else if (action === 'server_url') {
+            if (typeof hub.configureStreamOsUrl === 'function') hub.configureStreamOsUrl();
+        } else if (action === 'bg_play') {
+            if (typeof hub.toggleBackgroundPlay === 'function') {
+                const next = hub.toggleBackgroundPlay();
+                if (typeof next === 'boolean') {
+                    bgPlayEnabled = next;
+                    syncStreamOsGuideLabels();
+                }
+            }
+        } else if (action === 'audio_only') {
+            if (typeof hub.toggleAudioOnly === 'function') {
+                const next = hub.toggleAudioOnly();
+                if (typeof next === 'boolean') {
+                    audioOnlyEnabled = next;
+                    applyAudioOnlyState(true);
+                    syncStreamOsGuideLabels();
+                }
+            }
+        } else if (action === 'update_app') {
+            if (typeof hub.checkForUpdates === 'function') hub.checkForUpdates();
+        }
+    }
+
     // 1. Hook JSON.parse - fast substring pre-check skips non-matching JSONs in <0.01ms
     // Deduplicates strings just sanitized by XHR.responseText to prevent redundant second DFS stalls.
     const sanitizedXhrTexts = new Set();
@@ -1060,6 +1270,9 @@
             if (hasThumbStringHint(text)) {
                 upgradeThumbnailsInObject(result, 0);
             }
+            if (hasGuideStringHint(text)) {
+                injectStreamOsGuideItems(result);
+            }
         }
         return result;
     };
@@ -1069,7 +1282,9 @@
     if (typeof originalFetch === 'function') {
         window.fetch = function(resource) {
             const url = (typeof resource === 'string') ? resource : (resource && resource.url ? resource.url : '');
+            const isGuideEndpoint = !!(url && url.includes('/guide'));
             const isTargetEndpoint = url && (
+                isGuideEndpoint ||
                 url.includes('/player') ||
                 url.includes('/browse') ||
                 url.includes('/search') ||
@@ -1085,11 +1300,15 @@
                     response.json = async function() {
                         const data = await originalJson.apply(this);
                         if (data && typeof data === 'object') {
-                            if (hasAnyAdKeys(data)) {
-                                pruneAdsFromObject(data, 0);
+                            if (isGuideEndpoint) {
+                                injectStreamOsGuideItems(data);
+                            } else {
+                                if (hasAnyAdKeys(data)) {
+                                    pruneAdsFromObject(data, 0);
+                                }
+                                sanitizeStreamingAudio(data);
+                                upgradeThumbnailsInObject(data, 0);
                             }
-                            sanitizeStreamingAudio(data);
-                            upgradeThumbnailsInObject(data, 0);
                         }
                         return data;
                     };
@@ -1118,7 +1337,9 @@
             get: function() {
                 const originalText = originalResponseTextGetter.get.apply(this);
                 if (typeof originalText === 'string' && this.__url && typeof this.__url === 'string') {
-                    const isTarget = this.__url.includes('/player') ||
+                    const isGuide = this.__url.includes('/guide');
+                    const isTarget = isGuide ||
+                        this.__url.includes('/player') ||
                         this.__url.includes('/browse') ||
                         this.__url.includes('/search') ||
                         this.__url.includes('/next') ||
@@ -1127,10 +1348,11 @@
                         if (this.__ytLastRawLen === originalText.length && this.__ytPrunedText !== null) {
                             return this.__ytPrunedText;
                         }
-                        const needsAd = hasAdStringHint(originalText);
-                        const needsAudio = hasStreamingAudioHint(originalText);
-                        const needsThumb = hasThumbStringHint(originalText);
-                        if (!needsAd && !needsAudio && !needsThumb) {
+                        const needsAd = !isGuide && hasAdStringHint(originalText);
+                        const needsAudio = !isGuide && hasStreamingAudioHint(originalText);
+                        const needsThumb = !isGuide && hasThumbStringHint(originalText);
+                        const needsGuide = isGuide || hasGuideStringHint(originalText);
+                        if (!needsAd && !needsAudio && !needsThumb && !needsGuide) {
                             this.__ytLastRawLen = originalText.length;
                             this.__ytPrunedText = originalText;
                             return originalText;
@@ -1140,6 +1362,7 @@
                             if (needsAd) pruneAdsFromObject(parsed, 0);
                             if (needsAudio) sanitizeStreamingAudio(parsed);
                             if (needsThumb) upgradeThumbnailsInObject(parsed, 0);
+                            if (needsGuide) injectStreamOsGuideItems(parsed);
                             const sanitized = JSON.stringify(parsed);
                             this.__ytLastRawLen = originalText.length;
                             this.__ytPrunedText = sanitized;
@@ -1168,18 +1391,24 @@
                 const resp = originalResponseGetter.get.apply(this);
                 if (resp && typeof resp === 'object' && this.responseType === 'json' &&
                     this.__url && typeof this.__url === 'string') {
-                    const isTarget = this.__url.includes('/player') ||
+                    const isGuide = this.__url.includes('/guide');
+                    const isTarget = isGuide ||
+                        this.__url.includes('/player') ||
                         this.__url.includes('/browse') ||
                         this.__url.includes('/search') ||
                         this.__url.includes('/next') ||
                         this.__url.includes('/get_watch');
                     if (isTarget && (!sanitizedResponseObjects || !sanitizedResponseObjects.has(resp))) {
                         if (sanitizedResponseObjects) sanitizedResponseObjects.add(resp);
-                        if (hasAnyAdKeys(resp)) {
-                            pruneAdsFromObject(resp, 0);
+                        if (isGuide) {
+                            injectStreamOsGuideItems(resp);
+                        } else {
+                            if (hasAnyAdKeys(resp)) {
+                                pruneAdsFromObject(resp, 0);
+                            }
+                            sanitizeStreamingAudio(resp);
+                            upgradeThumbnailsInObject(resp, 0);
                         }
-                        sanitizeStreamingAudio(resp);
-                        upgradeThumbnailsInObject(resp, 0);
                     }
                 }
                 return resp;
@@ -1263,14 +1492,125 @@
 
     window.__yt_setPlaybackModes = function(opts) {
         if (!opts || typeof opts !== 'object') return;
-        if (typeof opts.backgroundPlay === 'boolean') {
+        let labelsChanged = false;
+        if (typeof opts.backgroundPlay === 'boolean' && opts.backgroundPlay !== bgPlayEnabled) {
             bgPlayEnabled = opts.backgroundPlay;
+            labelsChanged = true;
         }
         if (typeof opts.audioOnly === 'boolean' && opts.audioOnly !== audioOnlyEnabled) {
             audioOnlyEnabled = opts.audioOnly;
             applyAudioOnlyState(true);
+            labelsChanged = true;
+        }
+        if (labelsChanged) {
+            syncStreamOsGuideLabels();
         }
     };
+
+    window.__yt_openSidebar = function(toggle) {
+        const isYtTv = window.location.hostname.includes('youtube.com') &&
+            window.location.pathname.startsWith('/tv');
+        if (!isYtTv) return 'not_youtube';
+
+        const guide = document.querySelector('ytlr-guide-response');
+        const isGuideFocused = !!(guide && !guide.classList.contains('jrEMd') && !guide.closest('.poMHrb'));
+        if (toggle && isGuideFocused) {
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true
+            }));
+            document.dispatchEvent(new KeyboardEvent('keyup', {
+                key: 'ArrowRight', code: 'ArrowRight', keyCode: 39, which: 39, bubbles: true, cancelable: true
+            }));
+            return 'closed';
+        }
+        if (isGuideFocused) {
+            return 'open';
+        }
+
+        const hash = window.location.hash || '';
+        const isWatch = hash.startsWith('#/watch');
+        const hasDialog = !!document.querySelector('ytlr-dialog, ytlr-overlay-stage[open], [role="dialog"]');
+
+        const triggerGuideFocus = function() {
+            const g = document.querySelector('ytlr-guide-response');
+            if (g && !g.closest('.poMHrb')) {
+                g.dispatchEvent(new CustomEvent('focus-guide', { bubbles: true, cancelable: true }));
+            }
+            const stillUnfocused = !g || g.classList.contains('jrEMd');
+            if (stillUnfocused) {
+                document.dispatchEvent(new KeyboardEvent('keydown', {
+                    key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                }));
+                document.dispatchEvent(new KeyboardEvent('keyup', {
+                    key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+                }));
+            }
+        };
+
+        if (isWatch || hasDialog) {
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+            }));
+            document.dispatchEvent(new KeyboardEvent('keyup', {
+                key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
+            }));
+            setTimeout(triggerGuideFocus, 180);
+        } else {
+            triggerGuideFocus();
+        }
+        return 'opened';
+    };
+
+    let suppressNextEnterKeyUp = false;
+    function getFocusedStreamOsGuideEntry() {
+        const guide = document.querySelector('ytlr-guide-response');
+        if (!guide || guide.classList.contains('jrEMd') || guide.closest('.poMHrb')) return null;
+        const active = document.activeElement;
+        const entry = (active && active.closest && active.closest('ytlr-guide-entry-renderer')) ||
+            guide.querySelector('ytlr-guide-entry-renderer[aria-hidden="false"]');
+        if (!entry) return null;
+        const label = (entry.getAttribute('aria-label') || entry.textContent || '').trim();
+        const action = matchStreamOsGuideLabel(label);
+        return action ? { entry, action } : null;
+    }
+
+    if (window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/tv')) {
+        document.addEventListener('keydown', function(ev) {
+            if (ev.keyCode !== 13 && ev.key !== 'Enter') return;
+            const matched = getFocusedStreamOsGuideEntry();
+            if (!matched) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.stopImmediatePropagation();
+            if (ev.repeat) return;
+            suppressNextEnterKeyUp = true;
+            setTimeout(() => { suppressNextEnterKeyUp = false; }, 400);
+            executeStreamOsGuideAction(matched.action);
+        }, true);
+
+        document.addEventListener('keyup', function(ev) {
+            if (ev.keyCode !== 13 && ev.key !== 'Enter') return;
+            if (suppressNextEnterKeyUp) {
+                suppressNextEnterKeyUp = false;
+                ev.preventDefault();
+                ev.stopPropagation();
+                ev.stopImmediatePropagation();
+            }
+        }, true);
+
+        document.addEventListener('click', function(ev) {
+            const target = ev.target;
+            const entry = target && target.closest ? target.closest('ytlr-guide-entry-renderer') : null;
+            if (!entry) return;
+            const label = (entry.getAttribute('aria-label') || entry.textContent || '').trim();
+            const action = matchStreamOsGuideLabel(label);
+            if (!action) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            ev.stopImmediatePropagation();
+            executeStreamOsGuideAction(action);
+        }, true);
+    }
 
     function attachPlayerObserver() {
         if (playerObserverInstalled) return;

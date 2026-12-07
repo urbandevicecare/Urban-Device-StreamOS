@@ -3,6 +3,7 @@ import type { TraktCustomListDTO } from '../../data/apiClient'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import { isTvEnvironment } from '../../data/tvEnv'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface MyListViewProps {
@@ -77,13 +78,14 @@ export default function MyListView({
               return (
                 <div
                   key={cw.id}
-                  class="cw-card wide-cw-card interactive-card"
+                  class="cw-card wide-cw-card"
                   onMouseEnter={() => onHoverAmbient(item.ambient)}
                   onMouseLeave={() => onHoverAmbient('')}
                 >
                   <button
                     type="button"
-                    class="cw-thumb"
+                    tabIndex={0}
+                    class="cw-thumb interactive-card"
                     aria-label={`Resume ${cw.label}`}
                     onClick={() =>
                       onPlay(
@@ -110,6 +112,7 @@ export default function MyListView({
                   </button>
                   <button
                     type="button"
+                    tabIndex={isTvEnvironment() ? -1 : undefined}
                     class="cw-remove-btn"
                     title="Remove from Continue Watching"
                     aria-label={`Remove ${item.title} from Continue Watching`}

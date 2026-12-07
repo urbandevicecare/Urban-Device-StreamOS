@@ -126,6 +126,7 @@ export default function SportsView({
               <button
                 key={ch.id}
                 type="button"
+                tabIndex={0}
                 class={`sport-card wide-sport-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
                 onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
                 onMouseLeave={() => onHoverAmbient('')}

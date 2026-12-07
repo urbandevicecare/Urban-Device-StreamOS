@@ -10,6 +10,7 @@ import {
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
 import { isTvEnvironment, tvScrollBehavior } from '../data/tvEnv'
+import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
   computeTasteProfile,
   emptyWatchPrefs,
@@ -577,6 +578,14 @@ export default function BrowseApp({
     setActiveWatch(enriched)
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
+      if (isTvEnvironment()) {
+        window.requestAnimationFrame(() => {
+          const active = document.activeElement
+          if (!active || active === document.body || active === document.documentElement) {
+            focusInitialTvTarget()
+          }
+        })
+      }
     }
   }
 
@@ -600,6 +609,14 @@ export default function BrowseApp({
         window.history.pushState({ nav: nextNav }, '', targetPath)
       }
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
+      if (isTvEnvironment()) {
+        window.requestAnimationFrame(() => {
+          const active = document.activeElement
+          if (!active || active === document.body || active === document.documentElement) {
+            focusInitialTvTarget()
+          }
+        })
+      }
     }
   }
 
@@ -612,6 +629,7 @@ export default function BrowseApp({
       <a
         key={item.id}
         href={`/title/${item.id}`}
+        tabIndex={0}
         class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
         onMouseEnter={() => {
           setAmbient(item.ambient)
@@ -746,7 +764,7 @@ export default function BrowseApp({
             <button
               type="button"
               class="nav-pill"
-              onClick={() => window.AndroidHub?.openSwitcher?.()}
+              onClick={() => (window.AndroidHub?.switchToYouTubeTV ?? window.AndroidHub?.openSwitcher)?.()}
             >
               ⇄ YouTube TV
             </button>
@@ -907,11 +925,18 @@ export default function BrowseApp({
                 return (
                   <div
                     key={cw.id}
-                    class="cw-card interactive-card"
+                    class="cw-card"
                     onMouseEnter={() => setAmbient(item.ambient)}
                     onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
                   >
-                    <a href={`/title/${item.id}`} class="cw-thumb" aria-label={`Resume ${cw.label}`}>
+                    <a
+                      href={`/title/${item.id}`}
+                      tabIndex={0}
+                      class="cw-thumb interactive-card"
+                      aria-label={`Resume ${cw.label}`}
+                      onFocus={() => setAmbient(item.ambient)}
+                      onBlur={() => setAmbient(DEFAULT_AMBIENT)}
+                    >
                       <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
                       <div class="cw-play-dot">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
@@ -924,6 +949,7 @@ export default function BrowseApp({
                     </a>
                     <button
                       type="button"
+                      tabIndex={inAndroidHub || isTvEnvironment() ? -1 : undefined}
                       class="cw-remove-btn"
                       title="Remove from Continue Watching"
                       aria-label={`Remove ${item.title} from Continue Watching`}
@@ -949,7 +975,7 @@ export default function BrowseApp({
               <h2 class="section-title">My Channels &amp; Live TV</h2>
             </div>
             <div class="channels-row">
-              <button type="button" class="channel-tile" onClick={() => channelDialogRef.current?.showModal()}>
+              <button type="button" tabIndex={0} class="channel-tile" onClick={() => channelDialogRef.current?.showModal()}>
                 <div class="channel-box add-tile">+</div>
                 <div class="ch-name">Add Channel</div>
               </button>
@@ -957,6 +983,7 @@ export default function BrowseApp({
                 <button
                   key={ch.id}
                   type="button"
+                  tabIndex={0}
                   class="channel-tile"
                   onClick={() =>
                     openPlayer({
@@ -988,6 +1015,7 @@ export default function BrowseApp({
                 <button
                   key={prog.id}
                   type="button"
+                  tabIndex={0}
                   class="home-guide-pill interactive-card"
                   onMouseEnter={() => setAmbient(prog.ambient)}
                   onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
@@ -1017,7 +1045,7 @@ export default function BrowseApp({
                   )}
                 </button>
               ))}
-              <button type="button" class="home-guide-more interactive-card" onClick={() => switchNav('channels')}>
+              <button type="button" tabIndex={0} class="home-guide-more interactive-card" onClick={() => switchNav('channels')}>
                 Full Guide →
               </button>
             </div>
@@ -1035,6 +1063,7 @@ export default function BrowseApp({
                 <button
                   key={ch.id}
                   type="button"
+                  tabIndex={0}
                   class={`sport-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
                   onMouseEnter={() => setAmbient('rgba(16, 135, 92, 0.32)')}
                   onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}

@@ -52,7 +52,7 @@ export default function MoviesView({
           onMouseEnter={() => onHoverAmbient(marquee.ambient)}
           onMouseLeave={() => onHoverAmbient('')}
         >
-          <a href={`/title/${marquee.id}`} class="cinema-marquee-poster interactive-card">
+          <a href={`/title/${marquee.id}`} tabIndex={0} class="cinema-marquee-poster interactive-card">
             <img src={marquee.poster} alt={marquee.title} decoding="async" />
           </a>
           <div class="cinema-marquee-info">

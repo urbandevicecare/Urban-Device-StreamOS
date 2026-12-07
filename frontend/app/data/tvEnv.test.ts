@@ -4,6 +4,7 @@ import { isTvEnvironment, isTvUserAgent, sortEpisodesAscending, tvScrollBehavior
 
 test('TV User-Agent and environment detection disables smooth motion on TV', () => {
   assert.equal(isTvUserAgent('Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36'), true)
+  assert.equal(isTvUserAgent('Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 StreamOSTV/1.0'), true)
   assert.equal(isTvUserAgent('Mozilla/5.0 (Linux; Android 12) Cobalt/22.2.3-gold (PS4)'), true)
   assert.equal(isTvUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), false)
 

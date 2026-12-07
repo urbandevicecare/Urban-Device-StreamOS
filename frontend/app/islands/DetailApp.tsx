@@ -9,7 +9,6 @@ import {
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import {
   buildSeasonAccordionGroups,
-  filterSeasonEpisodes,
   isEpisodeHidden,
   mapAnimeDetailsToEpisodes,
   type SeasonAccordionGroup,
@@ -68,7 +67,6 @@ export default function DetailApp({
   const [expandedSeasonKey, setExpandedSeasonKey] = useState<string | null>(defaultSeasonGroup?.key ?? 's1')
   const [loadingSeasonKey, setLoadingSeasonKey] = useState<string | null>(null)
   const [activeSeason, setActiveSeason] = useState<number>(defaultSeasonGroup?.seasonNumber ?? 1)
-  const [episodeQuery, setEpisodeQuery] = useState<string>('')
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false)
   const [inMyList, setInMyList] = useState<boolean>(false)
   const [isFavorite, setIsFavorite] = useState<boolean>(false)
@@ -788,7 +786,6 @@ export default function DetailApp({
           seasonGroups.find((g) => g.isCurrent) ??
           seasonGroups[0]
         const seasonEps = activeGroup?.episodes ?? []
-        const filteredEps = filterSeasonEpisodes(seasonEps, episodeQuery)
 
         const toggleWatched = (season: number, epNum: number) => {
           const key = `${season}-${epNum}`
@@ -821,7 +818,6 @@ export default function DetailApp({
           setExpandedSeasonKey(group.key)
           setActiveSeasonKey(group.key)
           setActiveSeason(group.seasonNumber)
-          setEpisodeQuery('')
           void loadSeasonGroupEpisodes(group)
         }
 
@@ -832,18 +828,6 @@ export default function DetailApp({
                 Seasons &amp; Episodes
                 {activeGroup ? ` • ${activeGroup.label} (${seasonEps.length || activeGroup.episodesCount})` : ''}
               </h2>
-              <div class="episode-controls">
-                {(seasonEps.length > 6 || episodeQuery.trim() !== '') && (
-                  <input
-                    type="search"
-                    class="episode-jump-input"
-                    placeholder="Jump to Ep # or title..."
-                    aria-label="Search episode number or title"
-                    value={episodeQuery}
-                    onInput={(e) => setEpisodeQuery((e.target as HTMLInputElement).value)}
-                  />
-                )}
-              </div>
             </div>
 
             <div class="season-episodes-layout">
@@ -868,6 +852,7 @@ export default function DetailApp({
                       <button
                         type="button"
                         role="tab"
+                        tabIndex={0}
                         aria-selected={isSelected}
                         aria-expanded={isOpen}
                         class="season-accordion-trigger interactive-card"
@@ -913,17 +898,17 @@ export default function DetailApp({
                   <div class="season-episodes-empty">
                     Select a season on the left to reveal its episodes.
                   </div>
-                ) : loadingSeasonKey === activeGroup?.key && filteredEps.length === 0 ? (
+                ) : loadingSeasonKey === activeGroup?.key && seasonEps.length === 0 ? (
                   <div class="season-episodes-empty">
                     Loading {activeGroup?.label} episodes...
                   </div>
-                ) : filteredEps.length === 0 ? (
+                ) : seasonEps.length === 0 ? (
                   <div class="season-episodes-empty">
-                    No episodes match your search in {activeGroup?.label ?? 'this season'}.
+                    No episodes available in {activeGroup?.label ?? 'this season'}.
                   </div>
                 ) : (
                   <div class="cinema-episodes-grid detail-episodes-grid">
-                    {filteredEps.map((ep) => {
+                    {seasonEps.map((ep) => {
                       const rowKey = `${ep.season}-${ep.ep}`
                       const synced = showProgressMap[rowKey]
                       const effProg = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
@@ -933,6 +918,7 @@ export default function DetailApp({
                         <button
                           key={rowKey}
                           type="button"
+                          tabIndex={0}
                           class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
                           title={`${ep.title} • Click to play • Right-click to toggle watched`}
                           aria-label={`Season ${ep.season} Episode ${ep.ep}: ${ep.title}`}
@@ -968,6 +954,7 @@ export default function DetailApp({
               <a
                 key={sug.id}
                 href={`/title/${sug.id}`}
+                tabIndex={0}
                 class="poster-card interactive-card"
                 onMouseEnter={() => setAmbient(sug.ambient)}
                 onMouseLeave={() => setAmbient(item.ambient)}

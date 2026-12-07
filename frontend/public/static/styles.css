@@ -3993,7 +3993,10 @@ html.tv-mode .channel-tile {
 
 html.tv-mode .row-arrow,
 html.tv-mode .hover-overlay,
-html.tv-mode .channel-expand-drawer {
+html.tv-mode .channel-expand-drawer,
+html.tv-mode .section-header .tv-filter-select,
+html.tv-mode .tv-filter-controls,
+html.tv-mode .cw-remove-btn {
   display: none !important;
 }
 
@@ -4051,8 +4054,15 @@ html.tv-mode .interactive-card:focus-visible .card-frame,
 html.tv-mode .interactive-card:focus .card-frame,
 html.tv-mode .interactive-card:focus-visible .cw-thumb,
 html.tv-mode .interactive-card:focus .cw-thumb,
+html.tv-mode .cw-thumb:focus-visible,
+html.tv-mode .cw-thumb:focus,
+html.tv-mode .cw-card:focus-within .cw-thumb,
 html.tv-mode .channel-tile:focus-visible .channel-box,
 html.tv-mode .channel-tile:focus .channel-box,
+html.tv-mode .anime-split-art:focus-visible,
+html.tv-mode .anime-split-art:focus,
+html.tv-mode .cinema-marquee-poster:focus-visible,
+html.tv-mode .cinema-marquee-poster:focus,
 html.tv-mode .guide-card:focus-visible,
 html.tv-mode .guide-card:focus,
 html.tv-mode .sport-card:focus-visible,
@@ -4098,7 +4108,11 @@ html.tv-mode .yt-tv-pill-btn:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
 html.tv-mode .filter-btn:focus-visible,
-html.tv-mode .filter-btn:focus {
+html.tv-mode .filter-btn:focus,
+html.tv-mode .saved-remove-pill:focus-visible,
+html.tv-mode .saved-remove-pill:focus,
+html.tv-mode .btn-icon-circle:focus-visible,
+html.tv-mode .btn-icon-circle:focus {
   background: #ffffff !important;
   color: #0f0f0f !important;
   border-color: #ffffff !important;

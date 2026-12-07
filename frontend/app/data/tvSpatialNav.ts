@@ -1,0 +1,413 @@
+import { isTvEnvironment } from './tvEnv.ts'
+
+export type SpatialDirection = 'up' | 'down' | 'left' | 'right'
+
+export interface SpatialRect {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  width: number
+  height: number
+}
+
+export interface SpatialNode<T = HTMLElement> {
+  el: T
+  rect: SpatialRect
+  rowTrackId?: string | null
+  columnContainerId?: string | null
+}
+
+interface VisualRow<T> {
+  minTop: number
+  maxBottom: number
+  cy: number
+  nodes: SpatialNode<T>[]
+}
+
+function centerX(r: SpatialRect): number {
+  return r.left + r.width / 2
+}
+
+function centerY(r: SpatialRect): number {
+  return r.top + r.height / 2
+}
+
+function verticalOverlap(a: SpatialRect, b: SpatialRect): number {
+  return Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+}
+
+function horizontalOverlap(a: SpatialRect, b: SpatialRect): number {
+  return Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+}
+
+function horizontalIntervalDistance(a: SpatialRect, b: SpatialRect): number {
+  if (horizontalOverlap(a, b) > 0) return 0
+  return a.right < b.left ? b.left - a.right : a.left - b.right
+}
+
+function isSameVisualBand(a: SpatialRect, b: SpatialRect): boolean {
+  const overlap = verticalOverlap(a, b)
+  const minH = Math.max(1, Math.min(a.height, b.height))
+  if (overlap >= minH * 0.45) return true
+  const maxTol = Math.max(20, minH * 0.55)
+  return Math.abs(centerY(a) - centerY(b)) <= maxTol
+}
+
+/**
+ * Groups spatial nodes into visual horizontal rows ordered top-to-bottom.
+ */
+export function groupNodesIntoRows<T>(nodes: ReadonlyArray<SpatialNode<T>>): VisualRow<T>[] {
+  const sorted = [...nodes].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left)
+  const rows: VisualRow<T>[] = []
+
+  for (const node of sorted) {
+    const nodeCy = centerY(node.rect)
+    let matchedRow: VisualRow<T> | undefined
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i]
+      const rowHeight = Math.max(1, row.maxBottom - row.minTop)
+      const minH = Math.min(rowHeight, node.rect.height)
+      const overlap = Math.max(0, Math.min(row.maxBottom, node.rect.bottom) - Math.max(row.minTop, node.rect.top))
+      const sameTrack =
+        Boolean(node.rowTrackId) && row.nodes.some((n) => n.rowTrackId === node.rowTrackId)
+      if (
+        sameTrack ||
+        overlap >= Math.max(1, minH * 0.4) ||
+        Math.abs(nodeCy - row.cy) <= Math.max(20, minH * 0.5)
+      ) {
+        matchedRow = row
+        break
+      }
+    }
+
+    if (matchedRow) {
+      matchedRow.nodes.push(node)
+      matchedRow.minTop = Math.min(matchedRow.minTop, node.rect.top)
+      matchedRow.maxBottom = Math.max(matchedRow.maxBottom, node.rect.bottom)
+      matchedRow.cy =
+        matchedRow.nodes.reduce((sum, n) => sum + centerY(n.rect), 0) / matchedRow.nodes.length
+    } else {
+      rows.push({
+        minTop: node.rect.top,
+        maxBottom: node.rect.bottom,
+        cy: nodeCy,
+        nodes: [node],
+      })
+    }
+  }
+
+  for (const row of rows) {
+    row.nodes.sort((a, b) => a.rect.left - b.rect.left)
+  }
+  rows.sort((a, b) => a.cy - b.cy)
+  return rows
+}
+
+/**
+ * Pure directional focus solver for TV D-Pad navigation.
+ * Guarantees item-by-item stepping across horizontal carousels (including off-screen cards)
+ * and row-by-row vertical stepping without skipping rows or cards.
+ */
+export function findNextSpatialTarget<T>(
+  current: SpatialNode<T>,
+  candidates: ReadonlyArray<SpatialNode<T>>,
+  direction: SpatialDirection,
+  viewportWidth: number,
+): SpatialNode<T> | null {
+  const others = candidates.filter((c) => c.el !== current.el)
+  if (others.length === 0) return null
+
+  const curCx = centerX(current.rect)
+  const curCy = centerY(current.rect)
+
+  if (direction === 'left' || direction === 'right') {
+    const delta = direction === 'right' ? 1 : -1
+
+    // 1. Inside a horizontal track/strip: step sequentially by visual left order (never skips off-screen cards)
+    if (current.rowTrackId) {
+      const sameTrack = candidates
+        .filter((c) => c.rowTrackId === current.rowTrackId && isSameVisualBand(c.rect, current.rect))
+        .sort((a, b) => a.rect.left - b.rect.left)
+      const idx = sameTrack.findIndex((c) => c.el === current.el)
+      if (idx !== -1) {
+        const nextIdx = idx + delta
+        if (nextIdx >= 0 && nextIdx < sameTrack.length) {
+          return sameTrack[nextIdx]
+        }
+        return null
+      }
+    }
+
+    // 2. General horizontal neighbors on the same visual band (grids, button bars)
+    const sameBand = others
+      .filter((c) => {
+        if (!isSameVisualBand(c.rect, current.rect)) return false
+        const cx = centerX(c.rect)
+        return delta > 0 ? cx > curCx + 2 : cx < curCx - 2
+      })
+      .sort((a, b) => Math.abs(centerX(a.rect) - curCx) - Math.abs(centerX(b.rect) - curCx))
+    if (sameBand.length > 0) {
+      return sameBand[0]
+    }
+
+    // 3. Cross-column fallback (e.g. Season accordion list -> Episode grid, or Hero info -> Spotlight poster)
+    const crossColumn = others
+      .filter((c) => (delta > 0 ? c.rect.left >= current.rect.right - 8 : c.rect.right <= current.rect.left + 8))
+      .filter((c) => verticalOverlap(c.rect, current.rect) > 0 || Math.abs(centerY(c.rect) - curCy) < 260)
+      .sort((a, b) => {
+        const aGap = delta > 0 ? a.rect.left - current.rect.right : current.rect.left - b.rect.right
+        const bGap = delta > 0 ? b.rect.left - current.rect.right : current.rect.left - b.rect.right
+        const dyDiff = Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy)
+        if (Math.abs(dyDiff) > 40) return dyDiff
+        return Math.abs(aGap) - Math.abs(bGap)
+      })
+    return crossColumn[0] ?? null
+  }
+
+  // Vertical navigation (up / down)
+  const isDown = direction === 'down'
+
+  // 1. If inside a dedicated vertical list column (e.g. Season Accordion or EPG channel column), step within it first
+  if (current.columnContainerId) {
+    const colPeers = others
+      .filter((c) => c.columnContainerId === current.columnContainerId)
+      .filter((c) => (isDown ? centerY(c.rect) > curCy + 4 : centerY(c.rect) < curCy - 4))
+      .sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))
+    if (colPeers.length > 0) {
+      return colPeers[0]
+    }
+  }
+
+  // 2. Group into horizontal visual rows and step strictly to the immediately adjacent row
+  const rows = groupNodesIntoRows(candidates)
+  const curRowIdx = rows.findIndex((r) => r.nodes.some((n) => n.el === current.el))
+  if (curRowIdx === -1) return null
+
+  const targetRow = isDown
+    ? rows.slice(curRowIdx + 1).find((r) => r.cy > curCy + 6 && r.nodes.some((n) => n.el !== current.el))
+    : [...rows.slice(0, curRowIdx)].reverse().find((r) => r.cy < curCy - 6 && r.nodes.some((n) => n.el !== current.el))
+
+  if (!targetRow) return null
+
+  const rowChoices = targetRow.nodes.filter((n) => n.el !== current.el)
+  if (rowChoices.length === 0) return null
+
+  // Prefer cards currently inside the horizontal viewport so row-to-row jumps land visibly on screen
+  const visibleInRow = rowChoices.filter(
+    (n) => n.rect.right > 0 && n.rect.left < viewportWidth,
+  )
+  const pool = visibleInRow.length > 0 ? visibleInRow : rowChoices
+
+  pool.sort((a, b) => {
+    const intervalDiff =
+      horizontalIntervalDistance(current.rect, a.rect) - horizontalIntervalDistance(current.rect, b.rect)
+    if (intervalDiff !== 0) return intervalDiff
+    return Math.abs(centerX(a.rect) - curCx) - Math.abs(centerX(b.rect) - curCx)
+  })
+
+  return pool[0] ?? null
+}
+
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not(:disabled)',
+  'input:not(:disabled):not([type="hidden"])',
+  'select:not(:disabled)',
+  'textarea:not(:disabled)',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ')
+
+function getContainerTag(el: HTMLElement, selector: string, prefix: string, map: WeakMap<HTMLElement, string>): string | null {
+  const container = el.closest(selector) as HTMLElement | null
+  if (!container) return null
+  let id = map.get(container)
+  if (!id) {
+    id = `${prefix}-${Math.random().toString(36).slice(2, 9)}`
+    map.set(container, id)
+  }
+  return id
+}
+
+function isElementFocusableVisible(el: HTMLElement): boolean {
+  if (el.getAttribute('tabindex') === '-1') return false
+  if (el.classList.contains('cw-remove-btn')) return false
+  if (el.closest('[aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
+    return false
+  }
+  const style = window.getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
+    return false
+  }
+  if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky') {
+    return false
+  }
+  const rect = el.getBoundingClientRect()
+  return rect.width > 0 && rect.height > 0
+}
+
+function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLElement>[] {
+  const trackMap = new WeakMap<HTMLElement, string>()
+  const colMap = new WeakMap<HTMLElement, string>()
+  const raw = Array.from(scopeRoot.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+  const nodes: SpatialNode<HTMLElement>[] = []
+
+  for (const el of raw) {
+    if (!isElementFocusableVisible(el)) continue
+    const r = el.getBoundingClientRect()
+    nodes.push({
+      el,
+      rect: {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      },
+      rowTrackId: getContainerTag(
+        el,
+        '.row-track, .epg-track-row, .home-guide-strip, .channels-row, .topbar',
+        'track',
+        trackMap,
+      ),
+      columnContainerId: getContainerTag(
+        el,
+        '.season-accordion-list, .epg-channels-col',
+        'col',
+        colMap,
+      ),
+    })
+  }
+  return nodes
+}
+
+export function scrollFocusedTargetIntoView(target: HTMLElement): void {
+  // 1. Horizontal scroll within row carousel or EPG timeline
+  const hTrack = target.closest('.row-track, .epg-timeline-scroll') as HTMLElement | null
+  if (hTrack && hTrack.scrollWidth > hTrack.clientWidth) {
+    const tr = hTrack.getBoundingClientRect()
+    const er = target.getBoundingClientRect()
+    const relLeft = er.left - tr.left + hTrack.scrollLeft
+    const relRight = relLeft + er.width
+    const pad = 48
+    if (relLeft < hTrack.scrollLeft + pad) {
+      hTrack.scrollTo({ left: Math.max(0, relLeft - pad), behavior: 'auto' })
+    } else if (relRight > hTrack.scrollLeft + hTrack.clientWidth - pad) {
+      hTrack.scrollTo({
+        left: Math.min(hTrack.scrollWidth - hTrack.clientWidth, relRight - hTrack.clientWidth + pad),
+        behavior: 'auto',
+      })
+    }
+  }
+
+  // 2. Vertical window autoscroll with topbar clearance and bottom label clearance
+  if (target.closest('.topbar')) {
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }
+    return
+  }
+
+  const rect = target.getBoundingClientRect()
+  const topMargin = 96
+  const bottomMargin = 72
+  if (rect.top < topMargin) {
+    window.scrollBy({ top: rect.top - topMargin, behavior: 'auto' })
+  } else if (rect.bottom > window.innerHeight - bottomMargin) {
+    window.scrollBy({ top: rect.bottom - (window.innerHeight - bottomMargin), behavior: 'auto' })
+  }
+}
+
+export function focusInitialTvTarget(): boolean {
+  if (typeof document === 'undefined') return false
+  const openDialog = document.querySelector('dialog[open]')
+  const scope: Document | Element = openDialog ?? document
+  const preferred =
+    (scope.querySelector('main .btn-primary, main .poster-card, main .channel-tile, main .sport-card, main .epg-channel-cell') as HTMLElement | null) ??
+    (scope.querySelector('.nav-pill') as HTMLElement | null)
+
+  if (preferred && isElementFocusableVisible(preferred)) {
+    preferred.focus({ preventScroll: true })
+    scrollFocusedTargetIntoView(preferred)
+    return true
+  }
+
+  const all = collectFocusableNodes(scope)
+  if (all.length > 0) {
+    all[0].el.focus({ preventScroll: true })
+    scrollFocusedTargetIntoView(all[0].el)
+    return true
+  }
+  return false
+}
+
+let installed = false
+
+/**
+ * Installs global deterministic D-Pad spatial navigation in TV environments.
+ * Prevents WebView from falling back to raw page scrolling on arrow keys.
+ */
+export function installTvSpatialNav(): void {
+  if (installed || typeof window === 'undefined' || typeof document === 'undefined') return
+  if (!isTvEnvironment()) return
+  installed = true
+
+  const ensureFocusOnLoad = () => {
+    const active = document.activeElement
+    if (!active || active === document.body || active === document.documentElement) {
+      focusInitialTvTarget()
+    }
+  }
+
+  window.requestAnimationFrame(() => {
+    window.setTimeout(ensureFocusOnLoad, 80)
+  })
+
+  window.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.defaultPrevented) return
+
+    let dir: SpatialDirection | null = null
+    if (e.key === 'ArrowUp') dir = 'up'
+    else if (e.key === 'ArrowDown') dir = 'down'
+    else if (e.key === 'ArrowLeft') dir = 'left'
+    else if (e.key === 'ArrowRight') dir = 'right'
+    if (!dir) return
+
+    const active = document.activeElement as HTMLElement | null
+
+    // Let native inputs / textareas / selects handle internal cursor/option movement where appropriate
+    if (active) {
+      const tag = active.tagName
+      if (tag === 'SELECT' || tag === 'TEXTAREA') return
+      if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return
+      if (active.closest('.player-tv-scrubber, .player-tv-shield')) return
+      if (
+        document.querySelector('.watch-tv-fullscreen, .player-stage') &&
+        !active.closest('.cinema-topbar, .player-tv-controls-row, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row')
+      ) {
+        return
+      }
+    }
+
+    // Never let Android WebView fall back to raw page scroll on D-Pad arrows
+    e.preventDefault()
+
+    const openDialog = document.querySelector('dialog[open]')
+    const scope: Document | Element = openDialog ?? document
+    const nodes = collectFocusableNodes(scope)
+    if (nodes.length === 0) return
+
+    const currentNode = active ? nodes.find((n) => n.el === active) : undefined
+    if (!currentNode) {
+      focusInitialTvTarget()
+      return
+    }
+
+    const next = findNextSpatialTarget(currentNode, nodes, dir, window.innerWidth)
+    if (next) {
+      next.el.focus({ preventScroll: true })
+      scrollFocusedTargetIntoView(next.el)
+    }
+  })
+}

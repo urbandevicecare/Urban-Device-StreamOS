@@ -174,4 +174,31 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("upgradeThumbnailsInObject"))
         assertTrue(script.contains("sanitizedXhrTexts"))
     }
+
+    @Test
+    fun adblockScriptInjectsYouTubeSidebarEntriesAndAppDrawerIsRemoved() {
+        val assetsDir = resolveAssetsDir()
+        val script = File(assetsDir, "adblock.js").readText()
+
+        assertTrue(script.contains("injectStreamOsGuideItems"))
+        assertTrue(script.contains("GUIDE_ENTRY_RENDERER_DIVIDER_STYLE_PADDED_BAR"))
+        assertTrue(script.contains("Live TV & Entertainment"))
+        assertTrue(script.contains("StreamOS Server URL"))
+        assertTrue(script.contains("Background Play:"))
+        assertTrue(script.contains("Audio Only:"))
+        assertTrue(script.contains("Update App"))
+        assertTrue(script.contains("switchToLiveTv"))
+        assertTrue(script.contains("configureStreamOsUrl"))
+        assertTrue(script.contains("toggleBackgroundPlay"))
+        assertTrue(script.contains("toggleAudioOnly"))
+        assertTrue(script.contains("checkForUpdates"))
+        assertTrue(script.contains("__yt_openSidebar"))
+
+        val resDir = File(assetsDir.parentFile, "res")
+        val layoutText = File(resDir, "layout/activity_main.xml").readText()
+        assertFalse(
+            "Native tv_drawer must be removed in favor of YouTube sidebar injection",
+            layoutText.contains("tv_drawer")
+        )
+    }
 }

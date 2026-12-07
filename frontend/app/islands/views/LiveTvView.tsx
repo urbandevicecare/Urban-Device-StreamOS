@@ -286,6 +286,7 @@ export default function LiveTvView({
                   <button
                     key={channel.id}
                     type="button"
+                    tabIndex={0}
                     class="epg-channel-cell interactive-card"
                     onClick={() => openStation(channel.id, channel.name, channel.nowPlaying, channel.nowIcon || channel.logoUrl)}
                   >
@@ -329,6 +330,7 @@ export default function LiveTvView({
                           <button
                             key={slot.id}
                             type="button"
+                            tabIndex={0}
                             class={`epg-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
                             style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
                             title={slot.description || slot.title}
@@ -391,6 +393,7 @@ export default function LiveTvView({
                     <button
                       key={`sport-live-${cycleIdx}-${ch.id}`}
                       type="button"
+                      tabIndex={0}
                       class={`sport-card live-merged-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
                       onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
                       onMouseLeave={() => onHoverAmbient('')}
@@ -409,6 +412,7 @@ export default function LiveTvView({
                     <button
                       key={`prog-${cycleIdx}-${prog.id}`}
                       type="button"
+                      tabIndex={0}
                       class="guide-card live-merged-guide interactive-card"
                       onMouseEnter={() => onHoverAmbient(prog.ambient)}
                       onMouseLeave={() => onHoverAmbient('')}
@@ -454,6 +458,7 @@ export default function LiveTvView({
                   <button
                     key={`sport-sec-${cycleIdx}-${ch.id}`}
                     type="button"
+                    tabIndex={0}
                     class={`sport-card replay-compact-card interactive-card ${['sport-cl', 'sport-f1', 'sport-nba', 'sport-pl'][idx % 4]}`}
                     onMouseEnter={() => onHoverAmbient('rgba(32, 74, 178, 0.28)')}
                     onMouseLeave={() => onHoverAmbient('')}
@@ -498,6 +503,7 @@ export default function LiveTvView({
                   <button
                     key={`ch-tv-${ch.id}`}
                     type="button"
+                    tabIndex={0}
                     class="channel-tile"
                     onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                   >
@@ -536,6 +542,7 @@ export default function LiveTvView({
                   >
                     <button
                       type="button"
+                      tabIndex={0}
                       class="channel-tile-expandable interactive-card"
                       onFocus={(e) => updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))}
                       onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}

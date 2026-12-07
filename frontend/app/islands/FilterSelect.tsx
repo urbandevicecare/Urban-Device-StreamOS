@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'hono/jsx'
+import { isTvEnvironment } from '../data/tvEnv'
+
 interface FilterOption {
   value: string
   label: string
@@ -11,6 +14,16 @@ interface FilterSelectProps {
 }
 
 export default function FilterSelect({ label, value, options, onChange }: FilterSelectProps) {
+  const [isTv, setIsTv] = useState<boolean>(false)
+
+  useEffect(() => {
+    if (isTvEnvironment()) {
+      setIsTv(true)
+    }
+  }, [])
+
+  if (isTv) return null
+
   return (
     <select
       class="tv-filter-select"
