@@ -154,6 +154,10 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("fallbackAllowedAudioCodecs"))
         assertTrue(script.contains("isDrcAudioFormat"))
         assertTrue(script.contains("SURROUND_AUDIO_ITAGS"))
+        assertTrue(script.contains("sanitizeAudioConfig"))
+        assertTrue(script.contains("enablePerFormatLoudness"))
+        assertTrue(script.contains("perceptualLoudnessDb"))
+        assertTrue(script.contains("HTMLMediaElement.prototype"))
 
         // High-res thumbnail & cover upgrades across <img>, setAttribute, CSS background/background-image, and JSON
         assertTrue(script.contains("YT_THUMB_HQ720_SQP_RE"))

@@ -75,6 +75,34 @@
     // ensuring sanitizeStreamingAudio's stereo fallback stays playable in MSE/canPlayType/decodingInfo.
     const fallbackAllowedAudioCodecs = new Set();
 
+    // Prevent YouTube TV's per-segment loudness normalizer from ducking HTML5 <video>.volume below 1.0
+    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
+        try {
+            const volDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
+            if (volDesc && typeof volDesc.get === 'function' && typeof volDesc.set === 'function') {
+                Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
+                    get: function () {
+                        return volDesc.get.call(this);
+                    },
+                    set: function (val) {
+                        const isYtTv = typeof window !== 'undefined' &&
+                            window.location &&
+                            String(window.location.hostname || '').includes('youtube.com') &&
+                            String(window.location.pathname || '').startsWith('/tv');
+                        const num = Number(val);
+                        if (isYtTv && Number.isFinite(num) && num > 0 && num < 1) {
+                            return volDesc.set.call(this, 1);
+                        }
+                        return volDesc.set.call(this, val);
+                    },
+                    configurable: true,
+                    enumerable: volDesc.enumerable !== false
+                });
+            }
+        } catch (e) {
+        }
+    }
+
     function parseChannelCount(val) {
         if (val === undefined || val === null || val === '') return 0;
         if (typeof val === 'number') return isFinite(val) ? val : 0;
@@ -735,7 +763,10 @@
     }
 
     function hasStreamingAudioHint(text) {
-        return typeof text === 'string' && text.indexOf('"adaptiveFormats"') !== -1;
+        return typeof text === 'string' && (
+            text.indexOf('"adaptiveFormats"') !== -1 ||
+            text.indexOf('"audioConfig"') !== -1
+        );
     }
 
     function hasThumbStringHint(text) {
@@ -749,9 +780,19 @@
     function isDrcAudioFormat(f) {
         if (!f || typeof f !== 'object') return false;
         if (f.isDrc === true) return true;
-        if (typeof f.xtags === 'string' && /(?:^|:)drc=1(?::|$)/i.test(f.xtags)) return true;
-        if (typeof f.url === 'string' && f.url.indexOf('drc%3D1') !== -1) return true;
+        if (typeof f.xtags === 'string' && /(?:^|:)(?:drc=1|acont=drc)(?::|$)/i.test(f.xtags)) return true;
+        if (typeof f.url === 'string' && (f.url.indexOf('drc=1') !== -1 || f.url.indexOf('drc%3D1') !== -1)) return true;
         return false;
+    }
+
+    function sanitizeAudioConfig(cfg) {
+        if (!cfg || typeof cfg !== 'object') return;
+        cfg.enablePerFormatLoudness = false;
+        cfg.loudnessDb = 0;
+        cfg.perceptualLoudnessDb = 0;
+        if ('drc' in cfg) {
+            cfg.drc = false;
+        }
     }
 
     function isStereoNonDolbyFormat(f) {
@@ -794,6 +835,7 @@
         let highBitrateCleanAacCount = 0;
         let highBitrateNonDrcCleanAacCount = 0;
         let stereoFallbackCount = 0;
+        let nonDrcStereoFallbackCount = 0;
 
         for (let i = 0; i < formats.length; i++) {
             const f = formats[i];
@@ -816,6 +858,9 @@
             }
             if (isStereoNonDolbyFormat(f)) {
                 stereoFallbackCount++;
+                if (!isDrcAudioFormat(f)) {
+                    nonDrcStereoFallbackCount++;
+                }
             }
         }
 
@@ -838,6 +883,7 @@
                 if (highBitrateNonDrcCleanAacCount > 0 && isDrcAudioFormat(f)) {
                     continue;
                 }
+                delete f.loudnessDb;
                 filtered.push(f);
             }
             sd.adaptiveFormats = filtered;
@@ -852,6 +898,10 @@
                     continue;
                 }
                 if (isStereoNonDolbyFormat(f)) {
+                    if (nonDrcStereoFallbackCount > 0 && isDrcAudioFormat(f)) {
+                        continue;
+                    }
+                    delete f.loudnessDb;
                     registerFallbackAudioMime(m);
                     filtered.push(f);
                 }
@@ -871,8 +921,14 @@
         if (obj.streamingData) {
             sanitizeStreamingDataObject(obj.streamingData);
         }
+        if (obj.playerConfig && obj.playerConfig.audioConfig) {
+            sanitizeAudioConfig(obj.playerConfig.audioConfig);
+        }
         if (obj.playerResponse && obj.playerResponse.streamingData) {
             sanitizeStreamingDataObject(obj.playerResponse.streamingData);
+        }
+        if (obj.playerResponse && obj.playerResponse.playerConfig && obj.playerResponse.playerConfig.audioConfig) {
+            sanitizeAudioConfig(obj.playerResponse.playerConfig.audioConfig);
         }
     }
 
