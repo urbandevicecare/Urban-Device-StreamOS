@@ -98,7 +98,7 @@ export default function MyListView({
                       )
                     }
                   >
-                    <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" />
+                    <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
                     <div class="cw-play-dot">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
                         <polygon points="6 4 20 12 6 20 6 4" />

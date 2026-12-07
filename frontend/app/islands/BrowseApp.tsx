@@ -9,6 +9,7 @@ import {
 } from '../data/apiClient'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
+import { isTvEnvironment, tvScrollBehavior } from '../data/tvEnv'
 import {
   computeTasteProfile,
   emptyWatchPrefs,
@@ -69,7 +70,7 @@ const DEFAULT_AMBIENT = 'rgba(88, 108, 148, 0.24)'
 
 function setAmbient(color: string) {
   if (typeof document !== 'undefined') {
-    if (document.documentElement.classList.contains('tv-mode')) return
+    if (isTvEnvironment()) return
     document.documentElement.style.setProperty('--ambient-color', color || DEFAULT_AMBIENT)
   }
 }
@@ -80,10 +81,7 @@ function ScrollableRow({ children, label }: { children: Child; label: string }) 
   const scrollByDir = (dir: -1 | 1) => {
     const el = trackRef.current
     if (!el) return
-    const behavior =
-      typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode')
-        ? 'auto'
-        : 'smooth'
+    const behavior = tvScrollBehavior()
     const step = Math.max(320, el.clientWidth * 0.78)
     if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 8) {
       el.scrollTo({ left: 0, behavior })
@@ -542,6 +540,16 @@ export default function BrowseApp({
   const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
 
   const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
+    const mediaId = item?.id ?? data.mediaItemId
+    if (!data.channelId && mediaId && typeof window !== 'undefined') {
+      setWatchPrefs((prev) => {
+        const next = item ? recordTitleWatch(prev, item) : prev
+        saveWatchPrefs(next)
+        return next
+      })
+      window.location.href = `/title/${mediaId}?autoplay=1`
+      return
+    }
     const apiItem = (item ?? (data.mediaItemId ? byId(data.mediaItemId) : undefined)) as ApiMediaItem | undefined
     const primarySource = apiItem?.sources?.[0]
     const enriched: ActivePlayerPayload = {
@@ -568,7 +576,7 @@ export default function BrowseApp({
     }
     setActiveWatch(enriched)
     if (typeof window !== 'undefined') {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
     }
   }
 
@@ -580,7 +588,7 @@ export default function BrowseApp({
       setNav('account')
       if (typeof window !== 'undefined') {
         window.history.pushState({ nav: 'account' }, '', '/account?next=%2Fmy-list')
-        window.scrollTo({ top: 0, behavior: 'smooth' })
+        window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
       }
       return
     }
@@ -591,7 +599,7 @@ export default function BrowseApp({
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ nav: nextNav }, '', targetPath)
       }
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
     }
   }
 
@@ -811,13 +819,13 @@ export default function BrowseApp({
         <div key={q ? 'search' : nav} class="page-transition-stage">
         {nav !== 'all' && !q && (
           <div class="hero-art page-hero-art" aria-hidden="true">
-            <img src={pageBackdrop} alt="" />
+            <img src={pageBackdrop} alt="" decoding="async" />
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
           <section class="hero" aria-label="Featured title">
             <div class="hero-art">
-              <img src={heroItem.backdrop} alt={heroItem.title} />
+              <img src={heroItem.backdrop} alt={heroItem.title} decoding="async" />
             </div>
             <div class="hero-content">
               <div class="hero-badge-row">

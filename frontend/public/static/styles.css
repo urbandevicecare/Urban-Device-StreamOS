@@ -45,6 +45,11 @@ button {
   cursor: pointer;
 }
 
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -3510,141 +3515,6 @@ input:focus-visible,
   z-index: 14;
 }
 
-/* Android TV / Smart TV High-Performance Mode (YouTube-speed D-pad navigation, no white outline box) */
-html.tv-mode {
-  scroll-behavior: auto !important;
-}
-
-html.tv-mode * {
-  scroll-behavior: auto !important;
-}
-
-html.tv-mode .ambient-backdrop {
-  display: none !important;
-}
-
-html.tv-mode *,
-html.tv-mode *::before,
-html.tv-mode *::after {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  box-shadow: none !important;
-}
-
-html.tv-mode .page-transition-stage,
-html.tv-mode .genre-stage-next,
-html.tv-mode .genre-stage-prev {
-  animation: none !important;
-}
-
-html.tv-mode .topbar {
-  background: rgba(9, 10, 13, 0.96);
-}
-
-html.tv-mode .player-tv-hud {
-  background: linear-gradient(to top, rgba(9, 10, 13, 0.96) 0%, rgba(9, 10, 13, 0.84) 70%, transparent 100%);
-}
-
-html.tv-mode .content-section {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 340px;
-}
-
-html.tv-mode .poster-card,
-html.tv-mode .cw-card,
-html.tv-mode .sport-card,
-html.tv-mode .channel-tile,
-html.tv-mode .channel-tile-expandable {
-  contain: layout style paint;
-}
-
-html.tv-mode .row-arrow,
-html.tv-mode .hover-overlay {
-  display: none !important;
-}
-
-html.tv-mode button,
-html.tv-mode a,
-html.tv-mode select,
-html.tv-mode [tabindex],
-html.tv-mode .interactive-card,
-html.tv-mode .poster-card,
-html.tv-mode .card-frame,
-html.tv-mode .card-frame img,
-html.tv-mode .player-tv-btn,
-html.tv-mode .yt-tv-icon-btn {
-  transition: none !important;
-}
-
-html.tv-mode .interactive-card:hover .card-frame img,
-html.tv-mode .interactive-card:focus-visible .card-frame img,
-html.tv-mode .interactive-card:focus .card-frame img {
-  transform: none !important;
-  filter: none !important;
-}
-
-/* Remove ugly white outline border on TV; highlight cleanly like YouTube TV */
-html.tv-mode button:focus,
-html.tv-mode button:focus-visible,
-html.tv-mode a:focus,
-html.tv-mode a:focus-visible,
-html.tv-mode select:focus,
-html.tv-mode select:focus-visible,
-html.tv-mode [tabindex]:focus,
-html.tv-mode [tabindex]:focus-visible {
-  outline: none !important;
-}
-
-html.tv-mode .interactive-card:focus-visible,
-html.tv-mode .interactive-card:focus {
-  transform: scale(1.04) !important;
-  z-index: 4;
-}
-
-html.tv-mode .interactive-card:focus-visible .card-frame,
-html.tv-mode .interactive-card:focus .card-frame,
-html.tv-mode .interactive-card:focus-visible .cw-thumb,
-html.tv-mode .interactive-card:focus .cw-thumb,
-html.tv-mode .channel-tile:focus-visible .channel-box,
-html.tv-mode .channel-tile:focus .channel-box,
-html.tv-mode .channel-tile-expandable:focus-visible .channel-box,
-html.tv-mode .channel-tile-expandable:focus .channel-box {
-  border-color: rgba(255, 255, 255, 0.55) !important;
-  background-color: rgba(255, 255, 255, 0.14) !important;
-}
-
-html.tv-mode .nav-pill:focus-visible,
-html.tv-mode .nav-pill:focus,
-html.tv-mode .icon-btn:focus-visible,
-html.tv-mode .icon-btn:focus,
-html.tv-mode .btn-secondary:focus-visible,
-html.tv-mode .btn-secondary:focus,
-html.tv-mode .btn-ghost:focus-visible,
-html.tv-mode .btn-ghost:focus,
-html.tv-mode .tv-filter-select:focus-visible,
-html.tv-mode .tv-filter-select:focus,
-html.tv-mode .season-select:focus-visible,
-html.tv-mode .season-select:focus,
-html.tv-mode .cinema-ep-btn:focus-visible,
-html.tv-mode .cinema-ep-btn:focus,
-html.tv-mode .home-guide-pill:focus-visible,
-html.tv-mode .home-guide-pill:focus,
-html.tv-mode .home-guide-more:focus-visible,
-html.tv-mode .home-guide-more:focus,
-html.tv-mode .yt-tv-pill-btn:focus-visible,
-html.tv-mode .yt-tv-pill-btn:focus {
-  background: #ffffff !important;
-  color: #0f0f0f !important;
-  border-color: #ffffff !important;
-}
-
-html.tv-mode .btn-primary:focus-visible,
-html.tv-mode .btn-primary:focus {
-  transform: scale(1.05);
-  background: #ffffff !important;
-  color: #0f0f0f !important;
-}
-
 /* Sleek Filter Dropdown (replaces wrapping pill bars on TV & desktop) */
 .tv-filter-select {
   appearance: none;
@@ -3782,6 +3652,9 @@ html.tv-mode .btn-primary:focus {
   right: 0;
   top: 50%;
   transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .yt-tv-icon-btn {
@@ -3794,7 +3667,7 @@ html.tv-mode .btn-primary:focus {
   color: #ffffff;
   background: rgba(255, 255, 255, 0.12);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  transition: transform 0.08s linear, background 0.08s linear, color 0.08s linear !important;
+  transition: transform 0.08s linear, background 0.08s linear, color 0.08s linear;
 }
 
 .yt-tv-icon-btn:disabled {
@@ -3833,4 +3706,239 @@ html.tv-mode .btn-primary:focus {
   color: #0f0f0f;
   outline: 2px solid #ffffff;
   outline-offset: 2px;
+}
+
+/* Unified Detail Hero In-Place Player Swap & Compact Episode Pills */
+.detail-hero-left {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  min-width: 0;
+}
+
+.detail-hero.is-playing {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.85fr) minmax(360px, 1.45fr);
+  align-items: center;
+  gap: 28px;
+  min-height: 0;
+  padding-top: 20px;
+}
+
+.detail-hero.is-playing .detail-header-bar {
+  margin-bottom: 4px;
+}
+
+.detail-hero.is-playing .detail-content {
+  max-width: none;
+}
+
+.detail-player-slot {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.detail-player-slot .player-stage,
+.detail-player-slot .player-stage-theater {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  border-radius: 0;
+  border: 0;
+}
+
+.detail-player-slot.is-fullscreen {
+  aspect-ratio: auto;
+  border-radius: 0;
+  border: 0;
+}
+
+@media (max-width: 860px) {
+  .detail-hero.is-playing {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+}
+
+.cinema-episodes-grid.detail-episodes-grid {
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  max-height: none;
+  overflow: visible;
+}
+
+.cinema-ep-btn.is-watched {
+  opacity: 0.72;
+}
+
+/* ==========================================================================
+   Android TV / Smart TV Zero-Motion High-Performance Mode
+   Overrides all transitions, animations, blurs, filters & hover transforms
+   ========================================================================== */
+html.tv-mode,
+html.tv-mode *,
+html.tv-mode *::before,
+html.tv-mode *::after {
+  animation: none !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  transition: none !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+
+html.tv-mode .ambient-backdrop {
+  display: none !important;
+  filter: none !important;
+  position: static !important;
+}
+
+html.tv-mode .topbar {
+  position: relative !important;
+  z-index: 30 !important;
+  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.94) 0%, rgba(9, 10, 13, 0.72) 70%, transparent 100%) !important;
+}
+
+html.tv-mode .player-tv-hud {
+  background: linear-gradient(to top, rgba(9, 10, 13, 0.96) 0%, rgba(9, 10, 13, 0.84) 70%, transparent 100%);
+}
+
+html.tv-mode .poster-card,
+html.tv-mode .cw-card,
+html.tv-mode .sport-card,
+html.tv-mode .channel-tile {
+  contain: layout style;
+}
+
+html.tv-mode .row-arrow,
+html.tv-mode .hover-overlay,
+html.tv-mode .channel-expand-drawer {
+  display: none !important;
+}
+
+html.tv-mode img {
+  filter: none !important;
+}
+
+html.tv-mode .hero-art img,
+html.tv-mode .detail-backdrop img {
+  -webkit-mask-composite: initial !important;
+  mask-composite: add !important;
+  -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, transparent 96%) !important;
+  mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, transparent 96%) !important;
+}
+
+html.tv-mode .interactive-card:hover,
+html.tv-mode .interactive-card:focus,
+html.tv-mode .interactive-card:focus-visible,
+html.tv-mode .interactive-card:hover .card-frame img,
+html.tv-mode .interactive-card:focus-visible .card-frame img,
+html.tv-mode .interactive-card:focus .card-frame img,
+html.tv-mode .guide-card:hover,
+html.tv-mode .guide-card:focus-visible,
+html.tv-mode .guide-card:focus,
+html.tv-mode .guide-card:hover .guide-card-bg img,
+html.tv-mode .sport-card:hover,
+html.tv-mode .sport-card:focus-visible,
+html.tv-mode .sport-card:focus,
+html.tv-mode .btn-primary:hover,
+html.tv-mode .btn-primary:focus-visible,
+html.tv-mode .btn-primary:focus,
+html.tv-mode .btn-secondary:hover,
+html.tv-mode .btn-ghost:hover,
+html.tv-mode .ep-card:hover,
+html.tv-mode .yt-tv-icon-btn:hover,
+html.tv-mode .yt-tv-icon-btn:focus-visible,
+html.tv-mode .yt-tv-icon-btn:focus,
+html.tv-mode .player-tv-btn:hover,
+html.tv-mode .player-tv-btn:focus-visible,
+html.tv-mode .cinema-topbar.tv-hud-overlay.is-hidden,
+html.tv-mode .player-tv-hud.is-hidden {
+  transform: none !important;
+}
+
+html.tv-mode .yt-scrubber-thumb,
+html.tv-mode .player-tv-scrubber.yt-scrubber:focus-visible .yt-scrubber-thumb,
+html.tv-mode .player-tv-scrubber.yt-scrubber:hover .yt-scrubber-thumb {
+  transform: translate(-50%, -50%) !important;
+}
+
+/* Remove all focus outline boxes on TV; use instant high-contrast fill/border highlights */
+html.tv-mode *:focus,
+html.tv-mode *:focus-visible {
+  outline: none !important;
+}
+
+html.tv-mode .interactive-card:focus-visible .card-frame,
+html.tv-mode .interactive-card:focus .card-frame,
+html.tv-mode .interactive-card:focus-visible .cw-thumb,
+html.tv-mode .interactive-card:focus .cw-thumb,
+html.tv-mode .channel-tile:focus-visible .channel-box,
+html.tv-mode .channel-tile:focus .channel-box,
+html.tv-mode .guide-card:focus-visible,
+html.tv-mode .guide-card:focus,
+html.tv-mode .sport-card:focus-visible,
+html.tv-mode .sport-card:focus,
+html.tv-mode .epg-channel-cell:focus-visible,
+html.tv-mode .epg-channel-cell:focus,
+html.tv-mode .epg-program-block:focus-visible,
+html.tv-mode .epg-program-block:focus,
+html.tv-mode .cinema-queue-item:focus-visible,
+html.tv-mode .cinema-queue-item:focus {
+  border: 2px solid #ffffff !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html.tv-mode .nav-pill:focus-visible,
+html.tv-mode .nav-pill:focus,
+html.tv-mode .icon-btn:focus-visible,
+html.tv-mode .icon-btn:focus,
+html.tv-mode .back-btn:focus-visible,
+html.tv-mode .back-btn:focus,
+html.tv-mode .btn-primary:focus-visible,
+html.tv-mode .btn-primary:focus,
+html.tv-mode .btn-secondary:focus-visible,
+html.tv-mode .btn-secondary:focus,
+html.tv-mode .btn-ghost:focus-visible,
+html.tv-mode .btn-ghost:focus,
+html.tv-mode .tv-filter-select:focus-visible,
+html.tv-mode .tv-filter-select:focus,
+html.tv-mode .season-select:focus-visible,
+html.tv-mode .season-select:focus,
+html.tv-mode .cinema-ep-btn:focus-visible,
+html.tv-mode .cinema-ep-btn:focus,
+html.tv-mode .home-guide-pill:focus-visible,
+html.tv-mode .home-guide-pill:focus,
+html.tv-mode .home-guide-more:focus-visible,
+html.tv-mode .home-guide-more:focus,
+html.tv-mode .yt-tv-icon-btn:focus-visible:not(:disabled),
+html.tv-mode .yt-tv-icon-btn:focus:not(:disabled),
+html.tv-mode .yt-tv-pill-btn:focus-visible,
+html.tv-mode .yt-tv-pill-btn:focus,
+html.tv-mode .genre-cycle-btn:focus-visible,
+html.tv-mode .genre-cycle-btn:focus {
+  background: #ffffff !important;
+  color: #0f0f0f !important;
+  border-color: #ffffff !important;
+}
+
+html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-num,
+html.tv-mode .cinema-ep-btn:focus .cinema-ep-num,
+html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-title,
+html.tv-mode .cinema-ep-btn:focus .cinema-ep-title,
+html.tv-mode .home-guide-pill:focus-visible *,
+html.tv-mode .home-guide-pill:focus * {
+  color: #0f0f0f !important;
 }

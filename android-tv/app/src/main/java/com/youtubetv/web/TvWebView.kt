@@ -116,7 +116,7 @@ class TvWebView @JvmOverloads constructor(
         if (lockScrollToOrigin) {
             return false
         }
-        return super.requestChildRectangleOnScreen(child, rectangle, immediate)
+        return super.requestChildRectangleOnScreen(child, rectangle, true)
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {

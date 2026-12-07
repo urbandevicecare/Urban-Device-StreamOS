@@ -10,6 +10,7 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
+import { isTvEnvironment } from '../data/tvEnv'
 
 export interface ActivePlayerPayload {
   title: string
@@ -31,9 +32,12 @@ export interface ActivePlayerPayload {
 interface MediaPlayerStageProps {
   playerData: ActivePlayerPayload | null
   isTV?: boolean
+  isFullscreen?: boolean
+  inlineFocusScope?: boolean
   loading?: boolean
   errorMsg?: string
   onTvHudVisibilityChange?: (visible: boolean) => void
+  onToggleFullscreen?: () => void
   onPrevious?: () => void
   onNext?: () => void
   onPlaybackOk?: (url: string) => void
@@ -86,9 +90,12 @@ function mapMediaErrorCode(code?: number): string {
 export default function MediaPlayerStage({
   playerData,
   isTV = false,
+  isFullscreen = false,
+  inlineFocusScope = false,
   loading,
   errorMsg,
   onTvHudVisibilityChange,
+  onToggleFullscreen,
   onPrevious,
   onNext,
   onPlaybackOk,
@@ -124,10 +131,7 @@ export default function MediaPlayerStage({
   const userMutedRef = useRef<boolean>(false)
   const mountTsRef = useRef<number>(Date.now())
 
-  const tvMode =
-    Boolean(isTV) ||
-    (typeof window !== 'undefined' &&
-      (Boolean(window.AndroidHub) || document.documentElement.classList.contains('tv-mode')))
+  const tvMode = Boolean(isTV) || isTvEnvironment()
 
   const clearWatchdog = () => {
     if (watchdogRef.current !== null) {
@@ -477,6 +481,9 @@ export default function MediaPlayerStage({
     const onWindowKeyDown = (e: KeyboardEvent) => {
       const active = document.activeElement as HTMLElement | null
       if (active) {
+        if (inlineFocusScope && !isFullscreen && !active.closest('.player-stage')) {
+          return
+        }
         if (
           active.tagName === 'INPUT' ||
           active.tagName === 'SELECT' ||
@@ -484,13 +491,16 @@ export default function MediaPlayerStage({
           active.closest('.cinema-topbar') ||
           active.closest('.player-tv-controls-row') ||
           active.closest('.cinema-episodes-panel') ||
-          active.closest('.cinema-sidebar')
+          active.closest('.cinema-sidebar') ||
+          active.closest('.detail-hero-actions-row')
         ) {
           if (active.closest('.player-tv-controls-row')) {
             bumpTvHud(true)
           }
           return
         }
+      } else if (inlineFocusScope && !isFullscreen) {
+        return
       }
 
       if (e.key === 'ArrowLeft') {
@@ -529,7 +539,7 @@ export default function MediaPlayerStage({
       window.clearTimeout(focusTimer)
       window.removeEventListener('keydown', onWindowKeyDown)
     }
-  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext])
+  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext, inlineFocusScope, isFullscreen])
 
   useEffect(() => {
     setStreamErr('')
@@ -613,7 +623,7 @@ export default function MediaPlayerStage({
   if (loading) {
     return (
       <div class="player-stage player-stage-theater">
-        {playerData.backdrop && <img src={playerData.backdrop} alt="" class="player-bg-dim" />}
+        {playerData.backdrop && <img src={playerData.backdrop} alt="" class="player-bg-dim" decoding="async" />}
         <div class="player-status-overlay">
           <div class="player-spinner" />
           <span>Resolving live stream…</span>
@@ -797,15 +807,30 @@ export default function MediaPlayerStage({
               </button>
             </div>
 
-            {opts.onEnterEmbedUi && (
+            {(opts.onEnterEmbedUi || onToggleFullscreen) && (
               <div class="yt-controls-right">
-                <button
-                  type="button"
-                  class="yt-tv-pill-btn"
-                  onClick={opts.onEnterEmbedUi}
-                >
-                  Embed UI
-                </button>
+                {opts.onEnterEmbedUi && (
+                  <button
+                    type="button"
+                    class="yt-tv-pill-btn"
+                    onClick={opts.onEnterEmbedUi}
+                  >
+                    Embed UI
+                  </button>
+                )}
+                {onToggleFullscreen && (
+                  <button
+                    type="button"
+                    class="yt-tv-pill-btn"
+                    aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                    onClick={() => {
+                      bumpTvHud(true)
+                      onToggleFullscreen()
+                    }}
+                  >
+                    {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+                  </button>
+                )}
               </div>
             )}
           </div>

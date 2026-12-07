@@ -2,32 +2,13 @@ import { useEffect, useRef, useState } from 'hono/jsx'
 import { ApiClient, type ApiMediaItem, type EpgRowDTO, type EpgSlotDTO, type LiveChannelDTO } from '../data/apiClient'
 import type { Episode } from '../data/catalog'
 import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
+import { resolveEpisodePlayback } from '../data/episodeResolver'
+import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
 export function isTVDevice(): boolean {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
-  if (window.AndroidHub || document.documentElement.classList.contains('tv-mode')) return true
-  const ua = navigator.userAgent.toLowerCase()
-  const tvKeywords = [
-    'android tv',
-    'smarttv',
-    'smart-tv',
-    'googletv',
-    'tizen',
-    'web0s',
-    'webos',
-    'firetv',
-    'aftb',
-    'aftm',
-    'aftt',
-    'appletv',
-    'bravia',
-    'viera',
-    'playstation',
-    'cobalt',
-    'leanback',
-  ]
-  if (tvKeywords.some((k) => ua.includes(k))) return true
+  if (isTvEnvironment()) return true
+  if (typeof window === 'undefined') return false
   const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   return coarse && window.innerWidth >= 960
 }
@@ -90,67 +71,32 @@ export default function WatchPlayerView({
   ) => {
     setResolving(true)
     setErrorMsg('')
-    try {
-      const res = await ApiClient.resolveAnimeStream(provider, target, referer)
-      const urls = res.stream?.urls ?? []
-      if (urls.length === 0) {
-        setErrorMsg('No playable stream returned for this episode.')
-        if (baseItem?.id) {
-          void ApiClient.reportPlaybackHealth({
-            kind: 'media',
-            id: baseItem.id,
-            status: 'failed',
-            reason: 'no_playable_stream',
-          })
-            .then((h) => {
-              if (h.deactivated || h.deleted) {
-                setErrorMsg('Offline or missing stream detected — automatically hidden from catalog.')
-                onItemDeactivated?.('media', baseItem.id, h.deleted)
-              }
-            })
-            .catch(() => {})
-        }
-        return
+    const outcome = await resolveEpisodePlayback({
+      provider,
+      target,
+      referer,
+      mediaItem: baseItem,
+      fallbackSeason: 1,
+      fallbackEpNum: epNum,
+    })
+    setResolving(false)
+    if (!outcome.ok || outcome.urls.length === 0) {
+      setErrorMsg(outcome.errorMsg ?? 'No playable stream returned for this episode.')
+      if ((outcome.deactivated || outcome.deleted) && baseItem?.id) {
+        onItemDeactivated?.('media', baseItem.id, outcome.deleted)
       }
-      setMirrors(urls)
-      setActiveMirrorIdx(0)
-      setActiveEpNum(epNum)
-      setPlayerState((prev) => ({
-        ...prev,
-        subtitle: `Episode ${epNum} • ${epTitle}`,
-        streamUrl: urls[0],
-        sourceType: res.stream.streamType,
-        mirrors: urls,
-      }))
-      if (baseItem?.id) {
-        void ApiClient.recordProgress({
-          mediaItemId: baseItem.id,
-          season: 1,
-          episode: epNum,
-          progressPct: 15,
-        }).catch(() => {})
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to resolve episode stream'
-      setErrorMsg(msg)
-      if (baseItem?.id) {
-        void ApiClient.reportPlaybackHealth({
-          kind: 'media',
-          id: baseItem.id,
-          status: 'failed',
-          reason: 'resolve_failed: ' + msg,
-        })
-          .then((h) => {
-            if (h.deactivated || h.deleted) {
-              setErrorMsg('Offline or missing stream detected — automatically hidden from catalog.')
-              onItemDeactivated?.('media', baseItem.id, h.deleted)
-            }
-          })
-          .catch(() => {})
-      }
-    } finally {
-      setResolving(false)
+      return
     }
+    setMirrors(outcome.urls)
+    setActiveMirrorIdx(0)
+    setActiveEpNum(epNum)
+    setPlayerState((prev) => ({
+      ...prev,
+      subtitle: `Episode ${epNum} • ${epTitle}`,
+      streamUrl: outcome.urls[0],
+      sourceType: outcome.sourceType,
+      mirrors: outcome.urls,
+    }))
   }
 
   // Sync whenever initial payload changes (user clicked another item/channel)
@@ -332,7 +278,7 @@ export default function WatchPlayerView({
     ? playableChannels.find((ch) => ch.id !== playerState.channelId)
     : undefined
 
-  const sortedEpisodes = [...episodes].sort((a, b) => a.ep - b.ep)
+  const sortedEpisodes = sortEpisodesAscending(episodes)
   const curEpIdx = sortedEpisodes.findIndex((e) => e.ep === activeEpNum)
   const prevEpisode = !isLive && curEpIdx > 0 ? sortedEpisodes[curEpIdx - 1] : undefined
   const nextEpisode = !isLive && curEpIdx >= 0 && curEpIdx < sortedEpisodes.length - 1 ? sortedEpisodes[curEpIdx + 1] : undefined
@@ -502,7 +448,7 @@ export default function WatchPlayerView({
   )
   const epgTicks = Array.from({ length: EPG_TOTAL_MINS / 30 }, (_, i) => i * 30)
   const scrollEpgTimeline = (dir: -1 | 1) => {
-    epgScrollRef.current?.scrollBy({ left: dir * 320, behavior: 'smooth' })
+    epgScrollRef.current?.scrollBy({ left: dir * 320, behavior: tvScrollBehavior() })
   }
   const activeChannelObj = playerState.channelId
     ? liveChannels.find((c) => c.id === playerState.channelId) ??
@@ -903,7 +849,7 @@ export default function WatchPlayerView({
                     onClick={() => onSelectItem(item)}
                   >
                     <div class="cinema-q-thumb">
-                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" />
+                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
                     </div>
                     <div class="cinema-q-info">
                       <div class="cinema-q-title">{item.title}</div>

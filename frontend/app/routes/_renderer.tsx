@@ -11,7 +11,7 @@ export default jsxRenderer(({ children, title }) => {
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var ua=(navigator.userAgent||'').toLowerCase();if(window.AndroidHub||/android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback/.test(ua)){document.documentElement.classList.add('tv-mode');}}catch(e){}})();",
+              "(function(){try{var ua=(navigator.userAgent||'').toLowerCase();if(window.AndroidHub||/android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player/.test(ua)){document.documentElement.classList.add('tv-mode');}}catch(e){}})();",
           }}
         />
         <link rel="stylesheet" href="/static/styles.css" />

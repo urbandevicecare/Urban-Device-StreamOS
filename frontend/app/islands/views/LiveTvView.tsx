@@ -4,6 +4,7 @@ import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
+import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
 import FilterSelect from '../FilterSelect'
 
 export interface PlayerLaunchPayload {
@@ -42,11 +43,13 @@ export default function LiveTvView({
   onManageChannels,
   onHoverAmbient,
 }: LiveTvViewProps) {
+  const isTvEnv = isTvEnvironment()
+  const initialChannelBatch = isTvEnv ? 18 : CHANNEL_BATCH_SIZE
   const [guideFilter, setGuideFilter] = useState<'all' | 'now' | 'Sports' | 'News' | 'Movies' | 'Entertainment'>('all')
   const [channelCategory, setChannelCategory] = useState<string>('All')
-  const [visibleCount, setVisibleCount] = useState<number>(CHANNEL_BATCH_SIZE)
+  const [visibleCount, setVisibleCount] = useState<number>(initialChannelBatch)
+  const [showAllEpg, setShowAllEpg] = useState<boolean>(false)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
-  const isTvEnv = typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode')
   const FIXED_CYCLES = isTvEnv ? 1 : 2
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
@@ -79,7 +82,7 @@ export default function LiveTvView({
   const scrollTimeline = (dir: -1 | 1) => {
     const el = timelineScrollRef.current
     if (!el) return
-    el.scrollBy({ left: dir * 360, behavior: isTvEnv ? 'auto' : 'smooth' })
+    el.scrollBy({ left: dir * 360, behavior: tvScrollBehavior() })
   }
 
   const liveGuideFromEpg: Array<TvGuideProgram & { startLabel?: string; endLabel?: string }> = liveEpgRows.flatMap((row) =>
@@ -108,28 +111,31 @@ export default function LiveTvView({
     }),
   )
 
-  const orderedPrograms = rankProgramsByTaste(liveGuideFromEpg, profile).filter((p) => {
-    if (guideFilter === 'all') return true
-    if (guideFilter === 'now') return Boolean(p.isLiveNow)
-    return p.category.toLowerCase().includes(guideFilter.toLowerCase()) ||
-      p.channelName.toLowerCase().includes(guideFilter.toLowerCase())
-  })
+  const orderedPrograms = rankProgramsByTaste(liveGuideFromEpg, profile)
+    .filter((p) => {
+      if (guideFilter === 'all') return true
+      if (guideFilter === 'now') return Boolean(p.isLiveNow)
+      return p.category.toLowerCase().includes(guideFilter.toLowerCase()) ||
+        p.channelName.toLowerCase().includes(guideFilter.toLowerCase())
+    })
+    .slice(0, isTvEnv ? 16 : 60)
 
   const orderedChannels = rankChannelsByPopularityAndTaste(effectiveChannels, profile).filter(
     (ch) => channelCategory === 'All' || ch.category === channelCategory,
   ) as LiveChannelDTO[]
 
+  const visibleEpgRows = isTvEnv && !showAllEpg ? epgRows.slice(0, 12) : epgRows
   const visibleChannels = orderedChannels.slice(0, visibleCount)
   const hasMoreChannels = visibleCount < orderedChannels.length
 
   useEffect(() => {
-    setVisibleCount(CHANNEL_BATCH_SIZE)
-  }, [channelCategory])
+    setVisibleCount(initialChannelBatch)
+  }, [channelCategory, initialChannelBatch])
 
   useEffect(() => {
     const sentinel = sentinelRef.current
     const chRoot = chWallRef.current
-    if (!sentinel || !chRoot || typeof IntersectionObserver === 'undefined') return
+    if (FIXED_CYCLES <= 1 || !sentinel || !chRoot || typeof IntersectionObserver === 'undefined') return
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -145,7 +151,7 @@ export default function LiveTvView({
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [hasMoreChannels, orderedChannels.length])
+  }, [FIXED_CYCLES, hasMoreChannels, orderedChannels.length])
 
   const updateFlipDirection = (key: string, el: HTMLElement) => {
     if (isTvEnv) return
@@ -182,7 +188,7 @@ export default function LiveTvView({
   useEffect(() => {
     const hSentinel = horizSentinelRef.current
     const hRoot = horizTrackRef.current
-    if (!hSentinel || !hRoot || typeof IntersectionObserver === 'undefined') return
+    if (FIXED_CYCLES <= 1 || !hSentinel || !hRoot || typeof IntersectionObserver === 'undefined') return
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -194,12 +200,12 @@ export default function LiveTvView({
     )
     observer.observe(hSentinel)
     return () => observer.disconnect()
-  }, [primarySportsCards.length, orderedPrograms.length])
+  }, [FIXED_CYCLES, primarySportsCards.length, orderedPrograms.length])
 
   useEffect(() => {
     const rSentinel = replaySentinelRef.current
     const rRoot = replayTrackRef.current
-    if (!rSentinel || !rRoot || typeof IntersectionObserver === 'undefined') return
+    if (FIXED_CYCLES <= 1 || !rSentinel || !rRoot || typeof IntersectionObserver === 'undefined') return
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -211,7 +217,7 @@ export default function LiveTvView({
     )
     observer.observe(rSentinel)
     return () => observer.disconnect()
-  }, [secondarySportsCards.length])
+  }, [FIXED_CYCLES, secondarySportsCards.length])
 
   return (
     <div class="page-stack">
@@ -276,7 +282,7 @@ export default function LiveTvView({
               {/* Sticky Left Vertical Axis: TV Channels */}
               <div class="epg-channels-col">
                 <div class="epg-corner-cell">Channels</div>
-                {epgRows.map(({ channel }) => (
+                {visibleEpgRows.map(({ channel }) => (
                   <button
                     key={channel.id}
                     type="button"
@@ -303,7 +309,7 @@ export default function LiveTvView({
                     ))}
                   </div>
 
-                  {epgRows.map(({ channel, slots }) => (
+                  {visibleEpgRows.map(({ channel, slots }) => (
                     <div key={channel.id} class="epg-track-row">
                       <div class="epg-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
                       {slots.map((slot) => {
@@ -358,6 +364,13 @@ export default function LiveTvView({
               </div>
             </div>
           )}
+          {isTvEnv && epgRows.length > visibleEpgRows.length && (
+            <div class="grid-load-more-wrap">
+              <button type="button" class="btn-secondary" onClick={() => setShowAllEpg(true)}>
+                Show All Guide Channels ({epgRows.length - visibleEpgRows.length} more)
+              </button>
+            </div>
+          )}
         </div>
       </section>
 
@@ -403,7 +416,7 @@ export default function LiveTvView({
                       onClick={() => openStation(prog.channelId, prog.channelName, prog.title, prog.backdrop)}
                     >
                       <div class={`guide-card-bg${prog.backdrop ? '' : ' no-art'}`}>
-                        {prog.backdrop && <img src={prog.backdrop} alt={prog.title} loading="lazy" />}
+                        {prog.backdrop && <img src={prog.backdrop} alt={prog.title} loading="lazy" decoding="async" />}
                         <div class="guide-card-scrim" />
                       </div>
                       <div class="guide-card-body">
@@ -478,7 +491,38 @@ export default function LiveTvView({
         </div>
 
         <div class="row-carousel">
-          <div ref={chWallRef} class="channel-wall-track">
+          {isTvEnv ? (
+            <>
+              <div class="channels-row">
+                {visibleChannels.map((ch) => (
+                  <button
+                    key={`ch-tv-${ch.id}`}
+                    type="button"
+                    class="channel-tile"
+                    onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
+                  >
+                    <div class="channel-box">
+                      <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                      {ch.logoUrl ? (
+                        <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                      ) : (
+                        <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                      )}
+                    </div>
+                    <div class="ch-name">{ch.name}</div>
+                  </button>
+                ))}
+              </div>
+              {hasMoreChannels && (
+                <div class="grid-load-more-wrap">
+                  <button type="button" class="btn-secondary" onClick={() => setVisibleCount((c) => c + 18)}>
+                    Load More Channels ({orderedChannels.length - visibleChannels.length} remaining)
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div ref={chWallRef} class="channel-wall-track">
             {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) =>
               visibleChannels.map((ch) => {
                 const tileKey = `ch-${cycleIdx}-${ch.id}`
@@ -528,7 +572,8 @@ export default function LiveTvView({
               }),
             )}
             <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />
-          </div>
+            </div>
+          )}
         </div>
       </section>
     </div>

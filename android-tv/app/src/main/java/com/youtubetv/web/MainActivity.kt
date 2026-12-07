@@ -1110,6 +1110,7 @@ class MainActivity : Activity() {
             lastWideViewPortApplied = wantWideViewPort
             webView.settings.useWideViewPort = wantWideViewPort
             webView.settings.loadWithOverviewMode = wantWideViewPort
+            webView.settings.offscreenPreRaster = wantWideViewPort
         }
     }
 

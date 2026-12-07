@@ -115,7 +115,7 @@ export default function AnimeView({
             </div>
           </div>
           <a href={`/title/${spotlight.id}`} class="anime-split-art interactive-card">
-            <img src={spotlight.backdrop || spotlight.poster} alt={spotlight.title} />
+            <img src={spotlight.backdrop || spotlight.poster} alt={spotlight.title} decoding="async" />
           </a>
         </section>
       )}
