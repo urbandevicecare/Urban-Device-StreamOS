@@ -3509,3 +3509,49 @@ input:focus-visible,
   right: 14px;
   z-index: 14;
 }
+
+/* Android TV / Smart TV High-Performance Mode (kills expensive blur/backdrop-filter repaints) */
+html.tv-mode {
+  scroll-behavior: auto !important;
+}
+
+html.tv-mode .ambient-backdrop {
+  display: none !important;
+}
+
+html.tv-mode *,
+html.tv-mode *::before,
+html.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html.tv-mode .topbar {
+  background: rgba(9, 10, 13, 0.94);
+}
+
+html.tv-mode .player-tv-hud {
+  background: linear-gradient(to top, rgba(9, 10, 13, 0.96) 0%, rgba(9, 10, 13, 0.82) 70%, transparent 100%);
+}
+
+html.tv-mode button,
+html.tv-mode a,
+html.tv-mode [tabindex],
+html.tv-mode .interactive-card,
+html.tv-mode .poster-card,
+html.tv-mode .player-tv-btn {
+  transition: transform 0.08s linear, border-color 0.08s linear !important;
+}
+
+html.tv-mode .carousel-section,
+html.tv-mode .row-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 280px;
+}
+
+html.tv-mode button:focus-visible,
+html.tv-mode a:focus-visible,
+html.tv-mode [tabindex]:focus-visible {
+  outline: 3px solid #ffffff;
+  outline-offset: 3px;
+}

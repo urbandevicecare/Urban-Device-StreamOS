@@ -68,6 +68,7 @@ const DEFAULT_AMBIENT = 'rgba(88, 108, 148, 0.24)'
 
 function setAmbient(color: string) {
   if (typeof document !== 'undefined') {
+    if (document.documentElement.classList.contains('tv-mode')) return
     document.documentElement.style.setProperty('--ambient-color', color || DEFAULT_AMBIENT)
   }
 }

@@ -6,8 +6,27 @@ import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
 export function isTVDevice(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return false
+  if (window.AndroidHub || document.documentElement.classList.contains('tv-mode')) return true
   const ua = navigator.userAgent.toLowerCase()
-  const tvKeywords = ['android tv', 'smarttv', 'smart-tv', 'googletv', 'tizen', 'web0s', 'webos', 'firetv', 'aftb', 'aftm', 'aftt', 'appletv', 'bravia', 'viera']
+  const tvKeywords = [
+    'android tv',
+    'smarttv',
+    'smart-tv',
+    'googletv',
+    'tizen',
+    'web0s',
+    'webos',
+    'firetv',
+    'aftb',
+    'aftm',
+    'aftt',
+    'appletv',
+    'bravia',
+    'viera',
+    'playstation',
+    'cobalt',
+    'leanback',
+  ]
   if (tvKeywords.some((k) => ua.includes(k))) return true
   const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
   return coarse && window.innerWidth >= 960
@@ -220,7 +239,7 @@ export default function WatchPlayerView({
   useEffect(() => {
     const tv = isTVDevice()
     setTvFullscreen(tv)
-    if (tv && containerRef.current?.requestFullscreen) {
+    if (tv && !window.AndroidHub && containerRef.current?.requestFullscreen) {
       void containerRef.current.requestFullscreen().catch(() => {})
     }
 
