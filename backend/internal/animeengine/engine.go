@@ -26,21 +26,84 @@ const (
 )
 
 type FetchFunc func(ctx context.Context, targetURL string, headers map[string]string) (string, error)
+type ProbeFunc func(ctx context.Context, targetURL string) bool
 
 type Engine struct {
 	fetcher FetchFunc
+	prober  ProbeFunc
 	cache   cache.Store
 	mu      sync.Mutex
 }
 
 func NewEngine(store cache.Store, fetcher FetchFunc) *Engine {
+	prober := alwaysAliveProbe
 	if fetcher == nil {
 		fetcher = defaultHTTPGet
+		prober = defaultHTTPProbeAlive
 	}
 	return &Engine{
 		fetcher: fetcher,
+		prober:  prober,
 		cache:   store,
 	}
+}
+
+func alwaysAliveProbe(ctx context.Context, targetURL string) bool {
+	return true
+}
+
+func defaultHTTPProbeAlive(ctx context.Context, targetURL string) bool {
+	lower := strings.ToLower(targetURL)
+	if !strings.Contains(lower, "filelions") &&
+		!strings.Contains(lower, "vidhide") &&
+		!strings.Contains(lower, "streamwish") &&
+		!strings.Contains(lower, "dood") &&
+		!strings.Contains(lower, "mixdrop") &&
+		!strings.Contains(lower, "filemoon") &&
+		!strings.Contains(lower, "dhtpre") &&
+		!strings.Contains(lower, "vidmoly") {
+		return true
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 2800*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", userAgent)
+	client := &http.Client{Timeout: 2800 * time.Millisecond}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+		return false
+	}
+	xfo := strings.ToLower(resp.Header.Get("X-Frame-Options"))
+	if strings.Contains(xfo, "deny") || strings.Contains(xfo, "sameorigin") {
+		return false
+	}
+	csp := strings.ToLower(resp.Header.Get("Content-Security-Policy"))
+	if strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "frame-ancestors 'self'") {
+		return false
+	}
+	snippetBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
+	snippet := strings.ToLower(string(snippetBytes))
+	for _, deadMarker := range []string{
+		"file was deleted",
+		"video not found",
+		"file not found",
+		"no longer available",
+		"file has been removed",
+		"error_nofile",
+		"404 not found",
+	} {
+		if strings.Contains(snippet, deadMarker) {
+			return false
+		}
+	}
+	return true
 }
 
 func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
@@ -225,7 +288,7 @@ func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarg
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cacheKey := fmt.Sprintf("animeengine:stream:%s|%s", provider, episodeTarget)
+	cacheKey := fmt.Sprintf("animeengine:stream:v2:%s|%s", provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 		var s StreamResolution
 		if json.Unmarshal([]byte(raw), &s) == nil && len(s.URLs) > 0 {
@@ -266,30 +329,128 @@ func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarg
 	return res, nil
 }
 
+func embedHostPriority(rawURL string) int {
+	lower := strings.ToLower(rawURL)
+	switch {
+	case strings.Contains(lower, "geo.dailymotion.com") || strings.Contains(lower, "dailymotion.com"):
+		return 0
+	case strings.Contains(lower, "rumble.com") ||
+		strings.Contains(lower, "ok.ru") ||
+		strings.Contains(lower, "youtube.com") ||
+		strings.Contains(lower, "vimeo.com") ||
+		strings.Contains(lower, "mp4upload"):
+		return 1
+	case strings.Contains(lower, "filelions") ||
+		strings.Contains(lower, "vidhide") ||
+		strings.Contains(lower, "dood") ||
+		strings.Contains(lower, "mixdrop"):
+		return 3
+	default:
+		return 2
+	}
+}
+
 func (e *Engine) resolveLuciferWithMirrors(ctx context.Context, episodeURL string) *StreamResolution {
 	primaryHTML := e.safeFetch(ctx, episodeURL, map[string]string{"Referer": LDBase})
 	if primaryHTML == "" {
 		return nil
 	}
 	primary, mirrors := ParseLuciferEpisodeStream(primaryHTML)
-	if primary != nil && len(primary.URLs) > 0 {
-		return primary
+
+	bestDuration := 0
+	if primary != nil && primary.DurationSec > 0 {
+		bestDuration = primary.DurationSec
 	}
-	limit := min(2, len(mirrors))
-	for _, mirrorURL := range mirrors[:limit] {
-		if !IsValidEpisodeTarget(ProviderLD, mirrorURL) {
+
+	normEp := strings.TrimRight(episodeURL, "/")
+	var extraMirrorURLs []string
+	seenMirrors := map[string]bool{normEp: true, normEp + "/v/1": true}
+	for _, m := range mirrors {
+		trimmed := strings.TrimRight(strings.TrimSpace(m), "/")
+		if trimmed == "" || seenMirrors[trimmed] || !IsValidEpisodeTarget(ProviderLD, m) {
 			continue
 		}
-		mirrorHTML := e.safeFetch(ctx, mirrorURL, map[string]string{"Referer": episodeURL})
-		if mirrorHTML == "" {
-			continue
-		}
-		mirrorStream, _ := ParseLuciferEpisodeStream(mirrorHTML)
-		if mirrorStream != nil && len(mirrorStream.URLs) > 0 {
-			return mirrorStream
+		seenMirrors[trimmed] = true
+		extraMirrorURLs = append(extraMirrorURLs, m)
+		if len(extraMirrorURLs) >= 3 {
+			break
 		}
 	}
-	return nil
+
+	mirrorResults := make([]*StreamResolution, len(extraMirrorURLs))
+	if len(extraMirrorURLs) > 0 {
+		var wg sync.WaitGroup
+		for idx, mirrorURL := range extraMirrorURLs {
+			wg.Add(1)
+			go func(i int, target string) {
+				defer wg.Done()
+				fCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				htmlBody := e.safeFetch(fCtx, target, map[string]string{"Referer": episodeURL})
+				if htmlBody == "" {
+					return
+				}
+				parsed, _ := ParseLuciferEpisodeStream(htmlBody)
+				mirrorResults[i] = parsed
+			}(idx, mirrorURL)
+		}
+		wg.Wait()
+	}
+
+	urlSeen := make(map[string]bool)
+	var candidates []string
+	addCand := func(res *StreamResolution) {
+		if res == nil {
+			return
+		}
+		if bestDuration == 0 && res.DurationSec > 0 {
+			bestDuration = res.DurationSec
+		}
+		for _, u := range res.URLs {
+			if u != "" && !urlSeen[u] {
+				urlSeen[u] = true
+				candidates = append(candidates, u)
+			}
+		}
+	}
+	addCand(primary)
+	for _, mr := range mirrorResults {
+		addCand(mr)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return embedHostPriority(candidates[i]) < embedHostPriority(candidates[j])
+	})
+
+	alive := make([]bool, len(candidates))
+	var probeWg sync.WaitGroup
+	for idx, rawURL := range candidates {
+		probeWg.Add(1)
+		go func(i int, target string) {
+			defer probeWg.Done()
+			alive[i] = e.prober(ctx, target)
+		}(idx, rawURL)
+	}
+	probeWg.Wait()
+
+	finalURLs := make([]string, 0, len(candidates))
+	for idx, rawURL := range candidates {
+		if alive[idx] {
+			finalURLs = append(finalURLs, rawURL)
+		}
+	}
+	if len(finalURLs) == 0 {
+		return nil
+	}
+
+	return &StreamResolution{
+		StreamType:  "iframe",
+		URLs:        finalURLs,
+		DurationSec: bestDuration,
+	}
 }
 
 func hasPriorityTag(tags []string, want string) bool {

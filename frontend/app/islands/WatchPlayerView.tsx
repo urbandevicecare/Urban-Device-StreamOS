@@ -800,7 +800,9 @@ export default function WatchPlayerView({
                       <button
                         key={`${ep.season}-${ep.ep}`}
                         type="button"
-                        class={`cinema-ep-btn interactive-card${isActive ? ' active' : ''}`}
+                        class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}`}
+                        title={ep.title}
+                        aria-label={`Episode ${ep.ep}: ${ep.title}`}
                         onClick={() => {
                           if (ep.target && mediaItem?.provider && mediaItem.detailUrl) {
                             void resolveEpisodeTarget(
@@ -828,7 +830,6 @@ export default function WatchPlayerView({
                         <span class="cinema-ep-num">
                           {isWatched ? '✓ ' : ''}EP {ep.ep}
                         </span>
-                        <span class="cinema-ep-title">{ep.title}</span>
                       </button>
                     )
                   })}

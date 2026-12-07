@@ -126,3 +126,43 @@ func TestParsersAndEngine(t *testing.T) {
 			ScoreCatalogItem(activeSeries, 0), ScoreCatalogItem(oldMovie, 0))
 	}
 }
+
+func TestResolveLuciferWithMirrorsCollectsAndPrioritizesWorkingMirrors(t *testing.T) {
+	store := cache.NewMemoryStore()
+	eng := NewEngine(store, func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		if targetURL == "https://luciferdonghua.in/swallowed-ep-1/" {
+			return `
+<div id="pembed">
+  <iframe src="https://filelions.online/v/dead404"></iframe>
+</div>
+<div class="item video-nav"></div>
+<option value="https://luciferdonghua.in/swallowed-ep-1/v/1/">Mirror 1</option>
+<option value="https://luciferdonghua.in/swallowed-ep-1/v/2/">Mirror 2</option>
+`, nil
+		}
+		if targetURL == "https://luciferdonghua.in/swallowed-ep-1/v/2/" {
+			return `
+<div id="pembed">
+  <meta itemprop="duration" content="P943S">
+  <meta itemprop="embedUrl" content="https://geo.dailymotion.com/player/xbj0x.html?video=k5GhsaYewN5FWHzwjGG">
+</div>
+<div class="item video-nav"></div>
+`, nil
+		}
+		return "", nil
+	})
+	eng.prober = func(ctx context.Context, targetURL string) bool {
+		return !strings.Contains(targetURL, "dead404")
+	}
+
+	res, err := eng.ResolveEpisodeStream(context.Background(), ProviderLD, "https://luciferdonghua.in/swallowed-ep-1/", "https://luciferdonghua.in/anime/swallowed/")
+	if err != nil {
+		t.Fatalf("expected resolved stream, got error: %v", err)
+	}
+	if len(res.URLs) != 1 || !strings.Contains(res.URLs[0], "geo.dailymotion.com") {
+		t.Fatalf("expected dead filelions dropped and dailymotion selected, got: %+v", res.URLs)
+	}
+	if res.DurationSec != 943 {
+		t.Fatalf("expected mirror duration 943, got %d", res.DurationSec)
+	}
+}

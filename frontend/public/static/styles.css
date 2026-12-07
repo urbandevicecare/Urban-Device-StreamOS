@@ -3747,9 +3747,25 @@ input:focus-visible,
 }
 
 .cinema-episodes-grid.detail-episodes-grid {
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+  gap: 8px;
   max-height: none;
   overflow: visible;
+}
+
+.cinema-ep-btn.compact-ep-pill {
+  padding: 7px 10px;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 34px;
+}
+
+.cinema-ep-btn.compact-ep-pill .cinema-ep-num {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .cinema-ep-btn.is-watched {

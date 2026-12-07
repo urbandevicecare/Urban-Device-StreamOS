@@ -53,7 +53,7 @@ var (
 	ldEpListItemRe   = regexp.MustCompile(`(?i)<li[^>]*data-index=["']\d+["'][^>]*>[\s\S]*?<a[^>]+href=["'](https://luciferdonghua\.in/[^"']+)["'][^>]*>[\s\S]*?<div\s+class=["']epl-num["'][^>]*>([^<]+)</div>[\s\S]*?<div\s+class=["']epl-title["'][^>]*>([^<]+)</div>`)
 
 	ldMetaEmbedRe    = regexp.MustCompile(`(?i)<meta\s+itemprop=["']embedUrl["']\s+content=["'](https?://[^"']+)["']`)
-	ldIframeSrcRe    = regexp.MustCompile(`(?i)<iframe[^>]+src=["'](https?://[^"']+)["']`)
+	ldIframeSrcRe    = regexp.MustCompile(`(?i)<iframe[^>]+(?:data-src|src)=["'](https?://[^"']+)["']`)
 	ldDMScriptRe     = regexp.MustCompile(`(?i)<script[^>]+src=["']https://geo\.dailymotion\.com/player/([a-zA-Z0-9]+)\.js["'][^>]+data-video=["']([a-zA-Z0-9]+)["']`)
 	ldDurationMetaRe = regexp.MustCompile(`(?i)<meta\s+itemprop=["']duration["']\s+content=["']P(\d+)S["']`)
 	ldMirrorOptRe    = regexp.MustCompile(`(?i)<option[^>]+value=["'](https://luciferdonghua\.in/[^"']+/v/\d+/?)["']`)

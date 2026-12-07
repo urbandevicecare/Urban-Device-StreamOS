@@ -169,8 +169,39 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     data: { title: string; subtitle: string; progress: number; timeText: string },
     ep?: Episode & { target?: string },
   ) => {
-    const orderedAsc = sortEpisodesAscending(episodesState)
-    const targetEp = ep ?? orderedAsc[0] ?? episodesState[0]
+    let activeEps = episodesState
+    if (activeEps.length === 0 && (item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
+      setResolving(true)
+      setPlayerError('')
+      setPlayerState({
+        ...data,
+        backdrop: item.backdrop || item.poster,
+        mediaItemId: item.id,
+        mediaItem: item,
+        episodes: [],
+        activeEpNum: 1,
+      })
+      try {
+        const res = await ApiClient.getAnimeDetails(item.provider, item.detailUrl)
+        const mapped = (res.details?.episodes ?? []).map((e: AnimeEpisodeDTO) => ({
+          season: 1,
+          ep: e.numericNum || 1,
+          title: e.title,
+          duration: e.timeAgo || '24m',
+          progress: 0,
+          target: e.target,
+        }))
+        if (mapped.length > 0) {
+          activeEps = mapped
+          setEpisodesState(mapped)
+        }
+      } catch {
+        // Fallback to direct mediaItem.sources below
+      }
+    }
+
+    const orderedAsc = sortEpisodesAscending(activeEps)
+    const targetEp = ep ?? orderedAsc[0] ?? activeEps[0]
     const epNum = targetEp?.ep ?? 1
     const epSeason = targetEp?.season ?? activeSeason
 
@@ -180,10 +211,11 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     setResolving(Boolean(targetEp?.target && (item.provider === 'ah' || item.provider === 'ld')))
     setPlayerState({
       ...data,
+      subtitle: targetEp ? `S${targetEp.season} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
       backdrop: item.backdrop || item.poster,
       mediaItemId: item.id,
       mediaItem: item,
-      episodes: episodesState,
+      episodes: activeEps,
       activeEpNum: epNum,
       streamUrl: undefined,
       sourceType: undefined,
@@ -194,7 +226,8 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
     }
 
-    const outcome = await resolveEpisodePlayback({
+    let resolvedEp = targetEp
+    let outcome = await resolveEpisodePlayback({
       provider: item.provider,
       target: targetEp?.target,
       referer: item.detailUrl ?? '',
@@ -204,6 +237,39 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
       fallbackEpNum: epNum,
     })
 
+    // When clicking general PLAY and Ep 1 has only dead embeds, fall back to latest episode or synced sources
+    if (!ep && (!outcome.ok || outcome.urls.length === 0)) {
+      const latestEp = activeEps[0]
+      if (latestEp && latestEp.ep !== epNum && latestEp.target && (item.provider === 'ah' || item.provider === 'ld')) {
+        const latestOutcome = await resolveEpisodePlayback({
+          provider: item.provider,
+          target: latestEp.target,
+          referer: item.detailUrl ?? '',
+          mediaItem: item,
+          episode: latestEp,
+          fallbackSeason: latestEp.season ?? epSeason,
+          fallbackEpNum: latestEp.ep,
+        })
+        if (latestOutcome.ok && latestOutcome.urls.length > 0) {
+          resolvedEp = latestEp
+          outcome = latestOutcome
+          setActiveEpNum(latestEp.ep)
+        }
+      }
+      if ((!outcome.ok || outcome.urls.length === 0) && item.sources && item.sources.length > 0) {
+        const srcUrls = item.sources.map((s) => s.url).filter(Boolean)
+        if (srcUrls.length > 0) {
+          outcome = {
+            ok: true,
+            urls: srcUrls,
+            sourceType: item.sources[0].sourceType,
+          }
+          const srcEp = item.sources[0].episode ?? epNum
+          setActiveEpNum(srcEp)
+        }
+      }
+    }
+
     setResolving(false)
     if (!outcome.ok || outcome.urls.length === 0) {
       setMirrors([])
@@ -212,15 +278,16 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
     }
     setMirrors(outcome.urls)
     setActiveMirrorIdx(0)
+    const activeNum = resolvedEp?.ep ?? epNum
     setPlayerState((prev) =>
       prev
         ? {
             ...prev,
-            subtitle: targetEp ? `S${targetEp.season} E${targetEp.ep} • ${targetEp.title}` : prev.subtitle,
+            subtitle: resolvedEp ? `S${resolvedEp.season} E${resolvedEp.ep} • ${resolvedEp.title}` : prev.subtitle,
             streamUrl: outcome.urls[0],
             sourceType: outcome.sourceType,
             mirrors: outcome.urls,
-            activeEpNum: epNum,
+            activeEpNum: activeNum,
           }
         : prev,
     )
@@ -666,8 +733,9 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                   <button
                     key={rowKey}
                     type="button"
-                    class={`cinema-ep-btn interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
-                    title="Click to play • Right-click to toggle watched"
+                    class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
+                    title={`${ep.title} • Click to play • Right-click to toggle watched`}
+                    aria-label={`Episode ${ep.ep}: ${ep.title}`}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       toggleWatched(ep.season, ep.ep)
@@ -675,9 +743,8 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                     onClick={() => playEpisodeObj(ep)}
                   >
                     <span class="cinema-ep-num">
-                      {isWatched ? '✓ ' : inProgress ? `${effProg}% • ` : ''}EP {ep.ep}
+                      {isWatched ? '✓ ' : ''}EP {ep.ep}
                     </span>
-                    <span class="cinema-ep-title">{ep.title}</span>
                   </button>
                 )
               })}
