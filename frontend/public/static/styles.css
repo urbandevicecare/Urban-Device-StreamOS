@@ -687,11 +687,20 @@ input:focus-visible,
 }
 
 .movies-tall-grid,
-.poster-grid,
-.suggestions-grid {
+.poster-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
   gap: 22px;
+}
+
+.suggestions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 16px;
+}
+
+.suggestions-grid .poster-name {
+  font-size: 13px;
 }
 
 /* Shared Interactive Card + Hover Animation & Info Overlay */
