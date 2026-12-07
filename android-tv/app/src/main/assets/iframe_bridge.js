@@ -18,9 +18,30 @@
 
   const trackedVideos = new Set();
   const shadowRoots = new Set();
+  const styledShadowRoots = new Set();
   let activeVideo = null;
   let lastEmitTs = 0;
   let nativeUiHidden = false;
+  let autoStartActive = true;
+  let userMuted = false;
+  let clickedStartOverlay = false;
+  let pendingPlayCmd = false;
+
+  const CLEAN_EMBED_CSS =
+    '.vjs-control-bar,.vjs-big-play-button,.jw-controls,.jw-display,.plyr__controls,.plyr__control--overlaid,' +
+    '.dmp_Controls,.dmp_TopBar,.dmp_StartScreen,.audio_player_controls,' +
+    '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
+    'body,html{cursor:none!important;}';
+
+  function injectCleanStyleIntoRoot(root) {
+    if (!root || styledShadowRoots.has(root)) return;
+    try {
+      const style = document.createElement('style');
+      style.textContent = CLEAN_EMBED_CSS;
+      root.appendChild(style);
+      styledShadowRoots.add(root);
+    } catch (_) {}
+  }
 
   // Capture open and closed Shadow DOM roots created by embed players (Dailymotion, Plyr, JW, etc.)
   if (typeof Element !== 'undefined' && Element.prototype && Element.prototype.attachShadow) {
@@ -28,19 +49,27 @@
     Element.prototype.attachShadow = function (init) {
       const root = origAttachShadow.call(this, init);
       shadowRoots.add(root);
+      if (nativeUiHidden) {
+        injectCleanStyleIntoRoot(root);
+      }
       return root;
     };
   }
 
   function hideEmbedChromeOnce() {
-    if (nativeUiHidden || !document.head) return;
-    nativeUiHidden = true;
-    const style = document.createElement('style');
-    style.id = '__streamos_clean_embed';
-    style.textContent =
-      '.vjs-control-bar,.jw-controls,.jw-display,.plyr__controls,.dmp_Controls,.dmp_TopBar,[class*="control-bar"]{opacity:0!important;pointer-events:none!important;}' +
-      'body,html{cursor:none!important;}';
-    document.head.appendChild(style);
+    if (!nativeUiHidden) {
+      const target = document.head || document.documentElement;
+      if (target) {
+        nativeUiHidden = true;
+        try {
+          const style = document.createElement('style');
+          style.id = '__streamos_clean_embed';
+          style.textContent = CLEAN_EMBED_CSS;
+          target.appendChild(style);
+        } catch (_) {}
+      }
+    }
+    shadowRoots.forEach(injectCleanStyleIntoRoot);
   }
 
   function emitTelemetry(v, reqId, force) {
@@ -79,6 +108,68 @@
     } catch (_) {}
   }
 
+  function ensureUnmuted(v) {
+    if (!v || userMuted) return;
+    try {
+      if (v.muted) v.muted = false;
+      if (Number.isFinite(v.volume) && v.volume === 0) v.volume = 1;
+    } catch (_) {}
+  }
+
+  function tryClickStartOverlay() {
+    if (clickedStartOverlay || !autoStartActive || typeof document === 'undefined') return false;
+    const selectors = [
+      '.dmp_StartScreen button',
+      'button[aria-label*="Play" i]',
+      '[data-testid="play-button"]',
+      '.vjs-big-play-button',
+      '.jw-icon-display',
+      '.plyr__control--overlaid',
+    ];
+    for (let i = 0; i < selectors.length; i++) {
+      try {
+        const btn = document.querySelector(selectors[i]);
+        if (btn && typeof btn.click === 'function') {
+          clickedStartOverlay = true;
+          btn.click();
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  function safePlay(v, reqId, allowMutedFallback) {
+    if (!v) return;
+    if (v.ended) {
+      try {
+        v.currentTime = 0;
+      } catch (_) {}
+    }
+    ensureUnmuted(v);
+    try {
+      const p = v.play();
+      if (p && typeof p.then === 'function') {
+        p.then(function () {
+          ensureUnmuted(v);
+          emitTelemetry(v, reqId, true);
+        }).catch(function () {
+          if (allowMutedFallback !== false) {
+            try {
+              v.muted = true;
+              const p2 = v.play();
+              if (p2 && typeof p2.catch === 'function') p2.catch(function () {});
+            } catch (_) {}
+          }
+          try {
+            window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
+          } catch (_) {}
+          emitTelemetry(v, reqId, true);
+        });
+      }
+    } catch (_) {}
+  }
+
   function bindMediaElement(el) {
     if (!el || el.tagName !== 'VIDEO' || trackedVideos.has(el)) return;
     trackedVideos.add(el);
@@ -92,14 +183,24 @@
       'playing',
       'pause',
       'seeked',
+      'progress',
       'volumechange',
       'ended',
     ];
     for (let i = 0; i < immediateEvents.length; i++) {
+      const evName = immediateEvents[i];
       el.addEventListener(
-        immediateEvents[i],
+        evName,
         function () {
           activeVideo = el;
+          if (autoStartActive && !userMuted) {
+            if (evName === 'volumechange' || evName === 'play' || evName === 'playing') {
+              ensureUnmuted(el);
+            }
+            if ((evName === 'loadedmetadata' || evName === 'canplay') && el.paused && !el.ended) {
+              safePlay(el, '', false);
+            }
+          }
           emitTelemetry(el, '', true);
         },
         { passive: true }
@@ -109,11 +210,18 @@
       'timeupdate',
       function () {
         activeVideo = el;
+        if (autoStartActive && !userMuted && el.muted) {
+          ensureUnmuted(el);
+        }
         emitTelemetry(el, '', false);
       },
       { passive: true }
     );
 
+    if ((autoStartActive || pendingPlayCmd) && el.paused && (el.readyState >= 1 || el.currentSrc || el.src)) {
+      pendingPlayCmd = false;
+      safePlay(el, '', false);
+    }
     emitTelemetry(el, '', true);
   }
 
@@ -122,6 +230,9 @@
     const origPlay = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
       bindMediaElement(this);
+      if (autoStartActive && !userMuted && this.tagName === 'VIDEO') {
+        ensureUnmuted(this);
+      }
       return origPlay.apply(this, arguments);
     };
 
@@ -182,59 +293,45 @@
     }
   }
 
-  function safePlay(v, reqId) {
-    if (!v) return;
-    if (v.ended) {
-      try {
-        v.currentTime = 0;
-      } catch (_) {}
-    }
-    try {
-      const p = v.play();
-      if (p && typeof p.then === 'function') {
-        p.then(function () {
-          emitTelemetry(v, reqId, true);
-        }).catch(function () {
-          // Retry muted if autoplay policy blocked unmuted play, and ask native host for center tap
-          try {
-            v.muted = true;
-            const p2 = v.play();
-            if (p2 && typeof p2.catch === 'function') p2.catch(function () {});
-          } catch (_) {}
-          try {
-            window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
-          } catch (_) {}
-          emitTelemetry(v, reqId, true);
-        });
-      }
-    } catch (_) {}
-  }
-
   function executeCommand(cmdObj) {
     if (!cmdObj || typeof cmdObj.cmd !== 'string') return;
     relayToChildFrames(cmdObj);
-
-    const v = pickBestVideo();
-    if (!v) return;
 
     if (cmdObj.hideNativeUi) {
       hideEmbedChromeOnce();
     }
 
+    const v = pickBestVideo();
+    if (!v) {
+      if (cmdObj.cmd === 'play' || cmdObj.cmd === 'toggle') {
+        autoStartActive = true;
+        pendingPlayCmd = true;
+        tryClickStartOverlay();
+      }
+      return;
+    }
+
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 1e9;
     switch (cmdObj.cmd) {
       case 'play':
-        safePlay(v, cmdObj.reqId);
+        autoStartActive = true;
+        pendingPlayCmd = false;
+        userMuted = false;
+        safePlay(v, cmdObj.reqId, true);
         break;
       case 'pause':
+        autoStartActive = false;
+        pendingPlayCmd = false;
         try {
           v.pause();
         } catch (_) {}
         break;
       case 'toggle':
         if (v.paused || v.ended) {
-          safePlay(v, cmdObj.reqId);
+          autoStartActive = true;
+          safePlay(v, cmdObj.reqId, true);
         } else {
+          autoStartActive = false;
           try {
             v.pause();
           } catch (_) {}
@@ -256,12 +353,14 @@
         break;
       }
       case 'muteToggle':
-        v.muted = !v.muted;
+        userMuted = !v.muted;
+        v.muted = userMuted;
         if (!v.muted && v.volume === 0) {
           v.volume = 1;
         }
         break;
       case 'unmute':
+        userMuted = false;
         v.muted = false;
         if (v.volume === 0) v.volume = 1;
         break;
@@ -287,10 +386,17 @@
 
   const scanTimer = setInterval(function () {
     const v = pickBestVideo();
+    if (autoStartActive) {
+      if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {
+        safePlay(v, '', false);
+      } else if (!v || v.paused) {
+        tryClickStartOverlay();
+      }
+    }
     if (v) {
       emitTelemetry(v, '', false);
     }
-  }, 1000);
+  }, 600);
 
   window.addEventListener(
     'unload',

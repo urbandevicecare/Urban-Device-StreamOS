@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import vm from 'node:vm'
+import { buildIframeCommandMessages, enhanceIframeEmbedUrl, parseIframeMessage } from './iframeBridge.ts'
+
+describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () => {
+  it('autostarts async video unmuted, hides chrome, and executes all parent TV remote commands', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const bridgePath = path.resolve(testDir, '../../../android-tv/app/src/main/assets/iframe_bridge.js')
+    const bridgeCode = fs.readFileSync(bridgePath, 'utf8')
+
+    const postedToTop: unknown[] = []
+    const messageListeners: Array<(ev: { data: unknown }) => void> = []
+    const appendedHeadNodes: Array<{ id?: string; textContent?: string }> = []
+    const appendedShadowNodes: Array<{ textContent?: string }> = []
+
+    const videoListeners = new Map<string, Array<() => void>>()
+    let playCallCount = 0
+    const mockVideo = {
+      tagName: 'VIDEO',
+      isConnected: true,
+      readyState: 4,
+      currentSrc: 'https://cdn.example.com/video.m3u8',
+      src: 'https://cdn.example.com/video.m3u8',
+      paused: true,
+      ended: false,
+      muted: true, // simulates embed initializing video muted
+      volume: 1,
+      currentTime: 25,
+      duration: 600,
+      videoWidth: 1920,
+      videoHeight: 1080,
+      buffered: { length: 1, end: () => 120 },
+      addEventListener(name: string, fn: () => void) {
+        const list = videoListeners.get(name) ?? []
+        list.push(fn)
+        videoListeners.set(name, list)
+      },
+      play() {
+        playCallCount++
+        this.paused = false
+        for (const fn of videoListeners.get('play') ?? []) fn()
+        return Promise.resolve()
+      },
+      pause() {
+        this.paused = true
+        for (const fn of videoListeners.get('pause') ?? []) fn()
+      },
+    }
+
+    const fakeVideos: Array<typeof mockVideo> = []
+    const fakeShadowRoot = {
+      querySelectorAll: () => [],
+      appendChild(node: { textContent?: string }) {
+        appendedShadowNodes.push(node)
+      },
+    }
+    class FakeElement {
+      attachShadow(_init: unknown) {
+        return fakeShadowRoot
+      }
+    }
+    class FakeMediaElement {
+      play() {
+        return Promise.resolve()
+      }
+      load() {}
+    }
+
+    const sandboxWindow: Record<string, unknown> = {
+      frames: [],
+      location: { hostname: 'geo.dailymotion.com' },
+      addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') messageListeners.push(fn)
+      },
+      top: {
+        location: { hostname: 'streamos.urbandevicecare.co.uk' },
+        postMessage(msg: unknown) {
+          postedToTop.push(msg)
+        },
+      },
+    }
+
+    let scheduledInterval: (() => void) | null = null
+    const ctx = vm.createContext({
+      window: sandboxWindow,
+      Element: FakeElement,
+      HTMLMediaElement: FakeMediaElement,
+      document: {
+        readyState: 'complete',
+        head: {
+          appendChild(node: { id?: string; textContent?: string }) {
+            appendedHeadNodes.push(node)
+          },
+        },
+        documentElement: { appendChild() {} },
+        createElement: () => ({ id: '', textContent: '' }),
+        querySelectorAll: (sel: string) => (sel === 'video' ? fakeVideos : []),
+        querySelector: () => null,
+      },
+      setInterval(fn: () => void) {
+        scheduledInterval = fn
+        return 1
+      },
+      clearInterval() {},
+      setTimeout(fn: () => void) {
+        fn()
+        return 1
+      },
+      Date,
+      Math,
+      Number,
+      Boolean,
+      Set,
+      Object,
+      Array,
+    })
+
+    vm.runInContext(bridgeCode, ctx)
+
+    // Create a shadow root before video mounts
+    const elem = new FakeElement() as unknown as { attachShadow: (init: unknown) => unknown }
+    elem.attachShadow({ mode: 'closed' })
+
+    // Parent sends hideNativeUi ping before <video> exists
+    for (const msg of buildIframeCommandMessages('ping', undefined, true, 0, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(appendedHeadNodes.length, 1)
+    assert.ok(appendedHeadNodes[0].textContent?.includes('.dmp_Controls'))
+    assert.equal(appendedShadowNodes.length, 1)
+
+    // Now embed creates <video> asynchronously (initially paused + muted)
+    fakeVideos.push(mockVideo)
+    assert.ok(scheduledInterval)
+    ;(scheduledInterval as () => void)()
+
+    // Must have autostarted unmuted!
+    assert.equal(playCallCount, 1)
+    assert.equal(mockVideo.paused, false)
+    assert.equal(mockVideo.muted, false)
+    assert.equal(mockVideo.volume, 1)
+
+    // Telemetry emitted back to top must parse cleanly via iframeBridge.ts
+    assert.ok(postedToTop.length >= 1)
+    const initialTel = parseIframeMessage(postedToTop[postedToTop.length - 1])
+    assert.equal(initialTel?.telemetry?.ready, true)
+    assert.equal(initialTel?.telemetry?.paused, false)
+    assert.equal(initialTel?.telemetry?.muted, false)
+    assert.equal(initialTel?.telemetry?.source, 'webview-bridge')
+
+    // Parent sends seekRelative(+10) via custom TV controls
+    for (const msg of buildIframeCommandMessages('seekRelative', 10, true, 25, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(mockVideo.currentTime, 35)
+
+    // Parent sends toggle -> pauses video
+    for (const msg of buildIframeCommandMessages('toggle', undefined, true, 35, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(mockVideo.paused, true)
+
+    // Subsequent scan timer tick must NOT auto-resume after user paused
+    ;(scheduledInterval as () => void)()
+    assert.equal(mockVideo.paused, true)
+
+    // Parent sends toggle again -> resumes video unmuted
+    for (const msg of buildIframeCommandMessages('toggle', undefined, true, 35, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(mockVideo.paused, false)
+    assert.equal(mockVideo.muted, false)
+
+    // Parent sends muteToggle -> mutes video and stays muted on scan tick
+    for (const msg of buildIframeCommandMessages('muteToggle', undefined, true, 35, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(mockVideo.muted, true)
+    ;(scheduledInterval as () => void)()
+    assert.equal(mockVideo.muted, true)
+
+    // Parent sends seekTo(180) -> seeks to 180s and reports in telemetry
+    for (const msg of buildIframeCommandMessages('seekTo', 180, true, 35, false)) {
+      for (const listener of messageListeners) listener({ data: msg })
+    }
+    assert.equal(mockVideo.currentTime, 180)
+    const finalTel = parseIframeMessage(postedToTop[postedToTop.length - 1])
+    assert.equal(finalTel?.telemetry?.currentTime, 180)
+
+    // TV Dailymotion URL includes autoplay=1, mute=0, controls=0, api=postMessage
+    const enhanced = enhanceIframeEmbedUrl('https://geo.dailymotion.com/player/xdcdz.html?video=k2jDdTG7KxVp4dNqK2i', true)
+    assert.ok(enhanced.includes('autoplay=1'))
+    assert.ok(enhanced.includes('mute=0'))
+    assert.ok(enhanced.includes('controls=0'))
+    assert.ok(enhanced.includes('api=postMessage'))
+  })
+})

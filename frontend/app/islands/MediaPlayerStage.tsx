@@ -33,6 +33,7 @@ interface MediaPlayerStageProps {
   isTV?: boolean
   loading?: boolean
   errorMsg?: string
+  onTvHudVisibilityChange?: (visible: boolean) => void
   onPlaybackOk?: (url: string) => void
   onPlaybackFailed?: (reason: string, url?: string) => void
   onProgressUpdate?: (info: {
@@ -85,6 +86,7 @@ export default function MediaPlayerStage({
   isTV = false,
   loading,
   errorMsg,
+  onTvHudVisibilityChange,
   onPlaybackOk,
   onPlaybackFailed,
   onProgressUpdate,
@@ -93,21 +95,30 @@ export default function MediaPlayerStage({
 }: MediaPlayerStageProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  const tvScrubberRef = useRef<HTMLDivElement | null>(null)
   const tvPlayBtnRef = useRef<HTMLButtonElement | null>(null)
   const tvShieldRef = useRef<HTMLDivElement | null>(null)
+  const tvControlsRowRef = useRef<HTMLDivElement | null>(null)
+
   const [streamErr, setStreamErr] = useState('')
   const [iframeTelemetry, setIframeTelemetry] = useState<IframeTelemetry | null>(null)
   const [videoState, setVideoState] = useState<VideoPlaybackState>(INITIAL_VIDEO_STATE)
   const [hudVisible, setHudVisible] = useState<boolean>(true)
+  const [seekBadge, setSeekBadge] = useState<string>('')
   const [passthroughMode, setPassthroughMode] = useState<boolean>(false)
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
   const watchdogRef = useRef<number | null>(null)
   const hudTimerRef = useRef<number | null>(null)
+  const seekTimerRef = useRef<number | null>(null)
+  const tapTimerRef = useRef<number | null>(null)
   const lastProgressPingRef = useRef<number>(0)
   const lastIframeScrobbleRef = useRef<{ ts: number; paused?: boolean; stopped?: boolean }>({ ts: 0 })
   const tapSentRef = useRef<boolean>(false)
+  const userPausedRef = useRef<boolean>(false)
+  const userMutedRef = useRef<boolean>(false)
+  const mountTsRef = useRef<number>(Date.now())
 
   const tvMode =
     Boolean(isTV) ||
@@ -121,8 +132,13 @@ export default function MediaPlayerStage({
     }
   }
 
+  const updateHudVisible = (visible: boolean) => {
+    setHudVisible(visible)
+    onTvHudVisibilityChange?.(visible)
+  }
+
   const bumpTvHud = (autoHide = true) => {
-    setHudVisible(true)
+    updateHudVisible(true)
     if (hudTimerRef.current !== null) {
       window.clearTimeout(hudTimerRef.current)
       hudTimerRef.current = null
@@ -133,10 +149,42 @@ export default function MediaPlayerStage({
         const v = videoRef.current
         const videoPlaying = Boolean(v && v.readyState >= 1 && !v.paused && !v.ended)
         if (iframePlaying || videoPlaying) {
-          setHudVisible(false)
+          updateHudVisible(false)
+          const active = document.activeElement as HTMLElement | null
+          if (active && active.closest('.player-tv-controls-row')) {
+            tvScrubberRef.current?.focus()
+          }
         }
-      }, 4500)
+      }, 3800)
     }
+  }
+
+  const flashSeekBadge = (deltaSec: number) => {
+    setSeekBadge(deltaSec < 0 ? `${deltaSec}s` : `+${deltaSec}s`)
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current)
+    }
+    seekTimerRef.current = window.setTimeout(() => {
+      setSeekBadge('')
+      seekTimerRef.current = null
+    }, 850)
+  }
+
+  const triggerNativeIframeTap = () => {
+    if (!tvMode || !window.AndroidHub?.tapPlayerCenter) return
+    const shield = tvShieldRef.current
+    const iframe = iframeRef.current
+    if (shield) shield.style.pointerEvents = 'none'
+    if (iframe) iframe.style.pointerEvents = 'auto'
+    window.AndroidHub.tapPlayerCenter()
+    if (tapTimerRef.current !== null) {
+      window.clearTimeout(tapTimerRef.current)
+    }
+    tapTimerRef.current = window.setTimeout(() => {
+      if (shield) shield.style.pointerEvents = ''
+      if (iframe) iframe.style.pointerEvents = ''
+      tapTimerRef.current = null
+    }, 220)
   }
 
   const syncVideoState = () => {
@@ -208,13 +256,79 @@ export default function MediaPlayerStage({
     onPlaybackFailed?.(reason, url)
   }
 
-  // Synced Cross-Origin Iframe Telemetry Listener + Bridge Ping + Real Scrobbling
+  const toggleIframePlayPause = () => {
+    if (tvMode) bumpTvHud(true)
+    const wasPaused = telemetryRef.current ? telemetryRef.current.paused : true
+    userPausedRef.current = !wasPaused
+    if (!telemetryRef.current?.ready) {
+      triggerNativeIframeTap()
+    }
+    sendIframeCommand(wasPaused ? 'play' : 'pause')
+    sendIframeCommand('toggle')
+  }
+
+  const seekIframeRelative = (seconds: number) => {
+    if (tvMode) bumpTvHud(true)
+    flashSeekBadge(seconds)
+    sendIframeCommand('seekRelative', seconds)
+  }
+
+  const toggleIframeMute = () => {
+    if (tvMode) bumpTvHud(true)
+    userMutedRef.current = !(telemetryRef.current?.muted ?? false)
+    sendIframeCommand('muteToggle')
+  }
+
+  const toggleVideoPlayPause = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (tvMode) bumpTvHud(true)
+    if (v.paused || v.ended) {
+      userPausedRef.current = false
+      void v.play().catch(() => {})
+    } else {
+      userPausedRef.current = true
+      v.pause()
+    }
+  }
+
+  const seekVideoRelative = (seconds: number) => {
+    const v = videoRef.current
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
+    if (tvMode) bumpTvHud(true)
+    flashSeekBadge(seconds)
+    v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds))
+    syncVideoState()
+  }
+
+  const seekVideoTo = (targetSec: number) => {
+    const v = videoRef.current
+    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
+    if (tvMode) bumpTvHud(true)
+    v.currentTime = Math.max(0, Math.min(v.duration, targetSec))
+    syncVideoState()
+  }
+
+  const toggleVideoMute = () => {
+    const v = videoRef.current
+    if (!v) return
+    if (tvMode) bumpTvHud(true)
+    v.muted = !v.muted
+    userMutedRef.current = v.muted
+    syncVideoState()
+  }
+
+  // Synced Cross-Origin Iframe Telemetry Listener + Autostart With Sound + Real Scrobbling
   useEffect(() => {
     setIframeTelemetry(null)
     telemetryRef.current = null
     setPassthroughMode(false)
-    setHudVisible(true)
+    setSeekBadge('')
+    updateHudVisible(true)
     tapSentRef.current = false
+    userPausedRef.current = false
+    userMutedRef.current = false
+    mountTsRef.current = Date.now()
     lastIframeScrobbleRef.current = { ts: 0 }
 
     const url = playerData?.streamUrl
@@ -225,9 +339,13 @@ export default function MediaPlayerStage({
       const parsed = parseIframeMessage(ev.data)
       if (!parsed) return
 
-      if (parsed.needTap && tvMode && !tapSentRef.current && window.AndroidHub?.tapPlayerCenter) {
+      if (parsed.needTap && tvMode && !tapSentRef.current) {
         tapSentRef.current = true
-        window.AndroidHub.tapPlayerCenter()
+        triggerNativeIframeTap()
+        window.setTimeout(() => {
+          if (!userMutedRef.current) sendIframeCommand('unmute')
+          if (!userPausedRef.current) sendIframeCommand('play')
+        }, 280)
       }
 
       if (parsed.telemetry) {
@@ -249,6 +367,14 @@ export default function MediaPlayerStage({
         telemetryRef.current = next
         setIframeTelemetry(next)
         reportOkOnce(url)
+
+        // Ensure initial autoplay starts unmuted and auto-hides HUD cleanly once playing
+        if (next.muted && !userMutedRef.current && Date.now() - mountTsRef.current < 10000) {
+          sendIframeCommand('unmute')
+        }
+        if (tvMode && prev?.paused !== next.paused) {
+          bumpTvHud(!next.paused)
+        }
 
         // Feed real iframe telemetry into Postgres Watch History & Trakt scrobbling
         if (onProgressUpdate && next.duration > 0) {
@@ -279,10 +405,15 @@ export default function MediaPlayerStage({
 
     window.addEventListener('message', onMessage)
     const pingTimer = window.setInterval(() => {
-      if (!telemetryRef.current?.ready) {
+      const tel = telemetryRef.current
+      if (!tel?.ready) {
         sendIframeCommand('ping')
       }
-    }, 1200)
+      if (!userPausedRef.current && (!tel?.ready || tel.paused) && Date.now() - mountTsRef.current < 12000) {
+        sendIframeCommand('unmute')
+        sendIframeCommand('play')
+      }
+    }, 800)
 
     return () => {
       window.removeEventListener('message', onMessage)
@@ -290,6 +421,14 @@ export default function MediaPlayerStage({
       if (hudTimerRef.current !== null) {
         window.clearTimeout(hudTimerRef.current)
         hudTimerRef.current = null
+      }
+      if (seekTimerRef.current !== null) {
+        window.clearTimeout(seekTimerRef.current)
+        seekTimerRef.current = null
+      }
+      if (tapTimerRef.current !== null) {
+        window.clearTimeout(tapTimerRef.current)
+        tapTimerRef.current = null
       }
     }
   }, [playerData?.streamUrl, playerData?.sourceType, tvMode])
@@ -302,35 +441,18 @@ export default function MediaPlayerStage({
 
     window.hubTogglePlayPause = () => {
       if (st === 'iframe') {
-        if (tvMode) bumpTvHud(true)
-        if (!telemetryRef.current?.ready && window.AndroidHub?.tapPlayerCenter) {
-          window.AndroidHub.tapPlayerCenter()
-        }
-        sendIframeCommand('toggle')
-        return
-      }
-      if (tvMode) bumpTvHud(true)
-      const v = videoRef.current
-      if (!v) return
-      if (v.paused) {
-        void v.play().catch(() => {})
+        toggleIframePlayPause()
       } else {
-        v.pause()
+        toggleVideoPlayPause()
       }
     }
 
     window.hubSeekRelative = (seconds: number) => {
       if (st === 'iframe') {
-        if (tvMode) bumpTvHud(true)
-        if (telemetryRef.current?.ready) {
-          sendIframeCommand('seekRelative', seconds)
-        }
-        return
+        seekIframeRelative(seconds)
+      } else {
+        seekVideoRelative(seconds)
       }
-      if (tvMode) bumpTvHud(true)
-      const v = videoRef.current
-      if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-      v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds))
     }
 
     return () => {
@@ -339,20 +461,71 @@ export default function MediaPlayerStage({
     }
   }, [playerData?.streamUrl, playerData?.sourceType, tvMode, passthroughMode])
 
-  // Auto-focus custom TV controls when a player stream mounts
+  // Auto-focus YouTube-style scrubber when player mounts on TV, and guarantee D-Pad keys never get lost
   useEffect(() => {
     if (!tvMode || loading || !playerData?.streamUrl || passthroughMode) return
-    const t = window.setTimeout(() => {
-      const target = tvPlayBtnRef.current ?? tvShieldRef.current
+    const focusTimer = window.setTimeout(() => {
+      const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
       target?.focus()
     }, 120)
-    return () => window.clearTimeout(t)
+
+    const st = playerData.sourceType
+    const onWindowKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null
+      if (active) {
+        if (
+          active.tagName === 'INPUT' ||
+          active.tagName === 'SELECT' ||
+          active.tagName === 'TEXTAREA' ||
+          active.closest('.cinema-topbar') ||
+          active.closest('.player-tv-controls-row') ||
+          active.closest('.cinema-episodes-panel') ||
+          active.closest('.cinema-sidebar')
+        ) {
+          if (active.closest('.player-tv-controls-row')) {
+            bumpTvHud(true)
+          }
+          return
+        }
+      }
+
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        if (st === 'iframe') seekIframeRelative(-10)
+        else seekVideoRelative(-10)
+        tvScrubberRef.current?.focus()
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault()
+        if (st === 'iframe') seekIframeRelative(10)
+        else seekVideoRelative(10)
+        tvScrubberRef.current?.focus()
+      } else if (e.key === ' ' || e.key === 'MediaPlayPause' || e.key === 'Enter') {
+        e.preventDefault()
+        if (st === 'iframe') toggleIframePlayPause()
+        else toggleVideoPlayPause()
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        bumpTvHud(true)
+        tvPlayBtnRef.current?.focus()
+      } else if (e.key === 'ArrowUp') {
+        bumpTvHud(true)
+      }
+    }
+
+    window.addEventListener('keydown', onWindowKeyDown)
+    return () => {
+      window.clearTimeout(focusTimer)
+      window.removeEventListener('keydown', onWindowKeyDown)
+    }
   }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode])
 
   useEffect(() => {
     setStreamErr('')
     setVideoState(INITIAL_VIDEO_STATE)
-    setHudVisible(true)
+    setSeekBadge('')
+    updateHudVisible(true)
+    userPausedRef.current = false
+    userMutedRef.current = false
     clearWatchdog()
     const video = videoRef.current
     const url = playerData?.streamUrl
@@ -439,6 +612,166 @@ export default function MediaPlayerStage({
 
   const combinedErr = errorMsg || streamErr
 
+  const renderYoutubeMinimalHud = (opts: {
+    ready: boolean
+    paused: boolean
+    muted: boolean
+    isLive: boolean
+    curSec: number
+    durSec: number
+    bufPct: number
+    fillPct: number
+    onTogglePlay: () => void
+    onSeekRelative: (seconds: number) => void
+    onSeekTo: (targetSec: number) => void
+    onToggleMute: () => void
+    onEnterEmbedUi?: () => void
+  }) => {
+    const canSeek = opts.durSec > 0 && !opts.isLive
+    const clockText = opts.isLive
+      ? 'LIVE'
+      : opts.ready
+        ? `${formatMediaClock(opts.curSec)} / ${opts.durSec > 0 ? formatMediaClock(opts.durSec) : '--:--'}`
+        : 'Loading…'
+
+    const handleScrubberClick = (e: MouseEvent) => {
+      if (!canSeek) return
+      const el = e.currentTarget as HTMLDivElement
+      const rect = el.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+      opts.onSeekTo(ratio * opts.durSec)
+    }
+
+    return (
+      <>
+        <div
+          ref={tvShieldRef}
+          class="player-tv-shield"
+          tabIndex={-1}
+          aria-label="TV Remote Control Stage"
+          onClick={opts.onTogglePlay}
+        />
+
+        {seekBadge && (
+          <div class="yt-tv-seek-toast" aria-live="polite">
+            {seekBadge}
+          </div>
+        )}
+
+        <div class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}>
+          <div class="player-tv-hud-top">
+            <span class="player-tv-clock">
+              {opts.isLive && <span class="yt-live-dot">● </span>}
+              {clockText}
+            </span>
+          </div>
+
+          <div
+            ref={tvScrubberRef}
+            class="player-tv-scrubber yt-scrubber"
+            role="slider"
+            tabIndex={0}
+            aria-label="Seek timeline"
+            aria-disabled={!canSeek}
+            aria-valuemin={0}
+            aria-valuemax={Math.round(opts.durSec)}
+            aria-valuenow={Math.round(opts.curSec)}
+            onClick={handleScrubberClick}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft') {
+                e.preventDefault()
+                e.stopPropagation()
+                opts.onSeekRelative(-10)
+              } else if (e.key === 'ArrowRight') {
+                e.preventDefault()
+                e.stopPropagation()
+                opts.onSeekRelative(10)
+              } else if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                e.stopPropagation()
+                opts.onTogglePlay()
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                e.stopPropagation()
+                bumpTvHud(true)
+                tvPlayBtnRef.current?.focus()
+              }
+            }}
+          >
+            <div class="player-tv-scrubber-track yt-track">
+              <div class="player-tv-scrubber-buffered" style={`width: ${opts.bufPct}%`} />
+              <div class="player-tv-scrubber-fill yt-fill" style={`width: ${opts.fillPct}%`} />
+            </div>
+            {canSeek && <div class="yt-scrubber-thumb" style={`left: ${opts.fillPct}%`} />}
+          </div>
+
+          <div
+            ref={tvControlsRowRef}
+            class="player-tv-controls-row yt-controls-row"
+            onKeyDown={(e) => {
+              bumpTvHud(true)
+              if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                e.stopPropagation()
+                tvScrubberRef.current?.focus()
+              }
+            }}
+          >
+            <div class="player-tv-controls-group">
+              <button
+                ref={tvPlayBtnRef}
+                type="button"
+                class="yt-tv-icon-btn primary"
+                aria-label={opts.paused ? 'Play' : 'Pause'}
+                onClick={opts.onTogglePlay}
+              >
+                {opts.paused ? (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                ) : (
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                  </svg>
+                )}
+              </button>
+
+              <button
+                type="button"
+                class="yt-tv-icon-btn"
+                aria-label={opts.muted ? 'Unmute' : 'Mute'}
+                onClick={opts.onToggleMute}
+              >
+                {opts.muted ? (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z" />
+                  </svg>
+                ) : (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" />
+                  </svg>
+                )}
+              </button>
+            </div>
+
+            {opts.onEnterEmbedUi && (
+              <div class="player-tv-controls-group">
+                <button
+                  type="button"
+                  class="yt-tv-pill-btn"
+                  onClick={opts.onEnterEmbedUi}
+                >
+                  Embed UI
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </>
+    )
+  }
+
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
     const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode)
@@ -450,50 +783,6 @@ export default function MediaPlayerStage({
     const isPaused = iframeTelemetry ? iframeTelemetry.paused : true
     const isMuted = Boolean(iframeTelemetry?.muted)
 
-    const handleScrubberClick = (e: MouseEvent) => {
-      if (!bridgeReady || durSec <= 0) return
-      const el = e.currentTarget as HTMLDivElement
-      const rect = el.getBoundingClientRect()
-      if (rect.width <= 0) return
-      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-      bumpTvHud(true)
-      sendIframeCommand('seekTo', ratio * durSec)
-    }
-
-    const handleTvKey = (e: KeyboardEvent) => {
-      if (!tvMode || passthroughMode) return
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        bumpTvHud(true)
-        if (bridgeReady) sendIframeCommand('seekRelative', -10)
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        bumpTvHud(true)
-        if (bridgeReady) sendIframeCommand('seekRelative', 10)
-      } else if (e.key === ' ' || e.key === 'MediaPlayPause') {
-        e.preventDefault()
-        bumpTvHud(true)
-        sendIframeCommand('toggle')
-      } else if (e.key === 'Enter') {
-        bumpTvHud(true)
-        if (e.target === e.currentTarget) {
-          e.preventDefault()
-          if (!bridgeReady && window.AndroidHub?.tapPlayerCenter) {
-            window.AndroidHub.tapPlayerCenter()
-          }
-          sendIframeCommand('toggle')
-        }
-      } else if (e.key === 'ArrowDown') {
-        bumpTvHud(true)
-        if (e.target === e.currentTarget && tvPlayBtnRef.current) {
-          e.preventDefault()
-          tvPlayBtnRef.current.focus()
-        }
-      } else if (e.key === 'ArrowUp') {
-        bumpTvHud(true)
-      }
-    }
-
     return (
       <div
         class="player-stage player-stage-theater"
@@ -503,145 +792,46 @@ export default function MediaPlayerStage({
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
-          class="player-iframe"
+          tabIndex={tvMode && !passthroughMode ? -1 : undefined}
+          class={tvMode && !passthroughMode ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           allowFullScreen
           onLoad={() => {
             reportOkOnce(rawIframeUrl)
-            if (tvMode) {
-              window.setTimeout(() => sendIframeCommand('ping'), 450)
-              window.setTimeout(() => sendIframeCommand('play'), 900)
-            }
+            window.setTimeout(() => {
+              sendIframeCommand('ping')
+              sendIframeCommand('unmute')
+              sendIframeCommand('play')
+            }, 300)
+            window.setTimeout(() => {
+              if (!userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
+                sendIframeCommand('unmute')
+                sendIframeCommand('play')
+              }
+            }, 1100)
           }}
           onError={() => reportFailedOnce('iframe_load_error', rawIframeUrl)}
         />
 
-        {/* On Laptop/Desktop (!tvMode), let the iframe use its own native controls directly.
-            On TV (tvMode), bind real cross-origin bridge controls with zero fake/placeholder state. */}
-        {tvMode && !passthroughMode && (
-          <>
-            <div
-              ref={tvShieldRef}
-              class="player-tv-shield"
-              tabIndex={0}
-              aria-label="TV Remote Control Stage"
-              onClick={() => {
-                bumpTvHud(true)
-                if (!bridgeReady && window.AndroidHub?.tapPlayerCenter) {
-                  window.AndroidHub.tapPlayerCenter()
-                }
-                sendIframeCommand('toggle')
-              }}
-              onKeyDown={handleTvKey}
-            />
-
-            <div class={`player-tv-hud${hudVisible ? '' : ' is-hidden'}`} onKeyDown={handleTvKey}>
-              <div class="player-tv-hud-top">
-                <span class={`player-sync-pill${bridgeReady ? ' synced' : ''}`}>
-                  {bridgeReady ? '● Controls Synced' : '◌ Syncing Embed Player…'}
-                </span>
-                <span class="player-tv-clock">
-                  {bridgeReady
-                    ? `${formatMediaClock(curSec)} / ${durSec > 0 ? formatMediaClock(durSec) : '--:--'}`
-                    : 'Waiting for video stream'}
-                </span>
-              </div>
-
-              <div
-                class="player-tv-scrubber"
-                role="slider"
-                tabIndex={bridgeReady ? 0 : -1}
-                aria-label="Seek timeline"
-                aria-disabled={!bridgeReady || durSec <= 0}
-                aria-valuemin={0}
-                aria-valuemax={Math.round(durSec)}
-                aria-valuenow={Math.round(curSec)}
-                onClick={handleScrubberClick}
-                onKeyDown={(e) => {
-                  if (!bridgeReady) return
-                  if (e.key === 'ArrowLeft') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    bumpTvHud(true)
-                    sendIframeCommand('seekRelative', -10)
-                  } else if (e.key === 'ArrowRight') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    bumpTvHud(true)
-                    sendIframeCommand('seekRelative', 10)
-                  }
-                }}
-              >
-                <div class="player-tv-scrubber-track">
-                  <div class="player-tv-scrubber-buffered" style={`width: ${bufPct}%`} />
-                  <div class="player-tv-scrubber-fill" style={`width: ${fillPct}%`} />
-                </div>
-              </div>
-
-              <div class="player-tv-controls-row">
-                <div class="player-tv-controls-group">
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    disabled={!bridgeReady}
-                    onClick={() => {
-                      bumpTvHud(true)
-                      sendIframeCommand('seekRelative', -10)
-                    }}
-                  >
-                    ⏪ -10s
-                  </button>
-                  <button
-                    ref={tvPlayBtnRef}
-                    type="button"
-                    class="player-tv-btn primary"
-                    onClick={() => {
-                      bumpTvHud(true)
-                      if (!bridgeReady && window.AndroidHub?.tapPlayerCenter) {
-                        window.AndroidHub.tapPlayerCenter()
-                      }
-                      sendIframeCommand('toggle')
-                    }}
-                  >
-                    {isPaused ? '▶ Play' : '⏸ Pause'}
-                  </button>
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    disabled={!bridgeReady}
-                    onClick={() => {
-                      bumpTvHud(true)
-                      sendIframeCommand('seekRelative', 10)
-                    }}
-                  >
-                    +10s ⏩
-                  </button>
-                </div>
-
-                <div class="player-tv-controls-group">
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    disabled={!bridgeReady}
-                    onClick={() => {
-                      bumpTvHud(true)
-                      sendIframeCommand('muteToggle')
-                    }}
-                  >
-                    {isMuted ? '🔇 Unmute' : '🔊 Mute'}
-                  </button>
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    onClick={() => setPassthroughMode(true)}
-                  >
-                    Embed UI
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
+        {tvMode && !passthroughMode &&
+          renderYoutubeMinimalHud({
+            ready: bridgeReady,
+            paused: isPaused,
+            muted: isMuted,
+            isLive: false,
+            curSec,
+            durSec,
+            bufPct,
+            fillPct,
+            onTogglePlay: toggleIframePlayPause,
+            onSeekRelative: seekIframeRelative,
+            onSeekTo: (targetSec) => {
+              bumpTvHud(true)
+              sendIframeCommand('seekTo', targetSec)
+            },
+            onToggleMute: toggleIframeMute,
+            onEnterEmbedUi: () => setPassthroughMode(true),
+          })}
 
         {tvMode && passthroughMode && (
           <button
@@ -653,7 +843,7 @@ export default function MediaPlayerStage({
               sendIframeCommand('ping')
             }}
           >
-            ← TV Remote Controls
+            ← TV Controls
           </button>
         )}
       </div>
@@ -668,78 +858,6 @@ export default function MediaPlayerStage({
     const fillPct = canSeek ? Math.max(0, Math.min(100, (curSec / durSec) * 100)) : 0
     const bufPct = canSeek ? Math.max(0, Math.min(100, (videoState.bufferedEnd / durSec) * 100)) : 0
     const isLiveStream = Boolean(playerData.channelId) || playerData.timeText === 'LIVE'
-
-    const toggleVideoPlayPause = () => {
-      const v = videoRef.current
-      if (!v) return
-      bumpTvHud(true)
-      if (v.paused || v.ended) {
-        void v.play().catch(() => {})
-      } else {
-        v.pause()
-      }
-    }
-
-    const seekVideoRelative = (seconds: number) => {
-      const v = videoRef.current
-      if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-      bumpTvHud(true)
-      v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds))
-      syncVideoState()
-    }
-
-    const seekVideoTo = (targetSec: number) => {
-      const v = videoRef.current
-      if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-      bumpTvHud(true)
-      v.currentTime = Math.max(0, Math.min(v.duration, targetSec))
-      syncVideoState()
-    }
-
-    const toggleVideoMute = () => {
-      const v = videoRef.current
-      if (!v) return
-      bumpTvHud(true)
-      v.muted = !v.muted
-      syncVideoState()
-    }
-
-    const handleVideoScrubberClick = (e: MouseEvent) => {
-      if (!canSeek) return
-      const el = e.currentTarget as HTMLDivElement
-      const rect = el.getBoundingClientRect()
-      if (rect.width <= 0) return
-      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-      seekVideoTo(ratio * durSec)
-    }
-
-    const handleVideoTvKey = (e: KeyboardEvent) => {
-      if (!tvMode) return
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault()
-        seekVideoRelative(-10)
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault()
-        seekVideoRelative(10)
-      } else if (e.key === ' ' || e.key === 'MediaPlayPause') {
-        e.preventDefault()
-        toggleVideoPlayPause()
-      } else if (e.key === 'Enter') {
-        bumpTvHud(true)
-        if (e.target === e.currentTarget) {
-          e.preventDefault()
-          toggleVideoPlayPause()
-        }
-      } else if (e.key === 'ArrowDown') {
-        bumpTvHud(true)
-        if (e.target === e.currentTarget && tvPlayBtnRef.current) {
-          e.preventDefault()
-          tvPlayBtnRef.current.focus()
-        }
-      } else if (e.key === 'ArrowUp') {
-        bumpTvHud(true)
-      }
-    }
 
     return (
       <div
@@ -796,103 +914,21 @@ export default function MediaPlayerStage({
             reportFailedOnce(codeStr, activeUrl)
           }}
         />
-        {tvMode && !combinedErr && (
-          <>
-            <div
-              ref={tvShieldRef}
-              class="player-tv-shield"
-              tabIndex={0}
-              aria-label="TV Remote Control Stage"
-              onClick={toggleVideoPlayPause}
-              onKeyDown={handleVideoTvKey}
-            />
-
-            <div class={`player-tv-hud${hudVisible ? '' : ' is-hidden'}`} onKeyDown={handleVideoTvKey}>
-              <div class="player-tv-hud-top">
-                <span class={`player-sync-pill${videoState.ready ? ' synced' : ''}`}>
-                  {isLiveStream ? '● Live' : videoState.paused ? '❚❚ Paused' : '● Playing'}
-                </span>
-                <span class="player-tv-clock">
-                  {canSeek
-                    ? `${formatMediaClock(curSec)} / ${formatMediaClock(durSec)}`
-                    : videoState.ready
-                      ? isLiveStream
-                        ? 'LIVE'
-                        : formatMediaClock(curSec)
-                      : 'Loading stream…'}
-                </span>
-              </div>
-
-              <div
-                class="player-tv-scrubber"
-                role="slider"
-                tabIndex={canSeek ? 0 : -1}
-                aria-label="Seek timeline"
-                aria-disabled={!canSeek}
-                aria-valuemin={0}
-                aria-valuemax={Math.round(durSec)}
-                aria-valuenow={Math.round(curSec)}
-                onClick={handleVideoScrubberClick}
-                onKeyDown={(e) => {
-                  if (!canSeek) return
-                  if (e.key === 'ArrowLeft') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    seekVideoRelative(-10)
-                  } else if (e.key === 'ArrowRight') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    seekVideoRelative(10)
-                  }
-                }}
-              >
-                <div class="player-tv-scrubber-track">
-                  <div class="player-tv-scrubber-buffered" style={`width: ${bufPct}%`} />
-                  <div class="player-tv-scrubber-fill" style={`width: ${fillPct}%`} />
-                </div>
-              </div>
-
-              <div class="player-tv-controls-row">
-                <div class="player-tv-controls-group">
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    disabled={!canSeek}
-                    onClick={() => seekVideoRelative(-10)}
-                  >
-                    ⏪ -10s
-                  </button>
-                  <button
-                    ref={tvPlayBtnRef}
-                    type="button"
-                    class="player-tv-btn primary"
-                    onClick={toggleVideoPlayPause}
-                  >
-                    {videoState.paused ? '▶ Play' : '⏸ Pause'}
-                  </button>
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    disabled={!canSeek}
-                    onClick={() => seekVideoRelative(10)}
-                  >
-                    +10s ⏩
-                  </button>
-                </div>
-
-                <div class="player-tv-controls-group">
-                  <button
-                    type="button"
-                    class="player-tv-btn"
-                    onClick={toggleVideoMute}
-                  >
-                    {videoState.muted ? '🔇 Unmute' : '🔊 Mute'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
+        {tvMode && !combinedErr &&
+          renderYoutubeMinimalHud({
+            ready: videoState.ready,
+            paused: videoState.paused,
+            muted: videoState.muted,
+            isLive: isLiveStream,
+            curSec,
+            durSec,
+            bufPct,
+            fillPct,
+            onTogglePlay: toggleVideoPlayPause,
+            onSeekRelative: seekVideoRelative,
+            onSeekTo: seekVideoTo,
+            onToggleMute: toggleVideoMute,
+          })}
         {combinedErr && (
           <div class="player-status-overlay">
             <span>{combinedErr}</span>

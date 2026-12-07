@@ -90,9 +90,16 @@ describe('Catalog & Row Visibility Rules', () => {
 
   it('syncs iframe media bridge telemetry, commands, and TV embed URL enhancement cleanly', () => {
     const dmRaw = 'https://geo.dailymotion.com/player/xdcdz.html?video=k6RuKO9OzMiPuXNm4oa'
-    assert.equal(enhanceIframeEmbedUrl(dmRaw, false), dmRaw)
+    const dmDesktop = enhanceIframeEmbedUrl(dmRaw, false)
+    assert.ok(dmDesktop.includes('autoplay=1'))
+    assert.ok(dmDesktop.includes('mute=0'))
+    assert.ok(!dmDesktop.includes('controls=0'))
+
     const dmTv = enhanceIframeEmbedUrl(dmRaw, true)
     assert.ok(dmTv.includes('autoplay=1'))
+    assert.ok(dmTv.includes('mute=0'))
+    assert.ok(dmTv.includes('controls=0'))
+    assert.ok(dmTv.includes('api=postMessage'))
 
     const parsedBridge = parseIframeMessage({
       __streamos_iframe_telemetry: {
@@ -116,7 +123,21 @@ describe('Catalog & Row Visibility Rules', () => {
     assert.equal(parsedTap?.needTap, true)
 
     const msgs = buildIframeCommandMessages('seekRelative', 10, true, 120, true)
-    assert.ok(msgs.length >= 2)
+    assert.ok(msgs.length >= 4)
+    assert.ok(msgs.some((m) => (m as { command?: string }).command === 'seek'))
+
+    const playMsgs = buildIframeCommandMessages('play', undefined, true, 0, true)
+    assert.ok(playMsgs.some((m) => (m as { command?: string }).command === 'play'))
+    assert.ok(playMsgs.some((m) => (m as { command?: string }).command === 'volume'))
+
+    const dmTime = parseIframeMessage(JSON.stringify({ event: 'timeupdate', time: 42.5, duration: 900 }))
+    assert.equal(dmTime?.telemetry?.ready, true)
+    assert.equal(dmTime?.telemetry?.currentTime, 42.5)
+    assert.equal(dmTime?.telemetry?.duration, 900)
+
+    const dmStart = parseIframeMessage(JSON.stringify({ event: 'video_start' }))
+    assert.equal(dmStart?.telemetry?.paused, false)
+
     assert.equal(formatMediaClock(866), '14:26')
     assert.equal(formatMediaClock(3725), '1:02:05')
   })

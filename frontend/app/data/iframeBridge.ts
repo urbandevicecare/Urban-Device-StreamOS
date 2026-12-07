@@ -28,20 +28,23 @@ export interface ParsedIframeMessage {
 }
 
 /**
- * Enhances known embed URLs for TV mode (e.g. autoplay + JS API enabled)
- * while leaving laptop/desktop URLs untouched so native player controls behave naturally.
+ * Enhances known embed URLs so embedded videos autostart with sound when selected,
+ * and hides native embed chrome on TV while enabling cross-origin postMessage APIs.
  */
 export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean): string {
-  if (!rawUrl || !tvMode) return rawUrl
+  if (!rawUrl) return rawUrl
   try {
     const parsed = new URL(rawUrl)
     const host = parsed.hostname.toLowerCase()
     if (host.includes('dailymotion.com')) {
-      if (!parsed.searchParams.has('autoplay')) {
-        parsed.searchParams.set('autoplay', '1')
-      }
-      if (!parsed.searchParams.has('ui-highlight')) {
-        parsed.searchParams.set('ui-highlight', 'ffffff')
+      parsed.searchParams.set('autoplay', '1')
+      parsed.searchParams.set('mute', '0')
+      parsed.searchParams.set('api', 'postMessage')
+      if (tvMode) {
+        parsed.searchParams.set('controls', '0')
+        if (!parsed.searchParams.has('ui-highlight')) {
+          parsed.searchParams.set('ui-highlight', 'ffffff')
+        }
       }
       return parsed.toString()
     }
@@ -49,12 +52,20 @@ export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean): string {
       if (parsed.pathname.includes('/embed/')) {
         parsed.searchParams.set('enablejsapi', '1')
         parsed.searchParams.set('autoplay', '1')
+        parsed.searchParams.set('mute', '0')
+        if (tvMode) {
+          parsed.searchParams.set('controls', '0')
+        }
         return parsed.toString()
       }
     }
     if (host.includes('player.vimeo.com')) {
       parsed.searchParams.set('api', '1')
       parsed.searchParams.set('autoplay', '1')
+      parsed.searchParams.set('muted', '0')
+      if (tvMode) {
+        parsed.searchParams.set('controls', '0')
+      }
       return parsed.toString()
     }
   } catch {
@@ -151,7 +162,7 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
     return { telemetry: patch }
   }
 
-  if (evName === 'play' || evName === 'playing') {
+  if (evName === 'play' || evName === 'playing' || evName === 'video_start') {
     return {
       telemetry: {
         ready: true,
@@ -178,7 +189,7 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
     }
   }
 
-  if (evName === 'ended' || evName === 'finish' || evName === 'video_end') {
+  if (evName === 'ended' || evName === 'end' || evName === 'finish' || evName === 'video_end') {
     return {
       telemetry: {
         ready: true,
@@ -186,6 +197,32 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
         ended: true,
         ...(cur !== undefined ? { currentTime: Math.max(0, cur) } : {}),
         ...(dur !== undefined && dur > 0 ? { duration: dur } : {}),
+        ts: Date.now(),
+        source: 'embed-api',
+      },
+    }
+  }
+
+  if (evName === 'playback_ready' || evName === 'apiready') {
+    return {
+      telemetry: {
+        ready: true,
+        ...(dur !== undefined && dur > 0 ? { duration: dur } : {}),
+        ts: Date.now(),
+        source: 'embed-api',
+      },
+    }
+  }
+
+  if (evName === 'volumechange' || evName === 'volume_changed') {
+    const vol = asNum(valueObj.volume)
+    const mutedFlag = typeof valueObj.muted === 'boolean' ? valueObj.muted : (vol !== undefined ? vol === 0 : undefined)
+    if (vol === undefined && mutedFlag === undefined) return null
+    return {
+      telemetry: {
+        ready: true,
+        ...(mutedFlag !== undefined ? { muted: mutedFlag } : {}),
+        ...(vol !== undefined ? { volume: vol } : {}),
         ts: Date.now(),
         source: 'embed-api',
       },
@@ -209,7 +246,7 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
 /**
  * Builds postMessage command envelopes:
  * 1) Primary StreamOS subframe bridge command (`__streamos_iframe_cmd`) for YoutubeTVWeb
- * 2) Optional standard player.js / YouTube embed fallback commands when running in external TV browsers.
+ * 2) Optional Dailymotion / player.js / YouTube embed fallback commands when running outside the WebView bridge.
  */
 export function buildIframeCommandMessages(
   cmd: IframeCommandType,
@@ -235,15 +272,29 @@ export function buildIframeCommandMessages(
     return out
   }
 
-  if (cmd === 'play' || cmd === 'pause') {
-    out.push({ context: 'player.js', version: '0.0.12', method: cmd })
-    out.push(JSON.stringify({ event: 'command', func: cmd === 'play' ? 'playVideo' : 'pauseVideo', args: [] }))
+  if (cmd === 'play') {
+    out.push({ command: 'play', parameters: [] })
+    out.push({ command: 'volume', parameters: [1] })
+    out.push({ context: 'player.js', version: '0.0.12', method: 'play' })
+    out.push(JSON.stringify({ event: 'command', func: 'playVideo', args: [] }))
+    out.push(JSON.stringify({ event: 'command', func: 'unMute', args: [] }))
+  } else if (cmd === 'pause') {
+    out.push({ command: 'pause', parameters: [] })
+    out.push({ context: 'player.js', version: '0.0.12', method: 'pause' })
+    out.push(JSON.stringify({ event: 'command', func: 'pauseVideo', args: [] }))
+  } else if (cmd === 'toggle') {
+    out.push({ command: 'togglePlay', parameters: [] })
+  } else if (cmd === 'unmute') {
+    out.push({ command: 'volume', parameters: [1] })
+    out.push(JSON.stringify({ event: 'command', func: 'unMute', args: [] }))
   } else if (cmd === 'seekTo' && typeof value === 'number') {
     const t = Math.max(0, value)
+    out.push({ command: 'seek', parameters: [t] })
     out.push({ context: 'player.js', version: '0.0.12', method: 'setCurrentTime', value: t })
     out.push(JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true] }))
   } else if (cmd === 'seekRelative' && typeof value === 'number') {
     const t = Math.max(0, currentTime + value)
+    out.push({ command: 'seek', parameters: [t] })
     out.push({ context: 'player.js', version: '0.0.12', method: 'setCurrentTime', value: t })
     out.push(JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true] }))
   }

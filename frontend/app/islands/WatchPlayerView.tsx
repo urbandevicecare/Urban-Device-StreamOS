@@ -69,6 +69,7 @@ export default function WatchPlayerView({
   const [resolving, setResolving] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [tvFullscreen, setTvFullscreen] = useState<boolean>(false)
+  const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const [adminBusy, setAdminBusy] = useState<boolean>(false)
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
   const [adminNotice, setAdminNotice] = useState<string>('')
@@ -476,7 +477,7 @@ export default function WatchPlayerView({
     <div ref={containerRef} class={tvFullscreen ? 'watch-tv-fullscreen' : 'watch-cinema-page'}>
       {/* Theater Stage (Full-width Cinema on Laptop, Full-Viewport on TV) */}
       <div class="cinema-theater-wrap">
-        <div class={tvFullscreen ? 'cinema-topbar tv-hud-overlay' : 'cinema-topbar'}>
+        <div class={tvFullscreen ? `cinema-topbar tv-hud-overlay${tvHudVisible ? '' : ' is-hidden'}` : 'cinema-topbar'}>
           <div class="cinema-topbar-left">
             <button type="button" class="btn-secondary compact-btn" onClick={() => {
               if (document.fullscreenElement) {
@@ -540,6 +541,7 @@ export default function WatchPlayerView({
             isTV={tvFullscreen || isTVDevice()}
             loading={resolving}
             errorMsg={errorMsg}
+            onTvHudVisibilityChange={setTvHudVisible}
             onPlaybackOk={handlePlaybackOk}
             onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
             onProgressUpdate={

@@ -3555,3 +3555,132 @@ html.tv-mode [tabindex]:focus-visible {
   outline: 3px solid #ffffff;
   outline-offset: 3px;
 }
+
+/* 1:1 YouTube Minimal TV Player Overlay */
+.player-iframe-tv-locked {
+  pointer-events: none;
+}
+
+.cinema-topbar.tv-hud-overlay {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.cinema-topbar.tv-hud-overlay.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-10px);
+}
+
+.player-tv-hud.yt-minimal {
+  padding: 44px 36px 26px;
+  gap: 10px;
+}
+
+.yt-live-dot {
+  color: #ff0033;
+}
+
+.yt-tv-seek-toast {
+  position: absolute;
+  left: 36px;
+  bottom: 132px;
+  z-index: 13;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 15, 15, 0.85);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+
+.player-tv-scrubber.yt-scrubber {
+  height: 22px;
+}
+
+.player-tv-scrubber.yt-scrubber:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+
+.player-tv-scrubber-track.yt-track {
+  height: 4px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: height 0.1s linear;
+}
+
+.player-tv-scrubber.yt-scrubber:focus-visible .player-tv-scrubber-track.yt-track,
+.player-tv-scrubber.yt-scrubber:hover .player-tv-scrubber-track.yt-track {
+  height: 7px;
+}
+
+.player-tv-scrubber-fill.yt-fill {
+  background: #ff0033;
+}
+
+.yt-scrubber-thumb {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ff0033;
+  transform: translate(-50%, -50%) scale(0.85);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  transition: transform 0.1s linear;
+}
+
+.player-tv-scrubber.yt-scrubber:focus-visible .yt-scrubber-thumb,
+.player-tv-scrubber.yt-scrubber:hover .yt-scrubber-thumb {
+  transform: translate(-50%, -50%) scale(1.25);
+}
+
+.yt-controls-row {
+  padding-top: 2px;
+}
+
+.yt-tv-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: transform 0.08s linear, background 0.08s linear, color 0.08s linear !important;
+}
+
+.yt-tv-icon-btn.primary {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.yt-tv-icon-btn:hover,
+.yt-tv-icon-btn:focus-visible {
+  transform: scale(1.1);
+  background: #ffffff;
+  color: #0f0f0f;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.yt-tv-pill-btn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.yt-tv-pill-btn:hover,
+.yt-tv-pill-btn:focus-visible {
+  background: #ffffff;
+  color: #0f0f0f;
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}

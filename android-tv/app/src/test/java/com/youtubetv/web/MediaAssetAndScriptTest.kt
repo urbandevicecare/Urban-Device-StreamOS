@@ -135,6 +135,10 @@ class MediaAssetAndScriptTest {
         assertTrue(bridge.contains("seekRelative"))
         assertTrue(bridge.contains("seekTo"))
         assertTrue(bridge.contains("window === window.top"))
+        assertTrue(bridge.contains("autoStartActive"))
+        assertTrue(bridge.contains("userMuted"))
+        assertTrue(bridge.contains("tryClickStartOverlay"))
+        assertTrue(bridge.contains("shadowRoots"))
     }
 
     @Test
