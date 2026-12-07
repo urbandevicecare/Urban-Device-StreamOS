@@ -658,7 +658,7 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 		}
 	}
 	applyLDHits := func(hits []LuciferSectionHit, tag string) {
-		for _, hit := range hits {
+		for hitIdx, hit := range hits {
 			id, ok := ldByNorm[hit.NormalizedTitle]
 			if !ok {
 				for normK, candID := range ldByNorm {
@@ -681,6 +681,9 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 				continue
 			}
 			it.PriorityTags = addPriorityTag(it.PriorityTags, tag)
+			if it.SectionRank == 0 || hitIdx+1 < it.SectionRank {
+				it.SectionRank = hitIdx + 1
+			}
 			if hit.EpisodeNum > it.CurrentEp {
 				it.CurrentEp = hit.EpisodeNum
 			}
@@ -755,8 +758,15 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		isNew bool
 	}
 	ranked := make([]indexedItem, 0, len(all))
-	for idx, it := range all {
-		sc := ScoreCatalogItem(it, idx)
+	providerIdx := make(map[string]int)
+	for _, it := range all {
+		provRank := providerIdx[it.Provider]
+		providerIdx[it.Provider] = provRank + 1
+		scoreRank := provRank
+		if it.SectionRank > 0 {
+			scoreRank = it.SectionRank - 1
+		}
+		sc := ScoreCatalogItem(it, scoreRank)
 		it.Badge = buildItemBadge(it)
 		epNow := max(it.CurrentEp, it.TotalEps)
 		isNew := false

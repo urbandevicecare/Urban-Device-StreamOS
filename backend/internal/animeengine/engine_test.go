@@ -279,3 +279,18 @@ func TestParseLuciferDetailsFixesCumulativeNumbersAndCombinedSeasons(t *testing.
 		t.Fatalf("expected combined S2&3 split cleanly into S3 (>26) and S2 (<=26), got %+v", det23.Episodes)
 	}
 }
+
+func TestScoreCatalogItemUsesProviderOrSectionRankNotGlobalIndex(t *testing.T) {
+	ldTop := CatalogItem{
+		ID:           "ld_swallowed-star-season-4-new",
+		Provider:     ProviderLD,
+		Type:         "series",
+		Title:        "Swallowed Star Season 4 (2023)",
+		PriorityTags: []string{"popular_today", "latest_release"},
+		SectionRank:  1,
+	}
+	score := ScoreCatalogItem(ldTop, ldTop.SectionRank-1)
+	if score < 150.0 {
+		t.Fatalf("expected homepage #1 LD release to score >= 150.0 (not clamped 35), got %.1f", score)
+	}
+}

@@ -25,6 +25,7 @@ type CatalogItem struct {
 	PriorityTags     []string `json:"priorityTags,omitempty"`
 	ReleaseYear      int      `json:"releaseYear,omitempty"`
 	LatestEpisodeURL string   `json:"latestEpisodeUrl,omitempty"`
+	SectionRank      int      `json:"-"`
 }
 
 type SyncResult struct {
