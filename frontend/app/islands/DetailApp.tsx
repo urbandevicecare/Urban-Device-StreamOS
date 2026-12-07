@@ -337,37 +337,34 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
 
   return (
     <main class="detail-view" aria-label="Title details">
-      <div class={`detail-hero${isPlayingInline ? ' is-playing' : ''}`}>
-        {!isPlayingInline && (
-          <div class="detail-backdrop">
-            <img src={item.backdrop || item.poster} alt={item.title} decoding="async" />
-          </div>
-        )}
-
-        <div class="detail-hero-left">
-          <div class="detail-header-bar">
-            <a href="/" class="back-btn">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m15 18-6-6 6-6" />
-              </svg>
-              Back
-            </a>
-          </div>
-
-          <div class="detail-content">
-            <div class="hero-badge-row">
-              <span class="badge-tag">{item.type.toUpperCase()}</span>
-              <span class="badge-genre">{item.genres.join(' • ').toUpperCase()}</span>
+      <div class="detail-top-slot">
+        {/* Poster / Backdrop Hero (closes from bottom when Play starts) */}
+        <div class={`detail-stage-panel${isPlayingInline ? ' is-exited' : ''}`} aria-hidden={isPlayingInline}>
+          <div class="detail-hero">
+            <div class="detail-backdrop">
+              <img src={item.backdrop || item.poster} alt={item.title} decoding="async" />
             </div>
-            <h1 class="detail-title" tabindex={-1}>
-              {item.title}
-            </h1>
-            <div class="hero-meta">
-              {isPlayingInline && playerState ? playerState.subtitle : metaParts.join('  •  ')}
-            </div>
-            {!isPlayingInline && <p class="detail-desc">{item.desc}</p>}
 
-            {!isPlayingInline && (
+            <div class="detail-header-bar">
+              <a href="/" class="back-btn">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+                Back
+              </a>
+            </div>
+
+            <div class="detail-content">
+              <div class="hero-badge-row">
+                <span class="badge-tag">{item.type.toUpperCase()}</span>
+                <span class="badge-genre">{item.genres.join(' • ').toUpperCase()}</span>
+              </div>
+              <h1 class="detail-title" tabindex={-1}>
+                {item.title}
+              </h1>
+              <div class="hero-meta">{metaParts.join('  •  ')}</div>
+              <p class="detail-desc">{item.desc}</p>
+
               <div class="detail-extra-meta">
                 <span>
                   Studio: <strong>{item.studio}</strong>
@@ -385,11 +382,9 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                   </span>
                 )}
               </div>
-            )}
 
-            <div class="hero-actions detail-hero-actions-row">
-              {!isPlayingInline ? (
-                (() => {
+              <div class="hero-actions detail-hero-actions-row">
+                {(() => {
                   const defaultEp = nextUnwatched
                     ? episodesState.find((ep) => ep.season === nextUnwatched.season && ep.ep === nextUnwatched.episode) ??
                       orderedAsc[0]
@@ -424,87 +419,76 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                       {playLabel}
                     </button>
                   )
-                })()
-              ) : (
-                <>
-                  <button type="button" class="btn-secondary" onClick={closePlayer}>
-                    ■ Close Player
-                  </button>
-                  <button type="button" class="btn-primary" onClick={toggleFullscreen}>
-                    {playerFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                  </button>
-                  {mirrors.length > 1 && (
-                    <FilterSelect
-                      label="Select mirror"
-                      value={String(activeMirrorIdx)}
-                      options={mirrors.map((_, idx) => ({ value: String(idx), label: `Server ${idx + 1}` }))}
-                      onChange={(val) => selectMirror(Number(val))}
-                    />
-                  )}
-                </>
-              )}
+                })()}
 
-              {isLoggedIn ? (
-                <>
-                  <button
-                    type="button"
-                    class="btn-secondary"
-                    onClick={() => {
-                      setInMyList(!inMyList)
-                      void ApiClient.toggleList(item.id, 'mylist').catch(() => {})
-                    }}
-                  >
-                    <span>{inMyList ? '✓' : '+'}</span> <span>{inMyList ? 'IN MY LIST' : 'MY LIST'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class={`btn-icon-circle${isFavorite ? ' active' : ''}`}
-                    aria-label="Toggle favorite"
-                    onClick={() => {
-                      setIsFavorite(!isFavorite)
-                      void ApiClient.toggleList(item.id, 'favorite').catch(() => {})
-                    }}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                      <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-                    </svg>
-                  </button>
-                  <select
-                    class="tv-filter-select"
-                    aria-label="Rate this title"
-                    value={String(userRating)}
-                    onChange={(e) => {
-                      const val = Number((e.target as HTMLSelectElement).value)
-                      setUserRating(val)
-                      void ApiClient.setRating(item.id, val).catch(() => {})
-                    }}
-                  >
-                    <option value="0">{userRating > 0 ? 'Clear Rating' : '★ Rate'}</option>
-                    {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
-                      <option key={n} value={String(n)}>
-                        ★ {n}/10
-                      </option>
-                    ))}
-                  </select>
-                </>
-              ) : (
-                <a href={`/account?next=${encodeURIComponent(`/title/${item.id}`)}`} class="btn-secondary">
-                  Sign in to Save
-                </a>
-              )}
+                {isLoggedIn ? (
+                  <>
+                    <button
+                      type="button"
+                      class="btn-secondary"
+                      onClick={() => {
+                        setInMyList(!inMyList)
+                        void ApiClient.toggleList(item.id, 'mylist').catch(() => {})
+                      }}
+                    >
+                      <span>{inMyList ? '✓' : '+'}</span> <span>{inMyList ? 'IN MY LIST' : 'MY LIST'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class={`btn-icon-circle${isFavorite ? ' active' : ''}`}
+                      aria-label="Toggle favorite"
+                      onClick={() => {
+                        setIsFavorite(!isFavorite)
+                        void ApiClient.toggleList(item.id, 'favorite').catch(() => {})
+                      }}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+                      </svg>
+                    </button>
+                    <select
+                      class="tv-filter-select"
+                      aria-label="Rate this title"
+                      value={String(userRating)}
+                      onChange={(e) => {
+                        const val = Number((e.target as HTMLSelectElement).value)
+                        setUserRating(val)
+                        void ApiClient.setRating(item.id, val).catch(() => {})
+                      }}
+                    >
+                      <option value="0">{userRating > 0 ? 'Clear Rating' : '★ Rate'}</option>
+                      {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+                        <option key={n} value={String(n)}>
+                          ★ {n}/10
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ) : (
+                  <a href={`/account?next=${encodeURIComponent(`/title/${item.id}`)}`} class="btn-secondary">
+                    Sign in to Save
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </div>
 
-        {isPlayingInline && playerState && (
-          <div
-            ref={playerSlotRef}
-            class={playerFullscreen ? 'detail-player-slot is-fullscreen watch-tv-fullscreen' : 'detail-player-slot'}
-          >
-            {playerFullscreen && (
-              <div class={`cinema-topbar tv-hud-overlay${tvHudVisible ? '' : ' is-hidden'}`}>
+        {/* Theater Player Drawer (slides up in-place of the poster/title when Play is clicked) */}
+        <div
+          ref={playerSlotRef}
+          class={`detail-player-drawer${isPlayingInline ? (playerFullscreen ? ' is-open watch-tv-fullscreen' : ' is-open') : ''}`}
+          aria-hidden={!isPlayingInline}
+        >
+          {isPlayingInline && playerState && (
+            <div class="cinema-theater-wrap">
+              <div class={playerFullscreen ? `cinema-topbar tv-hud-overlay${tvHudVisible ? '' : ' is-hidden'}` : 'cinema-topbar'}>
                 <div class="cinema-topbar-left">
-                  <button type="button" class="btn-secondary compact-btn" onClick={toggleFullscreen}>
+                  <button
+                    type="button"
+                    class="btn-secondary compact-btn"
+                    onClick={() => (playerFullscreen ? toggleFullscreen() : closePlayer())}
+                  >
                     ← Back
                   </button>
                   <div class="cinema-topbar-titles">
@@ -512,46 +496,80 @@ export default function DetailApp({ item, suggestions, nextEpisode }: DetailAppP
                     <span class="cinema-now-sub">{playerState.subtitle}</span>
                   </div>
                 </div>
+                <div class="cinema-topbar-right">
+                  {mirrors.length > 1 && (
+                    <div class="filter-pill" aria-label="Server mirrors">
+                      {mirrors.map((_, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          class={`filter-btn${activeMirrorIdx === idx ? ' active' : ''}`}
+                          onClick={() => selectMirror(idx)}
+                        >
+                          Server {idx + 1}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {isLoggedIn && (
+                    <button
+                      type="button"
+                      class="btn-secondary compact-btn"
+                      onClick={() => {
+                        setInMyList(!inMyList)
+                        void ApiClient.toggleList(item.id, 'mylist').catch(() => {})
+                      }}
+                    >
+                      {inMyList ? '✓ In My List' : '+ My List'}
+                    </button>
+                  )}
+                  <button type="button" class="btn-secondary compact-btn" onClick={toggleFullscreen}>
+                    {playerFullscreen ? 'Cinema View' : 'Fullscreen'}
+                  </button>
+                </div>
               </div>
-            )}
-            <MediaPlayerStage
-              playerData={playerState}
-              isTV={playerFullscreen || isTvEnvironment()}
-              isFullscreen={playerFullscreen}
-              inlineFocusScope={!playerFullscreen}
-              loading={resolving}
-              errorMsg={playerError}
-              onTvHudVisibilityChange={setTvHudVisible}
-              onToggleFullscreen={toggleFullscreen}
-              onPrevious={handlePreviousMedia}
-              onNext={handleNextMedia}
-              onPlaybackOk={(url) => {
-                void ApiClient.reportPlaybackHealth({
-                  kind: 'media',
-                  id: item.id,
-                  streamUrl: url,
-                  status: 'ok',
-                }).catch(() => {})
-              }}
-              onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
-              onProgressUpdate={
-                isLoggedIn
-                  ? (info) => {
-                      void ApiClient.recordProgress({
-                        mediaItemId: item.id,
-                        season: 1,
-                        episode: activeEpNum,
-                        progressSeconds: Math.floor(info.currentTime),
-                        durationSeconds: Math.floor(info.duration),
-                        progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
-                        action: info.action,
-                      }).catch(() => {})
-                    }
-                  : undefined
-              }
-            />
-          </div>
-        )}
+
+              <div class="cinema-theater-stage">
+                <MediaPlayerStage
+                  playerData={playerState}
+                  isTV={playerFullscreen || isTvEnvironment()}
+                  isFullscreen={playerFullscreen}
+                  inlineFocusScope={!playerFullscreen}
+                  loading={resolving}
+                  errorMsg={playerError}
+                  onTvHudVisibilityChange={setTvHudVisible}
+                  onToggleFullscreen={toggleFullscreen}
+                  onPrevious={handlePreviousMedia}
+                  onNext={handleNextMedia}
+                  onPlaybackOk={(url) => {
+                    void ApiClient.reportPlaybackHealth({
+                      kind: 'media',
+                      id: item.id,
+                      streamUrl: url,
+                      status: 'ok',
+                    }).catch(() => {})
+                  }}
+                  onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
+                  onProgressUpdate={
+                    isLoggedIn
+                      ? (info) => {
+                          void ApiClient.recordProgress({
+                            mediaItemId: item.id,
+                            season: 1,
+                            episode: activeEpNum,
+                            progressSeconds: Math.floor(info.currentTime),
+                            durationSeconds: Math.floor(info.duration),
+                            progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
+                            action: info.action,
+                          }).catch(() => {})
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Compact Pill-Shaped Episodes Panel (Right-click toggles watched) */}

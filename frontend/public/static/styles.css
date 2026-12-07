@@ -3708,65 +3708,42 @@ input:focus-visible,
   outline-offset: 2px;
 }
 
-/* Unified Detail Hero In-Place Player Swap & Compact Episode Pills */
-.detail-hero-left {
+/* Unified Title Backdrop <-> Theater Player Swap & Compact Episode Pills */
+.detail-top-slot {
   position: relative;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 20px;
-  min-width: 0;
 }
 
-.detail-hero.is-playing {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.85fr) minmax(360px, 1.45fr);
-  align-items: center;
-  gap: 28px;
-  min-height: 0;
-  padding-top: 20px;
+.detail-stage-panel {
+  overflow: visible;
+  max-height: 760px;
+  opacity: 1;
+  transition: max-height 0.34s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
 }
 
-.detail-hero.is-playing .detail-header-bar {
-  margin-bottom: 4px;
-}
-
-.detail-hero.is-playing .detail-content {
-  max-width: none;
-}
-
-.detail-player-slot {
-  position: relative;
-  z-index: 3;
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  border-radius: 14px;
+.detail-stage-panel.is-exited {
   overflow: hidden;
-  background: #000000;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  max-height: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
-.detail-player-slot .player-stage,
-.detail-player-slot .player-stage-theater {
-  width: 100%;
-  height: 100%;
-  max-height: none;
-  border-radius: 0;
-  border: 0;
-}
-
-.detail-player-slot.is-fullscreen {
-  aspect-ratio: auto;
-  border-radius: 0;
-  border: 0;
-}
-
-@media (max-width: 860px) {
-  .detail-hero.is-playing {
-    grid-template-columns: 1fr;
-    gap: 18px;
+@keyframes detailPlayerSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(34px);
   }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.detail-player-drawer:not(.is-open) {
+  display: none;
+}
+
+.detail-player-drawer.is-open:not(.watch-tv-fullscreen) {
+  animation: detailPlayerSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cinema-episodes-grid.detail-episodes-grid {
@@ -3832,12 +3809,9 @@ html.tv-mode img {
   filter: none !important;
 }
 
-html.tv-mode .hero-art img,
-html.tv-mode .detail-backdrop img {
-  -webkit-mask-composite: initial !important;
-  mask-composite: add !important;
-  -webkit-mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, transparent 96%) !important;
-  mask-image: linear-gradient(to left, rgba(0, 0, 0, 0.94) 38%, transparent 96%) !important;
+html.tv-mode .detail-stage-panel.is-exited,
+html.tv-mode .detail-player-drawer:not(.is-open) {
+  display: none !important;
 }
 
 html.tv-mode .interactive-card:hover,
@@ -3928,7 +3902,9 @@ html.tv-mode .yt-tv-icon-btn:focus:not(:disabled),
 html.tv-mode .yt-tv-pill-btn:focus-visible,
 html.tv-mode .yt-tv-pill-btn:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
-html.tv-mode .genre-cycle-btn:focus {
+html.tv-mode .genre-cycle-btn:focus,
+html.tv-mode .filter-btn:focus-visible,
+html.tv-mode .filter-btn:focus {
   background: #ffffff !important;
   color: #0f0f0f !important;
   border-color: #ffffff !important;
