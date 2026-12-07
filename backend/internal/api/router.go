@@ -30,6 +30,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/anime/search", s.HandleAnimeSearch)
 	mux.HandleFunc("GET /api/v1/anime/details", s.HandleAnimeDetails)
 	mux.HandleFunc("GET /api/v1/anime/stream", s.HandleAnimeStream)
+	mux.HandleFunc("GET /api/v1/stream/proxy", s.HandleStreamProxy)
 
 	// Watch History, Lists & Recommendations
 	mux.Handle("POST /api/v1/history/progress", auth.RequireApproved(http.HandlerFunc(s.HandleHistoryProgress)))

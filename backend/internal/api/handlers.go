@@ -3,9 +3,13 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1556,4 +1560,96 @@ func (s *Server) HandleAdminPurgeOfflineMedia(w http.ResponseWriter, r *http.Req
 	}
 	s.Cache.DeletePrefix(r.Context(), "catalog:")
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deletedCount": tag.RowsAffected()})
+}
+
+var (
+	streamProxyHostRe = regexp.MustCompile(`^[a-z0-9-]+\.animeheaven\.me$`)
+	streamProxyClient = &http.Client{
+		Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment,
+			DialContext: (&net.Dialer{
+				Timeout:   10 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 15 * time.Second,
+			IdleConnTimeout:       60 * time.Second,
+		},
+	}
+	streamProxyResponseHeaders = []string{
+		"Content-Type",
+		"Content-Length",
+		"Content-Range",
+		"Accept-Ranges",
+		"ETag",
+		"Last-Modified",
+		"Cache-Control",
+	}
+)
+
+func isAllowedStreamProxyURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return false
+	}
+	if parsed.User != nil || parsed.Port() != "" {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if !streamProxyHostRe.MatchString(host) {
+		return false
+	}
+	return parsed.Path == "/video.mp4"
+}
+
+func (s *Server) HandleStreamProxy(w http.ResponseWriter, r *http.Request) {
+	rawURL := r.URL.Query().Get("url")
+	if !isAllowedStreamProxyURL(rawURL) {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_stream_url"})
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, strings.TrimSpace(rawURL), nil)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_stream_url"})
+		return
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Referer", "https://animeheaven.me/gate.php")
+	req.Header.Set("Sec-Fetch-Site", "same-site")
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	if ifRng := r.Header.Get("If-Range"); ifRng != "" {
+		req.Header.Set("If-Range", ifRng)
+	}
+
+	resp, err := streamProxyClient.Do(req)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "upstream_stream_error"})
+		return
+	}
+	defer resp.Body.Close()
+
+	for _, hdr := range streamProxyResponseHeaders {
+		if val := resp.Header.Get(hdr); val != "" {
+			w.Header().Set(hdr, val)
+		}
+	}
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
 }

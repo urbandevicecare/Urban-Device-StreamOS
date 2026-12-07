@@ -9,7 +9,7 @@
     "preview": "wrangler dev --ip 0.0.0.0 --port 8787",
     "deploy": "npm run build && wrangler deploy",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test app/data/catalog.test.ts"
+    "test": "node --experimental-strip-types --test app/data/catalog.test.ts app/data/streamProxy.test.ts"
   },
   "dependencies": {
     "hls.js": "^1.7.4",

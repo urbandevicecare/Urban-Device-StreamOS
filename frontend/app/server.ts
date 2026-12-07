@@ -1,14 +1,67 @@
 import { showRoutes } from 'hono/dev'
 import { createApp } from 'honox/server'
+import { isAllowedAnimeHeavenVideoUrl } from './data/streamProxy'
 
 const app = createApp()
 
+const STREAM_PROXY_HEADERS = [
+  'content-type',
+  'content-length',
+  'content-range',
+  'accept-ranges',
+  'etag',
+  'last-modified',
+  'cache-control',
+] as const
+
+function resolveGoBaseUrl(env: unknown): string {
+  const envRecord = env as Record<string, unknown> | undefined
+  return typeof envRecord?.GO_API_URL === 'string' && envRecord.GO_API_URL.trim() !== ''
+    ? envRecord.GO_API_URL.replace(/\/+$/, '')
+    : 'http://127.0.0.1:8080'
+}
+
+app.on(['GET', 'HEAD'], '/api/v1/stream/proxy', async (c) => {
+  const rawUrl = c.req.query('url') ?? ''
+  if (!isAllowedAnimeHeavenVideoUrl(rawUrl)) {
+    return c.json({ ok: false, error: 'invalid_stream_url' }, 400)
+  }
+
+  const rangeHeader = c.req.header('range')
+  const ifRangeHeader = c.req.header('if-range')
+  const upstreamHeaders = new Headers()
+  if (rangeHeader) upstreamHeaders.set('range', rangeHeader)
+  if (ifRangeHeader) upstreamHeaders.set('if-range', ifRangeHeader)
+
+  const targetUrl = `${resolveGoBaseUrl(c.env)}/api/v1/stream/proxy?url=${encodeURIComponent(rawUrl)}`
+  let upstream: Response
+  try {
+    upstream = await fetch(targetUrl, {
+      method: c.req.method,
+      headers: upstreamHeaders,
+      redirect: 'follow',
+    })
+  } catch {
+    return c.json({ ok: false, error: 'stream_proxy_unreachable' }, 502)
+  }
+
+  const outHeaders = new Headers()
+  for (const name of STREAM_PROXY_HEADERS) {
+    const val = upstream.headers.get(name)
+    if (val) outHeaders.set(name, val)
+  }
+  if (!outHeaders.has('accept-ranges')) {
+    outHeaders.set('accept-ranges', 'bytes')
+  }
+
+  return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+    status: upstream.status,
+    headers: outHeaders,
+  })
+})
+
 app.all('/api/v1/*', async (c) => {
-  const envRecord = c.env as Record<string, unknown> | undefined
-  const baseUrl =
-    typeof envRecord?.GO_API_URL === 'string' && envRecord.GO_API_URL.trim() !== ''
-      ? envRecord.GO_API_URL.replace(/\/+$/, '')
-      : 'http://127.0.0.1:8080'
+  const baseUrl = resolveGoBaseUrl(c.env)
 
   const reqUrl = new URL(c.req.url)
   const targetUrl = `${baseUrl}${reqUrl.pathname}${reqUrl.search}`

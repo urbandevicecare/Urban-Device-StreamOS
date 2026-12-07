@@ -9,6 +9,7 @@ import {
   type IframeCommandType,
   type IframeTelemetry,
 } from '../data/iframeBridge'
+import { resolvePlayableVideoUrl } from '../data/streamProxy'
 
 export interface ActivePlayerPayload {
   title: string
@@ -306,9 +307,10 @@ export default function MediaPlayerStage({
     }, 12000)
 
     const setup = async () => {
-      if (st === 'hls' || url.toLowerCase().includes('.m3u8')) {
+      const playbackUrl = resolvePlayableVideoUrl(url)
+      if (st === 'hls' || playbackUrl.toLowerCase().includes('.m3u8')) {
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = url
+          video.src = playbackUrl
           void video.play().catch(() => {})
           return
         }
@@ -317,7 +319,7 @@ export default function MediaPlayerStage({
           const Hls = mod.default
           if (!cancelled && Hls.isSupported()) {
             const hls = new Hls({ enableWorker: true })
-            hls.loadSource(url)
+            hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
               void video.play().catch(() => {})
@@ -336,7 +338,7 @@ export default function MediaPlayerStage({
           // Fallback to native src
         }
       }
-      video.src = url
+      video.src = playbackUrl
       void video.play().catch(() => {})
     }
 
