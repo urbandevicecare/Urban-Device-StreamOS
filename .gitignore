@@ -32,6 +32,7 @@ android-tv/YoutubeTVWeb_SOURCE_BUNDLE.md
 *.aab
 *.jks
 *.keystore
+keystore.properties
 
 # Wrangler local overrides / deploy secrets
 .dev.vars

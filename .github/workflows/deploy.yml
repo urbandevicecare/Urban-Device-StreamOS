@@ -1,0 +1,74 @@
+name: Deploy Frontend & Backend
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy-frontend:
+    name: Build & Deploy Cloudflare Worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install, Typecheck, Test & Build
+        working-directory: frontend
+        run: npm ci && npm run typecheck && npm test && npm run build
+
+      - name: Deploy to Cloudflare Workers
+        working-directory: frontend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "CLOUDFLARE_API_TOKEN secret not set — skipping Worker deploy."
+            exit 0
+          fi
+          npx wrangler deploy
+
+  deploy-backend-vps:
+    name: Test & Deploy Go API to VPS
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: backend/go.sum
+
+      - name: Vet & Test Go Backend
+        working-directory: backend
+        run: go vet ./... && go test -count=1 ./...
+
+      - name: Sync Backend & Rebuild Container on VPS
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          if [ -z "$VPS_SSH_KEY" ]; then
+            echo "VPS_SSH_KEY secret not set — skipping VPS deploy."
+            exit 0
+          fi
+          HOST="${VPS_HOST:-urbandevicecare.co.uk}"
+          USER="${VPS_USER:-root}"
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+
+          rsync -az --delete \
+            --exclude='.env' \
+            --exclude='.DS_Store' \
+            -e "ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes" \
+            backend/ "${USER}@${HOST}:/var/www/vhosts/urbandevicecare.co.uk/api.streamos.urbandevicecare.co.uk/stack/src/"
+
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "${USER}@${HOST}" \
+            "cd /var/www/vhosts/urbandevicecare.co.uk/api.streamos.urbandevicecare.co.uk/stack && docker compose up -d --build api && sleep 3 && curl -fsS http://127.0.0.1:8080/api/v1/health"

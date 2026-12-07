@@ -33,8 +33,24 @@ jobs:
       - name: Grant Gradle Wrapper execute permission
         run: chmod +x android-tv/gradlew
 
+      - name: Decode Release Keystore (when configured)
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android-tv/release.keystore
+            echo "KEYSTORE_PATH=release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "KEYSTORE_BASE64 not set — falling back to debug signing."
+          fi
+
       - name: Run Android TV Unit Tests, Lint & Assemble Release APK
         working-directory: android-tv
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: ./gradlew testReleaseUnitTest lintRelease assembleRelease
 
       - name: Package Release APK Asset

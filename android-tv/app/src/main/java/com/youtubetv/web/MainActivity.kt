@@ -15,6 +15,8 @@ import android.media.MediaCodecList
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
@@ -40,11 +42,13 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -69,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var drawerItemBackground: Button
     private lateinit var drawerItemAudioOnly: Button
     private lateinit var drawerItemMinimize: Button
+    private lateinit var drawerItemUpdate: View
     private lateinit var drawerItemClose: View
     private lateinit var drawerItemExit: View
     private lateinit var offlineOverlay: View
@@ -92,6 +97,11 @@ class MainActivity : Activity() {
     private var bgAudioReceiverRegistered: Boolean = false
     private val animeCatalogEngine = AnimeCatalogEngine()
     private val catalogExecutor: ExecutorService = Executors.newFixedThreadPool(6)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val appUpdateManager = AppUpdateManager()
+    private var pendingUpdateApk: File? = null
+    private var isCheckingUpdate: Boolean = false
+    private var updateDialogShown: Boolean = false
 
     private val prefs by lazy {
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -164,6 +174,7 @@ class MainActivity : Activity() {
         drawerItemBackground = findViewById(R.id.drawer_item_background)
         drawerItemAudioOnly = findViewById(R.id.drawer_item_audio_only)
         drawerItemMinimize = findViewById(R.id.drawer_item_minimize)
+        drawerItemUpdate = findViewById(R.id.drawer_item_update)
         drawerItemClose = findViewById(R.id.drawer_item_close)
         drawerItemExit = findViewById(R.id.drawer_item_exit)
         offlineOverlay = findViewById(R.id.offline_overlay)
@@ -205,6 +216,8 @@ class MainActivity : Activity() {
             }
             updateScrollLock(webView.url)
         }
+
+        mainHandler.postDelayed({ checkAppUpdates(manual = false) }, 4000L)
     }
 
     private fun preventInsetOffset(root: View) {
@@ -317,6 +330,12 @@ class MainActivity : Activity() {
             moveTaskToBack(true)
         }
 
+        drawerItemUpdate.setOnClickListener {
+            hideDrawer()
+            Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+            checkAppUpdates(manual = true)
+        }
+
         drawerItemClose.setOnClickListener {
             hideDrawer()
         }
@@ -363,11 +382,11 @@ class MainActivity : Activity() {
         if (backgroundPlayEnabled) {
             drawerItemMinimize.visibility = View.VISIBLE
             drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_minimize
-            drawerItemClose.nextFocusUpId = R.id.drawer_item_minimize
+            drawerItemUpdate.nextFocusUpId = R.id.drawer_item_minimize
         } else {
             drawerItemMinimize.visibility = View.GONE
-            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_close
-            drawerItemClose.nextFocusUpId = R.id.drawer_item_audio_only
+            drawerItemAudioOnly.nextFocusDownId = R.id.drawer_item_update
+            drawerItemUpdate.nextFocusUpId = R.id.drawer_item_audio_only
         }
         hwCapsJson = buildHwCapsJson()
     }
@@ -516,6 +535,99 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun currentAppVersionName(): String {
+        return try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.0"
+        } catch (_: Exception) {
+            "1.0.0"
+        }
+    }
+
+    private fun checkAppUpdates(manual: Boolean) {
+        if (isCheckingUpdate || isFinishing || isDestroyed) return
+        isCheckingUpdate = true
+        val currentVersion = currentAppVersionName()
+        appUpdateManager.checkForUpdate(currentVersion) { release, err ->
+            isCheckingUpdate = false
+            if (isFinishing || isDestroyed) return@checkForUpdate
+            if (err != null) {
+                if (manual) {
+                    Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                }
+                return@checkForUpdate
+            }
+            if (release == null) {
+                if (manual) {
+                    Toast.makeText(this, "You are on the latest version (v$currentVersion).", Toast.LENGTH_SHORT).show()
+                }
+                return@checkForUpdate
+            }
+            if (!manual) {
+                val skipped = prefs.getString(KEY_SKIPPED_UPDATE_VERSION, "") ?: ""
+                if (skipped == release.version || updateDialogShown) {
+                    return@checkForUpdate
+                }
+            }
+            showUpdateDialog(release, manual)
+        }
+    }
+
+    private fun showUpdateDialog(release: AppUpdateManager.ReleaseInfo, manual: Boolean) {
+        if (isFinishing || isDestroyed) return
+        updateDialogShown = true
+        val notes = release.releaseNotes.take(400).ifBlank {
+            "A new version of StreamOS Android TV is ready to install."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Update Available (v${release.version})")
+            .setMessage(notes)
+            .setCancelable(true)
+            .setPositiveButton("Update Now") { _, _ ->
+                startUpdateDownload(release)
+            }
+            .setNegativeButton("Later") { _, _ ->
+                if (!manual) {
+                    prefs.edit().putString(KEY_SKIPPED_UPDATE_VERSION, release.version).apply()
+                }
+            }
+            .setOnDismissListener {
+                updateDialogShown = false
+            }
+            .show()
+    }
+
+    private fun startUpdateDownload(release: AppUpdateManager.ReleaseInfo) {
+        val progressDialog = AlertDialog.Builder(this)
+            .setTitle("Downloading v${release.version}")
+            .setMessage("Preparing download…")
+            .setCancelable(false)
+            .show()
+
+        appUpdateManager.downloadApk(
+            context = applicationContext,
+            release = release,
+            onProgress = { pct ->
+                if (progressDialog.isShowing) {
+                    progressDialog.setMessage("Downloading update… $pct%")
+                }
+            },
+            onComplete = { apkFile, err ->
+                if (progressDialog.isShowing) {
+                    progressDialog.dismiss()
+                }
+                if (isFinishing || isDestroyed) return@downloadApk
+                if (err != null || apkFile == null) {
+                    Toast.makeText(this, err ?: "Download failed", Toast.LENGTH_LONG).show()
+                    return@downloadApk
+                }
+                val launched = appUpdateManager.installApk(this, apkFile)
+                if (!launched) {
+                    pendingUpdateApk = apkFile
+                }
+            }
+        )
     }
 
     private fun switchToYouTube() {
@@ -1046,6 +1158,14 @@ class MainActivity : Activity() {
         webView.onResume()
         webView.resumeTimers()
         BackgroundAudioService.stop(this)
+
+        val pendingApk = pendingUpdateApk
+        if (pendingApk != null && pendingApk.isFile &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls())
+        ) {
+            pendingUpdateApk = null
+            appUpdateManager.installApk(this, pendingApk)
+        }
     }
 
     override fun onPause() {
@@ -1067,6 +1187,8 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
+        appUpdateManager.shutdown()
         BackgroundAudioService.stop(this)
         catalogExecutor.shutdownNow()
         if (bgAudioReceiverRegistered) {
@@ -1091,6 +1213,7 @@ class MainActivity : Activity() {
         private const val KEY_BACKGROUND_PLAY = "background_play"
         private const val KEY_AUDIO_ONLY = "audio_only"
         private const val KEY_STREAMOS_URL = "streamos_hub_url"
+        private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
         const val YOUTUBE_TV_URL = "https://www.youtube.com/tv"
         const val APP_ASSETS_HOST = "appassets.androidplatform.net"
         const val DEFAULT_EMULATOR_STREAMOS_URL = "http://10.0.2.2:8787"

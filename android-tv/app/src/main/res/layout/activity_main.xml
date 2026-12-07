@@ -220,7 +220,7 @@
             android:background="@drawable/tv_drawer_item_bg"
             android:layout_marginBottom="12dp"
             android:nextFocusUp="@+id/drawer_item_background"
-            android:nextFocusDown="@+id/drawer_item_close"
+            android:nextFocusDown="@+id/drawer_item_update"
             android:nextFocusLeft="@+id/drawer_item_audio_only"
             android:nextFocusRight="@+id/drawer_item_audio_only"
             android:focusable="true" />
@@ -248,9 +248,28 @@
             android:layout_marginBottom="4dp"
             android:visibility="gone"
             android:nextFocusUp="@+id/drawer_item_audio_only"
-            android:nextFocusDown="@+id/drawer_item_close"
+            android:nextFocusDown="@+id/drawer_item_update"
             android:nextFocusLeft="@+id/drawer_item_minimize"
             android:nextFocusRight="@+id/drawer_item_minimize"
+            android:focusable="true" />
+
+        <Button
+            android:id="@+id/drawer_item_update"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:gravity="start|center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:text="Check for Updates"
+            android:textAllCaps="false"
+            android:textSize="14sp"
+            android:textColor="@color/tv_button_text_selector"
+            android:background="@drawable/tv_drawer_item_bg"
+            android:layout_marginBottom="4dp"
+            android:nextFocusUp="@+id/drawer_item_audio_only"
+            android:nextFocusDown="@+id/drawer_item_close"
+            android:nextFocusLeft="@+id/drawer_item_update"
+            android:nextFocusRight="@+id/drawer_item_update"
             android:focusable="true" />
 
         <Button
@@ -266,7 +285,7 @@
             android:textColor="@color/tv_button_text_selector"
             android:background="@drawable/tv_drawer_item_bg"
             android:layout_marginBottom="4dp"
-            android:nextFocusUp="@+id/drawer_item_audio_only"
+            android:nextFocusUp="@+id/drawer_item_update"
             android:nextFocusDown="@+id/drawer_item_exit"
             android:nextFocusLeft="@+id/drawer_item_close"
             android:nextFocusRight="@+id/drawer_item_close"
