@@ -2,6 +2,7 @@ import { useState, type Child } from 'hono/jsx'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface MoviesViewProps {
@@ -26,6 +27,7 @@ export default function MoviesView({
   renderCard,
 }: MoviesViewProps) {
   const [filter, setFilter] = useState<'all' | 'real' | 'anime' | '4k'>('all')
+  const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
   const allMovies = rankTitlesByTaste(
     catalog.filter((item) => item.format === 'movie'),
@@ -110,29 +112,31 @@ export default function MoviesView({
             </div>
             <h2 class="section-title">Movies</h2>
           </div>
-          <div class="filter-pill">
-            {(
-              [
-                ['all', 'All'],
-                ['real', 'Live Action'],
-                ['anime', 'Animated'],
-                ['4k', '4K HDR'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                class={`filter-btn${filter === key ? ' active' : ''}`}
-                onClick={() => setFilter(key)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <FilterSelect
+            label="Filter Movies"
+            value={filter}
+            options={[
+              { value: 'all', label: 'All Movies' },
+              { value: 'real', label: 'Live Action' },
+              { value: 'anime', label: 'Animated' },
+              { value: '4k', label: '4K HDR' },
+            ]}
+            onChange={(val) => {
+              setVisibleLimit(30)
+              setFilter(val as 'all' | 'real' | 'anime' | '4k')
+            }}
+          />
         </div>
         <div class="poster-grid">
-          {filtered.map((item) => renderCard(item, { frameClass: 'movie-tall-frame' }))}
+          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'movie-tall-frame' }))}
         </div>
+        {filtered.length > visibleLimit && (
+          <div class="grid-load-more-wrap">
+            <button type="button" class="btn-secondary" onClick={() => setVisibleLimit((c) => c + 30)}>
+              Load More ({filtered.length - visibleLimit} remaining)
+            </button>
+          </div>
+        )}
       </section>
     </div>
   )

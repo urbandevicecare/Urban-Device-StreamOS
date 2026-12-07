@@ -2,6 +2,7 @@ import { useState, type Child } from 'hono/jsx'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface SeriesViewProps {
@@ -22,6 +23,7 @@ export default function SeriesView({
   renderCard,
 }: SeriesViewProps) {
   const [origin, setOrigin] = useState<'all' | 'real' | 'anime'>('all')
+  const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
   const allSeries = rankTitlesByTaste(
     catalog.filter((item) => item.format === 'series'),
@@ -137,22 +139,30 @@ export default function SeriesView({
             </div>
             <h2 class="section-title">Series &amp; Limited Runs</h2>
           </div>
-          <div class="filter-pill">
-            {(['all', 'real', 'anime'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                class={`filter-btn${origin === f ? ' active' : ''}`}
-                onClick={() => setOrigin(f)}
-              >
-                {f === 'all' ? 'All' : f === 'real' ? 'Live Action' : 'Anime'}
-              </button>
-            ))}
-          </div>
+          <FilterSelect
+            label="Filter Series"
+            value={origin}
+            options={[
+              { value: 'all', label: 'All Series' },
+              { value: 'real', label: 'Live Action' },
+              { value: 'anime', label: 'Anime' },
+            ]}
+            onChange={(val) => {
+              setVisibleLimit(30)
+              setOrigin(val as 'all' | 'real' | 'anime')
+            }}
+          />
         </div>
         <div class="series-wide-grid">
-          {filtered.map((item) => renderCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }))}
+          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }))}
         </div>
+        {filtered.length > visibleLimit && (
+          <div class="grid-load-more-wrap">
+            <button type="button" class="btn-secondary" onClick={() => setVisibleLimit((c) => c + 30)}>
+              Load More ({filtered.length - visibleLimit} remaining)
+            </button>
+          </div>
+        )}
       </section>
     </div>
   )

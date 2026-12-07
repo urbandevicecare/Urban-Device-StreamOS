@@ -34,6 +34,8 @@ interface MediaPlayerStageProps {
   loading?: boolean
   errorMsg?: string
   onTvHudVisibilityChange?: (visible: boolean) => void
+  onPrevious?: () => void
+  onNext?: () => void
   onPlaybackOk?: (url: string) => void
   onPlaybackFailed?: (reason: string, url?: string) => void
   onProgressUpdate?: (info: {
@@ -87,6 +89,8 @@ export default function MediaPlayerStage({
   loading,
   errorMsg,
   onTvHudVisibilityChange,
+  onPrevious,
+  onNext,
   onPlaybackOk,
   onPlaybackFailed,
   onProgressUpdate,
@@ -503,6 +507,14 @@ export default function MediaPlayerStage({
         e.preventDefault()
         if (st === 'iframe') toggleIframePlayPause()
         else toggleVideoPlayPause()
+      } else if (e.key === 'MediaTrackPrevious' && onPrevious) {
+        e.preventDefault()
+        bumpTvHud(true)
+        onPrevious()
+      } else if (e.key === 'MediaTrackNext' && onNext) {
+        e.preventDefault()
+        bumpTvHud(true)
+        onNext()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         bumpTvHud(true)
@@ -517,7 +529,7 @@ export default function MediaPlayerStage({
       window.clearTimeout(focusTimer)
       window.removeEventListener('keydown', onWindowKeyDown)
     }
-  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode])
+  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext])
 
   useEffect(() => {
     setStreamErr('')
@@ -718,7 +730,22 @@ export default function MediaPlayerStage({
               }
             }}
           >
-            <div class="player-tv-controls-group">
+            <div class="yt-controls-center">
+              <button
+                type="button"
+                class="yt-tv-icon-btn"
+                aria-label="Previous"
+                disabled={!onPrevious}
+                onClick={() => {
+                  bumpTvHud(true)
+                  onPrevious?.()
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+                </svg>
+              </button>
+
               <button
                 ref={tvPlayBtnRef}
                 type="button"
@@ -727,14 +754,29 @@ export default function MediaPlayerStage({
                 onClick={opts.onTogglePlay}
               >
                 {opts.paused ? (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M8 5v14l11-7z" />
                   </svg>
                 ) : (
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
                   </svg>
                 )}
+              </button>
+
+              <button
+                type="button"
+                class="yt-tv-icon-btn"
+                aria-label="Next"
+                disabled={!onNext}
+                onClick={() => {
+                  bumpTvHud(true)
+                  onNext?.()
+                }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="m6 18 8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+                </svg>
               </button>
 
               <button
@@ -756,7 +798,7 @@ export default function MediaPlayerStage({
             </div>
 
             {opts.onEnterEmbedUi && (
-              <div class="player-tv-controls-group">
+              <div class="yt-controls-right">
                 <button
                   type="button"
                   class="yt-tv-pill-btn"

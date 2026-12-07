@@ -21,6 +21,7 @@ import {
   type WatchPrefs,
 } from '../data/personalization'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
+import FilterSelect from './FilterSelect'
 import WatchPlayerView from './WatchPlayerView'
 import AccountView from './views/AccountView'
 import AnimeView from './views/AnimeView'
@@ -79,19 +80,23 @@ function ScrollableRow({ children, label }: { children: Child; label: string }) 
   const scrollByDir = (dir: -1 | 1) => {
     const el = trackRef.current
     if (!el) return
+    const behavior =
+      typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode')
+        ? 'auto'
+        : 'smooth'
     const step = Math.max(320, el.clientWidth * 0.78)
     if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 8) {
-      el.scrollTo({ left: 0, behavior: 'smooth' })
+      el.scrollTo({ left: 0, behavior })
     } else if (dir === -1 && el.scrollLeft <= 8) {
-      el.scrollTo({ left: el.scrollWidth, behavior: 'smooth' })
+      el.scrollTo({ left: el.scrollWidth, behavior })
     } else {
-      el.scrollBy({ left: dir * step, behavior: 'smooth' })
+      el.scrollBy({ left: dir * step, behavior })
     }
   }
 
   return (
     <div class="row-carousel">
-      <button type="button" class="row-arrow prev" aria-label={`Scroll ${label} left`} onClick={() => scrollByDir(-1)}>
+      <button type="button" tabIndex={-1} class="row-arrow prev" aria-label={`Scroll ${label} left`} onClick={() => scrollByDir(-1)}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="m15 18-6-6 6-6" />
         </svg>
@@ -99,7 +104,7 @@ function ScrollableRow({ children, label }: { children: Child; label: string }) 
       <div ref={trackRef} class="row-track">
         {children}
       </div>
-      <button type="button" class="row-arrow next" aria-label={`Scroll ${label} right`} onClick={() => scrollByDir(1)}>
+      <button type="button" tabIndex={-1} class="row-arrow next" aria-label={`Scroll ${label} right`} onClick={() => scrollByDir(1)}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="m9 18 6-6-6-6" />
         </svg>
@@ -154,6 +159,7 @@ export default function BrowseApp({
   const [activeTrendingId, setActiveTrendingId] = useState<string>('')
   const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
   const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
+  const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
 
@@ -503,13 +509,15 @@ export default function BrowseApp({
 
   const trendingItems = catalog
     .filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter))
-    .slice(0, 14)
+    .slice(0, 16)
 
   const seriesItems = catalog
     .filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter))
+    .slice(0, 20)
 
   const movieItems = catalog
     .filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter))
+    .slice(0, 20)
 
   const genreBuckets = [
     { label: 'Dark Fantasy & Action', match: (i: TitleItem) => i.genres.includes('Dark Fantasy') || i.genres.includes('Action') },
@@ -520,7 +528,7 @@ export default function BrowseApp({
     { label: 'Action', match: (i: TitleItem) => i.genres.includes('Action') },
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreItems = catalog.filter(currentGenre.match)
+  const genreItems = catalog.filter(currentGenre.match).slice(0, 20)
 
   const favoriteItems = catalog.filter((item) => favorites.includes(item.id))
 
@@ -602,14 +610,11 @@ export default function BrowseApp({
           opts.onHighlight?.()
         }}
         onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
-        onFocus={() => {
-          setAmbient(item.ambient)
-          opts.onHighlight?.()
-        }}
+        onFocus={() => setAmbient(item.ambient)}
         onBlur={() => setAmbient(DEFAULT_AMBIENT)}
       >
         <div class={`card-frame ${opts.frameClass}`}>
-          <img src={item.poster} alt={item.title} loading="lazy" />
+          <img src={item.poster} alt={item.title} loading="lazy" decoding="async" />
           {opts.showHeart ? (
             <span class="heart-badge">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="#fff">
@@ -694,7 +699,10 @@ export default function BrowseApp({
                 class="search-input"
                 placeholder="Search anime, series, movies..."
                 value={searchQuery}
-                onInput={(e) => setSearchQuery((e.target as HTMLInputElement).value)}
+                onInput={(e) => {
+                  setSearchLimit(30)
+                  setSearchQuery((e.target as HTMLInputElement).value)
+                }}
               />
             </div>
           )}
@@ -866,8 +874,15 @@ export default function BrowseApp({
               </span>
             </div>
             <div class="poster-grid">
-              {searchResults.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              {searchResults.slice(0, searchLimit).map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </div>
+            {searchResults.length > searchLimit && (
+              <div class="grid-load-more-wrap">
+                <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 30)}>
+                  Load More ({searchResults.length - searchLimit} remaining)
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -889,7 +904,7 @@ export default function BrowseApp({
                     onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
                   >
                     <a href={`/title/${item.id}`} class="cw-thumb" aria-label={`Resume ${cw.label}`}>
-                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" />
+                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
                       <div class="cw-play-dot">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
                           <polygon points="6 4 20 12 6 20 6 4" />
@@ -951,7 +966,7 @@ export default function BrowseApp({
                   <div class="channel-box">
                     <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                     {ch.logoUrl ? (
-                      <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" />
+                      <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
                     ) : (
                       <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                     )}
@@ -1067,18 +1082,16 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Trending Anime &amp; Donghua</h2>
-              <div class="filter-pill">
-                {(['all', 'series', 'movie'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    class={`filter-btn${trendingFilter === f ? ' active' : ''}`}
-                    onClick={() => setTrendingFilter(f)}
-                  >
-                    {f === 'all' ? 'All' : f === 'series' ? 'Series' : 'Movies'}
-                  </button>
-                ))}
-              </div>
+              <FilterSelect
+                label="Filter Trending Anime"
+                value={trendingFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'series', label: 'Series' },
+                  { value: 'movie', label: 'Movies' },
+                ]}
+                onChange={(val) => setTrendingFilter(val as 'all' | 'series' | 'movie')}
+              />
             </div>
             <ScrollableRow label="Trending Anime and Donghua">
               {trendingItems.map((item, idx) => {
@@ -1100,18 +1113,16 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Series</h2>
-              <div class="filter-pill">
-                {(['all', 'real', 'anime'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    class={`filter-btn${seriesFilter === f ? ' active' : ''}`}
-                    onClick={() => setSeriesFilter(f)}
-                  >
-                    {f === 'all' ? 'All' : f === 'real' ? 'Real' : 'Anime'}
-                  </button>
-                ))}
-              </div>
+              <FilterSelect
+                label="Filter Series"
+                value={seriesFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'real', label: 'Live Action' },
+                  { value: 'anime', label: 'Anime' },
+                ]}
+                onChange={(val) => setSeriesFilter(val as 'all' | 'real' | 'anime')}
+              />
             </div>
             <ScrollableRow label="Series">
               {seriesItems.map((item) =>
@@ -1126,18 +1137,16 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Movies</h2>
-              <div class="filter-pill">
-                {(['all', 'real', 'anime'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    class={`filter-btn${moviesFilter === f ? ' active' : ''}`}
-                    onClick={() => setMoviesFilter(f)}
-                  >
-                    {f === 'all' ? 'All' : f === 'real' ? 'Real' : 'Anime'}
-                  </button>
-                ))}
-              </div>
+              <FilterSelect
+                label="Filter Movies"
+                value={moviesFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'real', label: 'Live Action' },
+                  { value: 'anime', label: 'Anime' },
+                ]}
+                onChange={(val) => setMoviesFilter(val as 'all' | 'real' | 'anime')}
+              />
             </div>
             <ScrollableRow label="Movies">
               {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
@@ -1145,54 +1154,23 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Explore by Genre Row (with Genre Pills + Cycle Controls) */}
+        {/* Explore by Genre Row (Dropdown Filter for effortless TV navigation) */}
         {nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Explore by Genre</h2>
-              <button
-                type="button"
-                class="genre-cycle-btn"
-                aria-label="Previous genre"
-                onClick={() => {
-                  setGenreDir('prev')
-                  setActiveGenreIdx((i) => (i - 1 + genreBuckets.length) % genreBuckets.length)
+              <FilterSelect
+                label="Explore by Genre"
+                value={String(activeGenreIdx)}
+                options={genreBuckets.map((g, idx) => ({ value: String(idx), label: g.label }))}
+                onChange={(val) => {
+                  const nextIdx = Number(val)
+                  if (Number.isFinite(nextIdx)) {
+                    setGenreDir(nextIdx >= activeGenreIdx ? 'next' : 'prev')
+                    setActiveGenreIdx(nextIdx)
+                  }
                 }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m15 18-6-6 6-6" />
-                </svg>
-              </button>
-              <div class="filter-pill" role="tablist" aria-label="Genre filter">
-                {genreBuckets.map((g, idx) => (
-                  <button
-                    key={g.label}
-                    type="button"
-                    role="tab"
-                    aria-selected={idx === activeGenreIdx}
-                    class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
-                    onClick={() => {
-                      setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
-                      setActiveGenreIdx(idx)
-                    }}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-              <button
-                type="button"
-                class="genre-cycle-btn"
-                aria-label="Next genre"
-                onClick={() => {
-                  setGenreDir('next')
-                  setActiveGenreIdx((i) => (i + 1) % genreBuckets.length)
-                }}
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m9 18 6-6-6-6" />
-                </svg>
-              </button>
+              />
             </div>
             <div key={currentGenre.label} class={genreDir === 'next' ? 'genre-stage-next' : 'genre-stage-prev'}>
               <ScrollableRow label={currentGenre.label}>

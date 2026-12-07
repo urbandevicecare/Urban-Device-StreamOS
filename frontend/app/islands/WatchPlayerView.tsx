@@ -227,12 +227,45 @@ export default function WatchPlayerView({
     } else if (!initial.streamUrl && item?.sources?.length) {
       const urls = item.sources.map((s) => s.url)
       setMirrors(urls)
+      setActiveEpNum(initial.activeEpNum ?? item.sources[0].episode ?? 1)
       setPlayerState((prev) => ({
         ...prev,
         streamUrl: item.sources![0].url,
         sourceType: item.sources![0].sourceType,
         mirrors: urls,
       }))
+    }
+
+    // Hydrate full episode list silently when launched directly from Home/Hero without preloaded episodes
+    if (
+      initial.streamUrl &&
+      (!initial.episodes || initial.episodes.length === 0) &&
+      item &&
+      (item.provider === 'ah' || item.provider === 'ld') &&
+      item.detailUrl
+    ) {
+      let cancelled = false
+      void ApiClient.getAnimeDetails(item.provider, item.detailUrl)
+        .then((det) => {
+          if (cancelled || !det.details?.episodes?.length) return
+          const eps = det.details.episodes.map((e) => ({
+            season: 1,
+            ep: e.numericNum || 1,
+            title: e.title,
+            duration: e.timeAgo || '24m',
+            progress: 0,
+            target: e.target,
+          }))
+          setEpisodes(eps)
+          const matchedSourceEp = item.sources?.find((s) => s.url === initial.streamUrl)?.episode
+          if (matchedSourceEp) {
+            setActiveEpNum(matchedSourceEp)
+          }
+        })
+        .catch(() => {})
+      return () => {
+        cancelled = true
+      }
     }
   }, [initial.title, initial.streamUrl, initial.mediaItem?.id, initial.channelId, initial.activeEpNum])
 
@@ -294,9 +327,70 @@ export default function WatchPlayerView({
 
   const isLive = Boolean(playerState.channelId) || playerState.timeText === 'LIVE'
   const mediaItem = playerState.mediaItem
+  const playableChannels = liveChannels.filter((ch) => Boolean(ch.streamUrl))
   const nextWorkingChannel = isLive
-    ? liveChannels.find((ch) => ch.id !== playerState.channelId && Boolean(ch.streamUrl))
+    ? playableChannels.find((ch) => ch.id !== playerState.channelId)
     : undefined
+
+  const sortedEpisodes = [...episodes].sort((a, b) => a.ep - b.ep)
+  const curEpIdx = sortedEpisodes.findIndex((e) => e.ep === activeEpNum)
+  const prevEpisode = !isLive && curEpIdx > 0 ? sortedEpisodes[curEpIdx - 1] : undefined
+  const nextEpisode = !isLive && curEpIdx >= 0 && curEpIdx < sortedEpisodes.length - 1 ? sortedEpisodes[curEpIdx + 1] : undefined
+  const nextFallbackItem = !isLive && !nextEpisode ? relatedItems.find((r) => r.id !== mediaItem?.id) : undefined
+
+  const curChannelIdx = isLive ? playableChannels.findIndex((c) => c.id === playerState.channelId) : -1
+  const prevChannel =
+    isLive && playableChannels.length > 1 && curChannelIdx >= 0
+      ? playableChannels[(curChannelIdx - 1 + playableChannels.length) % playableChannels.length]
+      : undefined
+  const nextChannel =
+    isLive && playableChannels.length > 1 && curChannelIdx >= 0
+      ? playableChannels[(curChannelIdx + 1) % playableChannels.length]
+      : undefined
+
+  const switchToEpisode = (targetEp: Episode & { target?: string }) => {
+    if (targetEp.target && mediaItem?.provider && mediaItem.detailUrl) {
+      void resolveEpisodeTarget(
+        mediaItem.provider,
+        targetEp.target,
+        mediaItem.detailUrl,
+        targetEp.ep,
+        targetEp.title,
+        mediaItem,
+      )
+      return
+    }
+    setActiveEpNum(targetEp.ep)
+    const matchedSources = mediaItem?.sources?.filter((s) => s.episode === targetEp.ep) ?? []
+    if (matchedSources.length > 0) {
+      const urls = matchedSources.map((s) => s.url)
+      setMirrors(urls)
+      setActiveMirrorIdx(0)
+      setPlayerState((prev) => ({
+        ...prev,
+        subtitle: `S${targetEp.season} E${targetEp.ep} • ${targetEp.title}`,
+        streamUrl: matchedSources[0].url,
+        sourceType: matchedSources[0].sourceType,
+        mirrors: urls,
+      }))
+    }
+  }
+
+  const handlePreviousMedia =
+    isLive && prevChannel
+      ? () => onSelectChannel(prevChannel)
+      : prevEpisode
+        ? () => switchToEpisode(prevEpisode)
+        : undefined
+
+  const handleNextMedia =
+    isLive && nextChannel
+      ? () => onSelectChannel(nextChannel)
+      : nextEpisode
+        ? () => switchToEpisode(nextEpisode)
+        : nextFallbackItem
+          ? () => onSelectItem(nextFallbackItem)
+          : undefined
 
   useEffect(() => {
     setWatchedEpKeys([])
@@ -542,6 +636,8 @@ export default function WatchPlayerView({
             loading={resolving}
             errorMsg={errorMsg}
             onTvHudVisibilityChange={setTvHudVisible}
+            onPrevious={handlePreviousMedia}
+            onNext={handleNextMedia}
             onPlaybackOk={handlePlaybackOk}
             onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
             onProgressUpdate={

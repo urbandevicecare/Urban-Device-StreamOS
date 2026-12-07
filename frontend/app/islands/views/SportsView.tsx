@@ -2,6 +2,7 @@ import { useState } from 'hono/jsx'
 import type { LiveChannelDTO } from '../../data/apiClient'
 import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
+import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface SportsViewProps {
@@ -102,26 +103,18 @@ export default function SportsView({
             <h2 class="section-title">Live Sports Networks ({filteredLiveChannels.length})</h2>
           </div>
           {hasLiveFeeds && (
-            <div class="filter-pill">
-              {(
-                [
-                  ['all', 'All'],
-                  ['espn', 'ESPN & Fox'],
-                  ['football', 'beIN & Football'],
-                  ['racing', 'Racing & Fight'],
-                  ['hd', '1080p / HD'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  class={`filter-btn${networkFilter === key ? ' active' : ''}`}
-                  onClick={() => setNetworkFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <FilterSelect
+              label="Filter Sports Networks"
+              value={networkFilter}
+              options={[
+                { value: 'all', label: 'All Networks' },
+                { value: 'espn', label: 'ESPN & Fox' },
+                { value: 'football', label: 'beIN & Football' },
+                { value: 'racing', label: 'Racing & Fight' },
+                { value: 'hd', label: '1080p / HD' },
+              ]}
+              onChange={(val) => setNetworkFilter(val as typeof networkFilter)}
+            />
           )}
         </div>
 

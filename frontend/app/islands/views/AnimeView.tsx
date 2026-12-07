@@ -3,6 +3,7 @@ import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface AnimeViewProps {
@@ -28,6 +29,7 @@ export default function AnimeView({
 }: AnimeViewProps) {
   const [mood, setMood] = useState<string>('All')
   const [format, setFormat] = useState<'all' | 'series' | 'movie'>('all')
+  const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
   const animeAll = rankTitlesByTaste(
     catalog.filter((item) => item.origin === 'anime'),
@@ -129,36 +131,42 @@ export default function AnimeView({
             </div>
             <h2 class="section-title">Anime &amp; Donghua Collection</h2>
           </div>
-          <div class="filter-pill">
-            {(['all', 'series', 'movie'] as const).map((f) => (
-              <button
-                key={f}
-                type="button"
-                class={`filter-btn${format === f ? ' active' : ''}`}
-                onClick={() => setFormat(f)}
-              >
-                {f === 'all' ? 'All' : f === 'series' ? 'Series' : 'Films'}
-              </button>
-            ))}
+          <div class="tv-filter-controls">
+            <FilterSelect
+              label="Filter Anime Format"
+              value={format}
+              options={[
+                { value: 'all', label: 'All Formats' },
+                { value: 'series', label: 'Series' },
+                { value: 'movie', label: 'Films' },
+              ]}
+              onChange={(val) => {
+                setVisibleLimit(30)
+                setFormat(val as 'all' | 'series' | 'movie')
+              }}
+            />
+            <FilterSelect
+              label="Filter Anime Genre"
+              value={mood}
+              options={moods.map((m) => ({ value: m, label: m === 'All' ? 'All Genres' : m }))}
+              onChange={(val) => {
+                setVisibleLimit(30)
+                setMood(val)
+              }}
+            />
           </div>
         </div>
 
-        <div class="league-chips-row">
-          {moods.map((m) => (
-            <button
-              key={m}
-              type="button"
-              class={`mood-chip${mood === m ? ' active' : ''}`}
-              onClick={() => setMood(m)}
-            >
-              {m}
-            </button>
-          ))}
-        </div>
-
         <div class="poster-grid">
-          {filtered.map((item, idx) => renderCard(item, { frameClass: 'poster-frame', isSpotlight: idx === 0 }))}
+          {filtered.slice(0, visibleLimit).map((item, idx) => renderCard(item, { frameClass: 'poster-frame', isSpotlight: idx === 0 }))}
         </div>
+        {filtered.length > visibleLimit && (
+          <div class="grid-load-more-wrap">
+            <button type="button" class="btn-secondary" onClick={() => setVisibleLimit((c) => c + 30)}>
+              Load More ({filtered.length - visibleLimit} remaining)
+            </button>
+          </div>
+        )}
       </section>
     </div>
   )

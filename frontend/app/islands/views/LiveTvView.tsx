@@ -4,6 +4,7 @@ import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
+import FilterSelect from '../FilterSelect'
 
 export interface PlayerLaunchPayload {
   title: string
@@ -45,7 +46,8 @@ export default function LiveTvView({
   const [channelCategory, setChannelCategory] = useState<string>('All')
   const [visibleCount, setVisibleCount] = useState<number>(CHANNEL_BATCH_SIZE)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
-  const FIXED_CYCLES = 2
+  const isTvEnv = typeof document !== 'undefined' && document.documentElement.classList.contains('tv-mode')
+  const FIXED_CYCLES = isTvEnv ? 1 : 2
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
   const horizSentinelRef = useRef<HTMLDivElement | null>(null)
@@ -77,7 +79,7 @@ export default function LiveTvView({
   const scrollTimeline = (dir: -1 | 1) => {
     const el = timelineScrollRef.current
     if (!el) return
-    el.scrollBy({ left: dir * 360, behavior: 'smooth' })
+    el.scrollBy({ left: dir * 360, behavior: isTvEnv ? 'auto' : 'smooth' })
   }
 
   const liveGuideFromEpg: Array<TvGuideProgram & { startLabel?: string; endLabel?: string }> = liveEpgRows.flatMap((row) =>
@@ -146,6 +148,7 @@ export default function LiveTvView({
   }, [hasMoreChannels, orderedChannels.length])
 
   const updateFlipDirection = (key: string, el: HTMLElement) => {
+    if (isTvEnv) return
     const wall = chWallRef.current
     if (!wall) return
     const tileRect = el.getBoundingClientRect()
@@ -223,27 +226,19 @@ export default function LiveTvView({
             <h1 class="page-heading">Live TV Guide &amp; Schedule</h1>
           </div>
           <div class="section-header-right">
-            <div class="filter-pill">
-              {(
-                [
-                  ['all', 'All'],
-                  ['now', 'On Now'],
-                  ['Sports', 'Sports'],
-                  ['News', 'News'],
-                  ['Movies', 'Movies'],
-                  ['Entertainment', 'Entertainment'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  class={`filter-btn${guideFilter === key ? ' active' : ''}`}
-                  onClick={() => setGuideFilter(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <FilterSelect
+              label="Filter Live Guide"
+              value={guideFilter}
+              options={[
+                { value: 'all', label: 'All Schedules' },
+                { value: 'now', label: 'On Now' },
+                { value: 'Sports', label: 'Sports' },
+                { value: 'News', label: 'News' },
+                { value: 'Movies', label: 'Movies' },
+                { value: 'Entertainment', label: 'Entertainment' },
+              ]}
+              onChange={(val) => setGuideFilter(val as typeof guideFilter)}
+            />
             <button type="button" class="btn-secondary compact-btn" onClick={onManageChannels}>
               + Pin Stations
             </button>
@@ -474,18 +469,12 @@ export default function LiveTvView({
             <div class="eyebrow-tag">ALL STATIONS • POPULAR FIRST ({orderedChannels.length} ONLINE)</div>
             <h2 class="section-title">Channel Directory</h2>
           </div>
-          <div class="filter-pill">
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                class={`filter-btn${channelCategory === cat ? ' active' : ''}`}
-                onClick={() => setChannelCategory(cat)}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
+          <FilterSelect
+            label="Filter Channels"
+            value={channelCategory}
+            options={categories.map((cat) => ({ value: cat, label: cat === 'All' ? 'All Categories' : cat }))}
+            onChange={setChannelCategory}
+          />
         </div>
 
         <div class="row-carousel">
@@ -512,7 +501,7 @@ export default function LiveTvView({
                         <div class="channel-box">
                           <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                           {ch.logoUrl ? (
-                            <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" />
+                            <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
                           ) : (
                             <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                           )}
