@@ -347,6 +347,7 @@ export default function DetailApp({
       episode: targetEp,
       fallbackSeason: epSeason,
       fallbackEpNum: epNum,
+      recordProgress: isLoggedIn,
     })
 
     if (outcome.episodeHidden || outcome.episodeDeleted) {
@@ -365,6 +366,7 @@ export default function DetailApp({
           episode: latestEp,
           fallbackSeason: latestEp.season ?? epSeason,
           fallbackEpNum: latestEp.ep,
+          recordProgress: isLoggedIn,
         })
         if (latestOutcome.ok && latestOutcome.urls.length > 0) {
           resolvedEp = latestEp

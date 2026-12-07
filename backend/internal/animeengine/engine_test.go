@@ -240,13 +240,22 @@ func TestParseLuciferDetailsFixesCumulativeNumbersAndCombinedSeasons(t *testing.
       <div class="epl-title">Swallowed Star Season 4 Episode 168 [253] English Sub</div>
     </a>
   </li>
+  <li data-index="2">
+    <a href="https://luciferdonghua.in/swallowed-star-season-4-episode-59-144/">
+      <div class="epl-num">58</div>
+      <div class="epl-title">Swallowed Star Season 4 Episode 58 [143] English Sub</div>
+    </a>
+  </li>
 </ul>`
 	det4 := ParseLuciferDetails("https://luciferdonghua.in/anime/swallowed-star-season-4-new/", s4HTML)
-	if det4.SeasonsCount != 4 || det4.TotalEps != 169 || len(det4.Episodes) != 2 {
+	if det4.SeasonsCount != 4 || det4.TotalEps != 169 || len(det4.Episodes) != 3 {
 		t.Fatalf("unexpected s4 details: %+v", det4)
 	}
 	if det4.Episodes[1].NumericNum != 168 || det4.Episodes[1].Season != 4 {
 		t.Fatalf("expected cumulative [253] normalized to ep 168 season 4, got %+v", det4.Episodes[1])
+	}
+	if det4.Episodes[2].NumericNum != 59 {
+		t.Fatalf("expected slug episode-59 typo fixed from 58 to 59, got %+v", det4.Episodes[2])
 	}
 
 	s23HTML := `

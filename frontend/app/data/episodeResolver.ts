@@ -24,8 +24,9 @@ export async function resolveEpisodePlayback(opts: {
   episode?: Episode & { target?: string }
   fallbackSeason?: number
   fallbackEpNum?: number
+  recordProgress?: boolean
 }): Promise<EpisodeResolveOutcome> {
-  const { provider, target, referer, mediaItem, episode } = opts
+  const { provider, target, referer, mediaItem, episode, recordProgress = false } = opts
   const epNum = episode?.ep ?? opts.fallbackEpNum ?? 1
   const season = episode?.season ?? opts.fallbackSeason ?? 1
   const epTitle = episode?.title
@@ -76,7 +77,7 @@ export async function resolveEpisodePlayback(opts: {
                 : 'No playable stream returned for this episode.',
         }
       }
-      if (mediaItem?.id) {
+      if (mediaItem?.id && recordProgress) {
         void ApiClient.recordProgress({
           mediaItemId: mediaItem.id,
           season,
@@ -133,7 +134,7 @@ export async function resolveEpisodePlayback(opts: {
     mediaItem?.sources?.filter((s) => s.episode === epNum && (s.season === undefined || s.season === season)) ?? []
   const fallbackSources = matchedSources.length > 0 ? matchedSources : mediaItem?.sources ?? []
   const urls = fallbackSources.map((s) => s.url).filter(Boolean)
-  if (urls.length > 0 && mediaItem?.id) {
+  if (urls.length > 0 && mediaItem?.id && recordProgress) {
     void ApiClient.recordProgress({
       mediaItemId: mediaItem.id,
       season,

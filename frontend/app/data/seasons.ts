@@ -177,7 +177,7 @@ export function mapAnimeDetailsToEpisodes(
       detailUrl: opts.detailUrl ?? details.detailUrl,
     })
   }
-  return out
+  return out.sort((a, b) => b.season - a.season || b.ep - a.ep)
 }
 
 export function buildSeasonAccordionGroups(opts: {

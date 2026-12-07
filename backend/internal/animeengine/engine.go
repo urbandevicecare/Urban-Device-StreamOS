@@ -255,7 +255,7 @@ func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string
 	if !IsValidDetailURL(provider, detailURL) {
 		return nil, fmt.Errorf("invalid show detail URL")
 	}
-	cacheKey := fmt.Sprintf("animeengine:details:v2:%s|%s", provider, detailURL)
+	cacheKey := fmt.Sprintf("animeengine:details:v3:%s|%s", provider, detailURL)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 		var d ShowDetails
 		if json.Unmarshal([]byte(raw), &d) == nil && d.ID != "" {
@@ -762,7 +762,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		isNew := false
 		if prev, seen := prevEps[it.ID]; !seen || epNow > prev {
 			isNew = true
-			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:v2:%s|%s", it.Provider, it.DetailURL))
+			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:v3:%s|%s", it.Provider, it.DetailURL))
 		}
 		ranked = append(ranked, indexedItem{item: it, score: sc, isNew: isNew})
 	}
@@ -833,7 +833,11 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 				studio = EXCLUDED.studio,
 				year = CASE WHEN EXCLUDED.year > 0 THEN EXCLUDED.year ELSE media_items.year END,
 				seasons_count = GREATEST(media_items.seasons_count, EXCLUDED.seasons_count),
-				episodes_count = CASE WHEN EXCLUDED.format = 'movie' THEN 1 ELSE GREATEST(media_items.episodes_count, EXCLUDED.episodes_count) END,
+				episodes_count = CASE
+					WHEN EXCLUDED.format = 'movie' THEN 1
+					WHEN EXCLUDED.provider IN ('ah', 'ld') AND EXCLUDED.episodes_count > 1 THEN EXCLUDED.episodes_count
+					ELSE GREATEST(media_items.episodes_count, EXCLUDED.episodes_count)
+				END,
 				latest_episode = CASE WHEN EXCLUDED.format = 'movie' THEN 1 ELSE GREATEST(media_items.latest_episode, EXCLUDED.latest_episode) END,
 				priority_tags = EXCLUDED.priority_tags,
 				trending_score = EXCLUDED.trending_score,

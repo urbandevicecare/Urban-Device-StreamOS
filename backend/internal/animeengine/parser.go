@@ -872,13 +872,23 @@ func ParseLuciferDetails(detailURL, htmlBody string) ShowDetails {
 			cleanLabel = epNumRaw
 		}
 		num := parseFirstInt(cleanLabel, 1)
-		// LuciferDonghua occasionally places cumulative brackets [253] into epl-num; prefer the season Episode N number from title.
+		// Normalize cumulative [253] bracket labels and off-by-one upstream epl-num typos using title/slug hints.
 		if !strings.Contains(strings.ToLower(cleanLabel), "part") && !strings.Contains(cleanLabel, ".") {
+			titleNum := 0
 			if em := ldEpisodeNumRe.FindStringSubmatch(epTitle); len(em) >= 2 {
-				if titleNum := parseFirstInt(em[1], 0); titleNum > 0 && titleNum != num && strings.Contains(epTitle, fmt.Sprintf("[%d]", num)) {
-					num = titleNum
-					cleanLabel = strconv.Itoa(titleNum)
-				}
+				titleNum = parseFirstInt(em[1], 0)
+			}
+			slugNum := 0
+			if sm := ldEpSlugNumRe.FindStringSubmatch(epURL); len(sm) >= 2 {
+				slugNum = parseFirstInt(sm[1], 0)
+			}
+			switch {
+			case titleNum > 0 && titleNum != num && (strings.Contains(epTitle, fmt.Sprintf("[%d]", num)) || titleNum == num+1):
+				num = titleNum
+				cleanLabel = strconv.Itoa(titleNum)
+			case slugNum > 0 && slugNum == num+1 && !strings.Contains(epURL, fmt.Sprintf("-part-%d", slugNum)):
+				num = slugNum
+				cleanLabel = strconv.Itoa(slugNum)
 			}
 		}
 		if num > maxEp {

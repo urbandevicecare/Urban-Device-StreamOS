@@ -82,6 +82,7 @@ type rawMediaCandidate struct {
 	DetailURL     string
 	SeasonsCount  int
 	EpisodesCount int
+	ActiveSources int
 }
 
 // AssembleSeasonGroups groups sibling multi-season series items sharing a base series key
@@ -95,6 +96,9 @@ func AssembleSeasonGroups(current MediaItemDTO, candidates []rawMediaCandidate, 
 	var groups []SeasonGroupDTO
 
 	addItemAsGroup := func(cand rawMediaCandidate, isCurrent bool) {
+		if !isCurrent && cand.DetailURL == "" && cand.ActiveSources == 0 {
+			return
+		}
 		info := animeengine.InferSeasonInfo(cand.Title, "", 1)
 		hidden := hiddenCounts[cand.ID]
 		adjustedEps := max(0, cand.EpisodesCount-hidden)
@@ -202,15 +206,16 @@ func (s *Server) buildSeasonGroupsAndHidden(ctx context.Context, current MediaIt
 
 	var candidates []rawMediaCandidate
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id, title, provider, detail_url, seasons_count, episodes_count
-		FROM media_items
-		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
+		SELECT m.id, m.title, m.provider, m.detail_url, m.seasons_count, m.episodes_count,
+		       (SELECT COUNT(*) FROM media_sources ms WHERE ms.media_item_id = m.id AND ms.is_active = TRUE) AS active_sources
+		FROM media_items m
+		WHERE m.is_active = TRUE AND m.admin_disabled = FALSE AND m.format <> 'movie'
 	`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
 			var c rawMediaCandidate
-			if rows.Scan(&c.ID, &c.Title, &c.Provider, &c.DetailURL, &c.SeasonsCount, &c.EpisodesCount) == nil {
+			if rows.Scan(&c.ID, &c.Title, &c.Provider, &c.DetailURL, &c.SeasonsCount, &c.EpisodesCount, &c.ActiveSources) == nil {
 				candidates = append(candidates, c)
 			}
 		}
@@ -256,9 +261,29 @@ func (s *Server) filterVisibleAnimeDetails(ctx context.Context, details *animeen
 		return
 	}
 	var mediaID string
-	_ = s.Pool.QueryRow(ctx, `SELECT id FROM media_items WHERE id = $1 OR detail_url = $2 LIMIT 1`, details.ID, details.DetailURL).Scan(&mediaID)
+	var dbEpsCount, dbSeasonsCount int
+	var dbFormat string
+	_ = s.Pool.QueryRow(ctx, `
+		SELECT id, episodes_count, seasons_count, format
+		FROM media_items
+		WHERE id = $1 OR detail_url = $2
+		LIMIT 1
+	`, details.ID, details.DetailURL).Scan(&mediaID, &dbEpsCount, &dbSeasonsCount, &dbFormat)
 	if mediaID == "" {
 		mediaID = details.ID
+	} else if dbFormat != "movie" {
+		realEpCount := len(details.Episodes)
+		realSeasonsCount := max(1, details.SeasonsCount)
+		if (realEpCount > 0 && realEpCount != dbEpsCount) || realSeasonsCount > dbSeasonsCount {
+			if _, err := s.Pool.Exec(ctx, `
+				UPDATE media_items
+				SET episodes_count = CASE WHEN $2 > 0 THEN $2 ELSE episodes_count END,
+				    seasons_count = GREATEST(seasons_count, $3)
+				WHERE id = $1
+			`, mediaID, realEpCount, realSeasonsCount); err == nil {
+				s.Cache.DeletePrefix(ctx, "catalog:")
+			}
+		}
 	}
 
 	rows, err := s.Pool.Query(ctx, `
@@ -400,7 +425,7 @@ func (s *Server) recordEpisodeOnline(ctx context.Context, mediaItemID string, se
 	`, mediaItemID, season, episode)
 	if err == nil && tag.RowsAffected() > 0 {
 		s.Cache.DeletePrefix(ctx, "catalog:")
-		s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+		s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
 	}
 }
 
@@ -472,7 +497,7 @@ func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, s
 			episode,
 		)
 		s.Cache.DeletePrefix(ctx, "catalog:")
-		s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+		s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
 		return true, true, "deleted"
 	}
 
@@ -487,7 +512,7 @@ func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, s
 		episode,
 	)
 	s.Cache.DeletePrefix(ctx, "catalog:")
-	s.Cache.DeletePrefix(ctx, "animeengine:details:v2:")
+	s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
 	return true, false, healthStatus
 }
 
