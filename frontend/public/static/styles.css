@@ -3743,6 +3743,7 @@ input:focus-visible,
 }
 
 .detail-player-drawer.is-open:not(.watch-tv-fullscreen) {
+  padding-top: clamp(18px, 2.6vh, 28px);
   animation: detailPlayerSlideUp 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -3877,9 +3878,46 @@ input:focus-visible,
   grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
   gap: 8px;
   margin-top: 0;
-  max-height: 440px;
+  max-height: 248px;
   overflow-y: auto;
-  padding-right: 4px;
+  padding-right: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+.cinema-episodes-grid.detail-episodes-grid:hover,
+.cinema-episodes-grid.detail-episodes-grid:focus-within {
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+
+.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+.cinema-episodes-grid.detail-episodes-grid:hover::-webkit-scrollbar-thumb,
+.cinema-episodes-grid.detail-episodes-grid:active::-webkit-scrollbar-thumb,
+.cinema-episodes-grid.detail-episodes-grid:focus-within::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
 }
 
 .cinema-ep-btn.compact-ep-pill {
