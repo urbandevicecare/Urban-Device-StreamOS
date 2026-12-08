@@ -1044,10 +1044,10 @@
     // 1. StreamOS Sidebar Guide Injection (after Settings + divider)
     const STREAMOS_GUIDE_ITEMS = [
         { id: 'live_tv', iconType: 'TV', getLabel: () => 'Live TV & Entertainment' },
-        { id: 'server_url', iconType: 'LINK', getLabel: () => 'StreamOS Server URL' },
+        { id: 'server_url', iconType: 'CAST_ICON', getLabel: () => 'StreamOS Server URL' },
         { id: 'bg_play', iconType: 'HEADSET', getLabel: () => 'Background Play: ' + (bgPlayEnabled ? 'ON' : 'OFF') },
-        { id: 'audio_only', iconType: 'AUDIOTRACK', getLabel: () => 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF') },
-        { id: 'update_app', iconType: 'SYSTEM_UPDATE', getLabel: () => 'Update App' }
+        { id: 'audio_only', iconType: 'MUSIC', getLabel: () => 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF') },
+        { id: 'update_app', iconType: 'CHECK_CIRCLE', getLabel: () => 'Update App' }
     ];
     const injectedGuideEntries = {
         bg_play: null,
