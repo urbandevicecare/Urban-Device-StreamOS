@@ -197,7 +197,7 @@ export default function BrowseApp({
 
   const syncUserState = async (user: AuthUser | null) => {
     setCurrentUser(user)
-    if (user && user.status === 'approved') {
+    if (user && user.status !== 'rejected') {
       const [cwRes, listsRes, recRes] = await Promise.allSettled([
         ApiClient.getContinueWatching(),
         ApiClient.getLists(),
@@ -216,7 +216,7 @@ export default function BrowseApp({
       if (recRes.status === 'fulfilled' && recRes.value?.topGenres) {
         setRecTopGenres(recRes.value.topGenres)
       }
-      if (user.traktConnected) {
+      if (user.status === 'approved' && user.traktConnected) {
         void ApiClient.traktGetCustomLists()
           .then((res) => {
             if (res.ok && Array.isArray(res.lists)) setTraktLists(res.lists)
@@ -232,7 +232,7 @@ export default function BrowseApp({
         setNav(navFromPath(target))
         window.history.replaceState(null, '', target)
       }
-    } else if (!user) {
+    } else if (!user || user.status === 'rejected') {
       setContinueWatching([])
       setMyList([])
       setFavorites([])
@@ -594,7 +594,7 @@ export default function BrowseApp({
     if (togglingMyListIdsRef.current.has(id)) return
     const wasInList = myListIdsRef.current.includes(id)
     setMyList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
-    if (currentUser?.status === 'approved') {
+    if (currentUser && currentUser.status !== 'rejected') {
       togglingMyListIdsRef.current.add(id)
       void ApiClient.toggleList(id, 'mylist')
         .then((res) => {
@@ -654,7 +654,7 @@ export default function BrowseApp({
       saveWatchPrefs(next)
       return next
     })
-    if (currentUser?.status === 'approved') {
+    if (currentUser && currentUser.status !== 'rejected') {
       void ApiClient.recordProgress({
         mediaItemId: enriched.mediaItemId,
         channelId: enriched.channelId,
@@ -1387,14 +1387,14 @@ export default function BrowseApp({
               profile={tasteProfile}
               onRemoveContinueWatching={(id) => {
                 setContinueWatching((prev) => prev.filter((x) => x.id !== id))
-                if (currentUser?.status === 'approved') {
+                if (currentUser && currentUser.status !== 'rejected') {
                   void ApiClient.deleteHistory(id).catch(() => {})
                 }
               }}
               onToggleMyList={toggleMyList}
               onDismissRecommendation={(id) => {
                 setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-                if (currentUser?.status === 'approved') {
+                if (currentUser && currentUser.status !== 'rejected') {
                   void ApiClient.dismissRecommendation(id).catch(() => {})
                 }
               }}

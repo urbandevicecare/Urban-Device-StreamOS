@@ -107,3 +107,30 @@ func TestSetCSRFCookieMatchesCSRFProtect(t *testing.T) {
 		t.Fatalf("expected CSRFProtect to pass with matching cookie+header, got %d (called=%v)", out.Code, called)
 	}
 }
+
+func TestHandleListsToggleAllowsPendingAndBlocksRejected(t *testing.T) {
+	srv := &Server{}
+
+	reqRejected := httptest.NewRequest(http.MethodPost, "/api/v1/lists/toggle", strings.NewReader(`{"mediaItemId":"ah_1","listType":"mylist"}`))
+	reqRejected = reqRejected.WithContext(auth.WithClaims(reqRejected.Context(), &auth.Claims{
+		UserID: "00000000-0000-0000-0000-000000000001",
+		Status: "rejected",
+	}))
+	recRejected := httptest.NewRecorder()
+	srv.HandleListsToggle(recRejected, reqRejected)
+	if recRejected.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 account_rejected for rejected user, got %d", recRejected.Code)
+	}
+
+	// Pending user reaches validation instead of 403 account_pending_approval
+	reqPending := httptest.NewRequest(http.MethodPost, "/api/v1/lists/toggle", strings.NewReader(`{"mediaItemId":"","listType":"mylist"}`))
+	reqPending = reqPending.WithContext(auth.WithClaims(reqPending.Context(), &auth.Claims{
+		UserID: "00000000-0000-0000-0000-000000000001",
+		Status: "pending",
+	}))
+	recPending := httptest.NewRecorder()
+	srv.HandleListsToggle(recPending, reqPending)
+	if recPending.Code != http.StatusBadRequest {
+		t.Fatalf("expected pending user to reach validation (400), got %d", recPending.Code)
+	}
+}

@@ -844,6 +844,10 @@ func (s *Server) HandleListsGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
+	if claims != nil && claims.Status == "rejected" {
+		auth.WriteJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "account_rejected"})
+		return
+	}
 	var body struct {
 		MediaItemID string `json:"mediaItemId"`
 		ListType    string `json:"listType"`

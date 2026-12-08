@@ -82,9 +82,11 @@ export async function loadBrowseProps(c: Context) {
   let initialFavorites = base.initialFavorites
   let mergedCatalog = liveCatalog
 
-  if (meRes?.authenticated && meRes.user?.status === 'approved') {
+  if (meRes?.authenticated && meRes.user && meRes.user.status !== 'rejected') {
     const [cwRes, listsRes] = await Promise.all([
-      fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>('/api/v1/history/continue'),
+      meRes.user.status === 'approved'
+        ? fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>('/api/v1/history/continue')
+        : Promise.resolve(null),
       fetchJson<{ ok?: boolean; myList?: string[]; favorites?: string[]; items?: ApiMediaItem[] }>('/api/v1/lists'),
     ])
     if (cwRes?.items) {
