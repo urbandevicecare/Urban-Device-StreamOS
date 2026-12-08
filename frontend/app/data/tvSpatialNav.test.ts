@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computeVerticalScrollDelta, findNextSpatialTarget, type SpatialNode } from './tvSpatialNav.ts'
+import { computeCenteredScrollTarget, findNextSpatialTarget, type SpatialNode } from './tvSpatialNav.ts'
 
 function makeNode(
   id: string,
@@ -90,17 +90,30 @@ test('findNextSpatialTarget navigates two-column season accordion and episode gr
   assert.equal(findNextSpatialTarget(nodes[2], nodes, 'down', 1280)?.el, 'ep3')
 })
 
-test('computeVerticalScrollDelta scrolls partially cut-off bottom cards fully into view with bottom space', () => {
-  // 720px viewport -> bottomMargin = max(120, round(720 * 0.16)) = 120 -> safe bottom = 600
-  const cutOffCard = { top: 480, bottom: 780, height: 300 }
-  const delta = computeVerticalScrollDelta(cutOffCard, 720)
-  // Scrolls down by 180px so bottom moves from 780 to 600 (leaving 120px space at bottom)
-  // and top moves from 480 to 300 (well below topMargin 112)
-  assert.equal(delta, 180)
+test('computeCenteredScrollTarget centers focused card vertically and clamps at top 0 and bottom maxScrollY', () => {
+  // Card below center (center = 550, viewport center = 360 -> +190) -> scrolls from 200 to 390
+  assert.equal(computeCenteredScrollTarget({ top: 400, bottom: 700, height: 300 }, 720, 200, 2000), 390)
 
-  // Card clipped near topbar -> scrolls up so top lands at 112
-  assert.equal(computeVerticalScrollDelta({ top: 40, bottom: 340, height: 300 }, 720), -72)
+  // Card near top while already at scrollY = 0 -> clamps to 0
+  assert.equal(computeCenteredScrollTarget({ top: 180, bottom: 260, height: 80 }, 720, 0, 2000), 0)
 
-  // Card already comfortably framed -> zero scroll
-  assert.equal(computeVerticalScrollDelta({ top: 150, bottom: 450, height: 300 }, 720), 0)
+  // Card near bottom when maxScrollY reached -> clamps to maxScrollY (1000)
+  assert.equal(computeCenteredScrollTarget({ top: 500, bottom: 750, height: 250 }, 720, 900, 1000), 1000)
+
+  // Tall card -> preserves top >= 96px clearance
+  assert.equal(computeCenteredScrollTarget({ top: 120, bottom: 720, height: 600 }, 720, 500, 2000), 524)
+})
+
+test('wrapped multi-line grids step row-by-row without skipping middle rows', () => {
+  const wrappedChannels = [
+    makeNode('ch-r1-1', 48, 300, 106, 130),
+    makeNode('ch-r1-2', 170, 300, 106, 130),
+    makeNode('ch-r2-1', 48, 450, 106, 130),
+    makeNode('ch-r2-2', 170, 450, 106, 130),
+    makeNode('ch-r3-1', 48, 600, 106, 130),
+  ]
+
+  assert.equal(findNextSpatialTarget(wrappedChannels[0], wrappedChannels, 'down', 1280)?.el, 'ch-r2-1')
+  assert.equal(findNextSpatialTarget(wrappedChannels[2], wrappedChannels, 'down', 1280)?.el, 'ch-r3-1')
+  assert.equal(findNextSpatialTarget(wrappedChannels[4], wrappedChannels, 'up', 1280)?.el, 'ch-r2-1')
 })

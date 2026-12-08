@@ -41,8 +41,8 @@ android {
         applicationId = "com.youtubetv.web"
         minSdk = 24
         targetSdk = 34
-        versionCode = 12
-        versionName = "1.2.7"
+        versionCode = 13
+        versionName = "1.2.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

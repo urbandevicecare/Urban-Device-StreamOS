@@ -40,6 +40,7 @@ interface MediaPlayerStageProps {
   onToggleFullscreen?: () => void
   onPrevious?: () => void
   onNext?: () => void
+  onEnded?: () => void
   onPlaybackOk?: (url: string) => void
   onPlaybackFailed?: (reason: string, url?: string) => void
   onProgressUpdate?: (info: {
@@ -98,6 +99,7 @@ export default function MediaPlayerStage({
   onToggleFullscreen,
   onPrevious,
   onNext,
+  onEnded,
   onPlaybackOk,
   onPlaybackFailed,
   onProgressUpdate,
@@ -130,6 +132,15 @@ export default function MediaPlayerStage({
   const userPausedRef = useRef<boolean>(false)
   const userMutedRef = useRef<boolean>(false)
   const mountTsRef = useRef<number>(Date.now())
+  const endedTriggeredRef = useRef<boolean>(false)
+  const onEndedRef = useRef<(() => void) | undefined>(onEnded)
+  onEndedRef.current = onEnded
+
+  const triggerEndedOnce = () => {
+    if (endedTriggeredRef.current) return
+    endedTriggeredRef.current = true
+    onEndedRef.current?.()
+  }
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
 
@@ -336,6 +347,7 @@ export default function MediaPlayerStage({
     tapSentRef.current = false
     userPausedRef.current = false
     userMutedRef.current = false
+    endedTriggeredRef.current = false
     mountTsRef.current = Date.now()
     lastIframeScrobbleRef.current = { ts: 0 }
 
@@ -382,6 +394,10 @@ export default function MediaPlayerStage({
         }
         if (tvMode && prev?.paused !== next.paused) {
           bumpTvHud(!next.paused)
+        }
+
+        if (next.ended) {
+          triggerEndedOnce()
         }
 
         // Feed real iframe telemetry into Postgres Watch History & Trakt scrobbling
@@ -548,6 +564,7 @@ export default function MediaPlayerStage({
     updateHudVisible(true)
     userPausedRef.current = false
     userMutedRef.current = false
+    endedTriggeredRef.current = false
     clearWatchdog()
     const video = videoRef.current
     const url = playerData?.streamUrl
@@ -968,6 +985,7 @@ export default function MediaPlayerStage({
             syncVideoState()
             if (tvMode) bumpTvHud(false)
             emitProgress('stop')
+            triggerEndedOnce()
           }}
           onTimeUpdate={() => {
             syncVideoState()

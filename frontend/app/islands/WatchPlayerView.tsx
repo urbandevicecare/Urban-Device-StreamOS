@@ -584,6 +584,7 @@ export default function WatchPlayerView({
             onTvHudVisibilityChange={setTvHudVisible}
             onPrevious={handlePreviousMedia}
             onNext={handleNextMedia}
+            onEnded={!isLive && nextEpisode && mediaItem?.format !== 'movie' ? () => switchToEpisode(nextEpisode) : undefined}
             onPlaybackOk={handlePlaybackOk}
             onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
             onProgressUpdate={

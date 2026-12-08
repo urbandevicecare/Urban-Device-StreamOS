@@ -277,6 +277,7 @@ class MainActivity : Activity() {
             }
         }
         keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }
+        keyHandler.isStreamOsActive = { isAnimeHubUrl(webView.url) }
         keyHandler.onBackIntercept = {
             if (customView != null) {
                 hideCustomView()
@@ -535,6 +536,7 @@ class MainActivity : Activity() {
     }
 
     private fun switchToYouTube() {
+        keyHandler.cancelPending()
         val wasOffline = offlineOverlay.visibility == View.VISIBLE
         hideOfflineOverlay()
         val currentUrl = webView.url ?: ""
@@ -546,6 +548,7 @@ class MainActivity : Activity() {
     }
 
     private fun switchToAnimeHub(forceReload: Boolean = false) {
+        keyHandler.cancelPending()
         hideOfflineOverlay()
         val targetUrl = resolveStreamOsUrl()
         val currentUrl = webView.url ?: ""

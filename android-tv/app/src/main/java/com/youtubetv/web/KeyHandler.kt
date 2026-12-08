@@ -19,6 +19,7 @@ class KeyHandler(
     var onOpenSidebar: ((toggle: Boolean) -> Unit)? = null
     var onBackIntercept: (() -> Boolean)? = null
     var isOfflineOverlayOpen: (() -> Boolean)? = null
+    var isStreamOsActive: (() -> Boolean)? = null
 
     fun updateWebView(newWebView: WebView) {
         this.webView = newWebView
@@ -26,6 +27,8 @@ class KeyHandler(
 
     private var lastBackPressTime: Long = 0L
     private var backToast: Toast? = null
+    private var lastDpadStepMs: Long = 0L
+    private var lastDpadKeyCode: Int = 0
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var backLongPressTriggered = false
@@ -106,7 +109,8 @@ class KeyHandler(
                     event.flags,
                     event.source
                 )
-                return webView.dispatchKeyEvent(remappedEvent)
+                webView.dispatchKeyEvent(remappedEvent)
+                return true
             }
 
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
@@ -132,16 +136,54 @@ class KeyHandler(
                 return true
             }
 
-            // Directional D-pad and Enter: direct forwarding to WebView when overlays are closed
+            // Directional D-pad: on StreamOS use deterministic JS spatial nav so WebView never raw-scrolls
+            // and virtual remotes (Google Home) always get symmetric DOWN/UP consumption without stuck repeats.
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
-            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (isOfflineOverlayOpen?.invoke() == true) {
+                    return false
+                }
+                if (isStreamOsActive?.invoke() == true) {
+                    if (action == KeyEvent.ACTION_UP || event.isCanceled) {
+                        if (lastDpadKeyCode == keyCode) {
+                            lastDpadKeyCode = 0
+                        }
+                        return true
+                    }
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        val now = SystemClock.elapsedRealtime()
+                        if (event.repeatCount == 0) {
+                            lastDpadKeyCode = keyCode
+                            lastDpadStepMs = now
+                        } else {
+                            // Throttle repeats and guard against runaway virtual-remote stuck repeats
+                            if (event.repeatCount > 24 || now - lastDpadStepMs < DPAD_REPEAT_INTERVAL_MS) {
+                                return true
+                            }
+                            lastDpadStepMs = now
+                        }
+                        val dir = when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> "up"
+                            KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+                            KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+                            else -> "right"
+                        }
+                        webView.evaluateJavascript("window.__streamos_dpad && window.__streamos_dpad('$dir');", null)
+                    }
+                    return true
+                }
+                webView.dispatchKeyEvent(event)
+                return true
+            }
+
             KeyEvent.KEYCODE_ENTER -> {
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                return webView.dispatchKeyEvent(event)
+                webView.dispatchKeyEvent(event)
+                return true
             }
 
             else -> return false
@@ -289,5 +331,6 @@ class KeyHandler(
     companion object {
         private const val DOUBLE_BACK_DELAY_MS = 2000L
         private const val LONG_PRESS_BACK_MS = 500L
+        private const val DPAD_REPEAT_INTERVAL_MS = 140L
     }
 }

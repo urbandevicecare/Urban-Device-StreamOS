@@ -267,7 +267,7 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
       },
       rowTrackId: getContainerTag(
         el,
-        '.row-track, .epg-track-row, .home-guide-strip, .channels-row, .topbar',
+        '.row-track, .epg-track-row',
         'track',
         trackMap,
       ),
@@ -282,23 +282,22 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
   return nodes
 }
 
-export function computeVerticalScrollDelta(
+export function computeCenteredScrollTarget(
   rect: Pick<SpatialRect, 'top' | 'bottom' | 'height'>,
   viewportHeight: number,
+  currentScrollY: number,
+  maxScrollY: number,
 ): number {
-  const topMargin = 112
-  const bottomMargin = Math.max(120, Math.round(viewportHeight * 0.16))
-  if (rect.top < topMargin) {
-    return rect.top - topMargin
+  const cardCenterY = rect.top + rect.height / 2
+  const viewportCenterY = viewportHeight / 2
+  let delta = cardCenterY - viewportCenterY
+
+  // Never push the top of a tall card under the topbar when centering
+  if (rect.top - delta < 96) {
+    delta = rect.top - 96
   }
-  if (rect.bottom > viewportHeight - bottomMargin) {
-    const desiredDelta = rect.bottom - (viewportHeight - bottomMargin)
-    if (rect.height <= viewportHeight - topMargin - bottomMargin) {
-      return desiredDelta
-    }
-    return Math.min(desiredDelta, Math.max(0, rect.top - topMargin))
-  }
-  return 0
+
+  return Math.round(Math.max(0, Math.min(Math.max(0, maxScrollY), currentScrollY + delta)))
 }
 
 export function scrollFocusedTargetIntoView(target: HTMLElement): void {
@@ -320,7 +319,7 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
     }
   }
 
-  // 2. Vertical window autoscroll so full card (including label) fits cleanly with bottom space
+  // 2. Vertical window autoscroll to center focused card cleanly (clamped between 0 and bottom)
   if (target.closest('.topbar')) {
     if (window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'auto' })
@@ -330,9 +329,10 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
 
   const cardContainer = (target.closest('.cw-card, .poster-card, .channel-tile, .saved-card-wrap') as HTMLElement | null) ?? target
   const rect = cardContainer.getBoundingClientRect()
-  const delta = computeVerticalScrollDelta(rect, window.innerHeight)
-  if (delta !== 0) {
-    window.scrollBy({ top: delta, behavior: 'auto' })
+  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+  const targetY = computeCenteredScrollTarget(rect, window.innerHeight, window.scrollY, maxScrollY)
+  if (Math.abs(targetY - window.scrollY) > 1) {
+    window.scrollTo({ top: targetY, behavior: 'auto' })
   }
 }
 
@@ -360,6 +360,72 @@ export function focusInitialTvTarget(): boolean {
 }
 
 let installed = false
+let lastFocusedRect: SpatialRect | null = null
+
+function rememberFocusedRect(el: HTMLElement): void {
+  const r = el.getBoundingClientRect()
+  if (r.width > 0 && r.height > 0) {
+    lastFocusedRect = {
+      left: r.left,
+      top: r.top,
+      right: r.right,
+      bottom: r.bottom,
+      width: r.width,
+      height: r.height,
+    }
+  }
+}
+
+function recoverLostFocus(): boolean {
+  if (typeof document === 'undefined') return false
+  const openDialog = document.querySelector('dialog[open]')
+  const scope: Document | Element = openDialog ?? document
+  const nodes = collectFocusableNodes(scope)
+  if (nodes.length === 0) return false
+  if (lastFocusedRect) {
+    const lx = centerX(lastFocusedRect)
+    const ly = centerY(lastFocusedRect)
+    const sorted = [...nodes].sort((a, b) => {
+      const da = Math.hypot(centerX(a.rect) - lx, centerY(a.rect) - ly)
+      const db = Math.hypot(centerX(b.rect) - lx, centerY(b.rect) - ly)
+      return da - db
+    })
+    const best = sorted[0]?.el
+    if (best) {
+      best.focus({ preventScroll: true })
+      if (document.activeElement === best) {
+        rememberFocusedRect(best)
+        scrollFocusedTargetIntoView(best)
+        return true
+      }
+    }
+  }
+  return focusInitialTvTarget()
+}
+
+function handleSpatialArrowKey(dir: SpatialDirection): boolean {
+  const openDialog = document.querySelector('dialog[open]')
+  const scope: Document | Element = openDialog ?? document
+  const nodes = collectFocusableNodes(scope)
+  if (nodes.length === 0) return false
+
+  const active = document.activeElement as HTMLElement | null
+  const currentNode = active ? nodes.find((n) => n.el === active) : undefined
+  if (!currentNode) {
+    return recoverLostFocus()
+  }
+
+  const next = findNextSpatialTarget(currentNode, nodes, dir, window.innerWidth)
+  if (next) {
+    next.el.focus({ preventScroll: true })
+    if (document.activeElement === next.el) {
+      rememberFocusedRect(next.el)
+      scrollFocusedTargetIntoView(next.el)
+    }
+    return true
+  }
+  return false
+}
 
 /**
  * Installs global deterministic D-Pad spatial navigation in TV environments.
@@ -385,6 +451,7 @@ export function installTvSpatialNav(): void {
   document.addEventListener('focusin', (e: FocusEvent) => {
     const target = e.target as HTMLElement | null
     if (!target || target === document.body || target === document.documentElement) return
+    rememberFocusedRect(target)
     if (target.closest('.player-tv-scrubber, .player-tv-shield')) return
     window.requestAnimationFrame(() => {
       if (document.activeElement === target) {
@@ -393,50 +460,77 @@ export function installTvSpatialNav(): void {
     })
   })
 
-  window.addEventListener('keydown', (e: KeyboardEvent) => {
-    if (e.defaultPrevented) return
-
-    let dir: SpatialDirection | null = null
-    if (e.key === 'ArrowUp') dir = 'up'
-    else if (e.key === 'ArrowDown') dir = 'down'
-    else if (e.key === 'ArrowLeft') dir = 'left'
-    else if (e.key === 'ArrowRight') dir = 'right'
-    if (!dir) return
-
-    const active = document.activeElement as HTMLElement | null
-
-    // Let native inputs / textareas / selects handle internal cursor/option movement where appropriate
-    if (active) {
-      const tag = active.tagName
-      if (tag === 'SELECT' || tag === 'TEXTAREA') return
-      if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return
-      if (active.closest('.player-tv-scrubber, .player-tv-shield')) return
-      if (
-        document.querySelector('.watch-tv-fullscreen, .player-stage') &&
-        !active.closest('.cinema-topbar, .player-tv-controls-row, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row')
-      ) {
-        return
+  document.addEventListener('focusout', () => {
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        recoverLostFocus()
       }
-    }
-
-    // Never let Android WebView fall back to raw page scroll on D-Pad arrows
-    e.preventDefault()
-
-    const openDialog = document.querySelector('dialog[open]')
-    const scope: Document | Element = openDialog ?? document
-    const nodes = collectFocusableNodes(scope)
-    if (nodes.length === 0) return
-
-    const currentNode = active ? nodes.find((n) => n.el === active) : undefined
-    if (!currentNode) {
-      focusInitialTvTarget()
-      return
-    }
-
-    const next = findNextSpatialTarget(currentNode, nodes, dir, window.innerWidth)
-    if (next) {
-      next.el.focus({ preventScroll: true })
-      scrollFocusedTargetIntoView(next.el)
-    }
+    })
   })
+
+  const isPlayerStageHandlingArrows = (active: HTMLElement | null, dir: SpatialDirection): boolean => {
+    if (!active) return false
+    const tag = active.tagName
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return true
+    if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return true
+    if (active.closest('.player-tv-scrubber, .player-tv-shield')) return true
+    if (
+      document.querySelector('.watch-tv-fullscreen, .player-stage') &&
+      !active.closest('.cinema-topbar, .player-tv-controls-row, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row')
+    ) {
+      return true
+    }
+    return false
+  }
+
+  // Expose direct D-Pad entrypoint for Android KeyHandler.kt so WebView never triggers native page scroll
+  const ARROW_KEY_MAP: Record<SpatialDirection, { key: string; keyCode: number }> = {
+    up: { key: 'ArrowUp', keyCode: 38 },
+    down: { key: 'ArrowDown', keyCode: 40 },
+    left: { key: 'ArrowLeft', keyCode: 37 },
+    right: { key: 'ArrowRight', keyCode: 39 },
+  }
+
+  window.__streamos_dpad = (dir: SpatialDirection): boolean => {
+    const active = document.activeElement as HTMLElement | null
+    if (isPlayerStageHandlingArrows(active, dir)) {
+      const spec = ARROW_KEY_MAP[dir]
+      const targetEl: EventTarget = active ?? window
+      targetEl.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: spec.key,
+          code: spec.key,
+          keyCode: spec.keyCode,
+          which: spec.keyCode,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      return true
+    }
+    return handleSpatialArrowKey(dir)
+  }
+
+  window.addEventListener(
+    'keydown',
+    (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+
+      let dir: SpatialDirection | null = null
+      if (e.key === 'ArrowUp') dir = 'up'
+      else if (e.key === 'ArrowDown') dir = 'down'
+      else if (e.key === 'ArrowLeft') dir = 'left'
+      else if (e.key === 'ArrowRight') dir = 'right'
+      if (!dir) return
+
+      const active = document.activeElement as HTMLElement | null
+      if (isPlayerStageHandlingArrows(active, dir)) return
+
+      // Never let Android WebView fall back to raw page scroll on D-Pad arrows
+      e.preventDefault()
+      handleSpatialArrowKey(dir)
+    },
+    true,
+  )
 }

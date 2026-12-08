@@ -452,11 +452,17 @@ export default function DetailApp({
     seasonGroups.find((g) => g.key === activeSeasonKey) ??
     seasonGroups.find((g) => g.isCurrent) ??
     seasonGroups[0]
+  const curGroupIdx = seasonGroups.findIndex((g) => g.key === activeGroupForNav?.key)
   const currentGroupEps = activeGroupForNav && activeGroupForNav.episodes.length > 0 ? activeGroupForNav.episodes : episodesState
   const orderedAsc = sortEpisodesAscending(currentGroupEps)
   const curEpIdx = orderedAsc.findIndex((e) => e.ep === activeEpNum)
   const prevEp = curEpIdx > 0 ? orderedAsc[curEpIdx - 1] : undefined
-  const nextEp = curEpIdx >= 0 && curEpIdx < orderedAsc.length - 1 ? orderedAsc[curEpIdx + 1] : undefined
+  const nextEpInGroup = curEpIdx >= 0 && curEpIdx < orderedAsc.length - 1 ? orderedAsc[curEpIdx + 1] : undefined
+  const nextSeasonFirstEp =
+    !nextEpInGroup && curGroupIdx >= 0 && curGroupIdx + 1 < seasonGroups.length
+      ? sortEpisodesAscending(seasonGroups[curGroupIdx + 1].episodes)[0]
+      : undefined
+  const nextEp = nextEpInGroup ?? nextSeasonFirstEp
   const nextSuggestion = !nextEp ? suggestions[0] : undefined
 
   const playEpisodeObj = (ep: SeasonEpisode) => {
@@ -751,6 +757,7 @@ export default function DetailApp({
                   onToggleFullscreen={toggleFullscreen}
                   onPrevious={handlePreviousMedia}
                   onNext={handleNextMedia}
+                  onEnded={nextEp && item.format !== 'movie' ? () => playEpisodeObj(nextEp) : undefined}
                   onPlaybackOk={(url) => {
                     void ApiClient.reportPlaybackHealth({
                       kind: 'media',
