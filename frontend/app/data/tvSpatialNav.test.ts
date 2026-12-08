@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findNextSpatialTarget, type SpatialNode } from './tvSpatialNav.ts'
+import { computeVerticalScrollDelta, findNextSpatialTarget, type SpatialNode } from './tvSpatialNav.ts'
 
 function makeNode(
   id: string,
@@ -88,4 +88,19 @@ test('findNextSpatialTarget navigates two-column season accordion and episode gr
   assert.equal(findNextSpatialTarget(nodes[0], nodes, 'right', 1280)?.el, 'ep1')
   assert.equal(findNextSpatialTarget(nodes[2], nodes, 'left', 1280)?.el, 's1')
   assert.equal(findNextSpatialTarget(nodes[2], nodes, 'down', 1280)?.el, 'ep3')
+})
+
+test('computeVerticalScrollDelta scrolls partially cut-off bottom cards fully into view with bottom space', () => {
+  // 720px viewport -> bottomMargin = max(120, round(720 * 0.16)) = 120 -> safe bottom = 600
+  const cutOffCard = { top: 480, bottom: 780, height: 300 }
+  const delta = computeVerticalScrollDelta(cutOffCard, 720)
+  // Scrolls down by 180px so bottom moves from 780 to 600 (leaving 120px space at bottom)
+  // and top moves from 480 to 300 (well below topMargin 112)
+  assert.equal(delta, 180)
+
+  // Card clipped near topbar -> scrolls up so top lands at 112
+  assert.equal(computeVerticalScrollDelta({ top: 40, bottom: 340, height: 300 }, 720), -72)
+
+  // Card already comfortably framed -> zero scroll
+  assert.equal(computeVerticalScrollDelta({ top: 150, bottom: 450, height: 300 }, 720), 0)
 })

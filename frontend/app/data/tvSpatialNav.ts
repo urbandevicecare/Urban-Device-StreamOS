@@ -282,6 +282,25 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
   return nodes
 }
 
+export function computeVerticalScrollDelta(
+  rect: Pick<SpatialRect, 'top' | 'bottom' | 'height'>,
+  viewportHeight: number,
+): number {
+  const topMargin = 112
+  const bottomMargin = Math.max(120, Math.round(viewportHeight * 0.16))
+  if (rect.top < topMargin) {
+    return rect.top - topMargin
+  }
+  if (rect.bottom > viewportHeight - bottomMargin) {
+    const desiredDelta = rect.bottom - (viewportHeight - bottomMargin)
+    if (rect.height <= viewportHeight - topMargin - bottomMargin) {
+      return desiredDelta
+    }
+    return Math.min(desiredDelta, Math.max(0, rect.top - topMargin))
+  }
+  return 0
+}
+
 export function scrollFocusedTargetIntoView(target: HTMLElement): void {
   // 1. Horizontal scroll within row carousel or EPG timeline
   const hTrack = target.closest('.row-track, .epg-timeline-scroll') as HTMLElement | null
@@ -301,7 +320,7 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
     }
   }
 
-  // 2. Vertical window autoscroll with topbar clearance and bottom label clearance
+  // 2. Vertical window autoscroll so full card (including label) fits cleanly with bottom space
   if (target.closest('.topbar')) {
     if (window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'auto' })
@@ -309,13 +328,11 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
     return
   }
 
-  const rect = target.getBoundingClientRect()
-  const topMargin = 96
-  const bottomMargin = 72
-  if (rect.top < topMargin) {
-    window.scrollBy({ top: rect.top - topMargin, behavior: 'auto' })
-  } else if (rect.bottom > window.innerHeight - bottomMargin) {
-    window.scrollBy({ top: rect.bottom - (window.innerHeight - bottomMargin), behavior: 'auto' })
+  const cardContainer = (target.closest('.cw-card, .poster-card, .channel-tile, .saved-card-wrap') as HTMLElement | null) ?? target
+  const rect = cardContainer.getBoundingClientRect()
+  const delta = computeVerticalScrollDelta(rect, window.innerHeight)
+  if (delta !== 0) {
+    window.scrollBy({ top: delta, behavior: 'auto' })
   }
 }
 
@@ -361,7 +378,19 @@ export function installTvSpatialNav(): void {
   }
 
   window.requestAnimationFrame(() => {
-    window.setTimeout(ensureFocusOnLoad, 80)
+    window.setTimeout(ensureFocusOnLoad, 120)
+    window.setTimeout(ensureFocusOnLoad, 450)
+  })
+
+  document.addEventListener('focusin', (e: FocusEvent) => {
+    const target = e.target as HTMLElement | null
+    if (!target || target === document.body || target === document.documentElement) return
+    if (target.closest('.player-tv-scrubber, .player-tv-shield')) return
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === target) {
+        scrollFocusedTargetIntoView(target)
+      }
+    })
   })
 
   window.addEventListener('keydown', (e: KeyboardEvent) => {

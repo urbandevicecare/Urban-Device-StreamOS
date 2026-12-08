@@ -250,6 +250,14 @@ export default function BrowseApp({
     if (typeof window !== 'undefined' && window.AndroidHub) {
       setInAndroidHub(true)
     }
+    if (isTvEnvironment()) {
+      window.requestAnimationFrame(() => {
+        const active = document.activeElement
+        if (!active || active === document.body || active === document.documentElement) {
+          focusInitialTvTarget()
+        }
+      })
+    }
     if (typeof window !== 'undefined' && window.location.search) {
       const params = new URLSearchParams(window.location.search)
       const nextParam = params.get('next')

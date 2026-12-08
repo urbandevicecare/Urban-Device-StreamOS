@@ -4023,8 +4023,6 @@ html.tv-mode .sport-card:hover,
 html.tv-mode .sport-card:focus-visible,
 html.tv-mode .sport-card:focus,
 html.tv-mode .btn-primary:hover,
-html.tv-mode .btn-primary:focus-visible,
-html.tv-mode .btn-primary:focus,
 html.tv-mode .btn-secondary:hover,
 html.tv-mode .btn-ghost:hover,
 html.tv-mode .ep-card:hover,
@@ -4077,14 +4075,28 @@ html.tv-mode .cinema-queue-item:focus {
   background-color: rgba(255, 255, 255, 0.14) !important;
 }
 
+html.tv-mode .btn-primary {
+  background: rgba(255, 255, 255, 0.22) !important;
+  color: #ffffff !important;
+  border: 2px solid rgba(255, 255, 255, 0.42) !important;
+}
+
+html.tv-mode .btn-primary:focus-visible,
+html.tv-mode .btn-primary:focus {
+  background: #ffffff !important;
+  color: #090a0d !important;
+  border-color: #ffffff !important;
+  outline: 3px solid rgba(255, 255, 255, 0.9) !important;
+  outline-offset: 4px !important;
+  transform: scale(1.06) !important;
+}
+
 html.tv-mode .nav-pill:focus-visible,
 html.tv-mode .nav-pill:focus,
 html.tv-mode .icon-btn:focus-visible,
 html.tv-mode .icon-btn:focus,
 html.tv-mode .back-btn:focus-visible,
 html.tv-mode .back-btn:focus,
-html.tv-mode .btn-primary:focus-visible,
-html.tv-mode .btn-primary:focus,
 html.tv-mode .btn-secondary:focus-visible,
 html.tv-mode .btn-secondary:focus,
 html.tv-mode .btn-ghost:focus-visible,

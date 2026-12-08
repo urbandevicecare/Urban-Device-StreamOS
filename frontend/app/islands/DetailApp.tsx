@@ -15,6 +15,7 @@ import {
   type SeasonEpisode,
 } from '../data/seasons'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
 interface DetailAppProps {
@@ -92,6 +93,14 @@ export default function DetailApp({
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search)
       autoplayPendingRef.current = params.get('autoplay') === '1'
+      if (isTvEnvironment()) {
+        window.requestAnimationFrame(() => {
+          const active = document.activeElement
+          if (!active || active === document.body || active === document.documentElement) {
+            focusInitialTvTarget()
+          }
+        })
+      }
     }
     setAmbient(item.ambient || 'rgba(88, 108, 148, 0.28)')
     void ApiClient.getMe()
@@ -626,7 +635,7 @@ export default function DetailApp({
                   )
                 })()}
 
-                {isLoggedIn ? (
+                {isLoggedIn && (
                   <>
                     <button
                       type="button"
@@ -669,10 +678,6 @@ export default function DetailApp({
                       ))}
                     </select>
                   </>
-                ) : (
-                  <a href={`/account?next=${encodeURIComponent(`/title/${item.id}`)}`} class="btn-secondary">
-                    Sign in to Save
-                  </a>
                 )}
               </div>
             </div>
