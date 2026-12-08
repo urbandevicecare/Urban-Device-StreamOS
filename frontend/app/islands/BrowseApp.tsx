@@ -12,6 +12,7 @@ import { formatIsoTime } from '../data/epg'
 import { isTvEnvironment, tvScrollBehavior } from '../data/tvEnv'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
+  balanceAnimeProviders,
   computeTasteProfile,
   emptyWatchPrefs,
   loadWatchPrefs,
@@ -61,6 +62,8 @@ interface BrowseAppProps {
   liveEpgRows?: EpgRowDTO[]
   tvGuidePrograms: TvGuideProgram[]
   initialContinueWatching: ContinueWatchingItem[]
+  initialMyList?: string[]
+  initialFavorites?: string[]
   initialUser?: AuthUser | null
   supabaseEnabled?: boolean
   supabaseUrl?: string
@@ -122,6 +125,8 @@ export default function BrowseApp({
   liveEpgRows: initialLiveEpgRows = [],
   tvGuidePrograms,
   initialContinueWatching,
+  initialMyList = [],
+  initialFavorites = [],
   initialUser = null,
   supabaseEnabled: initialSupabaseEnabled = false,
   supabaseUrl: initialSupabaseUrl = undefined,
@@ -148,8 +153,8 @@ export default function BrowseApp({
   const [moviesFilter, setMoviesFilter] = useState<'all' | 'real' | 'anime'>('all')
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(initialContinueWatching)
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
-  const [myList, setMyList] = useState<string[]>([])
-  const [favorites, setFavorites] = useState<string[]>([])
+  const [myList, setMyList] = useState<string[]>(initialMyList)
+  const [favorites, setFavorites] = useState<string[]>(initialFavorites)
   const [postLoginPath, setPostLoginPath] = useState<string | null>(null)
   const [loginPrompt, setLoginPrompt] = useState<string | undefined>(undefined)
   const isLoggedIn = Boolean(currentUser)
@@ -164,31 +169,61 @@ export default function BrowseApp({
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const togglingMyListIdsRef = useRef<Set<string>>(new Set())
+  const myListIdsRef = useRef<string[]>(initialMyList)
+  const favoriteIdsRef = useRef<string[]>(initialFavorites)
+  myListIdsRef.current = myList
+  favoriteIdsRef.current = favorites
+
+  const mergeCatalogExtras = (base: ApiMediaItem[], extras?: ApiMediaItem[]): ApiMediaItem[] => {
+    if (!extras || extras.length === 0) return base
+    const seen = new Set(base.map((x) => x.id))
+    const additions = extras.filter((x) => !seen.has(x.id))
+    return additions.length > 0 ? [...base, ...additions] : base
+  }
+
+  const refreshUserLists = async () => {
+    try {
+      const listsRes = await ApiClient.getLists()
+      if (Array.isArray(listsRes.myList)) setMyList(listsRes.myList)
+      if (Array.isArray(listsRes.favorites)) setFavorites(listsRes.favorites)
+      if (Array.isArray(listsRes.items) && listsRes.items.length > 0) {
+        setCatalog((prev) => mergeCatalogExtras(prev, listsRes.items))
+      }
+    } catch {
+      // Keep current list state if network fails
+    }
+  }
 
   const syncUserState = async (user: AuthUser | null) => {
     setCurrentUser(user)
     if (user && user.status === 'approved') {
-      try {
-        const [cwRes, listsRes, recRes] = await Promise.all([
-          ApiClient.getContinueWatching(),
-          ApiClient.getLists(),
-          ApiClient.getRecommendations(),
-        ])
-        if (cwRes.items) setContinueWatching(cwRes.items)
-        if (listsRes.myList) setMyList(listsRes.myList)
-        if (listsRes.favorites) setFavorites(listsRes.favorites)
-        if (recRes.topGenres) setRecTopGenres(recRes.topGenres)
-        if (user.traktConnected) {
-          void ApiClient.traktGetCustomLists()
-            .then((res) => {
-              if (res.ok && Array.isArray(res.lists)) setTraktLists(res.lists)
-            })
-            .catch(() => {})
-        } else {
-          setTraktLists([])
+      const [cwRes, listsRes, recRes] = await Promise.allSettled([
+        ApiClient.getContinueWatching(),
+        ApiClient.getLists(),
+        ApiClient.getRecommendations(),
+      ])
+      if (cwRes.status === 'fulfilled' && cwRes.value?.items) {
+        setContinueWatching(cwRes.value.items)
+      }
+      if (listsRes.status === 'fulfilled' && listsRes.value) {
+        if (Array.isArray(listsRes.value.myList)) setMyList(listsRes.value.myList)
+        if (Array.isArray(listsRes.value.favorites)) setFavorites(listsRes.value.favorites)
+        if (Array.isArray(listsRes.value.items) && listsRes.value.items.length > 0) {
+          setCatalog((prev) => mergeCatalogExtras(prev, listsRes.value.items))
         }
-      } catch {
-        // Fallback to local state
+      }
+      if (recRes.status === 'fulfilled' && recRes.value?.topGenres) {
+        setRecTopGenres(recRes.value.topGenres)
+      }
+      if (user.traktConnected) {
+        void ApiClient.traktGetCustomLists()
+          .then((res) => {
+            if (res.ok && Array.isArray(res.lists)) setTraktLists(res.lists)
+          })
+          .catch(() => {})
+      } else {
+        setTraktLists([])
       }
       if (postLoginPath && typeof window !== 'undefined') {
         const target = postLoginPath
@@ -229,7 +264,11 @@ export default function BrowseApp({
         ApiClient.getCuratedCatalog().catch(() => null),
       ])
       if (catRes.ok && Array.isArray(catRes.items)) {
-        setCatalog(catRes.items)
+        const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
+        setCatalog((prev) => {
+          const preservedSaved = prev.filter((item) => savedSet.has(item.id))
+          return mergeCatalogExtras(catRes.items, preservedSaved)
+        })
       }
       if (chRes.ok && Array.isArray(chRes.channels)) {
         setLiveChannels(chRes.channels)
@@ -278,9 +317,19 @@ export default function BrowseApp({
       // Ignore invalid localStorage
     }
     const onPopState = () => {
-      setNav(navFromPath(window.location.pathname))
+      const next = navFromPath(window.location.pathname)
+      setNav(next)
+      if (next === 'mylist') {
+        void refreshUserLists()
+      }
+    }
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        void refreshUserLists()
+      }
     }
     window.addEventListener('popstate', onPopState)
+    window.addEventListener('pageshow', onPageShow)
 
     const init = async () => {
       // Handle Supabase OAuth callback fragment (#access_token=...) if present
@@ -326,6 +375,7 @@ export default function BrowseApp({
 
     return () => {
       window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('pageshow', onPageShow)
       window.clearInterval(epgRefreshTimer)
     }
   }, [])
@@ -481,13 +531,14 @@ export default function BrowseApp({
   })()
 
   const byId = (id: string) => catalog.find((item) => item.id === id)
+  const balancedCatalog = balanceAnimeProviders(catalog)
   const heroItem =
-    catalog.find(
+    balancedCatalog.find(
       (i) =>
         i.format === 'series' &&
         (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
     ) ??
-    catalog[0] ??
+    balancedCatalog[0] ??
     byId('berserk')
   const heroBadgeLabel = heroItem?.priorityTags?.includes('popular_today')
     ? 'POPULAR TODAY'
@@ -514,17 +565,17 @@ export default function BrowseApp({
       ]
     : []
 
-  const trendingItems = catalog
-    .filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter))
-    .slice(0, 16)
+  const trendingItems = balanceAnimeProviders(
+    catalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
+  ).slice(0, 16)
 
-  const seriesItems = catalog
-    .filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter))
-    .slice(0, 20)
+  const seriesItems = balanceAnimeProviders(
+    catalog.filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter)),
+  ).slice(0, 20)
 
-  const movieItems = catalog
-    .filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter))
-    .slice(0, 20)
+  const movieItems = balanceAnimeProviders(
+    catalog.filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter)),
+  ).slice(0, 20)
 
   const genreBuckets = [
     { label: 'Dark Fantasy & Action', match: (i: TitleItem) => i.genres.includes('Dark Fantasy') || i.genres.includes('Action') },
@@ -535,14 +586,40 @@ export default function BrowseApp({
     { label: 'Action', match: (i: TitleItem) => i.genres.includes('Action') },
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreItems = catalog.filter(currentGenre.match).slice(0, 20)
+  const genreItems = balanceAnimeProviders(catalog.filter(currentGenre.match)).slice(0, 20)
 
   const favoriteItems = catalog.filter((item) => favorites.includes(item.id))
 
   const toggleMyList = (id: string) => {
+    if (togglingMyListIdsRef.current.has(id)) return
+    const wasInList = myListIdsRef.current.includes(id)
     setMyList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
     if (currentUser?.status === 'approved') {
-      void ApiClient.toggleList(id, 'mylist').catch(() => {})
+      togglingMyListIdsRef.current.add(id)
+      void ApiClient.toggleList(id, 'mylist')
+        .then((res) => {
+          if (Array.isArray(res.myList)) {
+            setMyList(res.myList)
+          } else if (typeof res.added === 'boolean') {
+            setMyList((prev) => {
+              const has = prev.includes(id)
+              if (res.added && !has) return [id, ...prev]
+              if (!res.added && has) return prev.filter((x) => x !== id)
+              return prev
+            })
+          }
+        })
+        .catch(() => {
+          setMyList((prev) => {
+            const has = prev.includes(id)
+            if (wasInList && !has) return [id, ...prev]
+            if (!wasInList && has) return prev.filter((x) => x !== id)
+            return prev
+          })
+        })
+        .finally(() => {
+          togglingMyListIdsRef.current.delete(id)
+        })
     }
   }
 
@@ -609,8 +686,16 @@ export default function BrowseApp({
       }
       return
     }
-    if (nextNav === nav) return
+    if (nextNav === nav) {
+      if (nextNav === 'mylist' && isLoggedIn) {
+        void refreshUserLists()
+      }
+      return
+    }
     setNav(nextNav)
+    if (nextNav === 'mylist' && isLoggedIn) {
+      void refreshUserLists()
+    }
     if (typeof window !== 'undefined') {
       const targetPath = NAV_PATHS[nextNav]
       if (window.location.pathname !== targetPath) {

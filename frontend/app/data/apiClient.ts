@@ -393,9 +393,10 @@ export const ApiClient = {
     }),
   deleteHistory: (mediaId: string) =>
     apiFetch<{ ok: boolean }>(`/api/v1/history/${encodeURIComponent(mediaId)}`, { method: 'DELETE' }),
-  getLists: () => apiFetch<{ ok: boolean; myList: string[]; favorites: string[] }>('/api/v1/lists'),
+  getLists: () =>
+    apiFetch<{ ok: boolean; myList: string[]; favorites: string[]; items?: ApiMediaItem[] }>('/api/v1/lists'),
   toggleList: (mediaItemId: string, listType: 'mylist' | 'favorite' = 'mylist') =>
-    apiFetch<{ ok: boolean; added: boolean }>('/api/v1/lists/toggle', {
+    apiFetch<{ ok: boolean; added: boolean; myList?: string[]; favorites?: string[] }>('/api/v1/lists/toggle', {
       method: 'POST',
       body: JSON.stringify({ mediaItemId, listType }),
     }),

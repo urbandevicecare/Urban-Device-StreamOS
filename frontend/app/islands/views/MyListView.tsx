@@ -38,10 +38,15 @@ export default function MyListView({
   renderCard,
 }: MyListViewProps) {
   const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
-  const savedItems = catalog.filter((item) => myList.includes(item.id))
-  const favoriteItems = catalog.filter((item) => favorites.includes(item.id))
+  const uniqueMyList = Array.from(new Set(myList))
+  const savedItems = uniqueMyList
+    .map((id) => catalog.find((item) => item.id === id))
+    .filter((item): item is TitleItem => Boolean(item))
+  const favoriteItems = Array.from(new Set(favorites))
+    .map((id) => catalog.find((item) => item.id === id))
+    .filter((item): item is TitleItem => Boolean(item))
   const recommendedItems = rankTitlesByTaste(
-    catalog.filter((item) => !myList.includes(item.id) && !favorites.includes(item.id) && !dismissedIds.includes(item.id)),
+    catalog.filter((item) => !uniqueMyList.includes(item.id) && !favorites.includes(item.id) && !dismissedIds.includes(item.id)),
     profile,
   ).slice(0, 6)
 

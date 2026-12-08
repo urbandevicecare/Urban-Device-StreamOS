@@ -1,7 +1,7 @@
 import { useState, type Child } from 'hono/jsx'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
-import { rankTitlesByTaste } from '../../data/personalization'
+import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
@@ -35,7 +35,7 @@ export default function SeriesView({
     .map((cw) => ({ cw, item: catalog.find((t) => t.id === cw.id && t.format === 'series') }))
     .filter((x): x is { cw: ContinueWatchingItem; item: TitleItem } => Boolean(x.item))
 
-  const filtered = allSeries.filter((item) => origin === 'all' || item.origin === origin)
+  const filtered = balanceAnimeProviders(allSeries.filter((item) => origin === 'all' || item.origin === origin))
 
   return (
     <div class="page-stack">

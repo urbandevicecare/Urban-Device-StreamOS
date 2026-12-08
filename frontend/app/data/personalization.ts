@@ -127,9 +127,56 @@ export function computeTasteProfile(
 }
 
 export type ScorableTitle = TitleItem & {
+  provider?: string
   trendingScore?: number
   priorityTags?: string[]
   latestEpisode?: number
+}
+
+const ANIME_BALANCE_CADENCE: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ld', 'ah', 'ld']
+
+export function resolveAnimeProviderBucket(item: { provider?: string; studio?: string }): 'ah' | 'ld' | null {
+  const p = (item.provider ?? '').trim().toLowerCase()
+  if (p === 'ah' || p === 'ld') return p
+  const studio = (item.studio ?? '').trim().toLowerCase()
+  if (studio === 'animeheaven') return 'ah'
+  if (studio === 'luciferdonghua') return 'ld'
+  return null
+}
+
+/**
+ * Interleaves AnimeHeaven ('ah') and LuciferDonghua ('ld') titles at a 60/40 ratio (3:2 cadence)
+ * while preserving each provider's internal ranking and keeping non-anime titles in place.
+ */
+export function balanceAnimeProviders<T extends { provider?: string; studio?: string }>(items: readonly T[]): T[] {
+  if (items.length <= 1) return [...items]
+  const ahQueue: T[] = []
+  const ldQueue: T[] = []
+  for (const item of items) {
+    const bucket = resolveAnimeProviderBucket(item)
+    if (bucket === 'ah') ahQueue.push(item)
+    else if (bucket === 'ld') ldQueue.push(item)
+  }
+  if (ahQueue.length === 0 || ldQueue.length === 0) {
+    return [...items]
+  }
+
+  let ahIdx = 0
+  let ldIdx = 0
+  let cadenceIdx = 0
+  return items.map((item) => {
+    if (resolveAnimeProviderBucket(item) === null) {
+      return item
+    }
+    const want = ANIME_BALANCE_CADENCE[cadenceIdx % ANIME_BALANCE_CADENCE.length]
+    cadenceIdx++
+    if (want === 'ah') {
+      if (ahIdx < ahQueue.length) return ahQueue[ahIdx++]
+      return ldQueue[ldIdx++]
+    }
+    if (ldIdx < ldQueue.length) return ldQueue[ldIdx++]
+    return ahQueue[ahIdx++]
+  })
 }
 
 export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile): number {
@@ -158,7 +205,8 @@ export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile): 
 }
 
 export function rankTitlesByTaste<T extends ScorableTitle>(items: T[], profile: TasteProfile): T[] {
-  return [...items].sort((a, b) => scoreTitleForTaste(b, profile) - scoreTitleForTaste(a, profile))
+  const sorted = [...items].sort((a, b) => scoreTitleForTaste(b, profile) - scoreTitleForTaste(a, profile))
+  return balanceAnimeProviders(sorted)
 }
 
 export function rankChannelsByPopularityAndTaste(channels: ChannelItem[], profile: TasteProfile): ChannelItem[] {

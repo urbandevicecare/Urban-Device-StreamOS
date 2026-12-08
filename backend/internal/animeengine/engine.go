@@ -492,6 +492,9 @@ func ScoreCatalogItem(item CatalogItem, rank int) float64 {
 		score = 90.0 - float64(rank)*0.2
 	}
 
+	if item.Provider == ProviderAH {
+		score += 12.0
+	}
 	if item.Type == "series" {
 		score += 6.0
 	} else {

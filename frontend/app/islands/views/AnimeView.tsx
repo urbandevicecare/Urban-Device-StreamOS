@@ -2,7 +2,7 @@ import { useState, type Child } from 'hono/jsx'
 import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
-import { rankTitlesByTaste } from '../../data/personalization'
+import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
@@ -48,11 +48,13 @@ export default function AnimeView({
 
   const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
 
-  const filtered = animeAll.filter((item) => {
-    if (format !== 'all' && item.format !== format) return false
-    if (mood !== 'All' && !item.genres.includes(mood)) return false
-    return true
-  })
+  const filtered = balanceAnimeProviders(
+    animeAll.filter((item) => {
+      if (format !== 'all' && item.format !== format) return false
+      if (mood !== 'All' && !item.genres.includes(mood)) return false
+      return true
+    }),
+  )
 
   const spotlightEp = spotlight ? Math.max(spotlight.latestEpisode ?? 0, spotlight.episodesCount ?? 0, 1) : 1
   const spotlightBadge = spotlight?.priorityTags?.includes('popular_today')

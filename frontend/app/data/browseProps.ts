@@ -19,6 +19,8 @@ export function getBrowseProps() {
     liveEpgRows: [] as EpgRowDTO[],
     tvGuidePrograms: [] as TvGuideProgram[],
     initialContinueWatching: [] as ContinueWatchingItem[],
+    initialMyList: [] as string[],
+    initialFavorites: [] as string[],
     initialUser: null as AuthMeResponse['user'],
     supabaseEnabled: false,
     supabaseUrl: undefined as string | undefined,
@@ -76,22 +78,40 @@ export async function loadBrowseProps(c: Context) {
     }))
 
   let initialCw = base.initialContinueWatching
+  let initialMyList = base.initialMyList
+  let initialFavorites = base.initialFavorites
+  let mergedCatalog = liveCatalog
+
   if (meRes?.authenticated && meRes.user?.status === 'approved') {
-    const cwRes = await fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>(
-      '/api/v1/history/continue',
-    )
+    const [cwRes, listsRes] = await Promise.all([
+      fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>('/api/v1/history/continue'),
+      fetchJson<{ ok?: boolean; myList?: string[]; favorites?: string[]; items?: ApiMediaItem[] }>('/api/v1/lists'),
+    ])
     if (cwRes?.items) {
       initialCw = cwRes.items
+    }
+    if (listsRes?.ok) {
+      if (Array.isArray(listsRes.myList)) initialMyList = listsRes.myList
+      if (Array.isArray(listsRes.favorites)) initialFavorites = listsRes.favorites
+      if (Array.isArray(listsRes.items) && listsRes.items.length > 0) {
+        const seen = new Set(mergedCatalog.map((item) => item.id))
+        const extras = listsRes.items.filter((item) => !seen.has(item.id))
+        if (extras.length > 0) {
+          mergedCatalog = [...mergedCatalog, ...extras]
+        }
+      }
     }
   }
 
   return {
     ...base,
-    catalog: liveCatalog,
+    catalog: mergedCatalog,
     sportsGames: sportsFromLive,
     liveChannels,
     liveEpgRows,
     initialContinueWatching: initialCw,
+    initialMyList,
+    initialFavorites,
     initialUser: meRes?.authenticated ? (meRes.user ?? null) : null,
     supabaseEnabled: Boolean(meRes?.supabaseEnabled),
     supabaseUrl: meRes?.supabaseUrl,

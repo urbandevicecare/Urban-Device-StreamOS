@@ -333,7 +333,7 @@ func (s *Server) HandleCatalog(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	playableOnly := r.URL.Query().Get("playableOnly") != "false"
 
-	cacheKey := "catalog:" + cat + ":" + origin + ":" + q + ":" + strconv.FormatBool(playableOnly)
+	cacheKey := "catalog:v2:" + cat + ":" + origin + ":" + q + ":" + strconv.FormatBool(playableOnly)
 	if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
@@ -414,7 +414,76 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 			}
 		}
 	}
+	if q == "" {
+		items = BalanceAnimeProviders(items)
+	}
 	return items, nil
+}
+
+func animeProviderBucket(it MediaItemDTO) string {
+	switch strings.ToLower(strings.TrimSpace(it.Provider)) {
+	case "ah":
+		return "ah"
+	case "ld":
+		return "ld"
+	}
+	switch strings.ToLower(strings.TrimSpace(it.Studio)) {
+	case "animeheaven":
+		return "ah"
+	case "luciferdonghua":
+		return "ld"
+	}
+	return ""
+}
+
+// BalanceAnimeProviders enforces a 60/40 (AnimeHeaven / LuciferDonghua) cadence across anime positions
+// while preserving each provider's internal ranking and keeping non-provider titles in place.
+func BalanceAnimeProviders(items []MediaItemDTO) []MediaItemDTO {
+	if len(items) <= 1 {
+		return items
+	}
+	var ahQueue, ldQueue []MediaItemDTO
+	for _, it := range items {
+		switch animeProviderBucket(it) {
+		case "ah":
+			ahQueue = append(ahQueue, it)
+		case "ld":
+			ldQueue = append(ldQueue, it)
+		}
+	}
+	if len(ahQueue) == 0 || len(ldQueue) == 0 {
+		return items
+	}
+
+	pattern := [5]string{"ah", "ah", "ld", "ah", "ld"}
+	ahIdx, ldIdx, patIdx := 0, 0, 0
+	out := make([]MediaItemDTO, len(items))
+	for i, it := range items {
+		if animeProviderBucket(it) == "" {
+			out[i] = it
+			continue
+		}
+		want := pattern[patIdx%len(pattern)]
+		patIdx++
+		if want == "ah" {
+			if ahIdx < len(ahQueue) {
+				out[i] = ahQueue[ahIdx]
+				ahIdx++
+			} else if ldIdx < len(ldQueue) {
+				out[i] = ldQueue[ldIdx]
+				ldIdx++
+			}
+		} else {
+			if ldIdx < len(ldQueue) {
+				out[i] = ldQueue[ldIdx]
+				ldIdx++
+			} else if ahIdx < len(ahQueue) {
+				out[i] = ahQueue[ahIdx]
+				ahIdx++
+			}
+		}
+	}
+	return out
 }
 
 func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
@@ -670,15 +739,15 @@ func (s *Server) HandleHistoryDelete(w http.ResponseWriter, r *http.Request) {
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) HandleListsGet(w http.ResponseWriter, r *http.Request) {
-	claims, _ := auth.ClaimsFromContext(r.Context())
-	rows, err := s.Pool.Query(r.Context(), `SELECT media_item_id, list_type FROM user_lists WHERE user_id::text = $1`, claims.UserID)
+func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems bool) ([]string, []string, []MediaItemDTO, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT media_item_id, list_type FROM user_lists WHERE user_id::text = $1 ORDER BY created_at DESC`, userID)
 	if err != nil {
-		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
-		return
+		return nil, nil, nil, err
 	}
 	defer rows.Close()
 	myList, favorites := []string{}, []string{}
+	seenIDs := make(map[string]bool)
+	var allIDs []string
 	for rows.Next() {
 		var id, lt string
 		if err := rows.Scan(&id, &lt); err == nil {
@@ -687,9 +756,79 @@ func (s *Server) HandleListsGet(w http.ResponseWriter, r *http.Request) {
 			} else if lt == "favorite" {
 				favorites = append(favorites, id)
 			}
+			if !seenIDs[id] {
+				seenIDs[id] = true
+				allIDs = append(allIDs, id)
+			}
 		}
 	}
-	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "myList": myList, "favorites": favorites})
+	items := []MediaItemDTO{}
+	if includeItems && len(allIDs) > 0 {
+		itemRows, qErr := s.Pool.Query(ctx, `
+			SELECT m.id, m.title, m.type, m.category, m.format, m.origin, m.provider, m.detail_url,
+			       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
+			       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
+			       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at
+			FROM media_items m
+			WHERE m.id = ANY($1)
+			  AND m.is_active = TRUE
+			  AND m.admin_disabled = FALSE
+		`, allIDs)
+		if qErr == nil {
+			defer itemRows.Close()
+			byID := make(map[string]MediaItemDTO, len(allIDs))
+			for itemRows.Next() {
+				var it MediaItemDTO
+				var relAt *time.Time
+				if err := itemRows.Scan(
+					&it.ID, &it.Title, &it.Type, &it.Category, &it.Format, &it.Origin, &it.Provider, &it.DetailURL,
+					&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
+					&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
+					&it.PriorityTags, &it.LatestEpisode, &relAt,
+				); err == nil {
+					if relAt != nil {
+						it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
+					}
+					it.Sources = []MediaSourceDTO{}
+					byID[it.ID] = it
+				}
+			}
+			srcRows, sErr := s.Pool.Query(ctx, `
+				SELECT id::text, media_item_id, season, episode, episode_title, source_type, url, label, quality
+				FROM media_sources
+				WHERE is_active = TRUE AND media_item_id = ANY($1)
+				ORDER BY season ASC, episode ASC, created_at ASC
+			`, allIDs)
+			if sErr == nil {
+				defer srcRows.Close()
+				for srcRows.Next() {
+					var src MediaSourceDTO
+					if srcRows.Scan(&src.ID, &src.MediaItemID, &src.Season, &src.Episode, &src.EpisodeTitle, &src.SourceType, &src.URL, &src.Label, &src.Quality) == nil {
+						if it, ok := byID[src.MediaItemID]; ok {
+							it.Sources = append(it.Sources, src)
+							byID[src.MediaItemID] = it
+						}
+					}
+				}
+			}
+			for _, id := range allIDs {
+				if it, ok := byID[id]; ok {
+					items = append(items, it)
+				}
+			}
+		}
+	}
+	return myList, favorites, items, nil
+}
+
+func (s *Server) HandleListsGet(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	myList, favorites, items, err := s.loadUserLists(r.Context(), claims.UserID, true)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "myList": myList, "favorites": favorites, "items": items})
 }
 
 func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
@@ -702,23 +841,46 @@ func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
 		return
 	}
+	body.MediaItemID = strings.TrimSpace(body.MediaItemID)
+	if body.MediaItemID == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_media_item_id"})
+		return
+	}
 	if body.ListType == "" {
 		body.ListType = "mylist"
 	}
+	if body.ListType != "mylist" && body.ListType != "favorite" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_list_type"})
+		return
+	}
 	var exists bool
-	_ = s.Pool.QueryRow(r.Context(), `
+	if err := s.Pool.QueryRow(r.Context(), `
 		SELECT EXISTS(SELECT 1 FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3)
-	`, claims.UserID, body.MediaItemID, body.ListType).Scan(&exists)
+	`, claims.UserID, body.MediaItemID, body.ListType).Scan(&exists); err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
 
 	if exists {
-		_, _ = s.Pool.Exec(r.Context(), `DELETE FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3`,
-			claims.UserID, body.MediaItemID, body.ListType)
+		if _, err := s.Pool.Exec(r.Context(), `DELETE FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3`,
+			claims.UserID, body.MediaItemID, body.ListType); err != nil {
+			auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 	} else {
-		_, _ = s.Pool.Exec(r.Context(), `INSERT INTO user_lists (user_id, media_item_id, list_type) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING`,
-			claims.UserID, body.MediaItemID, body.ListType)
+		if _, err := s.Pool.Exec(r.Context(), `INSERT INTO user_lists (user_id, media_item_id, list_type) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING`,
+			claims.UserID, body.MediaItemID, body.ListType); err != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
 	}
 	s.asyncPushUserListChange(claims.UserID, body.MediaItemID, body.ListType, !exists)
-	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "added": !exists})
+	myList, favorites, _, listErr := s.loadUserLists(r.Context(), claims.UserID, false)
+	if listErr != nil {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "added": !exists})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "added": !exists, "myList": myList, "favorites": favorites})
 }
 
 func (s *Server) HandleRecommendations(w http.ResponseWriter, r *http.Request) {

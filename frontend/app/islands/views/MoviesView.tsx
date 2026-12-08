@@ -1,7 +1,7 @@
 import { useState, type Child } from 'hono/jsx'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
-import { rankTitlesByTaste } from '../../data/personalization'
+import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
@@ -36,12 +36,14 @@ export default function MoviesView({
 
   const marquee = allMovies[0]
 
-  const filtered = allMovies.filter((item) => {
-    if (filter === 'real') return item.origin === 'real'
-    if (filter === 'anime') return item.origin === 'anime'
-    if (filter === '4k') return item.quality.toLowerCase().includes('4k')
-    return true
-  })
+  const filtered = balanceAnimeProviders(
+    allMovies.filter((item) => {
+      if (filter === 'real') return item.origin === 'real'
+      if (filter === 'anime') return item.origin === 'anime'
+      if (filter === '4k') return item.quality.toLowerCase().includes('4k')
+      return true
+    }),
+  )
 
   return (
     <div class="page-stack">

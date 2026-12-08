@@ -87,7 +87,25 @@ export default function DetailApp({
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
+  const myListBusyRef = useRef<boolean>(false)
   const playerSlotRef = useRef<HTMLDivElement | null>(null)
+
+  const handleToggleMyList = async () => {
+    if (myListBusyRef.current) return
+    const nextWanted = !inMyList
+    setInMyList(nextWanted)
+    myListBusyRef.current = true
+    try {
+      const res = await ApiClient.toggleList(item.id, 'mylist')
+      if (typeof res.added === 'boolean') {
+        setInMyList(res.added)
+      }
+    } catch {
+      setInMyList(!nextWanted)
+    } finally {
+      myListBusyRef.current = false
+    }
+  }
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
@@ -643,13 +661,10 @@ export default function DetailApp({
 
                 {isLoggedIn && (
                   <>
-                    <button
+                      <button
                       type="button"
                       class="btn-secondary"
-                      onClick={() => {
-                        setInMyList(!inMyList)
-                        void ApiClient.toggleList(item.id, 'mylist').catch(() => {})
-                      }}
+                      onClick={() => void handleToggleMyList()}
                     >
                       <span>{inMyList ? '✓' : '+'}</span> <span>{inMyList ? 'IN MY LIST' : 'MY LIST'}</span>
                     </button>
@@ -731,10 +746,7 @@ export default function DetailApp({
                     <button
                       type="button"
                       class="btn-secondary compact-btn"
-                      onClick={() => {
-                        setInMyList(!inMyList)
-                        void ApiClient.toggleList(item.id, 'mylist').catch(() => {})
-                      }}
+                      onClick={() => void handleToggleMyList()}
                     >
                       {inMyList ? '✓ In My List' : '+ My List'}
                     </button>
