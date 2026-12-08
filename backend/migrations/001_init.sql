@@ -101,6 +101,8 @@ CREATE TABLE IF NOT EXISTS user_lists (
   PRIMARY KEY (user_id, media_item_id, list_type)
 );
 
+ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
 CREATE TABLE IF NOT EXISTS live_channels (
   id TEXT PRIMARY KEY,
   tvg_id TEXT NOT NULL DEFAULT '',

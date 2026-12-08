@@ -74,6 +74,18 @@ func RandomTokenHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
+func SetCSRFCookie(w http.ResponseWriter, csrf string, isProd bool) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     CSRFCookieName,
+		Value:    csrf,
+		Path:     "/",
+		HttpOnly: false,
+		Secure:   isProd,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   int(SessionDuration.Seconds()),
+	})
+}
+
 func SetSessionCookies(w http.ResponseWriter, token string, isProd bool) {
 	csrf := RandomTokenHex(16)
 	http.SetCookie(w, &http.Cookie{
@@ -85,15 +97,7 @@ func SetSessionCookies(w http.ResponseWriter, token string, isProd bool) {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(SessionDuration.Seconds()),
 	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     CSRFCookieName,
-		Value:    csrf,
-		Path:     "/",
-		HttpOnly: false,
-		Secure:   isProd,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   int(SessionDuration.Seconds()),
-	})
+	SetCSRFCookie(w, csrf, isProd)
 }
 
 func ClearSessionCookies(w http.ResponseWriter, isProd bool) {

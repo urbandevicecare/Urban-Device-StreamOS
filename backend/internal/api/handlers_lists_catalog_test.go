@@ -76,3 +76,34 @@ func TestHandleListsToggleValidation(t *testing.T) {
 		t.Fatalf("expected 400 for invalid listType, got %d", recBadType.Code)
 	}
 }
+
+func TestSetCSRFCookieMatchesCSRFProtect(t *testing.T) {
+	rec := httptest.NewRecorder()
+	auth.SetCSRFCookie(rec, "csrf-test-token-123", false)
+	cookies := rec.Result().Cookies()
+	var csrfCookie *http.Cookie
+	for _, c := range cookies {
+		if c.Name == auth.CSRFCookieName {
+			csrfCookie = c
+		}
+	}
+	if csrfCookie == nil || csrfCookie.Value != "csrf-test-token-123" || csrfCookie.HttpOnly {
+		t.Fatalf("expected non-HttpOnly streamos_csrf cookie, got %+v", csrfCookie)
+	}
+
+	called := false
+	protected := auth.CSRFProtect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/lists/toggle", strings.NewReader(`{}`))
+	req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "session-jwt"})
+	req.AddCookie(csrfCookie)
+	req.Header.Set("X-CSRF-Token", csrfCookie.Value)
+	out := httptest.NewRecorder()
+	protected.ServeHTTP(out, req)
+	if out.Code != http.StatusOK || !called {
+		t.Fatalf("expected CSRFProtect to pass with matching cookie+header, got %d (called=%v)", out.Code, called)
+	}
+}

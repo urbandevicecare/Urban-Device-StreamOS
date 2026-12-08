@@ -609,7 +609,8 @@ export default function BrowseApp({
             })
           }
         })
-        .catch(() => {
+        .catch((err) => {
+          console.error('[MyList] toggle failed:', err)
           setMyList((prev) => {
             const has = prev.includes(id)
             if (wasInList && !has) return [id, ...prev]

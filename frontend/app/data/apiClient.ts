@@ -17,6 +17,7 @@ export interface AuthMeResponse {
   ok: boolean
   authenticated: boolean
   user: AuthUser | null
+  csrfToken?: string
   supabaseEnabled?: boolean
   supabaseUrl?: string
   supabaseAnonKey?: string
@@ -310,36 +311,76 @@ export interface PlaybackHealthReportResponse {
   healthStatus: string
 }
 
+let inMemoryCsrfToken = ''
+
+export function setInMemoryCsrfToken(token: string) {
+  inMemoryCsrfToken = token.trim()
+}
+
 export function getCSRFCookie(): string {
-  if (typeof document === 'undefined') return ''
+  if (typeof document === 'undefined') return inMemoryCsrfToken
   const parts = document.cookie.split(';').map((s) => s.trim())
   for (const p of parts) {
     if (p.startsWith('streamos_csrf=')) {
-      return decodeURIComponent(p.slice('streamos_csrf='.length))
+      const val = decodeURIComponent(p.slice('streamos_csrf='.length))
+      if (val) return val
     }
   }
-  return ''
+  return inMemoryCsrfToken
+}
+
+async function refreshCsrfToken(): Promise<string> {
+  try {
+    const res = await fetch('/api/v1/auth/me', { credentials: 'include' })
+    if (!res.ok) return getCSRFCookie()
+    const data = (await res.json()) as Partial<AuthMeResponse>
+    if (typeof data.csrfToken === 'string' && data.csrfToken.trim() !== '') {
+      setInMemoryCsrfToken(data.csrfToken)
+    }
+  } catch {
+    // Ignore refresh error; original call error will surface
+  }
+  return getCSRFCookie()
 }
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  if (!headers.has('Content-Type') && init.body) {
-    headers.set('Content-Type', 'application/json')
-  }
-  const method = (init.method ?? 'GET').toUpperCase()
-  if (method !== 'GET' && method !== 'HEAD') {
-    const csrf = getCSRFCookie()
-    if (csrf) headers.set('X-CSRF-Token', csrf)
+  const sendOnce = async (): Promise<{ res: Response; data: T & { ok?: boolean; error?: string } }> => {
+    const headers = new Headers(init.headers)
+    if (!headers.has('Content-Type') && init.body) {
+      headers.set('Content-Type', 'application/json')
+    }
+    const method = (init.method ?? 'GET').toUpperCase()
+    if (method !== 'GET' && method !== 'HEAD') {
+      let csrf = getCSRFCookie()
+      if (!csrf && path !== '/api/v1/auth/me') {
+        csrf = await refreshCsrfToken()
+      }
+      if (csrf) headers.set('X-CSRF-Token', csrf)
+    }
+
+    const res = await fetch(path, {
+      ...init,
+      headers,
+      credentials: 'include',
+    })
+    const data = (await res.json()) as T & { ok?: boolean; error?: string }
+    return { res, data }
   }
 
-  const res = await fetch(path, {
-    ...init,
-    headers,
-    credentials: 'include',
-  })
-  const data = (await res.json()) as T & { ok?: boolean; error?: string }
+  let { res, data } = await sendOnce()
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (res.status === 403 && data?.error === 'invalid_csrf_token' && method !== 'GET' && method !== 'HEAD') {
+    await refreshCsrfToken()
+    ;({ res, data } = await sendOnce())
+  }
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`)
+  }
+  if (path === '/api/v1/auth/me') {
+    const maybeCsrf = (data as Partial<AuthMeResponse>).csrfToken
+    if (typeof maybeCsrf === 'string' && maybeCsrf.trim() !== '') {
+      setInMemoryCsrfToken(maybeCsrf)
+    }
   }
   return data
 }

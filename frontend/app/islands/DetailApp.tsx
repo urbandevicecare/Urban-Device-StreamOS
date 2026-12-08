@@ -100,7 +100,8 @@ export default function DetailApp({
       if (typeof res.added === 'boolean') {
         setInMyList(res.added)
       }
-    } catch {
+    } catch (err) {
+      console.error('[MyList] toggle failed on detail page:', err)
       setInMyList(!nextWanted)
     } finally {
       myListBusyRef.current = false

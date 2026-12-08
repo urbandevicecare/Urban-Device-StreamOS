@@ -273,17 +273,28 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 	}
 	u.CreatedAt = created.UTC().Format(time.RFC3339)
 
-	// Refresh stateless JWT cookie if admin approved/changed role since token was issued
+	// Refresh stateless JWT cookie if admin approved/changed role since token was issued,
+	// or heal a missing CSRF cookie for an existing session.
+	csrfToken := ""
+	if c, cErr := r.Cookie(auth.CSRFCookieName); cErr == nil && strings.TrimSpace(c.Value) != "" {
+		csrfToken = c.Value
+	}
 	if u.Status != claims.Status || u.Role != claims.Role {
 		if tok, err := auth.IssueSessionToken(s.Cfg.JWTSecret, u.ID, u.Email, u.Role, u.Status); err == nil {
 			auth.SetSessionCookies(w, tok, s.Cfg.IsProd())
+			csrfToken = ""
 		}
+	}
+	if csrfToken == "" {
+		csrfToken = auth.RandomTokenHex(16)
+		auth.SetCSRFCookie(w, csrfToken, s.Cfg.IsProd())
 	}
 
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":                true,
 		"authenticated":     true,
 		"user":              u,
+		"csrfToken":         csrfToken,
 		"supabaseEnabled":   s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
 		"supabaseUrl":       s.Cfg.SupabaseURL,
 		"supabaseAnonKey":   s.Cfg.SupabaseAnonKey,
@@ -864,12 +875,14 @@ func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
 	if exists {
 		if _, err := s.Pool.Exec(r.Context(), `DELETE FROM user_lists WHERE user_id::text = $1 AND media_item_id = $2 AND list_type = $3`,
 			claims.UserID, body.MediaItemID, body.ListType); err != nil {
+			log.Printf("[lists/toggle] delete failed user=%s media=%s type=%s: %v", claims.UserID, body.MediaItemID, body.ListType, err)
 			auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
 	} else {
 		if _, err := s.Pool.Exec(r.Context(), `INSERT INTO user_lists (user_id, media_item_id, list_type) VALUES ($1::uuid, $2, $3) ON CONFLICT DO NOTHING`,
 			claims.UserID, body.MediaItemID, body.ListType); err != nil {
+			log.Printf("[lists/toggle] insert failed user=%s media=%s type=%s: %v", claims.UserID, body.MediaItemID, body.ListType, err)
 			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
