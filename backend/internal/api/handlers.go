@@ -1942,10 +1942,13 @@ var (
 	streamProxyClient = &http.Client{
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
-			DialContext: (&net.Dialer{
-				Timeout:   10 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
+			DialContext: func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+				// Lock proxy traffic to IPv4 so IP-bound CDN tokens extracted over IPv4 match.
+				return (&net.Dialer{
+					Timeout:   10 * time.Second,
+					KeepAlive: 30 * time.Second,
+				}).DialContext(ctx, "tcp4", addr)
+			},
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 15 * time.Second,
 			IdleConnTimeout:       60 * time.Second,

@@ -184,7 +184,7 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		return StreamResolveResult{Ok: false, Error: "invalid replay URL"}
 	}
 
-	cacheKey := "sports:stream:v4:" + cleanURL
+	cacheKey := "sports:stream:v5:" + cleanURL
 	if e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, cacheKey); ok && raw != "" {
 			var cached []cachedStreamEntry
@@ -585,7 +585,7 @@ func (e *Engine) resolveSingleVidaraFile(ctx context.Context, pageURL *url.URL, 
 	req.Header.Set("Referer", embedURL)
 	req.Header.Set("Origin", embParsed.Scheme+"://"+embParsed.Host)
 
-	client := &http.Client{Timeout: 2500 * time.Millisecond}
+	client := &http.Client{Timeout: 2500 * time.Millisecond, Transport: sportsIPv4Transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil

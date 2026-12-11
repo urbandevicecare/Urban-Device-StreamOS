@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -43,6 +44,14 @@ func NewEngine(store cache.Store, fetcher FetchFunc) *Engine {
 	}
 }
 
+var sportsIPv4Transport = &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+	DialContext: func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp4", addr)
+	},
+	TLSHandshakeTimeout: 8 * time.Second,
+}
+
 func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 	if err != nil {
@@ -54,7 +63,7 @@ func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]st
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: httpTimeout}
+	client := &http.Client{Timeout: httpTimeout, Transport: sportsIPv4Transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
