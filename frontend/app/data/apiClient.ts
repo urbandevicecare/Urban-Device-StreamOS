@@ -177,6 +177,54 @@ export interface EpgRowDTO {
   slots: EpgSlotDTO[]
 }
 
+export interface ReplayMirrorDTO {
+  label: string
+  host: string
+  language: string
+  url: string
+  embedUrl: string
+  provider: string
+}
+
+export interface MatchReplayDTO {
+  id: string
+  title: string
+  league: string
+  matchDate: string
+  dateLabel: string
+  daysAgo: number
+  provider: string
+  languages: string[]
+  mirrors: ReplayMirrorDTO[]
+  sourcePage?: string
+}
+
+export interface MatchHighlightDTO {
+  id: string
+  title: string
+  league: string
+  channel: string
+  publishedAt: string
+  dateLabel: string
+  daysAgo: number
+  isExtended: boolean
+  videoId?: string
+  embedUrl: string
+  watchUrl: string
+  thumbnail?: string
+  provider: string
+}
+
+export interface SportsReplaysResponseDTO {
+  ok: boolean
+  replays: MatchReplayDTO[]
+  highlights: MatchHighlightDTO[]
+  leagues: string[]
+  source: string
+  updatedAt?: string
+  error?: string
+}
+
 export interface SeasonGroupDTO {
   seasonKey: string
   seasonNumber: number
@@ -449,6 +497,16 @@ export const ApiClient = {
   getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
   getChannelEPG: (channelId: string) =>
     apiFetch<{ ok: boolean; row: EpgRowDTO }>(`/api/v1/livetv/epg?channelId=${encodeURIComponent(channelId)}`),
+
+  getSportsReplays: (opts?: { league?: string; q?: string; limit?: number; refresh?: boolean }) => {
+    const params = new URLSearchParams()
+    if (opts?.league) params.set('league', opts.league)
+    if (opts?.q) params.set('q', opts.q)
+    if (opts?.limit && opts.limit > 0) params.set('limit', String(opts.limit))
+    if (opts?.refresh) params.set('refresh', '1')
+    const qs = params.toString()
+    return apiFetch<SportsReplaysResponseDTO>(`/api/v1/sports/replays${qs ? `?${qs}` : ''}`)
+  },
 
   getAnimeDetails: (provider: string, url: string) =>
     apiFetch<{ ok: boolean; details: AnimeShowDetailsDTO }>(

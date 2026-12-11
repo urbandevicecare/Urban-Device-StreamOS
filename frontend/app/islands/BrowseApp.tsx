@@ -5,11 +5,13 @@ import {
   type AuthUser,
   type EpgRowDTO,
   type LiveChannelDTO,
+  type MatchHighlightDTO,
+  type MatchReplayDTO,
   type TraktCustomListDTO,
 } from '../data/apiClient'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
-import { isTvEnvironment, tvScrollBehavior } from '../data/tvEnv'
+import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
   balanceAnimeProviders,
@@ -60,6 +62,9 @@ interface BrowseAppProps {
   allLiveChannels: ChannelItem[]
   liveChannels?: LiveChannelDTO[]
   liveEpgRows?: EpgRowDTO[]
+  matchReplays?: MatchReplayDTO[]
+  matchHighlights?: MatchHighlightDTO[]
+  replayLeagues?: string[]
   tvGuidePrograms: TvGuideProgram[]
   initialContinueWatching: ContinueWatchingItem[]
   initialMyList?: string[]
@@ -123,6 +128,9 @@ export default function BrowseApp({
   allLiveChannels,
   liveChannels: initialLiveChannels = [],
   liveEpgRows: initialLiveEpgRows = [],
+  matchReplays: initialMatchReplays = [],
+  matchHighlights: initialMatchHighlights = [],
+  replayLeagues: initialReplayLeagues = [],
   tvGuidePrograms,
   initialContinueWatching,
   initialMyList = [],
@@ -136,6 +144,10 @@ export default function BrowseApp({
   const [catalog, setCatalog] = useState<ApiMediaItem[]>(initialCatalog)
   const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
   const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
+  const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
+  const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
+  const [replayLeagues, setReplayLeagues] = useState<string[]>(initialReplayLeagues)
+  const [replaysRefreshing, setReplaysRefreshing] = useState<boolean>(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
   const [supabaseEnabled, setSupabaseEnabled] = useState(initialSupabaseEnabled)
   const [supabaseUrl, setSupabaseUrl] = useState<string | undefined>(initialSupabaseUrl)
@@ -255,13 +267,30 @@ export default function BrowseApp({
     }
   }
 
+  const refreshSportsReplays = async (forceRefresh = false) => {
+    setReplaysRefreshing(true)
+    try {
+      const res = await ApiClient.getSportsReplays({ limit: 60, refresh: forceRefresh })
+      if (res.ok) {
+        if (Array.isArray(res.replays)) setMatchReplays(res.replays)
+        if (Array.isArray(res.highlights)) setMatchHighlights(res.highlights)
+        if (Array.isArray(res.leagues)) setReplayLeagues(res.leagues)
+      }
+    } catch {
+      // Keep current replay list if offline
+    } finally {
+      setReplaysRefreshing(false)
+    }
+  }
+
   const refreshBackendCatalog = async () => {
     try {
-      const [catRes, chRes, epgRes, curRes] = await Promise.all([
+      const [catRes, chRes, epgRes, curRes, replaysRes] = await Promise.all([
         ApiClient.getCatalog(),
         ApiClient.getLiveChannels('', 120, 0),
         ApiClient.getLiveEPG(),
         ApiClient.getCuratedCatalog().catch(() => null),
+        ApiClient.getSportsReplays({ limit: 60 }).catch(() => null),
       ])
       if (catRes.ok && Array.isArray(catRes.items)) {
         const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
@@ -278,6 +307,11 @@ export default function BrowseApp({
       }
       if (curRes && curRes.ok) {
         setCuratedSpotlight({ enabled: curRes.enabled, title: curRes.title, items: curRes.items ?? [] })
+      }
+      if (replaysRes && replaysRes.ok) {
+        if (Array.isArray(replaysRes.replays)) setMatchReplays(replaysRes.replays)
+        if (Array.isArray(replaysRes.highlights)) setMatchHighlights(replaysRes.highlights)
+        if (Array.isArray(replaysRes.leagues)) setReplayLeagues(replaysRes.leagues)
       }
     } catch {
       // Go API offline -> SSR catalog & local channels remain active
@@ -373,10 +407,16 @@ export default function BrowseApp({
         .catch(() => {})
     }, 90000)
 
+    // Auto-refresh Full Match Replays & Highlights every 10 minutes
+    const sportsRefreshTimer = window.setInterval(() => {
+      void refreshSportsReplays(false)
+    }, 10 * 60 * 1000)
+
     return () => {
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
       window.clearInterval(epgRefreshTimer)
+      window.clearInterval(sportsRefreshTimer)
     }
   }, [])
 
@@ -858,7 +898,9 @@ export default function BrowseApp({
             <button
               type="button"
               class="nav-pill"
-              onClick={() => (window.AndroidHub?.switchToYouTubeTV ?? window.AndroidHub?.openSwitcher)?.()}
+              onClick={() => {
+                switchToYouTubeTvApp()
+              }}
             >
               ⇄ YouTube TV
             </button>
@@ -1332,6 +1374,11 @@ export default function BrowseApp({
             liveChannels={liveChannels}
             liveAndUpcoming={[]}
             replays={[]}
+            matchReplays={matchReplays}
+            matchHighlights={matchHighlights}
+            replayLeagues={replayLeagues}
+            replaysRefreshing={replaysRefreshing}
+            onRefreshReplays={() => void refreshSportsReplays(true)}
             profile={tasteProfile}
             onPlay={(payload) => openPlayer(payload)}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}

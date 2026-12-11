@@ -24,6 +24,7 @@ export interface ActivePlayerPayload {
   streamUrl?: string
   sourceType?: 'iframe' | 'hls' | 'direct_url' | 'video'
   mirrors?: string[]
+  mirrorLabels?: string[]
   mediaItem?: ApiMediaItem
   episodes?: Array<Episode & { target?: string }>
   activeEpNum?: number

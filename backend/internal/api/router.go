@@ -56,9 +56,11 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("GET /api/v1/trakt/profile", auth.RequireApproved(http.HandlerFunc(s.HandleTraktProfile)))
 	mux.Handle("GET /api/v1/trakt/lists", auth.RequireApproved(http.HandlerFunc(s.HandleTraktCustomLists)))
 
-	// Live TV & Playback Health Detector
+	// Live TV, Sports Replays/Highlights & Playback Health Detector
 	mux.HandleFunc("GET /api/v1/livetv/channels", s.HandleLiveTVChannels)
 	mux.HandleFunc("GET /api/v1/livetv/epg", s.HandleLiveTVEPG)
+	mux.HandleFunc("GET /api/v1/sports/replays", s.HandleSportsReplays)
+	mux.HandleFunc("GET /api/v1/sports/highlights", s.HandleSportsHighlights)
 	mux.HandleFunc("POST /api/v1/health/playback", s.HandleReportPlaybackHealth)
 
 	// Master Admin Only
@@ -89,6 +91,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("POST /api/v1/admin/sync/anime", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncAnime)))
 	mux.Handle("POST /api/v1/admin/sync/iptv", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncIPTV)))
 	mux.Handle("POST /api/v1/admin/sync/epg", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncEPG)))
+	mux.Handle("POST /api/v1/admin/sync/sports", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncSports)))
 	mux.Handle("GET /api/v1/admin/settings/trakt", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminGetTraktSettings)))
 	mux.Handle("PUT /api/v1/admin/settings/trakt", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSaveTraktSettings)))
 

@@ -12,7 +12,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
 import android.media.MediaCodecList
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -270,7 +269,7 @@ class MainActivity : Activity() {
         hwCapsJson = buildHwCapsJson()
 
         keyHandler.onOpenSidebar = { toggle ->
-            if (isAnimeHubUrl(webView.url)) {
+            if (!isYouTubeHostUrl(webView.url)) {
                 switchToYouTube()
             } else {
                 openYouTubeSidebar(toggle)
@@ -391,24 +390,7 @@ class MainActivity : Activity() {
     }
 
     private fun isAnimeHubUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        val parsed = try {
-            Uri.parse(url)
-        } catch (_: Exception) {
-            return false
-        }
-        val host = parsed.host?.lowercase() ?: return false
-        if (host.contains("youtube.com") || host == "youtu.be") return false
-        val configuredHost = try {
-            Uri.parse(resolveStreamOsUrl()).host?.lowercase()
-        } catch (_: Exception) {
-            null
-        }
-        if (!configuredHost.isNullOrBlank() && host == configuredHost) {
-            return true
-        }
-        return (host == "10.0.2.2" || host == "127.0.0.1" || host == "localhost" || host == "192.168.1.2") &&
-            (parsed.port == 8787 || parsed.port == 5173)
+        return isStreamOsHubUrl(url, resolveStreamOsUrl())
     }
 
     private fun showStreamOsUrlDialog() {
@@ -540,7 +522,7 @@ class MainActivity : Activity() {
         val wasOffline = offlineOverlay.visibility == View.VISIBLE
         hideOfflineOverlay()
         val currentUrl = webView.url ?: ""
-        if (!currentUrl.contains("youtube.com") || wasOffline) {
+        if (!isYouTubeHostUrl(currentUrl) || wasOffline) {
             webView.settings.userAgentString = COBALT_USER_AGENT
             updateScrollLock(YOUTUBE_TV_URL)
             webView.loadUrl(YOUTUBE_TV_URL)
@@ -574,9 +556,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun switchToYouTubeTV() {
             runOnUiThread {
-                if (isAnimeHubUrl(webView.url)) {
-                    switchToYouTube()
-                }
+                switchToYouTube()
             }
         }
 
@@ -590,7 +570,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun openSwitcher() {
             runOnUiThread {
-                if (isAnimeHubUrl(webView.url)) {
+                if (!isYouTubeHostUrl(webView.url)) {
                     switchToYouTube()
                 } else {
                     openYouTubeSidebar(false)
@@ -1155,5 +1135,68 @@ class MainActivity : Activity() {
             "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 StreamOSTV/1.0"
 
         internal fun shouldShowErrorForHttpStatus(statusCode: Int): Boolean = statusCode >= 400
+
+        private val HOST_PORT_RE = Regex("^https?://([^/?#:]+)(?::(\\d+))?", RegexOption.IGNORE_CASE)
+        private val PRIVATE_IPV4_RE = Regex(
+            "^(?:192\\.168\\.\\d{1,3}\\.\\d{1,3}|10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[0-1])\\.\\d{1,3}\\.\\d{1,3})$"
+        )
+
+        internal fun extractHostAndPort(url: String?): Pair<String, Int>? {
+            if (url.isNullOrBlank()) return null
+            val trimmed = url.trim()
+            try {
+                val uri = java.net.URI(trimmed)
+                val h = uri.host?.lowercase()?.trimEnd('.')
+                if (!h.isNullOrBlank()) {
+                    return Pair(h, uri.port)
+                }
+            } catch (_: Exception) {
+            }
+            val match = HOST_PORT_RE.find(trimmed) ?: return null
+            val host = match.groupValues[1].lowercase().trimEnd('.')
+            val port = match.groupValues[2].toIntOrNull() ?: -1
+            return if (host.isNotBlank()) Pair(host, port) else null
+        }
+
+        internal fun isYouTubeHostUrl(url: String?): Boolean {
+            val host = extractHostAndPort(url)?.first ?: return false
+            return host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be"
+        }
+
+        internal fun isStreamOsHubUrl(url: String?, configuredUrl: String?): Boolean {
+            val (host, port) = extractHostAndPort(url) ?: return false
+            if (host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be") {
+                return false
+            }
+            if (host == "accounts.google.com" ||
+                host == "myaccount.google.com" ||
+                host == "gds.google.com" ||
+                host == "trakt.tv" || host.endsWith(".trakt.tv") ||
+                host == "github.com" ||
+                host.endsWith(".supabase.co")
+            ) {
+                return false
+            }
+            val configuredHost = extractHostAndPort(configuredUrl)?.first
+            if (!configuredHost.isNullOrBlank()) {
+                val normHost = host.removePrefix("www.")
+                val normConfigured = configuredHost.removePrefix("www.")
+                if (normHost == normConfigured ||
+                    normHost.endsWith(".$normConfigured") ||
+                    normConfigured.endsWith(".$normHost")
+                ) {
+                    return true
+                }
+            }
+            if (host == "streamos.urbandevicecare.co.uk" || host.endsWith(".streamos.urbandevicecare.co.uk")) {
+                return true
+            }
+            val isDevPort = port == 8787 || port == 5173
+            if (!isDevPort) return false
+            return host == "localhost" ||
+                host == "127.0.0.1" ||
+                host == "10.0.2.2" ||
+                PRIVATE_IPV4_RE.matches(host)
+        }
     }
 }

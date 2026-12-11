@@ -26,13 +26,15 @@ import (
 	"streamflix-api/internal/db"
 	"streamflix-api/internal/iptv"
 	"streamflix-api/internal/metadata"
+	"streamflix-api/internal/sportsengine"
 )
 
 type Server struct {
-	Cfg         config.Config
-	Pool        *pgxpool.Pool
-	Cache       cache.Store
-	AnimeEngine *animeengine.Engine
+	Cfg          config.Config
+	Pool         *pgxpool.Pool
+	Cache        cache.Store
+	AnimeEngine  *animeengine.Engine
+	SportsEngine *sportsengine.Engine
 
 	traktMu           sync.RWMutex
 	traktClientID     string
@@ -631,6 +633,65 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 		s.recordEpisodeOnline(r.Context(), mediaID, seasonNum, epNum)
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "stream": stream})
+}
+
+func (s *Server) ensureSportsEngine() *sportsengine.Engine {
+	if s.SportsEngine != nil {
+		return s.SportsEngine
+	}
+	return sportsengine.NewEngine(s.Cache, nil)
+}
+
+func (s *Server) HandleSportsReplays(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("refresh") == "1"
+	if force && s.Cache != nil {
+		if _, cool := s.Cache.Get(r.Context(), "sports:replays:refresh_cooldown"); cool {
+			force = false
+		} else {
+			s.Cache.Set(r.Context(), "sports:replays:refresh_cooldown", "1", 90*time.Second)
+		}
+	}
+	league := r.URL.Query().Get("league")
+	q := r.URL.Query().Get("q")
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	if limit <= 0 || limit > 120 {
+		limit = 60
+	}
+
+	res := s.ensureSportsEngine().LoadReplays(r.Context(), force)
+	filtered := sportsengine.FilterReplays(res, league, q, limit)
+	status := http.StatusOK
+	if !filtered.Ok {
+		status = http.StatusBadGateway
+	}
+	auth.WriteJSON(w, status, filtered)
+}
+
+func (s *Server) HandleSportsHighlights(w http.ResponseWriter, r *http.Request) {
+	force := r.URL.Query().Get("refresh") == "1"
+	if force && s.Cache != nil {
+		if _, cool := s.Cache.Get(r.Context(), "sports:replays:refresh_cooldown"); cool {
+			force = false
+		} else {
+			s.Cache.Set(r.Context(), "sports:replays:refresh_cooldown", "1", 90*time.Second)
+		}
+	}
+	league := r.URL.Query().Get("league")
+	q := r.URL.Query().Get("q")
+	limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
+	if limit <= 0 || limit > 60 {
+		limit = 30
+	}
+
+	res := s.ensureSportsEngine().LoadReplays(r.Context(), force)
+	filtered := sportsengine.FilterReplays(res, league, q, limit)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":         filtered.Ok,
+		"highlights": filtered.Highlights,
+		"leagues":    filtered.Leagues,
+		"updatedAt":  filtered.UpdatedAt,
+		"error":      filtered.Error,
+	})
 }
 
 func (s *Server) HandleHistoryProgress(w http.ResponseWriter, r *http.Request) {
@@ -1339,6 +1400,21 @@ func (s *Server) HandleAdminSyncEPG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "report": report})
+}
+
+func (s *Server) HandleAdminSyncSports(w http.ResponseWriter, r *http.Request) {
+	res := s.ensureSportsEngine().LoadReplays(r.Context(), true)
+	if !res.Ok {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": res.Error})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":              true,
+		"replaysCount":    len(res.Replays),
+		"highlightsCount": len(res.Highlights),
+		"source":          res.Source,
+		"updatedAt":       res.UpdatedAt,
+	})
 }
 
 func requestOrigin(r *http.Request) string {

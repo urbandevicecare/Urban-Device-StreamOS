@@ -26,6 +26,33 @@ export function tvScrollBehavior(): ScrollBehavior {
 }
 
 /**
+ * Switches from StreamOS back to YouTube TV inside the Android TV WebView shell.
+ * Invokes `@JavascriptInterface` methods with `window.AndroidHub` preserved as `this`
+ * so Chromium GinJavaBridge never throws `TypeError: Illegal invocation`.
+ */
+export function switchToYouTubeTvApp(): boolean {
+  if (typeof window === 'undefined' || !window.AndroidHub) return false
+  const hub = window.AndroidHub
+  if (typeof hub.switchToYouTubeTV === 'function') {
+    try {
+      hub.switchToYouTubeTV()
+      return true
+    } catch {
+      // Fall through to openSwitcher fallback
+    }
+  }
+  if (typeof hub.openSwitcher === 'function') {
+    try {
+      hub.openSwitcher()
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
+/**
  * Sorts episodes chronologically (ascending by season, then episode number) for Prev/Next stepping.
  */
 export function sortEpisodesAscending<T extends { season?: number; ep: number }>(episodes: readonly T[]): T[] {

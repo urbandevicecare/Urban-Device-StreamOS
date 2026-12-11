@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
-import { isTvEnvironment, isTvUserAgent, sortEpisodesAscending, tvScrollBehavior } from './tvEnv.ts'
+import vm from 'node:vm'
+import {
+  isTvEnvironment,
+  isTvUserAgent,
+  sortEpisodesAscending,
+  switchToYouTubeTvApp,
+  tvScrollBehavior,
+} from './tvEnv.ts'
 
 test('TV User-Agent and environment detection disables smooth motion on TV', () => {
   assert.equal(isTvUserAgent('Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36'), true)
@@ -46,5 +55,283 @@ test('sortEpisodesAscending orders descending scraped lists chronologically for 
   assert.deepEqual(
     ordered.map((e) => `${e.season}-${e.ep}`),
     ['1-1', '1-2', '1-10', '2-1'],
+  )
+})
+
+test('switchToYouTubeTvApp preserves window.AndroidHub receiver so WebView GinJavaBridge never throws Illegal invocation', () => {
+  const g = globalThis as unknown as {
+    window?: {
+      AndroidHub?: {
+        switchToYouTubeTV?: () => void
+        openSwitcher?: () => void
+      }
+    }
+  }
+  const prevWin = g.window
+  try {
+    delete g.window
+    assert.equal(switchToYouTubeTvApp(), false)
+
+    let switchedCalls = 0
+    const strictHub = {
+      switchToYouTubeTV(this: unknown) {
+        if (this !== strictHub) {
+          throw new TypeError('Illegal invocation')
+        }
+        switchedCalls++
+      },
+    }
+    g.window = { AndroidHub: strictHub }
+    assert.equal(switchToYouTubeTvApp(), true)
+    assert.equal(switchedCalls, 1)
+
+    let fallbackCalls = 0
+    const fallbackHub = {
+      openSwitcher(this: unknown) {
+        if (this !== fallbackHub) {
+          throw new TypeError('Illegal invocation')
+        }
+        fallbackCalls++
+      },
+    }
+    g.window = { AndroidHub: fallbackHub }
+    assert.equal(switchToYouTubeTvApp(), true)
+    assert.equal(fallbackCalls, 1)
+  } finally {
+    g.window = prevWin
+  }
+})
+
+test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptualLoudnessDb, and blocks WebAudio DSP ducking', () => {
+  const scriptPath = path.resolve(process.cwd(), '../android-tv/app/src/main/assets/adblock.js')
+  const scriptSource = fs.readFileSync(scriptPath, 'utf8')
+
+  class MockMediaElement {
+    private _vol = 1
+    get volume(): number {
+      return this._vol
+    }
+    set volume(v: number) {
+      this._vol = Number(v)
+    }
+    canPlayType(): string {
+      return 'probably'
+    }
+  }
+
+  class MockAudioContext {
+    createMediaElementSource(): Record<string, unknown> {
+      return {}
+    }
+    createDynamicsCompressor(): { ratio: { value: number }; threshold: { value: number }; knee: { value: number } } {
+      return {
+        ratio: { value: 12 },
+        threshold: { value: -24 },
+        knee: { value: 30 },
+      }
+    }
+  }
+
+  interface AudioTestExports {
+    isDrcAudioFormat: (f: Record<string, unknown>) => boolean
+    sanitizeAudioConfig: (cfg: Record<string, unknown>) => void
+    sanitizeStreamingAudio: (obj: unknown) => void
+    disableOutgoingDrcFlag: (body: string) => string
+  }
+
+  const sandboxWindow: Record<string, unknown> = {
+    __yt_test_expose: true,
+    location: {
+      hostname: 'www.youtube.com',
+      pathname: '/tv',
+      hash: '#/watch?v=abc',
+    },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo: () => {},
+    addEventListener: () => {},
+    fetch: async () => ({ json: async () => ({}) }),
+    MediaElementAudioSourceNode: function MediaElementAudioSourceNode() {},
+  }
+
+  const sandbox: Record<string, unknown> = {
+    window: sandboxWindow,
+    document: {
+      head: { appendChild: () => {} },
+      body: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      documentElement: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({
+        setAttribute: () => {},
+        appendChild: () => {},
+        addEventListener: () => {},
+      }),
+      createTextNode: () => ({}),
+      addEventListener: () => {},
+      dispatchEvent: () => true,
+    },
+    navigator: {},
+    HTMLMediaElement: MockMediaElement,
+    AudioContext: MockAudioContext,
+    BaseAudioContext: MockAudioContext,
+    XMLHttpRequest: function XMLHttpRequest() {},
+    atob: (b64: string) => Buffer.from(b64, 'base64').toString('binary'),
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+  }
+  ;(sandbox.XMLHttpRequest as { prototype: Record<string, unknown> }).prototype = {
+    open: () => {},
+    send: () => {},
+  }
+
+  vm.runInNewContext(scriptSource, sandbox)
+
+  // 1. HTMLMediaElement.prototype.volume clamps fractional loudness ducking to 1, while allowing 0 mute
+  const media = new MockMediaElement()
+  media.volume = 0.22
+  assert.equal(media.volume, 1)
+  media.volume = 0
+  assert.equal(media.volume, 0)
+
+  // 2. WebAudio createMediaElementSource is removed (Cobalt 22 parity) and compressor is forced to 1:1 unity
+  assert.equal('createMediaElementSource' in MockAudioContext.prototype, false)
+  assert.equal('MediaElementAudioSourceNode' in sandboxWindow, false)
+  const comp = new MockAudioContext().createDynamicsCompressor()
+  assert.equal(comp.ratio.value, 1)
+  assert.equal(comp.threshold.value, 0)
+  assert.equal(comp.knee.value, 0)
+
+  const hooks = sandboxWindow.__yt_audio_test as AudioTestExports
+  assert.ok(hooks)
+
+  // 3. Detects DRC across signatureCipher, URL-encoded xtags, base64url protobuf xtags (CgwKBWFjb250EgNkcmM = acont=drc), and audioTrack.id
+  assert.equal(
+    hooks.isDrcAudioFormat({
+      itag: 140,
+      mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+      signatureCipher:
+        's=sig123&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D140%26xtags%3Dacont%253Ddrc',
+    }),
+    true,
+  )
+  assert.equal(
+    hooks.isDrcAudioFormat({
+      itag: 140,
+      mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+      signatureCipher:
+        's=sig123&sp=sig&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D140%26xtags%3DCgwKBWFjb250EgNkcmM',
+    }),
+    true,
+  )
+  assert.equal(
+    hooks.isDrcAudioFormat({
+      itag: 140,
+      mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+      audioTrack: { id: 'ja.4.drc', displayName: 'Japanese' },
+    }),
+    true,
+  )
+  assert.equal(
+    hooks.isDrcAudioFormat({
+      itag: 140,
+      mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+      url: 'https://rr1.googlevideo.com/videoplayback?itag=140&ratebypass=yes',
+    }),
+    false,
+  )
+
+  // 4. Nested /get_watch payload sanitization: drops DRC, promotes audioIsDefault to non-DRC original,
+  // stabilizes to single best bitrate per language, and deletes perceptualLoudnessDb/loudnessDb
+  const getWatchResponse = {
+    contents: {
+      watchResponse: {
+        playerResponse: {
+          playerConfig: {
+            audioConfig: {
+              loudnessDb: 5.4,
+              perceptualLoudnessDb: -8.6,
+              enablePerFormatLoudness: true,
+              drc: true,
+            },
+          },
+          streamingData: {
+            formats: [{ itag: 18, mimeType: 'video/mp4; codecs="avc1.42001E, mp4a.40.2"', loudnessDb: 4.1 }],
+            adaptiveFormats: [
+              { itag: 137, mimeType: 'video/mp4; codecs="avc1.640028"', bitrate: 4200000 },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 130000,
+                loudnessDb: 5.4,
+                signatureCipher:
+                  's=abc&url=https%3A%2F%2Frr1.googlevideo.com%2Fvideoplayback%3Fitag%3D140%26xtags%3Dacont%253Ddrc',
+                audioTrack: { id: 'ja.4.drc', displayName: 'Japanese original', audioIsDefault: true },
+              },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 64000,
+                loudnessDb: 5.4,
+                url: 'https://rr1.googlevideo.com/videoplayback?itag=140&low=1',
+                audioTrack: { id: 'ja.4', displayName: 'Japanese original', audioIsDefault: false },
+              },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 128000,
+                loudnessDb: 5.4,
+                trackAbsoluteLoudnessLkfs: -8.6,
+                url: 'https://rr1.googlevideo.com/videoplayback?itag=140&clean=1',
+                audioTrack: { id: 'ja.4', displayName: 'Japanese original', audioIsDefault: false },
+              },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 128000,
+                url: 'https://rr1.googlevideo.com/videoplayback?itag=140&lang=en&xtags=CgwKBWFjb250EgNkcmM',
+                audioTrack: { id: 'en.3.drc', displayName: 'English', audioIsDefault: false },
+              },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 128000,
+                url: 'https://rr1.googlevideo.com/videoplayback?itag=140&lang=en',
+                audioTrack: { id: 'en.3', displayName: 'English', audioIsDefault: false },
+              },
+            ],
+          },
+        },
+      },
+    },
+  }
+
+  hooks.sanitizeStreamingAudio(getWatchResponse)
+
+  const pr = getWatchResponse.contents.watchResponse.playerResponse
+  const audioCfg = pr.playerConfig.audioConfig as Record<string, unknown>
+  assert.equal(audioCfg.enablePerFormatLoudness, false)
+  assert.equal(audioCfg.drc, false)
+  assert.equal('loudnessDb' in audioCfg, false)
+  assert.equal('perceptualLoudnessDb' in audioCfg, false)
+  assert.equal('loudnessDb' in pr.streamingData.formats[0], false)
+
+  const keptAudio = pr.streamingData.adaptiveFormats.filter((f) => f.mimeType.startsWith('audio/'))
+  assert.equal(keptAudio.length, 2)
+  const jaTrack = keptAudio.find((f) => f.audioTrack?.id === 'ja.4')
+  const enTrack = keptAudio.find((f) => f.audioTrack?.id === 'en.3')
+  assert.ok(jaTrack)
+  assert.ok(enTrack)
+  assert.equal(jaTrack.bitrate, 128000)
+  assert.equal(jaTrack.audioTrack?.audioIsDefault, true)
+  assert.equal('loudnessDb' in jaTrack, false)
+  assert.equal('trackAbsoluteLoudnessLkfs' in jaTrack, false)
+  assert.equal(enTrack.audioTrack?.audioIsDefault, false)
+
+  // 5. Outgoing InnerTube request body disables drcEnabled
+  assert.equal(
+    hooks.disableOutgoingDrcFlag('{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true}}}'),
+    '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false}}}',
   )
 })

@@ -16,6 +16,7 @@ import (
 	"streamflix-api/internal/db"
 	"streamflix-api/internal/iptv"
 	"streamflix-api/internal/metadata"
+	"streamflix-api/internal/sportsengine"
 )
 
 func main() {
@@ -36,12 +37,14 @@ func main() {
 	log.Printf("[server] cache backend: %s", store.BackendName())
 
 	animeEng := animeengine.NewEngine(store, nil)
+	sportsEng := sportsengine.NewEngine(store, nil)
 
 	srv := &api.Server{
-		Cfg:         cfg,
-		Pool:        pool,
-		Cache:       store,
-		AnimeEngine: animeEng,
+		Cfg:          cfg,
+		Pool:         pool,
+		Cache:        store,
+		AnimeEngine:  animeEng,
+		SportsEngine: sportsEng,
 	}
 	srv.LoadRuntimeSettings(ctx)
 
@@ -64,6 +67,12 @@ func main() {
 		}
 		if rep, err := metadata.SyncTrendingCatalog(warmCtx, pool, store, nil, srv.EffectiveConfig()); err == nil {
 			log.Printf("[server] trending APIs boosted %d playable titles", rep.MatchedCount)
+		}
+		if sportsRes := sportsEng.LoadReplays(warmCtx, false); sportsRes.Ok {
+			log.Printf("[server] sportsengine warmed %d replays, %d highlights (source=%s)",
+				len(sportsRes.Replays), len(sportsRes.Highlights), sportsRes.Source)
+		} else {
+			log.Printf("[server] sportsengine warmup skipped: %s", sportsRes.Error)
 		}
 	}()
 
@@ -97,20 +106,32 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 
-	// Periodic background Live TV health, Hourly Anime/Trending freshness & XMLTV EPG monitor
+	// Periodic background Live TV health, Sports Replays/Highlights, Hourly Anime/Trending & XMLTV EPG monitor
 	monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 	defer cancelMonitor()
 	go func() {
 		chTicker := time.NewTicker(30 * time.Minute)
+		sportsTicker := time.NewTicker(15 * time.Minute)
 		animeTicker := time.NewTicker(1 * time.Hour)
 		epgTicker := time.NewTicker(4 * time.Hour)
 		defer chTicker.Stop()
+		defer sportsTicker.Stop()
 		defer animeTicker.Stop()
 		defer epgTicker.Stop()
 		for {
 			select {
 			case <-monitorCtx.Done():
 				return
+			case <-sportsTicker.C:
+				sportsCtx, cancel := context.WithTimeout(monitorCtx, 30*time.Second)
+				sportsRes := sportsEng.LoadReplays(sportsCtx, true)
+				cancel()
+				if sportsRes.Ok {
+					log.Printf("[sports-monitor] refreshed replays=%d highlights=%d source=%s",
+						len(sportsRes.Replays), len(sportsRes.Highlights), sportsRes.Source)
+				} else {
+					log.Printf("[sports-monitor] refresh error: %s", sportsRes.Error)
+				}
 			case <-chTicker.C:
 				checkCtx, cancel := context.WithTimeout(monitorCtx, 45*time.Second)
 				summary, err := iptv.ReverifyExistingChannels(checkCtx, pool, cfg.PlaylistsDir, iptv.DefaultBrowserOrigin, 3)

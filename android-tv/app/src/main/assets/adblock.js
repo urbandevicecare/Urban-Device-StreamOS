@@ -86,6 +86,13 @@
     // ensuring sanitizeStreamingAudio's stereo fallback stays playable in MSE/canPlayType/decodingInfo.
     const fallbackAllowedAudioCodecs = new Set();
 
+    function isYouTubeTvPage() {
+        return typeof window !== 'undefined' &&
+            !!window.location &&
+            String(window.location.hostname || '').includes('youtube.com') &&
+            String(window.location.pathname || '').startsWith('/tv');
+    }
+
     // Prevent YouTube TV's per-segment loudness normalizer from ducking HTML5 <video>.volume below 1.0
     if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
         try {
@@ -96,12 +103,8 @@
                         return volDesc.get.call(this);
                     },
                     set: function (val) {
-                        const isYtTv = typeof window !== 'undefined' &&
-                            window.location &&
-                            String(window.location.hostname || '').includes('youtube.com') &&
-                            String(window.location.pathname || '').startsWith('/tv');
                         const num = Number(val);
-                        if (isYtTv && Number.isFinite(num) && num > 0 && num < 1) {
+                        if (isYouTubeTvPage() && Number.isFinite(num) && num > 0 && num < 1) {
                             return volDesc.set.call(this, 1);
                         }
                         return volDesc.set.call(this, val);
@@ -109,6 +112,50 @@
                     configurable: true,
                     enumerable: volDesc.enumerable !== false
                 });
+            }
+        } catch (e) {
+        }
+    }
+
+    // Align Web Audio with Cobalt 22 on YouTube TV: prevent <video> capture into Web Audio
+    // GainNode / DynamicsCompressorNode software DSP so audio stays at hardware unity gain,
+    // while keeping createBufferSource UI navigation sounds intact.
+    if (isYouTubeTvPage()) {
+        try {
+            const audioProtos = [
+                typeof BaseAudioContext !== 'undefined' ? BaseAudioContext.prototype : null,
+                typeof AudioContext !== 'undefined' ? AudioContext.prototype : null,
+                typeof webkitAudioContext !== 'undefined' ? webkitAudioContext.prototype : null
+            ];
+            for (let i = 0; i < audioProtos.length; i++) {
+                const proto = audioProtos[i];
+                if (!proto) continue;
+                if ('createMediaElementSource' in proto) {
+                    try {
+                        delete proto.createMediaElementSource;
+                    } catch (e) {
+                    }
+                }
+                if (typeof proto.createDynamicsCompressor === 'function' && !proto.__ytUnityCompWrapped) {
+                    const origCreateComp = proto.createDynamicsCompressor;
+                    Object.defineProperty(proto, '__ytUnityCompWrapped', { value: true });
+                    proto.createDynamicsCompressor = function () {
+                        const comp = origCreateComp.apply(this, arguments);
+                        try {
+                            if (comp && comp.ratio) comp.ratio.value = 1;
+                            if (comp && comp.threshold) comp.threshold.value = 0;
+                            if (comp && comp.knee) comp.knee.value = 0;
+                        } catch (e) {
+                        }
+                        return comp;
+                    };
+                }
+            }
+            if (typeof window !== 'undefined' && 'MediaElementAudioSourceNode' in window) {
+                try {
+                    delete window.MediaElementAudioSourceNode;
+                } catch (e) {
+                }
             }
         } catch (e) {
         }
@@ -776,6 +823,7 @@
     function hasStreamingAudioHint(text) {
         return typeof text === 'string' && (
             text.indexOf('"adaptiveFormats"') !== -1 ||
+            text.indexOf('"streamingData"') !== -1 ||
             text.indexOf('"audioConfig"') !== -1
         );
     }
@@ -788,22 +836,110 @@
         );
     }
 
+    const DRC_XTAGS_PLAIN_RE = /(?:^|[:;,])(?:drc=1|acont=drc)(?:$|[:;,])/i;
+    const DRC_URL_PARAM_RE = /(?:[?&#:;]|%26|%3f|%3a)(?:drc(?:=|%3d|%253d)1|acont(?:=|%3d|%253d)drc)(?:[&#:;]|%26|%3a|$)/i;
+    const XTAGS_EXTRACT_RE = /(?:[?&]|%26|%3f)xtags(?:=|%3d|%253d)([^&#%]+(?:%(?!26|3f)[0-9a-f]{2}[^&#%]*)*)/i;
+    const BASE64_XTAGS_RE = /^[A-Za-z0-9+/_-]{8,}={0,2}$/;
+
+    function hasDrcXtagsToken(raw) {
+        if (typeof raw !== 'string' || raw.length < 4) return false;
+        let s = raw;
+        for (let pass = 0; pass < 2 && s.indexOf('%') !== -1; pass++) {
+            try {
+                const dec = decodeURIComponent(s);
+                if (dec === s) break;
+                s = dec;
+            } catch (e) {
+                break;
+            }
+        }
+        if (DRC_XTAGS_PLAIN_RE.test(s)) return true;
+        if (typeof atob === 'function' && BASE64_XTAGS_RE.test(s)) {
+            try {
+                let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
+                while (b64.length % 4 !== 0) b64 += '=';
+                const bin = atob(b64);
+                if (/acont[\x00-\x20]{1,4}drc/i.test(bin) || /\x03drc\x12\x011/i.test(bin)) {
+                    return true;
+                }
+            } catch (e) {
+            }
+        }
+        return false;
+    }
+
+    function hasDrcUrlOrCipherHint(str) {
+        if (typeof str !== 'string' || str.length < 6) return false;
+        if (DRC_URL_PARAM_RE.test(str)) return true;
+        const m = str.match(XTAGS_EXTRACT_RE);
+        if (m && m[1] && hasDrcXtagsToken(m[1])) return true;
+        if (str.indexOf('url=') !== -1 && str.indexOf('%') !== -1) {
+            try {
+                const urlPartMatch = str.match(/(?:^|&)url=([^&]+)/);
+                if (urlPartMatch && urlPartMatch[1]) {
+                    const decodedUrl = decodeURIComponent(urlPartMatch[1]);
+                    if (DRC_URL_PARAM_RE.test(decodedUrl)) return true;
+                    const xm = decodedUrl.match(/[?&]xtags=([^&#]+)/i);
+                    if (xm && xm[1] && hasDrcXtagsToken(xm[1])) return true;
+                }
+            } catch (e) {
+            }
+        }
+        return false;
+    }
+
     function isDrcAudioFormat(f) {
         if (!f || typeof f !== 'object') return false;
-        if (f.isDrc === true) return true;
-        if (typeof f.xtags === 'string' && /(?:^|:)(?:drc=1|acont=drc)(?::|$)/i.test(f.xtags)) return true;
-        if (typeof f.url === 'string' && (f.url.indexOf('drc=1') !== -1 || f.url.indexOf('drc%3D1') !== -1)) return true;
+        if (f.isDrc === true || f.drc === true) return true;
+        if (typeof f.xtags === 'string' && hasDrcXtagsToken(f.xtags)) return true;
+        if (f.audioTrack && typeof f.audioTrack === 'object') {
+            if (typeof f.audioTrack.id === 'string' && /(?:^|[.:_-])drc(?:$|[.:_-])/i.test(f.audioTrack.id)) {
+                return true;
+            }
+            if (typeof f.audioTrack.displayName === 'string' && /(?:\bdrc\b|stable\s*volume)/i.test(f.audioTrack.displayName)) {
+                return true;
+            }
+        }
+        if (hasDrcUrlOrCipherHint(f.url)) return true;
+        if (hasDrcUrlOrCipherHint(f.signatureCipher)) return true;
+        if (hasDrcUrlOrCipherHint(f.cipher)) return true;
         return false;
+    }
+
+    function getAudioTrackGroupKey(f) {
+        if (f && f.audioTrack && typeof f.audioTrack === 'object') {
+            const rawId = typeof f.audioTrack.id === 'string' && f.audioTrack.id
+                ? f.audioTrack.id
+                : (typeof f.audioTrack.displayName === 'string' ? f.audioTrack.displayName : '');
+            if (rawId) {
+                const cleaned = rawId.trim().toLowerCase().replace(/[.:_\s-]*\bdrc\b(?:[.:_\s-].*)?$/i, '');
+                return cleaned || 'default';
+            }
+        }
+        return 'default';
+    }
+
+    function scoreAudioCandidate(f) {
+        const br = Number(f.averageBitrate || f.bitrate || 0);
+        const sr = f.audioSampleRate ? parseInt(String(f.audioSampleRate), 10) : 0;
+        const isHighQuality = (br >= 96000 || (br === 0 && f.audioQuality !== 'AUDIO_QUALITY_LOW')) &&
+            (sr === 0 || sr >= 44100);
+        return (isHighQuality ? 100000000 : 0) + (Number.isFinite(br) ? br : 0);
     }
 
     function sanitizeAudioConfig(cfg) {
         if (!cfg || typeof cfg !== 'object') return;
         cfg.enablePerFormatLoudness = false;
-        cfg.loudnessDb = 0;
-        cfg.perceptualLoudnessDb = 0;
         if ('drc' in cfg) {
             cfg.drc = false;
         }
+        if ('applyClientSideLoudnessNormalization' in cfg) {
+            cfg.applyClientSideLoudnessNormalization = false;
+        }
+        delete cfg.loudnessDb;
+        delete cfg.perceptualLoudnessDb;
+        delete cfg.trackAbsoluteLoudnessLkfs;
+        delete cfg.loudnessNormalizationConfig;
     }
 
     function isStereoNonDolbyFormat(f) {
@@ -837,110 +973,168 @@
         }
     }
 
+    function selectStabilizedAudioFormats(formats, predicate, onKeepMime) {
+        const defaultGroups = new Set();
+        const nonDrcGroups = new Set();
+        let hasAnyNonDrc = false;
+
+        for (let i = 0; i < formats.length; i++) {
+            const f = formats[i];
+            if (!f || typeof f.mimeType !== 'string' || !f.mimeType.toLowerCase().startsWith('audio/')) continue;
+            const grp = getAudioTrackGroupKey(f);
+            if (f.audioTrack && f.audioTrack.audioIsDefault === true) {
+                defaultGroups.add(grp);
+            }
+            if (!predicate(f)) continue;
+            if (!isDrcAudioFormat(f)) {
+                nonDrcGroups.add(grp);
+                hasAnyNonDrc = true;
+            }
+        }
+
+        const bestFormatByGroup = new Map();
+        const bestScoreByGroup = new Map();
+
+        for (let i = 0; i < formats.length; i++) {
+            const f = formats[i];
+            if (!f || typeof f.mimeType !== 'string' || !f.mimeType.toLowerCase().startsWith('audio/')) continue;
+            if (!predicate(f)) continue;
+            const grp = getAudioTrackGroupKey(f);
+            const isDrc = isDrcAudioFormat(f);
+            if (isDrc && (nonDrcGroups.has(grp) || (grp === 'default' && hasAnyNonDrc))) {
+                continue;
+            }
+            const score = scoreAudioCandidate(f) + (isDrc ? 0 : 1000000000);
+            const prevScore = bestScoreByGroup.get(grp);
+            if (prevScore === undefined || score > prevScore) {
+                bestScoreByGroup.set(grp, score);
+                bestFormatByGroup.set(grp, f);
+            }
+        }
+
+        const chosenSet = new Set(bestFormatByGroup.values());
+        const filtered = [];
+        for (let i = 0; i < formats.length; i++) {
+            const f = formats[i];
+            const m = (f && typeof f.mimeType === 'string') ? f.mimeType.toLowerCase() : '';
+            if (!m.startsWith('audio/')) {
+                filtered.push(f);
+                continue;
+            }
+            if (!chosenSet.has(f)) continue;
+            const grp = getAudioTrackGroupKey(f);
+            if (defaultGroups.has(grp) && f.audioTrack && typeof f.audioTrack === 'object') {
+                f.audioTrack.audioIsDefault = true;
+            }
+            delete f.loudnessDb;
+            delete f.trackAbsoluteLoudnessLkfs;
+            delete f.isDrc;
+            if (onKeepMime) onKeepMime(m);
+            filtered.push(f);
+        }
+        return filtered;
+    }
+
     function sanitizeStreamingDataObject(sd) {
-        if (!sd || typeof sd !== 'object' || !Array.isArray(sd.adaptiveFormats) || sd.adaptiveFormats.length === 0) {
+        if (!sd || typeof sd !== 'object') return;
+        if (Array.isArray(sd.formats)) {
+            for (let i = 0; i < sd.formats.length; i++) {
+                const muxed = sd.formats[i];
+                if (muxed && typeof muxed === 'object') {
+                    delete muxed.loudnessDb;
+                    delete muxed.trackAbsoluteLoudnessLkfs;
+                }
+            }
+        }
+        if (!Array.isArray(sd.adaptiveFormats) || sd.adaptiveFormats.length === 0) {
             return;
         }
         const formats = sd.adaptiveFormats;
         let cleanAacCount = 0;
-        let highBitrateCleanAacCount = 0;
-        let highBitrateNonDrcCleanAacCount = 0;
         let stereoFallbackCount = 0;
-        let nonDrcStereoFallbackCount = 0;
 
         for (let i = 0; i < formats.length; i++) {
             const f = formats[i];
             if (!f || typeof f.mimeType !== 'string') continue;
-            const m = f.mimeType.toLowerCase();
-            if (!m.startsWith('audio/')) continue;
-
-            if (isCleanStereoAacFormat(f)) {
-                cleanAacCount++;
-                const br = f.averageBitrate || f.bitrate || 0;
-                const sr = f.audioSampleRate ? parseInt(String(f.audioSampleRate), 10) : 0;
-                const isHighQuality = (br >= 96000 || (br === 0 && f.audioQuality !== 'AUDIO_QUALITY_LOW')) &&
-                    (sr === 0 || sr >= 44100);
-                if (isHighQuality) {
-                    highBitrateCleanAacCount++;
-                    if (!isDrcAudioFormat(f)) {
-                        highBitrateNonDrcCleanAacCount++;
-                    }
-                }
-            }
-            if (isStereoNonDolbyFormat(f)) {
-                stereoFallbackCount++;
-                if (!isDrcAudioFormat(f)) {
-                    nonDrcStereoFallbackCount++;
-                }
-            }
+            if (!f.mimeType.toLowerCase().startsWith('audio/')) continue;
+            if (isCleanStereoAacFormat(f)) cleanAacCount++;
+            if (isStereoNonDolbyFormat(f)) stereoFallbackCount++;
         }
 
         if (cleanAacCount > 0) {
             fallbackAllowedAudioCodecs.clear();
-            const filtered = [];
-            for (let i = 0; i < formats.length; i++) {
-                const f = formats[i];
-                const m = (f && typeof f.mimeType === 'string') ? f.mimeType.toLowerCase() : '';
-                if (!m.startsWith('audio/')) {
-                    filtered.push(f);
-                    continue;
-                }
-                if (!isCleanStereoAacFormat(f)) continue;
-                const br = f.averageBitrate || f.bitrate || 0;
-                const sr = f.audioSampleRate ? parseInt(String(f.audioSampleRate), 10) : 0;
-                if (highBitrateCleanAacCount > 0 && ((br > 0 && br < 96000) || (sr > 0 && sr < 44100))) {
-                    continue;
-                }
-                if (highBitrateNonDrcCleanAacCount > 0 && isDrcAudioFormat(f)) {
-                    continue;
-                }
-                delete f.loudnessDb;
-                filtered.push(f);
-            }
-            sd.adaptiveFormats = filtered;
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isCleanStereoAacFormat, null);
         } else if (stereoFallbackCount > 0) {
             fallbackAllowedAudioCodecs.clear();
-            const filtered = [];
-            for (let i = 0; i < formats.length; i++) {
-                const f = formats[i];
-                const m = (f && typeof f.mimeType === 'string') ? f.mimeType.toLowerCase() : '';
-                if (!m.startsWith('audio/')) {
-                    filtered.push(f);
-                    continue;
-                }
-                if (isStereoNonDolbyFormat(f)) {
-                    if (nonDrcStereoFallbackCount > 0 && isDrcAudioFormat(f)) {
-                        continue;
-                    }
-                    delete f.loudnessDb;
-                    registerFallbackAudioMime(m);
-                    filtered.push(f);
-                }
-            }
-            sd.adaptiveFormats = filtered;
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isStereoNonDolbyFormat, registerFallbackAudioMime);
         }
     }
 
-    function sanitizeStreamingAudio(obj) {
+    const AUDIO_SANITIZE_SKIP_KEYS = new Set([
+        'dashManifest',
+        'hlsManifestUrl',
+        'captions',
+        'storyboards',
+        'playbackTracking',
+        'annotations',
+        'responseContext',
+        'frameworkUpdates',
+        'topbar',
+        'header',
+        'footer',
+        'attestation',
+        'heartbeatParams',
+        'cards',
+        'endscreen',
+        'loggingDirectives',
+        'trackingParams'
+    ]);
+    const MAX_AUDIO_SANITIZE_DEPTH = 10;
+
+    function sanitizeStreamingAudio(obj, depth) {
         if (!obj || typeof obj !== 'object') return;
+        const d = depth || 0;
+        if (d > MAX_AUDIO_SANITIZE_DEPTH) return;
+
         if (Array.isArray(obj)) {
             for (let i = 0; i < obj.length; i++) {
-                sanitizeStreamingAudio(obj[i]);
+                const item = obj[i];
+                if (item && typeof item === 'object') {
+                    sanitizeStreamingAudio(item, d + 1);
+                }
             }
             return;
         }
-        if (obj.streamingData) {
+
+        if (obj.streamingData && typeof obj.streamingData === 'object') {
             sanitizeStreamingDataObject(obj.streamingData);
         }
-        if (obj.playerConfig && obj.playerConfig.audioConfig) {
+        if (obj.audioConfig && typeof obj.audioConfig === 'object') {
+            sanitizeAudioConfig(obj.audioConfig);
+        }
+        if (obj.playerConfig && typeof obj.playerConfig === 'object' && obj.playerConfig.audioConfig) {
             sanitizeAudioConfig(obj.playerConfig.audioConfig);
         }
-        if (obj.playerResponse && obj.playerResponse.streamingData) {
-            sanitizeStreamingDataObject(obj.playerResponse.streamingData);
+
+        for (const prop in obj) {
+            if (!Object.prototype.hasOwnProperty.call(obj, prop) ||
+                prop === 'streamingData' ||
+                prop === 'audioConfig' ||
+                AUDIO_SANITIZE_SKIP_KEYS.has(prop)) {
+                continue;
+            }
+            const val = obj[prop];
+            if (val && typeof val === 'object') {
+                sanitizeStreamingAudio(val, d + 1);
+            }
         }
-        if (obj.playerResponse && obj.playerResponse.playerConfig && obj.playerResponse.playerConfig.audioConfig) {
-            sanitizeAudioConfig(obj.playerResponse.playerConfig.audioConfig);
+    }
+
+    function disableOutgoingDrcFlag(body) {
+        if (typeof body !== 'string' || body.indexOf('drcEnabled') === -1) {
+            return body;
         }
+        return body.replace(/"drcEnabled"\s*:\s*true/g, '"drcEnabled":false');
     }
 
     const THUMB_SKIP_KEYS = new Set([
@@ -1280,21 +1474,25 @@
     // 2. Hook Fetch API synchronously (zero Promise overhead for googlevideo.com media chunks)
     const originalFetch = window.fetch;
     if (typeof originalFetch === 'function') {
-        window.fetch = function(resource) {
+        window.fetch = function(resource, init) {
             const url = (typeof resource === 'string') ? resource : (resource && resource.url ? resource.url : '');
             const isGuideEndpoint = !!(url && url.includes('/guide'));
+            const isPlayerEndpoint = !!(url && (url.includes('/player') || url.includes('/get_watch') || url.includes('/reel')));
             const isTargetEndpoint = url && (
                 isGuideEndpoint ||
-                url.includes('/player') ||
+                isPlayerEndpoint ||
                 url.includes('/browse') ||
                 url.includes('/search') ||
-                url.includes('/next') ||
-                url.includes('/get_watch')
+                url.includes('/next')
             );
             if (!isTargetEndpoint) {
                 return originalFetch.apply(this, arguments);
             }
-            return originalFetch.apply(this, arguments).then((response) => {
+            let fetchArgs = arguments;
+            if (isPlayerEndpoint && init && typeof init.body === 'string' && init.body.indexOf('drcEnabled') !== -1) {
+                fetchArgs = [resource, Object.assign({}, init, { body: disableOutgoingDrcFlag(init.body) })];
+            }
+            return originalFetch.apply(this, fetchArgs).then((response) => {
                 if (response && typeof response.json === 'function') {
                     const originalJson = response.json;
                     response.json = async function() {
@@ -1327,6 +1525,18 @@
         return originalOpen.apply(this, arguments);
     };
 
+    const originalSend = XMLHttpRequest.prototype.send;
+    if (typeof originalSend === 'function') {
+        XMLHttpRequest.prototype.send = function(body) {
+            if (typeof body === 'string' && body.indexOf('drcEnabled') !== -1 &&
+                typeof this.__url === 'string' &&
+                (this.__url.includes('/player') || this.__url.includes('/get_watch') || this.__url.includes('/reel'))) {
+                return originalSend.call(this, disableOutgoingDrcFlag(body));
+            }
+            return originalSend.apply(this, arguments);
+        };
+    }
+
     const originalResponseTextGetter = Object.getOwnPropertyDescriptor(
         XMLHttpRequest.prototype,
         'responseText'
@@ -1343,7 +1553,8 @@
                         this.__url.includes('/browse') ||
                         this.__url.includes('/search') ||
                         this.__url.includes('/next') ||
-                        this.__url.includes('/get_watch');
+                        this.__url.includes('/get_watch') ||
+                        this.__url.includes('/reel');
                     if (isTarget) {
                         if (this.__ytLastRawLen === originalText.length && this.__ytPrunedText !== null) {
                             return this.__ytPrunedText;
@@ -1397,7 +1608,8 @@
                         this.__url.includes('/browse') ||
                         this.__url.includes('/search') ||
                         this.__url.includes('/next') ||
-                        this.__url.includes('/get_watch');
+                        this.__url.includes('/get_watch') ||
+                        this.__url.includes('/reel');
                     if (isTarget && (!sanitizedResponseObjects || !sanitizedResponseObjects.has(resp))) {
                         if (sanitizedResponseObjects) sanitizedResponseObjects.add(resp);
                         if (isGuide) {
@@ -1638,9 +1850,17 @@
         const video = player.querySelector('video');
         if (video && video !== wiredAudioVideo) {
             wiredAudioVideo = video;
+            const enforceUnityVolume = () => {
+                if (isYouTubeTvPage() && !video.muted && video.volume > 0 && video.volume < 1) {
+                    video.volume = 1;
+                }
+            };
             video.addEventListener('loadedmetadata', () => {
+                enforceUnityVolume();
                 if (audioOnlyEnabled) applyAudioOnlyState(false);
             }, { passive: true });
+            video.addEventListener('volumechange', enforceUnityVolume, { passive: true });
+            enforceUnityVolume();
         }
 
         skipResidualAd();
@@ -1770,8 +1990,37 @@
         document.addEventListener('DOMContentLoaded', install, { once: true });
     }
 
-    if (window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/tv')) {
+    if (isYouTubeTvPage()) {
+        try {
+            if (window.ytInitialPlayerResponse && typeof window.ytInitialPlayerResponse === 'object') {
+                sanitizeStreamingAudio(window.ytInitialPlayerResponse);
+            }
+            let initialPr = window.ytInitialPlayerResponse;
+            Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                get: function() { return initialPr; },
+                set: function(val) {
+                    if (val && typeof val === 'object') {
+                        sanitizeStreamingAudio(val);
+                    }
+                    initialPr = val;
+                },
+                configurable: true,
+                enumerable: true
+            });
+        } catch (e) {
+        }
         document.addEventListener('scroll', resetScrollOrigin, { capture: true, passive: true });
         window.addEventListener('scroll', resetScrollOrigin, { passive: true });
+    }
+
+    if (typeof window !== 'undefined' && window.__yt_test_expose === true) {
+        window.__yt_audio_test = {
+            isDrcAudioFormat,
+            getAudioTrackGroupKey,
+            sanitizeAudioConfig,
+            sanitizeStreamingDataObject,
+            sanitizeStreamingAudio,
+            disableOutgoingDrcFlag
+        };
     }
 })();

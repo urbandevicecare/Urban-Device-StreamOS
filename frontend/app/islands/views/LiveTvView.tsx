@@ -18,6 +18,8 @@ export interface PlayerLaunchPayload {
   mediaItemId?: string
   streamUrl?: string
   sourceType?: 'iframe' | 'hls' | 'direct_url' | 'video'
+  mirrors?: string[]
+  mirrorLabels?: string[]
 }
 
 interface LiveTvViewProps {

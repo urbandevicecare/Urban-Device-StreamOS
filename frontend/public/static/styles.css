@@ -1725,6 +1725,19 @@ input:focus-visible,
   width: 100%;
 }
 
+.sport-card-top-row .sport-status-pill {
+  position: static;
+}
+
+.wide-sport-card .sport-title {
+  margin-top: 10px;
+  font-size: 17px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .sport-score-chip {
   font-size: 12px;
   font-weight: 700;

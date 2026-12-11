@@ -157,10 +157,17 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("spatialRendering"))
         assertTrue(script.contains("fallbackAllowedAudioCodecs"))
         assertTrue(script.contains("isDrcAudioFormat"))
+        assertTrue(script.contains("hasDrcXtagsToken"))
+        assertTrue(script.contains("signatureCipher"))
+        assertTrue(script.contains("selectStabilizedAudioFormats"))
+        assertTrue(script.contains("disableOutgoingDrcFlag"))
+        assertTrue(script.contains("createMediaElementSource"))
+        assertTrue(script.contains("createDynamicsCompressor"))
         assertTrue(script.contains("SURROUND_AUDIO_ITAGS"))
         assertTrue(script.contains("sanitizeAudioConfig"))
         assertTrue(script.contains("enablePerFormatLoudness"))
-        assertTrue(script.contains("perceptualLoudnessDb"))
+        assertTrue(script.contains("delete cfg.perceptualLoudnessDb"))
+        assertTrue(script.contains("delete cfg.loudnessDb"))
         assertTrue(script.contains("HTMLMediaElement.prototype"))
 
         // High-res thumbnail & cover upgrades across <img>, setAttribute, CSS background/background-image, and JSON

@@ -1,5 +1,13 @@
 import type { Context } from 'hono'
-import type { ApiMediaItem, AuthMeResponse, EpgRowDTO, LiveChannelDTO } from './apiClient'
+import type {
+  ApiMediaItem,
+  AuthMeResponse,
+  EpgRowDTO,
+  LiveChannelDTO,
+  MatchHighlightDTO,
+  MatchReplayDTO,
+  SportsReplaysResponseDTO,
+} from './apiClient'
 import {
   CATALOG,
   type ChannelItem,
@@ -17,6 +25,9 @@ export function getBrowseProps() {
     allLiveChannels: [] as ChannelItem[],
     liveChannels: [] as LiveChannelDTO[],
     liveEpgRows: [] as EpgRowDTO[],
+    matchReplays: [] as MatchReplayDTO[],
+    matchHighlights: [] as MatchHighlightDTO[],
+    replayLeagues: [] as string[],
     tvGuidePrograms: [] as TvGuideProgram[],
     initialContinueWatching: [] as ContinueWatchingItem[],
     initialMyList: [] as string[],
@@ -51,11 +62,12 @@ export async function loadBrowseProps(c: Context) {
     }
   }
 
-  const [catRes, chRes, epgRes, meRes] = await Promise.all([
+  const [catRes, chRes, epgRes, meRes, replaysRes] = await Promise.all([
     fetchJson<{ ok?: boolean; items?: ApiMediaItem[] }>('/api/v1/catalog'),
     fetchJson<{ ok?: boolean; channels?: LiveChannelDTO[] }>('/api/v1/livetv/channels?limit=120'),
     fetchJson<{ ok?: boolean; rows?: EpgRowDTO[] }>('/api/v1/livetv/epg'),
     fetchJson<AuthMeResponse>('/api/v1/auth/me'),
+    fetchJson<SportsReplaysResponseDTO>('/api/v1/sports/replays?limit=60'),
   ])
 
   const liveCatalog = catRes?.items && catRes.items.length > 0 ? catRes.items : base.catalog
@@ -111,6 +123,9 @@ export async function loadBrowseProps(c: Context) {
     sportsGames: sportsFromLive,
     liveChannels,
     liveEpgRows,
+    matchReplays: replaysRes?.ok && Array.isArray(replaysRes.replays) ? replaysRes.replays : [],
+    matchHighlights: replaysRes?.ok && Array.isArray(replaysRes.highlights) ? replaysRes.highlights : [],
+    replayLeagues: replaysRes?.ok && Array.isArray(replaysRes.leagues) ? replaysRes.leagues : [],
     initialContinueWatching: initialCw,
     initialMyList,
     initialFavorites,

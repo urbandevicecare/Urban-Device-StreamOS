@@ -564,7 +564,7 @@ export default function WatchPlayerView({
                     class={`filter-btn${activeMirrorIdx === idx ? ' active' : ''}`}
                     onClick={() => selectMirror(idx)}
                   >
-                    Server {idx + 1}
+                    {playerState.mirrorLabels?.[idx] || `Server ${idx + 1}`}
                   </button>
                 ))}
               </div>
