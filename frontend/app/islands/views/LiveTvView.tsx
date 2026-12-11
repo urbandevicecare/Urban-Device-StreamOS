@@ -20,6 +20,9 @@ export interface PlayerLaunchPayload {
   sourceType?: 'iframe' | 'hls' | 'direct_url' | 'video'
   mirrors?: string[]
   mirrorLabels?: string[]
+  sportsReplayMirrors?: Array<{ label: string; url: string; embedUrl: string }>
+  sportsHighlightVideoId?: string
+  sportsHighlightFallbackUrl?: string
 }
 
 interface LiveTvViewProps {

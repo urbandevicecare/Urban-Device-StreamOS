@@ -147,3 +147,45 @@ func TestLoadReplaysMergesBackupAndFallsBackWhenPrimaryDown(t *testing.T) {
 		t.Fatalf("unexpected highlight embed URL: %q", res.Highlights[0].EmbedURL)
 	}
 }
+
+func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
+	doodHTML := `<html><script>$.get('/pass_md5/294119551-197-248/tok123', function(d){ dsplayer.src({src: d + makePlay()}); });</script></html>`
+	mixdropHTML := `<script>eval(function(p,a,c,k,e,d){e=function(c){return c};if(!''.replace(/^/,String)){while(c--){d[c]=k[c]||c}k=[function(e){return d[e]}];e=function(){return'\\w+'};c=1};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}}return p}('1.6="//2.4.5/3/0.mp4?s=abc&e=999";',7,7,'clip|MDCore|s1|v2|mxcontent|net|wurl'.split('|'),0,{}))</script>`
+
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch targetURL {
+		case "https://my3cloud.com/e/0nlq8np2kbgp":
+			return doodHTML, nil
+		case "https://my3cloud.com/pass_md5/294119551-197-248/tok123":
+			return "https://cdn1.cloudatacdn.com/abc/video~", nil
+		case "https://mixdrop.top/e/clip123":
+			return mixdropHTML, nil
+		default:
+			return "", fmt.Errorf("unexpected url: %s", targetURL)
+		}
+	})
+
+	const secret = "test-secret"
+	doodRes := eng.ResolveReplayStream(context.Background(), "https://my3cloud.com/d/0nlq8np2kbgp", secret)
+	if !doodRes.Ok || len(doodRes.Parts) != 1 || doodRes.Parts[0].StreamType != "direct_url" {
+		t.Fatalf("expected direct_url from Dood clone, got %+v", doodRes)
+	}
+	if !strings.HasPrefix(doodRes.Parts[0].URL, "/api/v1/sports/proxy?") {
+		t.Fatalf("expected signed proxy URL, got %q", doodRes.Parts[0].URL)
+	}
+
+	mixRes := eng.ResolveReplayStream(context.Background(), "https://mixdrop.top/f/clip123", secret)
+	if !mixRes.Ok || len(mixRes.Parts) != 1 || mixRes.Parts[0].StreamType != "direct_url" {
+		t.Fatalf("expected direct_url from Mixdrop, got %+v", mixRes)
+	}
+
+	// Verify HMAC signature validation & HLS playlist rewriting
+	signed := SignSportsProxyURL(secret, "https://cdn.example.com/hls/master.m3u8", "https://goqbiqgfas.com/")
+	if !strings.Contains(signed, "sig=") || !strings.Contains(signed, "exp=") {
+		t.Fatalf("missing signature params: %q", signed)
+	}
+	rewritten := RewriteHLSPlaylist("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\nseg0.ts\n", "https://cdn.example.com/hls/master.m3u8", "https://goqbiqgfas.com/", secret)
+	if !strings.Contains(rewritten, "/api/v1/sports/proxy?") || strings.Contains(rewritten, "\nseg0.ts") {
+		t.Fatalf("expected HLS segments and keys rewritten through proxy, got:\n%s", rewritten)
+	}
+}

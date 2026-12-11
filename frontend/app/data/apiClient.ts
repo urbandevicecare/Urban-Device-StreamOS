@@ -225,6 +225,18 @@ export interface SportsReplaysResponseDTO {
   error?: string
 }
 
+export interface SportsStreamPartDTO {
+  label: string
+  streamType: 'direct_url' | 'hls' | 'iframe'
+  url: string
+}
+
+export interface SportsStreamResolveResponseDTO {
+  ok: boolean
+  parts: SportsStreamPartDTO[]
+  error?: string
+}
+
 export interface SeasonGroupDTO {
   seasonKey: string
   seasonNumber: number
@@ -507,6 +519,14 @@ export const ApiClient = {
     const qs = params.toString()
     return apiFetch<SportsReplaysResponseDTO>(`/api/v1/sports/replays${qs ? `?${qs}` : ''}`)
   },
+
+  resolveSportsReplayStream: (url: string) =>
+    apiFetch<SportsStreamResolveResponseDTO>(`/api/v1/sports/replays/stream?url=${encodeURIComponent(url)}`),
+
+  resolveSportsHighlightStream: (videoId: string) =>
+    apiFetch<SportsStreamResolveResponseDTO>(
+      `/api/v1/sports/highlights/stream?videoId=${encodeURIComponent(videoId)}`,
+    ),
 
   getAnimeDetails: (provider: string, url: string) =>
     apiFetch<{ ok: boolean; details: AnimeShowDetailsDTO }>(

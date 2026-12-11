@@ -144,23 +144,42 @@ class AdBlockEngine(private val context: Context) {
                 host.contains("oauth2.googleapis.com") ||
                 host.contains("myaccount.google.com") ||
                 host.contains("play.google.com") ||
-                path.startsWith("/youtubei/v1/")
+                path.startsWith("/youtubei/v1/player") && !path.contains("ad_break") ||
+                (path.startsWith("/youtubei/v1/") && !path.contains("/ad") && !path.contains("ad_break"))
             ) {
                 return false
             }
 
-            // 2. Blacklisted Ad Telemetry & Tracking Domains / Paths
+            // 2. Blacklisted Ad Telemetry, VAST/IMA & Popunder Domains / Paths
             val isAdHost = host.contains("doubleclick.net") ||
                 host.contains("googlesyndication.com") ||
                 host.contains("googleadservices.com") ||
                 host.contains("adservice.google.com") ||
                 host.contains("pagead2.googlesyndication.com") ||
-                host.contains("pubads.g.doubleclick.net")
+                host.contains("pubads.g.doubleclick.net") ||
+                host.contains("2mdn.net") ||
+                host.contains("imasdk.googleapis.com") ||
+                host.contains("adtrafficquality.google") ||
+                host.contains("fundingchoicesmessages.google.com") ||
+                host.contains("sxlzbz.com") ||
+                host.contains("sarlykghatti.com") ||
+                host.contains("olykoeklarkers.com") ||
+                host.contains("rokavitynagejy.com") ||
+                host.contains("greatdexchange.com") ||
+                host.contains("xadsmart.com") ||
+                host.contains("qctcqajzfygc.com") ||
+                host.contains("djdupymqzephe.com") ||
+                host.contains("glimmersmugglingsullen.com") ||
+                (host.contains("doodcdn.io") && path.contains("/ads"))
 
             val isAdPath = path.contains("/api/stats/ads") ||
                 path.contains("/api/stats/playback/ad") ||
                 path.contains("/pagead/") ||
-                path.contains("/ptracking")
+                path.contains("/ptracking") ||
+                path.contains("/get_midroll_info") ||
+                path.contains("/youtubei/v1/player/ad_break") ||
+                path.endsWith("/xads.js") ||
+                path.endsWith("/ads/ad.js")
 
             return isAdHost || isAdPath
         }

@@ -139,6 +139,8 @@ class MediaAssetAndScriptTest {
         assertTrue(bridge.contains("userMuted"))
         assertTrue(bridge.contains("tryClickStartOverlay"))
         assertTrue(bridge.contains("shadowRoots"))
+        assertTrue(bridge.contains("stripSubframeAdsAndOverlays"))
+        assertTrue(bridge.contains("ytp-ad-skip-button"))
     }
 
     @Test

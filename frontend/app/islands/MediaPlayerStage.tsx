@@ -25,6 +25,9 @@ export interface ActivePlayerPayload {
   sourceType?: 'iframe' | 'hls' | 'direct_url' | 'video'
   mirrors?: string[]
   mirrorLabels?: string[]
+  sportsReplayMirrors?: Array<{ label: string; url: string; embedUrl: string }>
+  sportsHighlightVideoId?: string
+  sportsHighlightFallbackUrl?: string
   mediaItem?: ApiMediaItem
   episodes?: Array<Episode & { target?: string }>
   activeEpNum?: number
@@ -860,6 +863,8 @@ export default function MediaPlayerStage({
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
     const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode)
+    const isYouTubeHost =
+      rawIframeUrl.includes('youtube.com') || rawIframeUrl.includes('youtube-nocookie.com')
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
@@ -880,6 +885,8 @@ export default function MediaPlayerStage({
           tabIndex={tvMode && !passthroughMode ? -1 : undefined}
           class={tvMode && !passthroughMode ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          sandbox={isYouTubeHost ? undefined : 'allow-scripts allow-same-origin allow-presentation'}
+          referrerPolicy={isYouTubeHost ? undefined : 'no-referrer'}
           allowFullScreen
           onLoad={() => {
             reportOkOnce(rawIframeUrl)

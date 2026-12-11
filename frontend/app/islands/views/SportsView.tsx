@@ -117,10 +117,11 @@ export default function SportsView({
       progress: 0,
       timeText: replay.dateLabel,
       league: replay.league,
-      streamUrl: preferredMirrors[0].embedUrl,
-      sourceType: 'iframe',
-      mirrors: preferredMirrors.map((m) => m.embedUrl),
-      mirrorLabels: preferredMirrors.map((m) => m.label),
+      sportsReplayMirrors: preferredMirrors.map((m) => ({
+        label: m.label,
+        url: m.url,
+        embedUrl: m.embedUrl,
+      })),
     })
   }
 
@@ -132,9 +133,10 @@ export default function SportsView({
       progress: 0,
       timeText: hl.dateLabel,
       league: hl.league,
-      streamUrl: hl.embedUrl,
-      sourceType: 'iframe',
-      mirrors: [hl.embedUrl],
+      sportsHighlightVideoId: hl.videoId,
+      sportsHighlightFallbackUrl: hl.embedUrl,
+      streamUrl: hl.videoId ? undefined : hl.embedUrl,
+      sourceType: hl.videoId ? undefined : 'iframe',
       mirrorLabels: [hl.isExtended ? `${hl.channel} (Extended)` : hl.channel],
     })
   }

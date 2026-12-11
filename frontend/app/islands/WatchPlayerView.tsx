@@ -46,6 +46,7 @@ export default function WatchPlayerView({
   const [episodes, setEpisodes] = useState<Array<Episode & { target?: string }>>(initial.episodes ?? [])
   const [activeEpNum, setActiveEpNum] = useState<number>(initial.activeEpNum ?? 1)
   const [mirrors, setMirrors] = useState<string[]>(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+  const [mirrorTypes, setMirrorTypes] = useState<Array<'iframe' | 'hls' | 'direct_url' | 'video'>>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
   const [resolving, setResolving] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
@@ -88,6 +89,7 @@ export default function WatchPlayerView({
       return
     }
     setMirrors(outcome.urls)
+    setMirrorTypes([])
     setActiveMirrorIdx(0)
     setActiveEpNum(epNum)
     setPlayerState((prev) => ({
@@ -105,9 +107,122 @@ export default function WatchPlayerView({
     setEpisodes(initial.episodes ?? [])
     setActiveEpNum(initial.activeEpNum ?? 1)
     setMirrors(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+    setMirrorTypes([])
     setActiveMirrorIdx(0)
     setErrorMsg('')
     retriedAhRef.current = false
+
+    // Resolve Full Match Replays to ad-free direct MP4/HLS streams first (fallback to sandboxed iframe)
+    if (!initial.streamUrl && initial.sportsReplayMirrors && initial.sportsReplayMirrors.length > 0) {
+      let cancelled = false
+      const run = async () => {
+        setResolving(true)
+        const directUrls: string[] = []
+        const directTypes: Array<'iframe' | 'hls' | 'direct_url' | 'video'> = []
+        const directLabels: string[] = []
+        const fallbackUrls: string[] = []
+        const fallbackTypes: Array<'iframe' | 'hls' | 'direct_url' | 'video'> = []
+        const fallbackLabels: string[] = []
+
+        for (const m of initial.sportsReplayMirrors ?? []) {
+          try {
+            const res = await ApiClient.resolveSportsReplayStream(m.url)
+            if (cancelled) return
+            if (res.ok && Array.isArray(res.parts) && res.parts.length > 0) {
+              for (const part of res.parts) {
+                directUrls.push(part.url)
+                directTypes.push(part.streamType)
+                directLabels.push(res.parts.length > 1 ? `${m.label} (${part.label})` : m.label)
+              }
+              if (directUrls.length >= 2) break
+            } else if (m.embedUrl) {
+              fallbackUrls.push(m.embedUrl)
+              fallbackTypes.push('iframe')
+              fallbackLabels.push(`${m.label} (Embed)`)
+            }
+          } catch {
+            if (m.embedUrl) {
+              fallbackUrls.push(m.embedUrl)
+              fallbackTypes.push('iframe')
+              fallbackLabels.push(`${m.label} (Embed)`)
+            }
+          }
+        }
+
+        if (cancelled) return
+        const allUrls = [...directUrls, ...fallbackUrls]
+        const allTypes = [...directTypes, ...fallbackTypes]
+        const allLabels = [...directLabels, ...fallbackLabels]
+
+        setResolving(false)
+        if (allUrls.length === 0) {
+          setErrorMsg('No playable replay stream available for this match right now.')
+          return
+        }
+        setMirrors(allUrls)
+        setMirrorTypes(allTypes)
+        setActiveMirrorIdx(0)
+        setPlayerState((prev) => ({
+          ...prev,
+          streamUrl: allUrls[0],
+          sourceType: allTypes[0],
+          mirrors: allUrls,
+          mirrorLabels: allLabels,
+        }))
+      }
+      void run()
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // Resolve Sports Highlights to ad-free direct MP4 stream when available, else fallback to nocookie embed
+    if (!initial.streamUrl && initial.sportsHighlightVideoId) {
+      let cancelled = false
+      const run = async () => {
+        setResolving(true)
+        try {
+          const res = await ApiClient.resolveSportsHighlightStream(initial.sportsHighlightVideoId!)
+          if (cancelled) return
+          if (res.ok && Array.isArray(res.parts) && res.parts.length > 0) {
+            const part = res.parts[0]
+            setResolving(false)
+            setMirrors([part.url])
+            setMirrorTypes([part.streamType])
+            setActiveMirrorIdx(0)
+            setPlayerState((prev) => ({
+              ...prev,
+              streamUrl: part.url,
+              sourceType: part.streamType,
+              mirrors: [part.url],
+            }))
+            return
+          }
+        } catch {
+          // Fall back below
+        }
+        if (cancelled) return
+        setResolving(false)
+        const fb = initial.sportsHighlightFallbackUrl
+        if (!fb) {
+          setErrorMsg('Highlight video stream is unavailable.')
+          return
+        }
+        setMirrors([fb])
+        setMirrorTypes(['iframe'])
+        setActiveMirrorIdx(0)
+        setPlayerState((prev) => ({
+          ...prev,
+          streamUrl: fb,
+          sourceType: 'iframe',
+          mirrors: [fb],
+        }))
+      }
+      void run()
+      return () => {
+        cancelled = true
+      }
+    }
 
     const item = initial.mediaItem
     if (!initial.streamUrl && item && (item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
@@ -268,6 +383,7 @@ export default function WatchPlayerView({
     setPlayerState((prev) => ({
       ...prev,
       streamUrl: mirrors[idx],
+      sourceType: mirrorTypes[idx] ?? prev.sourceType,
     }))
   }
 

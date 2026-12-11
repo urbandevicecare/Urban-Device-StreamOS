@@ -1942,7 +1942,7 @@
 
         const nonce = findCspNonce();
         // Only inject <style> when a valid CSP nonce is available (or on non-CSP pages)
-        if (!nonce && window.location.hostname.includes('youtube.com')) {
+        if (!nonce && (window.location.hostname.includes('youtube.com') || window.location.hostname.includes('youtube-nocookie.com'))) {
             return;
         }
 

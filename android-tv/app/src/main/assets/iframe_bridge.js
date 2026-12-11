@@ -16,6 +16,13 @@
     }
   }
 
+  // Block popunder / popup ad windows inside third-party video embeds
+  try {
+    window.open = function () {
+      return null;
+    };
+  } catch (_) {}
+
   const trackedVideos = new Set();
   const shadowRoots = new Set();
   const styledShadowRoots = new Set();
@@ -30,8 +37,37 @@
   const CLEAN_EMBED_CSS =
     '.vjs-control-bar,.vjs-big-play-button,.jw-controls,.jw-display,.plyr__controls,.plyr__control--overlaid,' +
     '.dmp_Controls,.dmp_TopBar,.dmp_StartScreen,.audio_player_controls,' +
+    '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
+    '.ytp-ad-preview-container,.ytp-ad-skip-button-container,' +
     '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
     'body,html{cursor:none!important;}';
+
+  function stripSubframeAdsAndOverlays() {
+    if (typeof document === 'undefined') return;
+    try {
+      const player = document.querySelector('.html5-video-player');
+      if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
+        const adVid = player.querySelector('video');
+        if (adVid && Number.isFinite(adVid.duration) && adVid.duration > 0) {
+          adVid.currentTime = adVid.duration;
+        }
+        const skipBtns = player.querySelectorAll(
+          '.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,.ytp-ad-skip-button-slot'
+        );
+        for (let i = 0; i < skipBtns.length; i++) {
+          if (skipBtns[i] && typeof skipBtns[i].click === 'function') skipBtns[i].click();
+        }
+      }
+      // Remove invisible click-hijack popunder overlay traps injected by video hosts
+      const traps = document.querySelectorAll('body > div[style*="214748364"], body > a[style*="214748364"]');
+      for (let i = 0; i < traps.length; i++) {
+        const el = traps[i];
+        if (el && !el.querySelector('video, iframe') && el.parentNode) {
+          el.parentNode.removeChild(el);
+        }
+      }
+    } catch (_) {}
+  }
 
   function injectCleanStyleIntoRoot(root) {
     if (!root || styledShadowRoots.has(root)) return;
@@ -385,6 +421,7 @@
   });
 
   const scanTimer = setInterval(function () {
+    stripSubframeAdsAndOverlays();
     const v = pickBestVideo();
     if (autoStartActive) {
       if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {

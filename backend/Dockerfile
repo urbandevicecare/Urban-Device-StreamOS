@@ -11,7 +11,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/streamo
 
 # ---- runtime ----
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata wget \
+RUN apk add --no-cache ca-certificates tzdata wget yt-dlp \
  && adduser -D -H -u 65532 streamos
 WORKDIR /app
 COPY --from=build /out/ /app/

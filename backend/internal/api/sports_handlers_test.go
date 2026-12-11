@@ -83,4 +83,12 @@ func TestHandleSportsReplaysAndHighlights(t *testing.T) {
 	if !hlPayload.Ok || len(hlPayload.Highlights) != 1 || !hlPayload.Highlights[0].IsExtended {
 		t.Fatalf("expected 1 extended highlight, got %+v", hlPayload)
 	}
+
+	// 3. Reject unsigned / tampered sports proxy requests
+	badProxyReq := httptest.NewRequest(http.MethodGet, "/api/v1/sports/proxy?url=https://evil.example/video.mp4&exp=9999999999&sig=deadbeef", nil)
+	badProxyRec := httptest.NewRecorder()
+	srv.HandleSportsProxy(badProxyRec, badProxyReq)
+	if badProxyRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for invalid proxy signature, got %d", badProxyRec.Code)
+	}
 }

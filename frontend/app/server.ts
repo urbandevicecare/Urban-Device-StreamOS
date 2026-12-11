@@ -60,6 +60,47 @@ app.on(['GET', 'HEAD'], '/api/v1/stream/proxy', async (c) => {
   })
 })
 
+app.on(['GET', 'HEAD'], '/api/v1/sports/proxy', async (c) => {
+  const rawUrl = c.req.query('url') ?? ''
+  const sig = c.req.query('sig') ?? ''
+  if (!rawUrl || !sig) {
+    return c.json({ ok: false, error: 'invalid_proxy_signature' }, 403)
+  }
+
+  const rangeHeader = c.req.header('range')
+  const ifRangeHeader = c.req.header('if-range')
+  const upstreamHeaders = new Headers()
+  if (rangeHeader) upstreamHeaders.set('range', rangeHeader)
+  if (ifRangeHeader) upstreamHeaders.set('if-range', ifRangeHeader)
+
+  const reqUrl = new URL(c.req.url)
+  const targetUrl = `${resolveGoBaseUrl(c.env)}/api/v1/sports/proxy${reqUrl.search}`
+  let upstream: Response
+  try {
+    upstream = await fetch(targetUrl, {
+      method: c.req.method,
+      headers: upstreamHeaders,
+      redirect: 'follow',
+    })
+  } catch {
+    return c.json({ ok: false, error: 'sports_proxy_unreachable' }, 502)
+  }
+
+  const outHeaders = new Headers()
+  for (const name of STREAM_PROXY_HEADERS) {
+    const val = upstream.headers.get(name)
+    if (val) outHeaders.set(name, val)
+  }
+  if (!outHeaders.has('accept-ranges')) {
+    outHeaders.set('accept-ranges', 'bytes')
+  }
+
+  return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+    status: upstream.status,
+    headers: outHeaders,
+  })
+})
+
 app.all('/api/v1/*', async (c) => {
   const baseUrl = resolveGoBaseUrl(c.env)
 

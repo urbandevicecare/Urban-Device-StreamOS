@@ -780,7 +780,14 @@ class MainActivity : Activity() {
                 WebViewCompat.addDocumentStartJavaScript(
                     webView,
                     script,
-                    setOf("https://www.youtube.com", "https://youtube.com", "https://m.youtube.com")
+                    setOf(
+                        "https://www.youtube.com",
+                        "https://youtube.com",
+                        "https://m.youtube.com",
+                        "https://www.youtube-nocookie.com",
+                        "https://youtube-nocookie.com",
+                        "https://m.youtube-nocookie.com"
+                    )
                 )
                 hasDocumentStartScript = true
             }
@@ -867,7 +874,7 @@ class MainActivity : Activity() {
                     mainFrameLoadHadError = false
                 }
                 updateScrollLock(url)
-                if (!hasDocumentStartScript && url != null && url.contains("youtube.com")) {
+                if (!hasDocumentStartScript && url != null && (url.contains("youtube.com") || url.contains("youtube-nocookie.com"))) {
                     view?.let { adBlockEngine.inject(it, hwCapsJson) }
                 }
             }
@@ -904,7 +911,7 @@ class MainActivity : Activity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 updateScrollLock(url)
-                if (!hasDocumentStartScript && url != null && url.contains("youtube.com")) {
+                if (!hasDocumentStartScript && url != null && (url.contains("youtube.com") || url.contains("youtube-nocookie.com"))) {
                     view?.let { adBlockEngine.inject(it, hwCapsJson) }
                 }
                 pushPlaybackModesToWebView()

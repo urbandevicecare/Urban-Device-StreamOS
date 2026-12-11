@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,6 +43,9 @@ type Server struct {
 	traktClientSecret string
 	traktSource       string
 	traktCuratedList  string
+
+	proxySecretOnce sync.Once
+	proxySecretVal  string
 }
 
 type UserDTO struct {
@@ -692,6 +697,38 @@ func (s *Server) HandleSportsHighlights(w http.ResponseWriter, r *http.Request) 
 		"updatedAt":  filtered.UpdatedAt,
 		"error":      filtered.Error,
 	})
+}
+
+func (s *Server) sportsProxySecret() string {
+	if s.Cfg.JWTSecret != "" {
+		return s.Cfg.JWTSecret
+	}
+	s.proxySecretOnce.Do(func() {
+		buf := make([]byte, 32)
+		_, _ = rand.Read(buf)
+		s.proxySecretVal = hex.EncodeToString(buf)
+	})
+	return s.proxySecretVal
+}
+
+func (s *Server) HandleSportsReplayStream(w http.ResponseWriter, r *http.Request) {
+	targetURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	if targetURL == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_url"})
+		return
+	}
+	res := s.ensureSportsEngine().ResolveReplayStream(r.Context(), targetURL, s.sportsProxySecret())
+	auth.WriteJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) HandleSportsHighlightStream(w http.ResponseWriter, r *http.Request) {
+	videoID := strings.TrimSpace(r.URL.Query().Get("videoId"))
+	if videoID == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_video_id"})
+		return
+	}
+	res := s.ensureSportsEngine().ResolveHighlightStream(r.Context(), videoID, s.sportsProxySecret())
+	auth.WriteJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) HandleHistoryProgress(w http.ResponseWriter, r *http.Request) {
@@ -1976,6 +2013,79 @@ func (s *Server) HandleStreamProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+
+	for _, hdr := range streamProxyResponseHeaders {
+		if val := resp.Header.Get(hdr); val != "" {
+			w.Header().Set(hdr, val)
+		}
+	}
+	if w.Header().Get("Accept-Ranges") == "" {
+		w.Header().Set("Accept-Ranges", "bytes")
+	}
+
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+func (s *Server) HandleSportsProxy(w http.ResponseWriter, r *http.Request) {
+	upstreamURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	referer := strings.TrimSpace(r.URL.Query().Get("ref"))
+	expStr := strings.TrimSpace(r.URL.Query().Get("exp"))
+	sig := strings.TrimSpace(r.URL.Query().Get("sig"))
+
+	if !sportsengine.VerifySportsProxySignature(s.sportsProxySecret(), upstreamURL, referer, expStr, sig) {
+		auth.WriteJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "invalid_proxy_signature"})
+		return
+	}
+
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL, nil)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_stream_url"})
+		return
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "*/*")
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+		if refParsed, pErr := url.Parse(referer); pErr == nil && refParsed.Host != "" {
+			req.Header.Set("Origin", refParsed.Scheme+"://"+refParsed.Host)
+		}
+	}
+	if rng := r.Header.Get("Range"); rng != "" {
+		req.Header.Set("Range", rng)
+	}
+	if ifRng := r.Header.Get("If-Range"); ifRng != "" {
+		req.Header.Set("If-Range", ifRng)
+	}
+
+	resp, err := streamProxyClient.Do(req)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "upstream_stream_error"})
+		return
+	}
+	defer resp.Body.Close()
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	isHLS := strings.Contains(ct, "mpegurl") || strings.Contains(strings.ToLower(upstreamURL), ".m3u8")
+	if isHLS && resp.StatusCode >= 200 && resp.StatusCode < 300 && r.Method != http.MethodHead {
+		rawPlaylist, rErr := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024))
+		if rErr != nil {
+			auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "playlist_read_error"})
+			return
+		}
+		finalBase := upstreamURL
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalBase = resp.Request.URL.String()
+		}
+		rewritten := sportsengine.RewriteHLSPlaylist(string(rawPlaylist), finalBase, referer, s.sportsProxySecret())
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, rewritten)
+		return
+	}
 
 	for _, hdr := range streamProxyResponseHeaders {
 		if val := resp.Header.Get(hdr); val != "" {
