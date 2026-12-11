@@ -23,6 +23,10 @@ object SportsStreamResolver {
     private val PACKER_WORD_RE = Regex("""\b[a-zA-Z0-9_]+\b""")
     private val MD_WURL_RE = Regex("""MDCore\.wurl\s*=\s*["']([^"']+)["']""")
     private val IFRAME_SRC_RE = Regex("""<iframe[^>]+src=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val STREAMRUBY_SRC_RE = Regex("""sources\s*:\s*\[\s*\{\s*file\s*:\s*["'](https?://[^"']+)["']""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val VIXEO_CONFIG_RE = Regex("""data-config=["']([^"']+)["']""")
+    private val VIXEO_SOURCE_RE = Regex(""""source"\s*:\s*"([^"]+)"""")
+    private val VIXEO_MP4_RE = Regex(""""isMp4"\s*:\s*true""")
 
     fun resolve(rawUrl: String): String {
         val clean = rawUrl.trim()
@@ -36,6 +40,8 @@ object SportsStreamResolver {
         if (scheme != "http" && scheme != "https") return errorJson("invalid_url")
 
         val parts = when {
+            host.contains("streamruby") -> extractStreamRuby(clean, uri)
+            host.contains("vixeo") -> extractVixeo(clean, uri)
             DOOD_HOSTS.any { host.contains(it) } -> extractDood(clean, uri)
             host.contains("mixdrop") || host.contains("mxdrop") -> extractMixdrop(clean, uri)
             host.contains("vidara") || host.contains("goqbiqgfas") -> extractVidara(clean, uri)
@@ -88,6 +94,55 @@ object SportsStreamResolver {
         if (wurl.startsWith("//")) wurl = "https:$wurl"
         if (!wurl.startsWith("http://") && !wurl.startsWith("https://")) return emptyList()
         return listOf(Triple("Full Match", "direct_url", wurl))
+    }
+
+    internal fun parseStreamRubyHtml(html: String): List<Triple<String, String, String>> {
+        val m = STREAMRUBY_SRC_RE.find(html) ?: return emptyList()
+        val url = m.groupValues[1].trim()
+        val streamType = if (url.contains(".mp4", ignoreCase = true) && !url.contains(".m3u8", ignoreCase = true)) {
+            "direct_url"
+        } else {
+            "hls"
+        }
+        return listOf(Triple("Full Match", streamType, url))
+    }
+
+    internal fun parseVixeoHtml(html: String): List<Triple<String, String, String>> {
+        val m = VIXEO_CONFIG_RE.find(html) ?: return emptyList()
+        val cfgBytes = decodeBase64(m.groupValues[1].trim()) ?: return emptyList()
+        val cfgStr = String(cfgBytes, Charsets.UTF_8)
+        val hexClean = (VIXEO_SOURCE_RE.find(cfgStr)?.groupValues?.getOrNull(1) ?: "")
+            .replace("|", "")
+            .trim()
+        if (hexClean.length < 10 || hexClean.length % 2 != 0) return emptyList()
+        val raw = ByteArray(hexClean.length / 2)
+        for (i in raw.indices) {
+            val b = hexClean.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: return emptyList()
+            raw[i] = b.toByte()
+        }
+        val streamUrl = String(raw, Charsets.UTF_8).reversed().trim()
+        if (!streamUrl.startsWith("http://") && !streamUrl.startsWith("https://")) return emptyList()
+        val isMp4 = VIXEO_MP4_RE.containsMatchIn(cfgStr) ||
+            (streamUrl.contains(".mp4", ignoreCase = true) && !streamUrl.contains(".m3u8", ignoreCase = true))
+        return listOf(Triple("Full Match", if (isMp4) "direct_url" else "hls", streamUrl))
+    }
+
+    private fun extractStreamRuby(rawUrl: String, uri: URI): List<Triple<String, String, String>> {
+        val origin = "${uri.scheme}://${uri.authority}"
+        val cleanPath = uri.path.orEmpty().trim('/')
+        val targetUrl = if (cleanPath.startsWith("e/")) {
+            val id = cleanPath.removePrefix("e/").let { if (it.endsWith(".html")) it else "$it.html" }
+            "$origin/$id"
+        } else {
+            rawUrl
+        }
+        val html = httpGet(targetUrl, mapOf("Referer" to "https://fullmatchreplays.net/")) ?: return emptyList()
+        return parseStreamRubyHtml(html)
+    }
+
+    private fun extractVixeo(rawUrl: String, uri: URI): List<Triple<String, String, String>> {
+        val html = httpGet(rawUrl, mapOf("Referer" to "https://fullmatchshows.com/")) ?: return emptyList()
+        return parseVixeoHtml(html)
     }
 
     private fun extractDood(rawUrl: String, uri: URI): List<Triple<String, String, String>> {
@@ -200,6 +255,27 @@ object SportsStreamResolver {
         } finally {
             disconnect()
         }
+    }
+
+    private fun decodeBase64(input: String): ByteArray? {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val clean = input.filter { it in alphabet || it == '=' }
+        if (clean.isEmpty() || clean.length % 4 != 0) return null
+        val out = ArrayList<Byte>((clean.length * 3) / 4)
+        var i = 0
+        while (i < clean.length) {
+            val c0 = alphabet.indexOf(clean[i])
+            val c1 = alphabet.indexOf(clean[i + 1])
+            val c2 = if (clean[i + 2] == '=') -1 else alphabet.indexOf(clean[i + 2])
+            val c3 = if (clean[i + 3] == '=') -1 else alphabet.indexOf(clean[i + 3])
+            if (c0 < 0 || c1 < 0) return null
+            val triple = (c0 shl 18) or (c1 shl 12) or ((if (c2 < 0) 0 else c2) shl 6) or (if (c3 < 0) 0 else c3)
+            out.add(((triple ushr 16) and 0xFF).toByte())
+            if (c2 >= 0) out.add(((triple ushr 8) and 0xFF).toByte())
+            if (c3 >= 0) out.add((triple and 0xFF).toByte())
+            i += 4
+        }
+        return out.toByteArray()
     }
 
     private fun decodeBaseRadix(tok: String, radix: Int): Int {

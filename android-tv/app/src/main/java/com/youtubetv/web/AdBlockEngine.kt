@@ -170,6 +170,12 @@ class AdBlockEngine(private val context: Context) {
                 host.contains("qctcqajzfygc.com") ||
                 host.contains("djdupymqzephe.com") ||
                 host.contains("glimmersmugglingsullen.com") ||
+                host.contains("mayhapmonisms.com") ||
+                host.contains("woofbeginner.com") ||
+                host.contains("tsyndicate.com") ||
+                host.contains("acscdn.com") ||
+                host.contains("acloudimages.com") ||
+                host.contains("d2pf0ys5xus6n.cloudfront.net") ||
                 (host.contains("doodcdn.io") && path.contains("/ads"))
 
             val isAdPath = path.contains("/api/stats/ads") ||

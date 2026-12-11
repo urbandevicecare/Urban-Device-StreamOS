@@ -190,7 +190,12 @@ export default function WatchPlayerView({
               directTypes.push(part.streamType)
               directLabels.push(parts.length > 1 ? `${m.label} (${part.label})` : m.label)
             }
-          } else if (m.embedUrl && !m.embedUrl.startsWith('camel-match://')) {
+          } else if (
+            m.embedUrl &&
+            !m.embedUrl.startsWith('camel-match://') &&
+            !m.embedUrl.toLowerCase().includes('streamruby.')
+          ) {
+            // StreamRuby sends X-Frame-Options: SAMEORIGIN so only direct extracted HLS playback can work.
             fallbackUrls.push(m.embedUrl)
             fallbackTypes.push('iframe')
             fallbackLabels.push(m.label)

@@ -26,4 +26,26 @@ class SportsStreamResolverTest {
         assertEquals("direct_url", parts[0].second)
         assertEquals("https://s1.mxcontent.net/v2/clip.mp4?s=abc&e=999", parts[0].third)
     }
+
+    @Test
+    fun parseStreamRubyHtml_extractsHlsUrl() {
+        val html = """sources: [{file:"https://cdn.streamruby.net/hls2/master.m3u8?t=xyz"}]"""
+        val parts = SportsStreamResolver.parseStreamRubyHtml(html)
+        assertEquals(1, parts.size)
+        assertEquals("hls", parts[0].second)
+        assertEquals("https://cdn.streamruby.net/hls2/master.m3u8?t=xyz", parts[0].third)
+    }
+
+    @Test
+    fun parseVixeoHtml_decodesReversedHexSource() {
+        val streamUrl = "https://cdn.zfs-bucket.online/secure/vid1/video.mp4/index.m3u8?s=1"
+        val revHex = streamUrl.reversed().toByteArray(Charsets.UTF_8).joinToString("") { "%02x".format(it) }
+        val json = """{"source":"$revHex","isMp4":false}"""
+        val b64 = java.util.Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
+        val html = """<div id="streamsonic-player-root" data-config="$b64"></div>"""
+        val parts = SportsStreamResolver.parseVixeoHtml(html)
+        assertEquals(1, parts.size)
+        assertEquals("hls", parts[0].second)
+        assertEquals(streamUrl, parts[0].third)
+    }
 }

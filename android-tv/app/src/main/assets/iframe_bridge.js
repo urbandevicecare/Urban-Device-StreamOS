@@ -58,8 +58,10 @@
           if (skipBtns[i] && typeof skipBtns[i].click === 'function') skipBtns[i].click();
         }
       }
-      // Remove invisible click-hijack popunder overlay traps injected by video hosts
-      const traps = document.querySelectorAll('body > div[style*="214748364"], body > a[style*="214748364"]');
+      // Remove invisible click-hijack popunder overlay traps & ad banners injected by video hosts
+      const traps = document.querySelectorAll(
+        'body > div[style*="214748364"], body > a[style*="214748364"], .adsbox, .player-msg, [class*="ad-overlay"], [id*="ads"]'
+      );
       for (let i = 0; i < traps.length; i++) {
         const el = traps[i];
         if (el && !el.querySelector('video, iframe') && el.parentNode) {

@@ -408,17 +408,13 @@ func mirrorHostPriority(host string) int {
 		return 0
 	case strings.Contains(lower, "ok.ru") || strings.Contains(lower, "dailymotion"):
 		return 0
-	case strings.Contains(lower, "vidara") || strings.Contains(lower, "goqbiq"):
+	case strings.Contains(lower, "streamruby") || strings.Contains(lower, "vidara") || strings.Contains(lower, "goqbiq") || strings.Contains(lower, "vixeo"):
 		return 1
 	case strings.Contains(lower, "mixdrop") || strings.Contains(lower, "mxdrop"):
 		return 2
-	case strings.Contains(lower, "vixeo"):
-		return 3
 	case isDoodCloneHost(lower):
-		// Dood clones reject sandboxed desktop iframes when direct extraction fails on VPS IPs.
+		// Dood clones fall behind directly-extractable hosts to minimize desktop fallback overlays.
 		return 4
-	case strings.Contains(lower, "streamruby"):
-		return 5
 	default:
 		return 3
 	}

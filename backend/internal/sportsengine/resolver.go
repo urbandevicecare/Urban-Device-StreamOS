@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -32,8 +33,10 @@ var (
 	iframeSrcRe     = regexp.MustCompile(`(?is)<iframe[^>]+src=["']([^"']+)["']`)
 	packerRe        = regexp.MustCompile(`(?s)eval\(function\(p,a,c,k,e,d\)\{.*?\}\('(.*?)',(\d+),(\d+),'(.*?)'\.split\('\|'\)(?:,0,\{\})?\)\)`)
 	packerWordRe    = regexp.MustCompile(`\b[a-zA-Z0-9_]+\b`)
-	mdCoreWurlRe    = regexp.MustCompile(`MDCore\.wurl\s*=\s*["']([^"']+)["']`)
-	safeVideoIDRe   = regexp.MustCompile(`^[a-zA-Z0-9_-]{6,20}$`)
+	mdCoreWurlRe      = regexp.MustCompile(`MDCore\.wurl\s*=\s*["']([^"']+)["']`)
+	streamRubySrcRe   = regexp.MustCompile(`(?is)sources\s*:\s*\[\s*\{\s*file\s*:\s*["'](https?://[^"']+)["']`)
+	vixeoDataConfigRe = regexp.MustCompile(`data-config=["']([^"']+)["']`)
+	safeVideoIDRe     = regexp.MustCompile(`^[a-zA-Z0-9_-]{6,20}$`)
 	m3u8URIAttribRe = regexp.MustCompile(`URI="([^"]+)"`)
 )
 
@@ -43,6 +46,13 @@ type ResolvedStreamPart struct {
 	URL        string `json:"url"`
 	Upstream   string `json:"-"`
 	Referer    string `json:"-"`
+}
+
+type cachedStreamEntry struct {
+	Label      string `json:"label"`
+	StreamType string `json:"streamType"`
+	Upstream   string `json:"upstream"`
+	Referer    string `json:"referer"`
 }
 
 type StreamResolveResult struct {
@@ -172,24 +182,37 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		return StreamResolveResult{Ok: false, Error: "invalid replay URL"}
 	}
 
-	cacheKey := "sports:stream:" + cleanURL
+	cacheKey := "sports:stream:v2:" + cleanURL
 	if e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, cacheKey); ok && raw != "" {
-			var cached []ResolvedStreamPart
+			var cached []cachedStreamEntry
 			if err := json.Unmarshal([]byte(raw), &cached); err == nil && len(cached) > 0 {
-				return signCachedParts(cached, proxySecret)
+				restored := make([]ResolvedStreamPart, 0, len(cached))
+				for _, c := range cached {
+					restored = append(restored, ResolvedStreamPart{
+						Label:      c.Label,
+						StreamType: c.StreamType,
+						Upstream:   c.Upstream,
+						Referer:    c.Referer,
+					})
+				}
+				return signCachedParts(restored, proxySecret)
 			}
 		}
 	}
 
-	// Keep datacenter direct-host extraction tight so blocked hosts fail over to sandboxed iframe immediately.
-	resolveCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	// Keep datacenter direct-host extraction tight so blocked hosts fail over cleanly.
+	resolveCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
 
 	host := strings.ToLower(parsed.Hostname())
 	var parts []ResolvedStreamPart
 
 	switch {
+	case strings.Contains(host, "streamruby"):
+		parts = e.resolveStreamRubyStream(resolveCtx, parsed)
+	case strings.Contains(host, "vixeo"):
+		parts = e.resolveVixeoStream(resolveCtx, parsed)
 	case isDoodCloneHost(host):
 		parts = e.resolveDoodCloneStream(resolveCtx, parsed)
 	case strings.Contains(host, "mixdrop") || strings.Contains(host, "mxdrop"):
@@ -203,15 +226,9 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 	}
 
 	if e.cache != nil {
-		type cachedEntry struct {
-			Label      string `json:"label"`
-			StreamType string `json:"streamType"`
-			Upstream   string `json:"upstream"`
-			Referer    string `json:"referer"`
-		}
-		toCache := make([]cachedEntry, len(parts))
+		toCache := make([]cachedStreamEntry, len(parts))
 		for i, p := range parts {
-			toCache[i] = cachedEntry{
+			toCache[i] = cachedStreamEntry{
 				Label:      p.Label,
 				StreamType: p.StreamType,
 				Upstream:   p.Upstream,
@@ -333,6 +350,89 @@ func (e *Engine) resolveMixdropStream(ctx context.Context, parsed *url.URL) []Re
 	return []ResolvedStreamPart{{
 		Label:      "Full Match",
 		StreamType: "direct_url",
+		Upstream:   streamURL,
+		Referer:    refererBase,
+	}}
+}
+
+func (e *Engine) resolveStreamRubyStream(ctx context.Context, parsed *url.URL) []ResolvedStreamPart {
+	target := *parsed
+	cleanPath := strings.Trim(target.Path, "/")
+	if strings.HasPrefix(cleanPath, "e/") {
+		id := strings.TrimPrefix(cleanPath, "e/")
+		if !strings.HasSuffix(id, ".html") {
+			id += ".html"
+		}
+		target.Path = "/" + id
+	}
+	targetURL := target.String()
+	refererBase := target.Scheme + "://" + target.Host + "/"
+
+	htmlBody, err := e.fetcher(ctx, targetURL, map[string]string{"Referer": PrimaryReferer})
+	if err != nil || htmlBody == "" {
+		return nil
+	}
+	unpacked := unpackMixdropPacker(htmlBody)
+	combined := unpacked + "\n" + htmlBody
+	m := streamRubySrcRe.FindStringSubmatch(combined)
+	if len(m) < 2 {
+		return nil
+	}
+	streamURL := strings.TrimSpace(m[1])
+	streamType := "hls"
+	if strings.Contains(strings.ToLower(streamURL), ".mp4") && !strings.Contains(strings.ToLower(streamURL), ".m3u8") {
+		streamType = "direct_url"
+	}
+	return []ResolvedStreamPart{{
+		Label:      "Full Match",
+		StreamType: streamType,
+		Upstream:   streamURL,
+		Referer:    refererBase,
+	}}
+}
+
+func (e *Engine) resolveVixeoStream(ctx context.Context, parsed *url.URL) []ResolvedStreamPart {
+	targetURL := parsed.String()
+	refererBase := parsed.Scheme + "://" + parsed.Host + "/"
+	htmlBody, err := e.fetcher(ctx, targetURL, map[string]string{"Referer": BackupReferer})
+	if err != nil || htmlBody == "" {
+		return nil
+	}
+	m := vixeoDataConfigRe.FindStringSubmatch(htmlBody)
+	if len(m) < 2 {
+		return nil
+	}
+	rawCfg, err := base64.StdEncoding.DecodeString(strings.TrimSpace(m[1]))
+	if err != nil || len(rawCfg) == 0 {
+		return nil
+	}
+	var cfg struct {
+		Source string `json:"source"`
+		IsMp4  bool   `json:"isMp4"`
+	}
+	if err := json.Unmarshal(rawCfg, &cfg); err != nil || cfg.Source == "" {
+		return nil
+	}
+	hexClean := strings.ReplaceAll(strings.TrimSpace(cfg.Source), "|", "")
+	decodedBytes, err := hex.DecodeString(hexClean)
+	if err != nil || len(decodedBytes) == 0 {
+		return nil
+	}
+	// Vixeo encodes the final HLS/MP4 URL as reversed hex-ASCII characters.
+	for i, j := 0, len(decodedBytes)-1; i < j; i, j = i+1, j-1 {
+		decodedBytes[i], decodedBytes[j] = decodedBytes[j], decodedBytes[i]
+	}
+	streamURL := strings.TrimSpace(string(decodedBytes))
+	if !strings.HasPrefix(streamURL, "http://") && !strings.HasPrefix(streamURL, "https://") {
+		return nil
+	}
+	streamType := "hls"
+	if cfg.IsMp4 || (strings.Contains(strings.ToLower(streamURL), ".mp4") && !strings.Contains(strings.ToLower(streamURL), ".m3u8")) {
+		streamType = "direct_url"
+	}
+	return []ResolvedStreamPart{{
+		Label:      "Full Match",
+		StreamType: streamType,
 		Upstream:   streamURL,
 		Referer:    refererBase,
 	}}

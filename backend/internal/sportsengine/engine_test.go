@@ -2,6 +2,8 @@ package sportsengine
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -238,6 +240,16 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 			return "https://cdn1.cloudatacdn.com/abc/video~", nil
 		case "https://mixdrop.top/e/clip123":
 			return mixdropHTML, nil
+		case "https://streamruby.com/ofevtokejzpa.html":
+			return `sources: [{file:"https://cdn.streamruby.net/hls2/master.m3u8?t=abc"}]`, nil
+		case "https://vixeo.io/e/Fp6wGSUinErD":
+			streamURL := "https://cdn.zfs-bucket.online/secure/Fp6wGSUinErD/video.mp4/index.m3u8?server_id=3"
+			rev := make([]byte, len(streamURL))
+			for i := 0; i < len(streamURL); i++ {
+				rev[i] = streamURL[len(streamURL)-1-i]
+			}
+			cfg := fmt.Sprintf(`{"source":"%s","isMp4":false}`, hex.EncodeToString(rev))
+			return `<div id="streamsonic-player-root" data-config="` + base64.StdEncoding.EncodeToString([]byte(cfg)) + `"></div>`, nil
 		default:
 			return "", fmt.Errorf("unexpected url: %s", targetURL)
 		}
@@ -255,6 +267,21 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 	mixRes := eng.ResolveReplayStream(context.Background(), "https://mixdrop.top/f/clip123", secret)
 	if !mixRes.Ok || len(mixRes.Parts) != 1 || mixRes.Parts[0].StreamType != "direct_url" {
 		t.Fatalf("expected direct_url from Mixdrop, got %+v", mixRes)
+	}
+	// Second call hits cache — verify upstream/referer were preserved during cache round-trip!
+	mixCached := eng.ResolveReplayStream(context.Background(), "https://mixdrop.top/f/clip123", secret)
+	if !mixCached.Ok || len(mixCached.Parts) != 1 || !strings.HasPrefix(mixCached.Parts[0].URL, "/api/v1/sports/proxy?") {
+		t.Fatalf("expected valid cached Mixdrop signed proxy URL, got %+v", mixCached)
+	}
+
+	rubyRes := eng.ResolveReplayStream(context.Background(), "https://streamruby.com/ofevtokejzpa.html", secret)
+	if !rubyRes.Ok || len(rubyRes.Parts) != 1 || rubyRes.Parts[0].StreamType != "hls" {
+		t.Fatalf("expected HLS stream from StreamRuby, got %+v", rubyRes)
+	}
+
+	vixRes := eng.ResolveReplayStream(context.Background(), "https://vixeo.io/e/Fp6wGSUinErD", secret)
+	if !vixRes.Ok || len(vixRes.Parts) != 1 || vixRes.Parts[0].StreamType != "hls" {
+		t.Fatalf("expected HLS stream from Vixeo, got %+v", vixRes)
 	}
 
 	// Verify HMAC signature validation & HLS playlist rewriting
