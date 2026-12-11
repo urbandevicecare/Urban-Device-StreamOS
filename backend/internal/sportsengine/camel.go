@@ -302,25 +302,37 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		compName = strings.TrimSpace(comp.Name)
 	}
 	lowerComp := strings.ToLower(compName)
-	isEPL := strings.Contains(lowerComp, "english premier league") || lowerComp == "premier league" || comp.ID == "jednm9whz0ryox8"
-	isUCL := strings.Contains(lowerComp, "champions league") || comp.ID == "z8yomo4h7wq0j6l"
-	if isEPL {
+	isMajorEur := IsMajorEuropeanCompetition(comp.ID, compName)
+	isEPL := isMajorEur && (strings.Contains(lowerComp, "english premier league") || lowerComp == "premier league" || comp.ID == "jednm9whz0ryox8")
+	isUCL := isMajorEur && (strings.Contains(lowerComp, "champions league") || comp.ID == "z8yomo4h7wq0j6l")
+	switch {
+	case isEPL:
 		compName = "Premier League"
-	} else if isUCL && !strings.Contains(lowerComp, "women") && !strings.Contains(lowerComp, "afc") {
+	case isUCL:
 		compName = "UEFA Champions League"
-	} else if compName == "" {
+	case isMajorEur && (lowerComp == "spanish la liga" || lowerComp == "la liga" || comp.ID == "vl7oqdehlyr510j"):
+		compName = "La Liga"
+	case isMajorEur && (lowerComp == "german bundesliga" || lowerComp == "bundesliga" || comp.ID == "gy0or5jhg6qwzv3"):
+		compName = "Bundesliga"
+	case isMajorEur && (lowerComp == "italian serie a" || lowerComp == "serie a" || comp.ID == "4zp5rzghp5q82w1"):
+		compName = "Serie A"
+	case isMajorEur && (lowerComp == "french ligue 1" || lowerComp == "ligue 1" || comp.ID == "yl5ergphnzr8k0o"):
+		compName = "Ligue 1"
+	case compName == "":
 		compName = "Football"
 	}
 
 	isLive := m.StatusID >= 2 && m.StatusID <= 7
-	// Only show football matches that are currently LIVE or kicking off within 15 minutes.
+	// Only show Major European League football matches that are currently LIVE or kicking off within 15 minutes.
 	includeFixture := false
-	if isLive {
-		includeFixture = true
-	} else if m.StatusID != 8 && m.MatchTime > 0 {
-		diffSec := m.MatchTime - now.Unix()
-		if diffSec >= -900 && diffSec <= 900 {
+	if isMajorEur {
+		if isLive {
 			includeFixture = true
+		} else if m.StatusID != 8 && m.MatchTime > 0 {
+			diffSec := m.MatchTime - now.Unix()
+			if diffSec >= -900 && diffSec <= 900 {
+				includeFixture = true
+			}
 		}
 	}
 
@@ -400,6 +412,56 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		Mirrors:         mirrors,
 		Provider:        ProviderCamelLive,
 	}, includeFixture, true
+}
+
+func IsMajorEuropeanCompetition(compID string, compName string) bool {
+	id := strings.TrimSpace(compID)
+	switch id {
+	case "jednm9whz0ryox8", // English Premier League
+		"z8yomo4h7wq0j6l", // UEFA Champions League
+		"vl7oqdehlyr510j", // Spanish La Liga
+		"gy0or5jhg6qwzv3", // German Bundesliga
+		"4zp5rzghp5q82w1", // Italian Serie A
+		"yl5ergphnzr8k0o": // French Ligue 1
+		return true
+	}
+
+	lower := strings.ToLower(strings.Join(strings.Fields(compName), " "))
+	if lower == "" {
+		return false
+	}
+
+	excludedTokens := []string{
+		"women", "femminile", "femenina", "frauen",
+		"u17", "u18", "u19", "u20", "u21", "u23", "youth", "reserve", "friendly", "amateur",
+		"2.", "division 2", "second division", "b league", "c league", "segunda", "serie b", "ligue 2", "eerste", "semi-pro", "university",
+		"aus ", "australia", "azerbaijan", "bangladesh", "cambodia", "egypt", "ethiopia", "ghana", "ind-", "india",
+		"indonesia", "israel", "kenya", "liberia", "malaysia", "myanmar", "philippines", "vietnam", "saudi", "mexico",
+		"afc", "caf", "concacaf", "conmebol", "russian", "austrian", "ecuador", "brazil", "alg ", "algeria",
+	}
+	for _, bad := range excludedTokens {
+		if strings.Contains(lower, bad) {
+			return false
+		}
+	}
+
+	switch lower {
+	case "premier league", "english premier league",
+		"la liga", "spanish la liga",
+		"bundesliga", "german bundesliga",
+		"serie a", "italian serie a",
+		"ligue 1", "french ligue 1",
+		"fa cup", "english fa cup",
+		"efl cup", "carabao cup", "community shield",
+		"copa del rey", "coppa italia", "dfb-pokal", "dfb pokal", "coupe de france",
+		"uefa nations league", "uefa super cup", "uefa euro", "european championship":
+		return true
+	}
+
+	return strings.Contains(lower, "champions league") ||
+		strings.Contains(lower, "europa league") ||
+		strings.Contains(lower, "conference league") ||
+		strings.Contains(lower, "uefa euro")
 }
 
 func computeFixturePriority(isEPL, isUCL, isLive bool, lowerComp string, groupWeight int, hasStream bool, kickoffUnix, nowUnix int64) int {

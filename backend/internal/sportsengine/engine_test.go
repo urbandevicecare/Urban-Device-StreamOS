@@ -167,6 +167,33 @@ func TestCamelFixturesEPLPriorityAndCovers(t *testing.T) {
 						"home_team": {"name_en": "Sydney W", "logo": "https://img.thesports.com/t/syd.png"},
 						"away_team": {"name_en": "Melbourne W", "logo": "https://img.thesports.com/t/mel.png"}
 					}]
+				},
+				{
+					"competition": {"id":"comp-vnm","name_en":"Vietnam National First Class League"},
+					"match": [{
+						"id": "vnm1", "match_time": %d, "status_id": 2,
+						"home_scores": [0], "away_scores": [0],
+						"home_team": {"name_en": "Hanoi"},
+						"away_team": {"name_en": "Hue"}
+					}]
+				},
+				{
+					"competition": {"id":"comp-isr","name_en":"Israel B League"},
+					"match": [{
+						"id": "isr1", "match_time": %d, "status_id": 2,
+						"home_scores": [2], "away_scores": [1],
+						"home_team": {"name_en": "Hapoel A"},
+						"away_team": {"name_en": "Maccabi B"}
+					}]
+				},
+				{
+					"competition": {"id":"comp-aze","name_en":"Azerbaijan Premier League"},
+					"match": [{
+						"id": "aze1", "match_time": %d, "status_id": 2,
+						"home_scores": [1], "away_scores": [1],
+						"home_team": {"name_en": "Qarabag"},
+						"away_team": {"name_en": "Neftci"}
+					}]
 				}
 			],
 			"hot_group": [
@@ -183,17 +210,30 @@ func TestCamelFixturesEPLPriorityAndCovers(t *testing.T) {
 						"home_team": {"name_en": "Liverpool", "logo": "https://img.thesports.com/t/liv.png"},
 						"away_team": {"name_en": "Everton", "logo": "https://img.thesports.com/t/eve.png"}
 					}]
+				},
+				{
+					"competition": {"id":"vl7oqdehlyr510j","name_en":"Spanish La Liga","logo":"https://img.thesports.com/comp/laliga.png"},
+					"match": [{
+						"id": "laliga1", "match_time": %d, "status_id": 2,
+						"home_scores": [1], "away_scores": [1],
+						"coverage": {"has_stream": 1, "mlive": 1},
+						"home_team": {"name_en": "Real Madrid", "logo": "https://img.thesports.com/t/rm.png"},
+						"away_team": {"name_en": "Barcelona", "logo": "https://img.thesports.com/t/fcb.png"}
+					}]
 				}
 			]
 		}
-	}`, now.Unix(), soonUnix, laterUnix)
+	}`, now.Unix(), now.Unix(), now.Unix(), now.Unix(), soonUnix, laterUnix, now.Unix())
 
 	fixtures, crests := ParseCamelHomeMatchJSON(homeMatchJSON, now)
 	if len(fixtures) != 2 {
-		t.Fatalf("expected 2 live/<=15m fixtures (excluding +25m kickoff), got %d", len(fixtures))
+		t.Fatalf("expected 2 major European live/<=15m fixtures (excluding Australia/Vietnam/Israel/Azerbaijan & +25m kickoff), got %d: %+v", len(fixtures), fixtures)
 	}
 	if !fixtures[0].IsEPL || fixtures[0].Title != "Arsenal vs Chelsea" || fixtures[0].StatusText != "IN 10 MIN" {
 		t.Fatalf("expected EPL fixture <=15m prioritized #1 with IN 10 MIN, got %+v", fixtures[0])
+	}
+	if fixtures[1].Competition != "La Liga" || fixtures[1].Title != "Real Madrid vs Barcelona" {
+		t.Fatalf("expected La Liga fixture #2, got %+v", fixtures[1])
 	}
 	// Verify +25m Liverpool/Everton crests were STILL indexed for replays even though far fixture is excluded!
 	hlFar, alFar, _ := LookupTeamCrestsForTitle("Liverpool vs Everton", crests)

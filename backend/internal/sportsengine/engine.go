@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	replaysCacheKey = "sports:replays:v5"
+	replaysCacheKey = "sports:replays:v6"
 	replaysTTL      = 3 * time.Minute
 	httpTimeout     = 10 * time.Second
 	browserUA       = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -322,12 +322,12 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 
 	leagueSet := make(map[string]struct{})
 	for _, fx := range fixtures {
-		if fx.Competition != "" {
+		if fx.Competition != "" && IsMajorEuropeanCompetition(fx.CompetitionID, fx.Competition) {
 			leagueSet[fx.Competition] = struct{}{}
 		}
 	}
 	for _, r := range merged {
-		if r.League != "" {
+		if r.League != "" && IsMajorEuropeanCompetition("", r.League) {
 			leagueSet[r.League] = struct{}{}
 		}
 	}
@@ -363,13 +363,16 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 }
 
 func leagueDisplayOrder(name string) int {
-	lower := strings.ToLower(name)
+	if !IsMajorEuropeanCompetition("", name) {
+		return 20
+	}
+	lower := strings.ToLower(strings.TrimSpace(name))
 	switch {
-	case strings.Contains(lower, "premier league"):
+	case lower == "premier league" || lower == "english premier league":
 		return 0
-	case strings.Contains(lower, "champions league") && !strings.Contains(lower, "women"):
+	case strings.Contains(lower, "champions league"):
 		return 1
-	case strings.Contains(lower, "europa league"):
+	case strings.Contains(lower, "europa league") || strings.Contains(lower, "conference league"):
 		return 2
 	case strings.Contains(lower, "la liga"):
 		return 3
@@ -380,7 +383,7 @@ func leagueDisplayOrder(name string) int {
 	case strings.Contains(lower, "ligue 1"):
 		return 6
 	default:
-		return 20
+		return 7
 	}
 }
 

@@ -261,11 +261,75 @@ export interface SportsReplaysResponseDTO {
   error?: string
 }
 
+const MAJOR_EUROPEAN_COMP_IDS = new Set([
+  'jednm9whz0ryox8', // English Premier League
+  'z8yomo4h7wq0j6l', // UEFA Champions League
+  'vl7oqdehlyr510j', // Spanish La Liga
+  'gy0or5jhg6qwzv3', // German Bundesliga
+  '4zp5rzghp5q82w1', // Italian Serie A
+  'yl5ergphnzr8k0o', // French Ligue 1
+])
+
+const EXCLUDED_COMP_TOKENS = [
+  'women', 'femminile', 'femenina', 'frauen',
+  'u17', 'u18', 'u19', 'u20', 'u21', 'u23', 'youth', 'reserve', 'friendly', 'amateur',
+  '2.', 'division 2', 'second division', 'b league', 'c league', 'segunda', 'serie b', 'ligue 2', 'eerste', 'semi-pro', 'university',
+  'aus ', 'australia', 'azerbaijan', 'bangladesh', 'cambodia', 'egypt', 'ethiopia', 'ghana', 'ind-', 'india',
+  'indonesia', 'israel', 'kenya', 'liberia', 'malaysia', 'myanmar', 'philippines', 'vietnam', 'saudi', 'mexico',
+  'afc', 'caf', 'concacaf', 'conmebol', 'russian', 'austrian', 'ecuador', 'brazil', 'alg ', 'algeria',
+]
+
+export function isMajorEuropeanLeagueName(league: string, competitionId?: string): boolean {
+  if (competitionId && MAJOR_EUROPEAN_COMP_IDS.has(competitionId.trim())) {
+    return true
+  }
+  const lower = league.trim().replace(/\s+/g, ' ').toLowerCase()
+  if (!lower) return false
+  if (EXCLUDED_COMP_TOKENS.some((bad) => lower.includes(bad))) {
+    return false
+  }
+  if (
+    lower === 'premier league' ||
+    lower === 'english premier league' ||
+    lower === 'la liga' ||
+    lower === 'spanish la liga' ||
+    lower === 'bundesliga' ||
+    lower === 'german bundesliga' ||
+    lower === 'serie a' ||
+    lower === 'italian serie a' ||
+    lower === 'ligue 1' ||
+    lower === 'french ligue 1' ||
+    lower === 'fa cup' ||
+    lower === 'english fa cup' ||
+    lower === 'efl cup' ||
+    lower === 'carabao cup' ||
+    lower === 'community shield' ||
+    lower === 'copa del rey' ||
+    lower === 'coppa italia' ||
+    lower === 'dfb-pokal' ||
+    lower === 'dfb pokal' ||
+    lower === 'coupe de france' ||
+    lower === 'uefa nations league' ||
+    lower === 'uefa super cup' ||
+    lower === 'uefa euro' ||
+    lower === 'european championship'
+  ) {
+    return true
+  }
+  return (
+    lower.includes('champions league') ||
+    lower.includes('europa league') ||
+    lower.includes('conference league') ||
+    lower.includes('uefa euro')
+  )
+}
+
 /**
- * Returns true only for football fixtures that are currently live or kick off within 15 minutes
- * (plus a 15-minute grace window after scheduled kickoff in case a feed transitions late).
+ * Returns true only for Major European football fixtures that are currently live or kick off
+ * within 15 minutes (plus a 15-minute grace window after kickoff in case a feed starts late).
  */
 export function isFixtureLiveOrStartingSoon(fx: MatchFixtureDTO, nowMs: number = Date.now()): boolean {
+  if (!isMajorEuropeanLeagueName(fx.competition ?? '', fx.competitionId)) return false
   if (fx.isLive) return true
   if (!fx.matchTime) return false
   const diffSec = fx.matchTime - Math.floor(nowMs / 1000)

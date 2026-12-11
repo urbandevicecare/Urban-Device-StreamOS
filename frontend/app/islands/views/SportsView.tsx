@@ -1,5 +1,12 @@
 import { useState } from 'hono/jsx'
-import { isFixtureLiveOrStartingSoon, type LiveChannelDTO, type MatchFixtureDTO, type MatchHighlightDTO, type MatchReplayDTO } from '../../data/apiClient'
+import {
+  isFixtureLiveOrStartingSoon,
+  isMajorEuropeanLeagueName,
+  type LiveChannelDTO,
+  type MatchFixtureDTO,
+  type MatchHighlightDTO,
+  type MatchReplayDTO,
+} from '../../data/apiClient'
 import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
@@ -78,12 +85,16 @@ export default function SportsView({
     return true
   })
 
-  const availableLeagues =
+  const rawLeagues =
     replayLeagues.length > 0
       ? replayLeagues
       : Array.from(new Set(matchReplays.map((r) => r.league).filter(Boolean)))
+  const availableLeagues = rawLeagues.filter((lg) => isMajorEuropeanLeagueName(lg))
 
-  const filteredReplays = matchReplays.filter((r) => {
+  const europeanReplays = matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league))
+  const replayPool = europeanReplays.length > 0 ? europeanReplays : matchReplays
+
+  const filteredReplays = replayPool.filter((r) => {
     if (leagueFilter !== 'all' && r.league.toLowerCase() !== leagueFilter.toLowerCase()) {
       return false
     }
@@ -269,7 +280,7 @@ export default function SportsView({
         </section>
       )}
 
-      {/* Live & Starting Soon Football (EPL Prioritized #1 — Live or <=30m Kickoff) */}
+      {/* Live & Starting Soon Football (Major European Leagues Only — Hidden when 0 games in 15m) */}
       {activeFixtures.length > 0 && (
         <section class="content-section">
           <div class="section-header">

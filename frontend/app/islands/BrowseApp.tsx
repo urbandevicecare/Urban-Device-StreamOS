@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Child } from 'hono/jsx'
 import {
   ApiClient,
   isFixtureLiveOrStartingSoon,
+  isMajorEuropeanLeagueName,
   type ApiMediaItem,
   type AuthUser,
   type EpgRowDTO,
@@ -604,7 +605,9 @@ export default function BrowseApp({
       ? 'LATEST RELEASE'
       : 'FEATURED'
 
-  const liveSportsChannels = liveChannels.filter((c) => (c.category ?? '').toLowerCase() === 'sports' && Boolean(c.streamUrl))
+  const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
+  const europeanHighlights = matchHighlights.filter((hl) => isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl)
+  const europeanReplays = matchReplays.filter((rp) => isMajorEuropeanLeagueName(rp.league))
   const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
 
   const q = searchQuery.trim().toLowerCase()
@@ -1159,10 +1162,7 @@ export default function BrowseApp({
               ))}
             </div>
             <div class="home-guide-strip">
-              {matchFixtures
-                .filter((fx) => isFixtureLiveOrStartingSoon(fx))
-                .slice(0, 6)
-                .map((fx) => (
+              {activeHomeFixtures.slice(0, 6).map((fx) => (
                   <button
                     key={fx.id}
                     type="button"
@@ -1197,7 +1197,7 @@ export default function BrowseApp({
                   </button>
                 ))}
               {homeOnNowItems
-                .slice(0, matchFixtures.some((f) => isFixtureLiveOrStartingSoon(f)) ? 4 : 8)
+                .slice(0, activeHomeFixtures.length > 0 ? 4 : 8)
                 .map((prog) => (
                 <button
                   key={prog.id}
@@ -1239,176 +1239,143 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Premier League, European Leagues & Live Matchday Suggestions (Poster Cover Cards) */}
-        {(matchFixtures.some((fx) => isFixtureLiveOrStartingSoon(fx)) ||
-          matchReplays.length > 0 ||
-          matchHighlights.length > 0 ||
-          liveSportsChannels.length > 0) &&
-          nav === 'all' &&
-          !q && (
-            <section class="content-section">
-              <div class="section-header">
-                <div>
-                  <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
-                  <h2 class="section-title">Live Football &amp; Matchday Suggestions</h2>
-                </div>
-                <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
-                  All Sports →
-                </button>
+        {/* Major European Live & Starting Soon Football (Hidden completely when 0 games live or starting <=15m) */}
+        {activeHomeFixtures.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • MAJOR EUROPEAN LEAGUES</div>
+                <h2 class="section-title">Live &amp; Starting Soon Football</h2>
               </div>
-              <ScrollableRow label="Live Football & Matchday">
-                {matchFixtures
-                  .filter((fx) => isFixtureLiveOrStartingSoon(fx))
-                  .slice(0, 8)
-                  .map((fx, idx) => (
-                    <MatchPosterCard
-                      key={fx.id}
-                      wide={false}
-                      title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                      subtitle={`${fx.competition} • ${fx.dateLabel}`}
-                      statusText={fx.statusText}
-                      statusTone={fx.isLive ? 'live' : 'upcoming'}
-                      rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                      footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
-                      coverUrl={fx.coverUrl}
-                      homeLogo={fx.homeLogo}
-                      awayLogo={fx.awayLogo}
-                      competitionLogo={fx.competitionLogo}
-                      variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
-                      onHover={() => setAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
-                      onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                      onClick={() =>
-                        openPlayer({
-                          title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-                          subtitle: `${fx.competition} • ${fx.statusText}`,
-                          backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
-                          progress: 0,
-                          timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
-                          league: fx.competition,
-                          sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
-                            label: m.label,
-                            url: m.url,
-                            embedUrl: m.embedUrl,
-                          })),
-                        })
-                      }
-                    />
-                  ))}
-                {matchHighlights.slice(0, 4).map((hl, idx) => (
-                  <MatchPosterCard
-                    key={`home_hl_${hl.id}`}
-                    wide={false}
-                    title={hl.title}
-                    subtitle={`${hl.league} • ${hl.channel}`}
-                    statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
-                    statusTone={hl.isExtended ? 'live' : 'upcoming'}
-                    rightBadge={hl.dateLabel}
-                    footerText={`${hl.mirrors?.length ?? 1} ${(hl.mirrors?.length ?? 1) === 1 ? 'Server' : 'Servers'} • Highlights`}
-                    coverUrl={hl.thumbnail}
-                    homeLogo={hl.homeLogo}
-                    awayLogo={hl.awayLogo}
-                    competitionLogo={hl.competitionLogo}
-                    variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
-                    onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
-                    onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                    onClick={() =>
-                      openPlayer({
-                        title: hl.title,
-                        subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
-                        backdrop: hl.thumbnail || hl.homeLogo || '',
-                        progress: 0,
-                        timeText: hl.dateLabel,
-                        league: hl.league,
-                        sportsReplayMirrors: (hl.mirrors ?? []).map((m) => ({
-                          label: m.label,
-                          url: m.url,
-                          embedUrl: m.embedUrl,
-                        })),
-                        sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
-                        sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
-                      })
-                    }
-                  />
-                ))}
-                {[
-                  ...matchReplays.filter((r) =>
-                    ['premier league', 'champions league', 'la liga', 'serie a', 'bundesliga', 'ligue 1'].some((k) =>
-                      r.league.toLowerCase().includes(k),
-                    ),
-                  ),
-                  ...matchReplays.filter(
-                    (r) =>
-                      !['premier league', 'champions league', 'la liga', 'serie a', 'bundesliga', 'ligue 1'].some((k) =>
-                        r.league.toLowerCase().includes(k),
-                      ),
-                  ),
-                ]
-                  .slice(0, 8)
-                  .map((rp, idx) => (
-                  <MatchPosterCard
-                    key={`home_rp_${rp.id}`}
-                    wide={false}
-                    title={rp.title}
-                    subtitle={`${rp.league} • ${rp.dateLabel}`}
-                    statusText="REPLAY"
-                    statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
-                    rightBadge={rp.languages.slice(0, 2).map((l) => l.toUpperCase()).join(' · ') || 'HD'}
-                    footerText={`${rp.mirrors.length} Servers • Full Match`}
-                    coverUrl={rp.coverUrl}
-                    homeLogo={rp.homeLogo}
-                    awayLogo={rp.awayLogo}
-                    competitionLogo={rp.competitionLogo}
-                    variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
-                    onHover={() => setAmbient('rgba(32, 74, 178, 0.32)')}
-                    onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                    onClick={() =>
-                      openPlayer({
-                        title: rp.title,
-                        subtitle: `${rp.league} • ${rp.dateLabel} • Full Match Replay`,
-                        backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '',
-                        progress: 0,
-                        timeText: rp.dateLabel,
-                        league: rp.league,
-                        sportsReplayMirrors: rp.mirrors.map((m) => ({
-                          label: m.label,
-                          url: m.url,
-                          embedUrl: m.embedUrl,
-                        })),
-                      })
-                    }
-                  />
-                ))}
-              {liveSportsChannels.slice(0, 6).map((ch, idx) => (
+              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
+                All Sports →
+              </button>
+            </div>
+            <ScrollableRow label="Live & Starting Soon Football">
+              {activeHomeFixtures.slice(0, 8).map((fx, idx) => (
                 <MatchPosterCard
-                  key={`home_ch_${ch.id}`}
+                  key={fx.id}
                   wide={false}
-                  title={ch.name}
-                  subtitle={ch.nowPlaying || 'Live Broadcast'}
-                  statusText="● LIVE TV"
-                  statusTone="live"
-                  rightBadge={`CH ${ch.number ?? 101 + idx}`}
-                  coverUrl={ch.nowIcon || ch.logoUrl}
-                  variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
-                  onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
+                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                  subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                  statusText={fx.statusText}
+                  statusTone={fx.isLive ? 'live' : 'upcoming'}
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                  footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
+                  coverUrl={fx.coverUrl}
+                  homeLogo={fx.homeLogo}
+                  awayLogo={fx.awayLogo}
+                  competitionLogo={fx.competitionLogo}
+                  variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onHover={() => setAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
                   onLeave={() => setAmbient(DEFAULT_AMBIENT)}
                   onClick={() =>
                     openPlayer({
-                      title: ch.name,
-                      subtitle: ch.nowPlaying || 'Live Sports Broadcast',
-                      backdrop: ch.nowIcon || ch.logoUrl || '',
-                      progress: ch.nowProgressPct ?? 100,
-                      timeText: 'LIVE',
-                      channelId: ch.id,
-                      league: 'Sports',
-                      streamUrl: ch.streamUrl,
-                      sourceType: ch.sourceType ?? 'hls',
+                      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+                      subtitle: `${fx.competition} • ${fx.statusText}`,
+                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+                      progress: 0,
+                      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+                      league: fx.competition,
+                      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+                        label: m.label,
+                        url: m.url,
+                        embedUrl: m.embedUrl,
+                      })),
                     })
                   }
                 />
               ))}
-              </ScrollableRow>
-            </section>
-          )}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Major European Replays & Extended Highlights */}
+        {(europeanHighlights.length > 0 || europeanReplays.length > 0) && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
+                <h2 class="section-title">European Replays &amp; Highlights</h2>
+              </div>
+              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
+                All Sports →
+              </button>
+            </div>
+            <ScrollableRow label="European Replays & Highlights">
+              {europeanHighlights.slice(0, 4).map((hl, idx) => (
+                <MatchPosterCard
+                  key={`home_hl_${hl.id}`}
+                  wide={false}
+                  title={hl.title}
+                  subtitle={`${hl.league} • ${hl.channel}`}
+                  statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                  statusTone={hl.isExtended ? 'live' : 'upcoming'}
+                  rightBadge={hl.dateLabel}
+                  footerText={`${hl.mirrors?.length ?? 1} ${(hl.mirrors?.length ?? 1) === 1 ? 'Server' : 'Servers'} • Highlights`}
+                  coverUrl={hl.thumbnail}
+                  homeLogo={hl.homeLogo}
+                  awayLogo={hl.awayLogo}
+                  competitionLogo={hl.competitionLogo}
+                  variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                  onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
+                  onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                  onClick={() =>
+                    openPlayer({
+                      title: hl.title,
+                      subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
+                      backdrop: hl.thumbnail || hl.homeLogo || '',
+                      progress: 0,
+                      timeText: hl.dateLabel,
+                      league: hl.league,
+                      sportsReplayMirrors: (hl.mirrors ?? []).map((m) => ({
+                        label: m.label,
+                        url: m.url,
+                        embedUrl: m.embedUrl,
+                      })),
+                      sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
+                      sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
+                    })
+                  }
+                />
+              ))}
+              {europeanReplays.slice(0, 8).map((rp, idx) => (
+                <MatchPosterCard
+                  key={`home_rp_${rp.id}`}
+                  wide={false}
+                  title={rp.title}
+                  subtitle={`${rp.league} • ${rp.dateLabel}`}
+                  statusText="REPLAY"
+                  statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
+                  rightBadge={rp.languages.slice(0, 2).map((l) => l.toUpperCase()).join(' · ') || 'HD'}
+                  footerText={`${rp.mirrors.length} Servers • Full Match`}
+                  coverUrl={rp.coverUrl}
+                  homeLogo={rp.homeLogo}
+                  awayLogo={rp.awayLogo}
+                  competitionLogo={rp.competitionLogo}
+                  variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                  onHover={() => setAmbient('rgba(32, 74, 178, 0.32)')}
+                  onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                  onClick={() =>
+                    openPlayer({
+                      title: rp.title,
+                      subtitle: `${rp.league} • ${rp.dateLabel} • Full Match Replay`,
+                      backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '',
+                      progress: 0,
+                      timeText: rp.dateLabel,
+                      league: rp.league,
+                      sportsReplayMirrors: rp.mirrors.map((m) => ({
+                        label: m.label,
+                        url: m.url,
+                        embedUrl: m.embedUrl,
+                      })),
+                    })
+                  }
+                />
+              ))}
+            </ScrollableRow>
+          </section>
+        )}
 
         {/* My Favorites (1:1 Boxed Square Ratio) */}
         {isLoggedIn && favoriteItems.length > 0 && nav === 'all' && !q && (
