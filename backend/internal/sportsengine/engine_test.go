@@ -83,15 +83,15 @@ func TestLoadReplaysMergesBackupAndFallsBackWhenPrimaryDown(t *testing.T) {
 	}]`
 	ytXML := `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
-  <title>Serie A</title>
+  <title>Arsenal</title>
   <entry>
     <yt:videoId>abc123XYZ</yt:videoId>
-    <title>LAZIO-ATALANTA 2-2 | EXTENDED HIGHLIGHTS | SERIE A 2026/27</title>
+    <title>Arsenal vs Liverpool | EXTENDED HIGHLIGHTS | Premier League 2026/27</title>
     <link rel="alternate" href="https://www.youtube.com/watch?v=abc123XYZ"/>
     <published>2026-12-10T22:00:00Z</published>
     <media:group>
       <media:thumbnail url="https://i.ytimg.com/vi/abc123XYZ/hqdefault.jpg"/>
-      <media:description>Serie A Extended Highlights</media:description>
+      <media:description>Premier League Extended Highlights</media:description>
     </media:group>
   </entry>
   <entry>
@@ -109,7 +109,7 @@ func TestLoadReplaysMergesBackupAndFallsBackWhenPrimaryDown(t *testing.T) {
 			return catsJSON, nil
 		case BackupPostsAPIURL:
 			return postsJSON, nil
-		case YouTubeFeedURL("UCBJeMCIeLQos7wacox4hmLQ"):
+		case YouTubeFeedURL("UCpryVRk_VDudG8SHXgWcG0w"):
 			return ytXML, nil
 		default:
 			return "", fmt.Errorf("unused feed")
@@ -140,11 +140,89 @@ func TestLoadReplaysMergesBackupAndFallsBackWhenPrimaryDown(t *testing.T) {
 		t.Fatalf("expected EN my3cloud /e/ embed first, got %q", res.Replays[0].Mirrors[0].EmbedURL)
 	}
 
-	if len(res.Highlights) != 1 || !res.Highlights[0].IsExtended {
-		t.Fatalf("expected 1 extended highlight from Serie A RSS, got %+v", res.Highlights)
+	if len(res.Highlights) != 1 || !res.Highlights[0].IsExtended || !res.Highlights[0].IsEPL {
+		t.Fatalf("expected 1 extended EPL highlight from RSS, got %+v", res.Highlights)
 	}
 	if !strings.Contains(res.Highlights[0].EmbedURL, "youtube-nocookie.com/embed/abc123XYZ") {
 		t.Fatalf("unexpected highlight embed URL: %q", res.Highlights[0].EmbedURL)
+	}
+}
+
+func TestCamelFixturesEPLPriorityAndCovers(t *testing.T) {
+	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	homeMatchJSON := `{
+		"status": 200,
+		"data": {
+			"living_group": [
+				{
+					"competition": {"id":"comp-aus","name_en":"Australia W-League","logo":"https://img.thesports.com/comp/aus.png"},
+					"match": [{
+						"id": "aus1", "match_time": 1796976000, "status_id": 2,
+						"home_scores": [1], "away_scores": [0],
+						"coverage": {"has_stream": 1, "mlive": 1},
+						"home_team": {"name_en": "Sydney W", "logo": "https://img.thesports.com/t/syd.png"},
+						"away_team": {"name_en": "Melbourne W", "logo": "https://img.thesports.com/t/mel.png"}
+					}]
+				}
+			],
+			"hot_group": [
+				{
+					"competition": {"id":"jednm9whz0ryox8","name_en":"English Premier League","logo":"https://img.thesports.com/comp/epl.png"},
+					"match": [{
+						"id": "epl1", "match_time": 1796990400, "status_id": 1,
+						"coverage": {"has_stream": 1, "mlive": 1},
+						"home_team": {"name_en": "Arsenal", "logo": "https://img.thesports.com/t/ars.png"},
+						"away_team": {"name_en": "Chelsea", "logo": "https://img.thesports.com/t/che.png"}
+					}]
+				}
+			]
+		}
+	}`
+
+	fixtures, crests := ParseCamelHomeMatchJSON(homeMatchJSON, now)
+	if len(fixtures) != 2 {
+		t.Fatalf("expected 2 parsed fixtures, got %d", len(fixtures))
+	}
+	if !fixtures[0].IsEPL || fixtures[0].Title != "Arsenal vs Chelsea" {
+		t.Fatalf("expected EPL fixture prioritized #1, got %+v", fixtures[0])
+	}
+	if !strings.Contains(fixtures[0].HomeLogo, "img.cameltv.live/t/ars.png") {
+		t.Fatalf("expected normalized cameltv team logo, got %q", fixtures[0].HomeLogo)
+	}
+	hl, al, cl := LookupTeamCrestsForTitle("Arsenal vs Chelsea", crests)
+	if hl == "" || al == "" || cl == "" {
+		t.Fatalf("expected crest lookup hit for Arsenal vs Chelsea, got hl=%q al=%q cl=%q", hl, al, cl)
+	}
+
+	// Verify WordPress cover poster extraction + sandbox-safe host ordering (vidara before my3cloud)
+	postsJSON := `[{
+		"id":999,
+		"date":"2026-12-10T18:00:00",
+		"link":"https://fullmatchshows.com/arsenal-vs-chelsea/",
+		"categories":[13],
+		"title":{"rendered":"Arsenal vs Chelsea Replay Match 10 Dec 2026"},
+		"content":{"rendered":"<a href=\"https://my3cloud.com/d/abc\">Full Match in en</a><a href=\"https://vidara.to/f/xyz\">Full Match in en</a>"},
+		"_embedded":{"wp:featuredmedia":[{"source_url":"https://fullmatchshows.com/wp-content/uploads/2026/12/Arsenal-vs-Chelsea.jpg"}]}
+	}]`
+	parsedWP := ParseBackupWPPosts(postsJSON, map[int]string{13: "Premier League"}, now)
+	if len(parsedWP) != 1 {
+		t.Fatalf("expected 1 WP replay, got %d", len(parsedWP))
+	}
+	if parsedWP[0].CoverURL != "https://fullmatchshows.com/wp-content/uploads/2026/12/Arsenal-vs-Chelsea.jpg" {
+		t.Fatalf("expected extracted WP coverUrl, got %q", parsedWP[0].CoverURL)
+	}
+	if parsedWP[0].Mirrors[0].Host != "vidara.to" {
+		t.Fatalf("expected sandbox-safe vidara mirror before my3cloud for EN, got %q", parsedWP[0].Mirrors[0].Host)
+	}
+
+	// Verify Invidious highlight JSON parser filters out NBA/NFL and keeps EPL highlights
+	invJSON := `[
+		{"type":"video","title":"Liverpool vs Arsenal: Extended Highlights","videoId":"eplvid111","author":"NBC Sports","published":1796970000,"lengthSeconds":540,"videoThumbnails":[{"quality":"maxres","url":"https://i.ytimg.com/vi/eplvid111/maxresdefault.jpg"}]},
+		{"type":"video","title":"NFL Week 14 Highlights","videoId":"nflvid222","author":"NBC Sports","published":1796970000,"lengthSeconds":600}
+	]`
+	invHL := ParseInvidiousSearchHighlights(invJSON, "Premier League", now)
+	if len(invHL) != 1 || invHL[0].VideoID != "eplvid111" || !invHL[0].IsEPL {
+		t.Fatalf("expected 1 EPL highlight and NFL filtered out, got %+v", invHL)
 	}
 }
 

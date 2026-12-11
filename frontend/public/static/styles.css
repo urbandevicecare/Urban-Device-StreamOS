@@ -1729,6 +1729,99 @@ input:focus-visible,
   position: static;
 }
 
+.match-poster-card {
+  position: relative;
+  min-height: 178px;
+  padding: 16px 18px;
+  overflow: hidden;
+  text-align: left;
+  justify-content: space-between;
+  align-items: stretch;
+}
+
+.row-track .match-poster-card {
+  width: 288px;
+  min-width: 288px;
+  min-height: 174px;
+  flex-shrink: 0;
+}
+
+.match-poster-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.44;
+  transform: scale(1.03);
+  transition: opacity 0.25s ease, transform 0.35s ease;
+  pointer-events: none;
+}
+
+.match-poster-card:hover .match-poster-bg,
+.match-poster-card:focus-visible .match-poster-bg {
+  opacity: 0.56;
+  transform: scale(1.08);
+}
+
+.match-poster-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0.34) 0%, rgba(8, 10, 15, 0.78) 58%, rgba(8, 10, 15, 0.94) 100%);
+  pointer-events: none;
+}
+
+.match-poster-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+}
+
+.match-crest-stage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.match-crest-img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px;
+}
+
+.match-crest-vs {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.home-guide-crest {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.cinema-server-select {
+  min-width: 165px;
+  max-width: 240px;
+}
+
+.sports-search-input {
+  min-width: 185px;
+}
+
 .wide-sport-card .sport-title {
   margin-top: 10px;
   font-size: 17px;
@@ -4151,5 +4244,15 @@ html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-title,
 html.tv-mode .cinema-ep-btn:focus .cinema-ep-title,
 html.tv-mode .home-guide-pill:focus-visible *,
 html.tv-mode .home-guide-pill:focus * {
+  color: #0f0f0f !important;
+}
+
+html.tv-mode .match-poster-card:focus-visible .match-poster-scrim,
+html.tv-mode .match-poster-card:focus .match-poster-scrim {
+  background: rgba(255, 255, 255, 0.94);
+}
+
+html.tv-mode .match-poster-card:focus-visible *,
+html.tv-mode .match-poster-card:focus * {
   color: #0f0f0f !important;
 }

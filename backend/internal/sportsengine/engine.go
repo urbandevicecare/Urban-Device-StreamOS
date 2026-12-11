@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -16,7 +17,7 @@ import (
 )
 
 const (
-	replaysCacheKey = "sports:replays:v2"
+	replaysCacheKey = "sports:replays:v3"
 	replaysTTL      = 10 * time.Minute
 	httpTimeout     = 10 * time.Second
 	browserUA       = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -70,12 +71,13 @@ func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]st
 }
 
 // LoadReplays fetches, merges, ranks (most recent first), and caches full match replays
-// from fullmatchreplays.net (primary) + fullmatchshows.com (backup), plus official highlights.
+// from fullmatchreplays.net (primary) + fullmatchshows.com (backup), live/upcoming fixtures
+// from camel1.tv (prioritizing EPL), and EPL/UCL official highlights.
 func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResponse {
 	if !forceRefresh && e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, replaysCacheKey); ok && raw != "" {
 			var cached ReplaysResponse
-			if err := json.Unmarshal([]byte(raw), &cached); err == nil && cached.Ok && (len(cached.Replays) > 0 || len(cached.Highlights) > 0) {
+			if err := json.Unmarshal([]byte(raw), &cached); err == nil && cached.Ok && (len(cached.Replays) > 0 || len(cached.Highlights) > 0 || len(cached.Fixtures) > 0) {
 				return cached
 			}
 		}
@@ -87,7 +89,7 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	if !forceRefresh && e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, replaysCacheKey); ok && raw != "" {
 			var cached ReplaysResponse
-			if err := json.Unmarshal([]byte(raw), &cached); err == nil && cached.Ok && (len(cached.Replays) > 0 || len(cached.Highlights) > 0) {
+			if err := json.Unmarshal([]byte(raw), &cached); err == nil && cached.Ok && (len(cached.Replays) > 0 || len(cached.Highlights) > 0 || len(cached.Fixtures) > 0) {
 				return cached
 			}
 		}
@@ -97,14 +99,35 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	var (
 		primaryItems []MatchReplay
 		backupItems  []MatchReplay
+		fixtures     []MatchFixture
+		crests       = make(map[string]TeamCrests, 128)
 		highlights   []MatchHighlight
 		primaryErr   error
 		backupErr    error
+		fxMu         sync.Mutex
 		hlMu         sync.Mutex
 		wg           sync.WaitGroup
 	)
 
-	wg.Add(3)
+	mergeCrests := func(src map[string]TeamCrests) {
+		if len(src) == 0 {
+			return
+		}
+		fxMu.Lock()
+		for k, v := range src {
+			prev := crests[k]
+			if prev.Logo == "" {
+				prev.Logo = v.Logo
+			}
+			if prev.CompetitionLogo == "" {
+				prev.CompetitionLogo = v.CompetitionLogo
+			}
+			crests[k] = prev
+		}
+		fxMu.Unlock()
+	}
+
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		pCtx, cancel := context.WithTimeout(ctx, httpTimeout)
@@ -152,6 +175,68 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 
 	go func() {
 		defer wg.Done()
+		var cWg sync.WaitGroup
+		eplComp := camelCompetition{ID: "jednm9whz0ryox8", Name: "Premier League", NameEn: "English Premier League", Logo: "https://img.cameltv.live/football/competition/ec6a685bcbc7413d9165918787e889fd.png"}
+		uclComp := camelCompetition{ID: "z8yomo4h7wq0j6l", Name: "UEFA Champions League", NameEn: "UEFA Champions League", Logo: "https://img.cameltv.live/football/competition/631756c938574d2095e62448ec2e741b.png"}
+		camelHeaders := map[string]string{
+			"Referer": CamelReferer,
+			"Origin":  strings.TrimSuffix(CamelReferer, "/"),
+		}
+
+		cWg.Add(3)
+		go func() {
+			defer cWg.Done()
+			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			raw, err := e.fetcher(cCtx, CamelHomeMatchURL, camelHeaders)
+			if err != nil || raw == "" {
+				return
+			}
+			parsed, cr := ParseCamelHomeMatchJSON(raw, now)
+			mergeCrests(cr)
+			if len(parsed) > 0 {
+				fxMu.Lock()
+				fixtures = append(fixtures, parsed...)
+				fxMu.Unlock()
+			}
+		}()
+		go func() {
+			defer cWg.Done()
+			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			raw, err := e.fetcher(cCtx, CamelEPLLeagueURL, camelHeaders)
+			if err != nil || raw == "" {
+				return
+			}
+			parsed, cr := ParseCamelLeagueSSRHTML(raw, eplComp, now)
+			mergeCrests(cr)
+			if len(parsed) > 0 {
+				fxMu.Lock()
+				fixtures = append(fixtures, parsed...)
+				fxMu.Unlock()
+			}
+		}()
+		go func() {
+			defer cWg.Done()
+			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			raw, err := e.fetcher(cCtx, CamelUCLLeagueURL, camelHeaders)
+			if err != nil || raw == "" {
+				return
+			}
+			parsed, cr := ParseCamelLeagueSSRHTML(raw, uclComp, now)
+			mergeCrests(cr)
+			if len(parsed) > 0 {
+				fxMu.Lock()
+				fixtures = append(fixtures, parsed...)
+				fxMu.Unlock()
+			}
+		}()
+		cWg.Wait()
+	}()
+
+	go func() {
+		defer wg.Done()
 		var hlWg sync.WaitGroup
 		for _, feedSrc := range e.highlightFeeds {
 			hlWg.Add(1)
@@ -172,14 +257,36 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 				hlMu.Unlock()
 			}(feedSrc)
 		}
+		for _, sq := range HighlightSearchQueries {
+			hlWg.Add(1)
+			go func(query, league string) {
+				defer hlWg.Done()
+				hCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+				defer cancel()
+				searchURL := InvidiousAPIBase + "/api/v1/search?q=" + url.QueryEscape(query) + "&type=video&sort=date"
+				rawJSON, err := e.fetcher(hCtx, searchURL, nil)
+				if err != nil || rawJSON == "" {
+					return
+				}
+				parsed := ParseInvidiousSearchHighlights(rawJSON, league, now)
+				if len(parsed) == 0 {
+					return
+				}
+				hlMu.Lock()
+				highlights = append(highlights, parsed...)
+				hlMu.Unlock()
+			}(sq.Query, sq.League)
+		}
 		hlWg.Wait()
 	}()
 	wg.Wait()
 
 	merged := MergeAndRankReplays(primaryItems, backupItems)
+	fixtures = dedupeAndRankFixtures(fixtures)
+	enrichReplaysAndHighlights(merged, highlights, crests)
 	highlights = dedupeAndRankHighlights(highlights)
 
-	if len(merged) == 0 && len(highlights) == 0 {
+	if len(merged) == 0 && len(highlights) == 0 && len(fixtures) == 0 {
 		errMsg := "no match replays available"
 		if primaryErr != nil {
 			errMsg = fmt.Sprintf("primary=%v; backup=%v", primaryErr, backupErr)
@@ -189,6 +296,7 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 			Ok:         false,
 			Replays:    []MatchReplay{},
 			Highlights: []MatchHighlight{},
+			Fixtures:   []MatchFixture{},
 			Leagues:    []string{},
 			Source:     "none",
 			Error:      errMsg,
@@ -203,8 +311,16 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	} else if len(merged) == 0 && len(highlights) > 0 {
 		source = ProviderYouTubeHL
 	}
+	if len(fixtures) > 0 {
+		source += "+" + ProviderCamelLive
+	}
 
 	leagueSet := make(map[string]struct{})
+	for _, fx := range fixtures {
+		if fx.Competition != "" {
+			leagueSet[fx.Competition] = struct{}{}
+		}
+	}
 	for _, r := range merged {
 		if r.League != "" {
 			leagueSet[r.League] = struct{}{}
@@ -214,12 +330,20 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	for l := range leagueSet {
 		leagues = append(leagues, l)
 	}
-	sort.Strings(leagues)
+	sort.Slice(leagues, func(i, j int) bool {
+		pi := leagueDisplayOrder(leagues[i])
+		pj := leagueDisplayOrder(leagues[j])
+		if pi != pj {
+			return pi < pj
+		}
+		return leagues[i] < leagues[j]
+	})
 
 	res := ReplaysResponse{
 		Ok:         true,
 		Replays:    merged,
 		Highlights: highlights,
+		Fixtures:   fixtures,
 		Leagues:    leagues,
 		Source:     source,
 		UpdatedAt:  now.Format(time.RFC3339),
@@ -233,20 +357,169 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	return res
 }
 
+func leagueDisplayOrder(name string) int {
+	lower := strings.ToLower(name)
+	switch {
+	case strings.Contains(lower, "premier league"):
+		return 0
+	case strings.Contains(lower, "champions league") && !strings.Contains(lower, "women"):
+		return 1
+	case strings.Contains(lower, "europa league"):
+		return 2
+	case strings.Contains(lower, "la liga"):
+		return 3
+	case strings.Contains(lower, "serie a"):
+		return 4
+	case strings.Contains(lower, "bundesliga"):
+		return 5
+	case strings.Contains(lower, "ligue 1"):
+		return 6
+	default:
+		return 20
+	}
+}
+
+func enrichReplaysAndHighlights(replays []MatchReplay, highlights []MatchHighlight, crests map[string]TeamCrests) {
+	// Also build match-key -> MatchReplay lookup from backup/cover-enriched replays so primary replays
+	// and highlights inherit WP cover posters and ad-free sandbox mirrors for the exact same match.
+	coverByKey := make(map[string]string, len(replays))
+	replayMirrorsByKey := make(map[string][]ReplayMirror, len(replays))
+	for i := range replays {
+		k := canonicalMatchTitleOnlyKey(replays[i].Title)
+		if replays[i].CoverURL != "" && coverByKey[k] == "" {
+			coverByKey[k] = replays[i].CoverURL
+		}
+		if len(replays[i].Mirrors) > 0 {
+			replayMirrorsByKey[k] = replays[i].Mirrors
+		}
+	}
+	for i := range replays {
+		k := canonicalMatchTitleOnlyKey(replays[i].Title)
+		if replays[i].CoverURL == "" {
+			if c := coverByKey[k]; c != "" {
+				replays[i].CoverURL = c
+			}
+		}
+		hl, al, cl := LookupTeamCrestsForTitle(replays[i].Title, crests)
+		if replays[i].HomeLogo == "" {
+			replays[i].HomeLogo = hl
+		}
+		if replays[i].AwayLogo == "" {
+			replays[i].AwayLogo = al
+		}
+		if replays[i].CompetitionLogo == "" {
+			replays[i].CompetitionLogo = cl
+		}
+	}
+	for i := range highlights {
+		hl, al, cl := LookupTeamCrestsForTitle(highlights[i].Title, crests)
+		highlights[i].HomeLogo = hl
+		highlights[i].AwayLogo = al
+		highlights[i].CompetitionLogo = cl
+		k := canonicalMatchTitleOnlyKey(highlights[i].Title)
+		if k != "" {
+			if extra := replayMirrorsByKey[k]; len(extra) > 0 {
+				for _, m := range extra {
+					if m.Language == "en" {
+						highlights[i].Mirrors = append(highlights[i].Mirrors, m)
+						if len(highlights[i].Mirrors) >= 4 {
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func canonicalMatchTitleOnlyKey(rawTitle string) string {
+	s := strings.ToLower(strings.TrimSpace(rawTitle))
+	// Strip highlight/uploader prefixes & suffixes like "Highlights: Liverpool 1-2 FC Porto | ..."
+	if idx := strings.Index(s, "|"); idx > 0 {
+		left := strings.TrimSpace(s[:idx])
+		if strings.Contains(left, " vs ") || strings.Contains(left, " v ") || strings.Contains(left, "-") {
+			s = left
+		} else if len(s) > idx+1 {
+			s = strings.TrimSpace(s[idx+1:])
+		}
+	}
+	for _, prefix := range []string{"extended highlights:", "highlights:", "highlights", "extended:"} {
+		s = strings.TrimPrefix(s, prefix)
+	}
+	s = nonAlphaNumRe.ReplaceAllString(s, " ")
+	var kept []string
+	for _, w := range strings.Fields(s) {
+		if w == "vs" || w == "v" || w == "fc" || w == "afc" {
+			continue
+		}
+		if len(w) == 1 && w[0] >= '0' && w[0] <= '9' {
+			continue
+		}
+		kept = append(kept, w)
+		if len(kept) >= 4 {
+			break
+		}
+	}
+	return strings.Join(kept, "-")
+}
+
 func dedupeAndRankHighlights(items []MatchHighlight) []MatchHighlight {
 	if len(items) == 0 {
 		return []MatchHighlight{}
 	}
-	seen := make(map[string]struct{}, len(items))
-	out := make([]MatchHighlight, 0, len(items))
+	seen := make(map[string]MatchHighlight, len(items))
+	order := make([]string, 0, len(items))
 	for _, item := range items {
-		if _, dup := seen[item.ID]; dup {
+		existing, dup := seen[item.ID]
+		if !dup {
+			seen[item.ID] = item
+			order = append(order, item.ID)
 			continue
 		}
-		seen[item.ID] = struct{}{}
-		out = append(out, item)
+		for _, m := range item.Mirrors {
+			existing.Mirrors = appendUniqueMirror(existing.Mirrors, m)
+		}
+		seen[item.ID] = existing
+	}
+
+	// Also merge multiple channels covering the exact same fixture so each card has multiple server options!
+	byFixture := make(map[string]MatchHighlight, len(order))
+	finalOrder := make([]string, 0, len(order))
+	for _, id := range order {
+		item := seen[id]
+		fk := canonicalMatchTitleOnlyKey(item.Title)
+		if fk == "" || !strings.Contains(fk, "-") {
+			fk = id
+		}
+		existing, dup := byFixture[fk]
+		if !dup {
+			byFixture[fk] = item
+			finalOrder = append(finalOrder, fk)
+			continue
+		}
+		for _, m := range item.Mirrors {
+			existing.Mirrors = appendUniqueMirror(existing.Mirrors, m)
+		}
+		if existing.Thumbnail == "" && item.Thumbnail != "" {
+			existing.Thumbnail = item.Thumbnail
+		}
+		if item.PublishedTs > existing.PublishedTs {
+			existing.PublishedTs = item.PublishedTs
+		}
+		byFixture[fk] = existing
+	}
+
+	out := make([]MatchHighlight, 0, len(finalOrder))
+	for _, k := range finalOrder {
+		out = append(out, byFixture[k])
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		// Prioritize EPL and UEFA Champions League recent highlights first!
+		iPri := highlightCompetitionPriority(out[i])
+		jPri := highlightCompetitionPriority(out[j])
+		if out[i].DaysAgo <= 5 && out[j].DaysAgo <= 5 && iPri != jPri {
+			return iPri < jPri
+		}
 		if out[i].PublishedTs != out[j].PublishedTs {
 			return out[i].PublishedTs > out[j].PublishedTs
 		}
@@ -259,6 +532,29 @@ func dedupeAndRankHighlights(items []MatchHighlight) []MatchHighlight {
 		out = out[:40]
 	}
 	return out
+}
+
+func highlightCompetitionPriority(h MatchHighlight) int {
+	if h.IsEPL {
+		return 0
+	}
+	if h.IsUCL {
+		return 1
+	}
+	lower := strings.ToLower(h.League)
+	if strings.Contains(lower, "europa") || strings.Contains(lower, "fa cup") || strings.Contains(lower, "efl") {
+		return 2
+	}
+	return 3
+}
+
+func appendUniqueMirror(list []ReplayMirror, m ReplayMirror) []ReplayMirror {
+	for _, ex := range list {
+		if strings.EqualFold(ex.EmbedURL, m.EmbedURL) {
+			return list
+		}
+	}
+	return append(list, m)
 }
 
 // FilterReplays applies league, query, and limit filters while preserving recency ranking.
@@ -304,10 +600,30 @@ func FilterReplays(res ReplaysResponse, league string, query string, limit int) 
 		}
 	}
 
+	filteredFx := make([]MatchFixture, 0, len(res.Fixtures))
+	for _, fx := range res.Fixtures {
+		if targetLeague != "" && targetLeague != "all" && !strings.EqualFold(fx.Competition, targetLeague) {
+			if !strings.Contains(strings.ToLower(fx.Competition), targetLeague) {
+				continue
+			}
+		}
+		if q != "" {
+			haystack := strings.ToLower(fx.Title + " " + fx.Competition + " " + fx.StatusText)
+			if !strings.Contains(haystack, q) {
+				continue
+			}
+		}
+		filteredFx = append(filteredFx, fx)
+		if limit > 0 && len(filteredFx) >= limit {
+			break
+		}
+	}
+
 	return ReplaysResponse{
 		Ok:         res.Ok,
 		Replays:    filtered,
 		Highlights: filteredHL,
+		Fixtures:   filteredFx,
 		Leagues:    res.Leagues,
 		Source:     res.Source,
 		UpdatedAt:  res.UpdatedAt,

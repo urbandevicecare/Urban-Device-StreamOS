@@ -127,6 +127,7 @@ export default function MediaPlayerStage({
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
   const watchdogRef = useRef<number | null>(null)
+  const stallWatchdogRef = useRef<number | null>(null)
   const hudTimerRef = useRef<number | null>(null)
   const seekTimerRef = useRef<number | null>(null)
   const tapTimerRef = useRef<number | null>(null)
@@ -148,11 +149,30 @@ export default function MediaPlayerStage({
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
 
+  const clearStallWatchdog = () => {
+    if (stallWatchdogRef.current !== null) {
+      window.clearTimeout(stallWatchdogRef.current)
+      stallWatchdogRef.current = null
+    }
+  }
+
   const clearWatchdog = () => {
+    clearStallWatchdog()
     if (watchdogRef.current !== null) {
       window.clearTimeout(watchdogRef.current)
       watchdogRef.current = null
     }
+  }
+
+  const armStallWatchdog = (activeUrl: string) => {
+    if (stallWatchdogRef.current !== null) return
+    stallWatchdogRef.current = window.setTimeout(() => {
+      stallWatchdogRef.current = null
+      const v = videoRef.current
+      if (!v || v.paused || v.ended) return
+      setStreamErr('Stream stalled while buffering — switching server…')
+      reportFailedOnce('buffering_stalled', activeUrl)
+    }, 6500)
   }
 
   const updateHudVisible = (visible: boolean) => {
@@ -978,24 +998,40 @@ export default function MediaPlayerStage({
             if (tvMode) bumpTvHud(true)
           }}
           onPlaying={() => {
+            clearStallWatchdog()
             setStreamErr('')
             reportOkOnce(activeUrl)
             syncVideoState()
             if (tvMode) bumpTvHud(true)
             emitProgress('start')
           }}
+          onWaiting={() => {
+            const v = videoRef.current
+            if (v && !v.paused && !v.ended) {
+              armStallWatchdog(activeUrl)
+            }
+          }}
+          onStalled={() => {
+            const v = videoRef.current
+            if (v && !v.paused && !v.ended) {
+              armStallWatchdog(activeUrl)
+            }
+          }}
           onPause={() => {
+            clearStallWatchdog()
             syncVideoState()
             if (tvMode) bumpTvHud(false)
             emitProgress('pause')
           }}
           onEnded={() => {
+            clearStallWatchdog()
             syncVideoState()
             if (tvMode) bumpTvHud(false)
             emitProgress('stop')
             triggerEndedOnce()
           }}
           onTimeUpdate={() => {
+            clearStallWatchdog()
             syncVideoState()
             emitProgress('start', true)
           }}

@@ -1,15 +1,17 @@
 import { useState } from 'hono/jsx'
-import type { LiveChannelDTO, MatchHighlightDTO, MatchReplayDTO } from '../../data/apiClient'
+import type { LiveChannelDTO, MatchFixtureDTO, MatchHighlightDTO, MatchReplayDTO } from '../../data/apiClient'
 import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
 import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
+import MatchPosterCard from './MatchPosterCard'
 
 interface SportsViewProps {
   liveChannels?: LiveChannelDTO[]
   liveAndUpcoming: SportGame[]
   replays: SportGame[]
+  matchFixtures?: MatchFixtureDTO[]
   matchReplays?: MatchReplayDTO[]
   matchHighlights?: MatchHighlightDTO[]
   replayLeagues?: string[]
@@ -29,6 +31,7 @@ function formatReplayAgeBadge(daysAgo: number, dateLabel: string): string {
 
 export default function SportsView({
   liveChannels,
+  matchFixtures = [],
   matchReplays = [],
   matchHighlights = [],
   replayLeagues = [],
@@ -40,16 +43,29 @@ export default function SportsView({
 }: SportsViewProps) {
   const isTvEnv = isTvEnvironment()
   const [networkFilter, setNetworkFilter] = useState<'all' | 'espn' | 'football' | 'racing' | 'hd'>('all')
+  const [fixtureFilter, setFixtureFilter] = useState<'all' | 'live' | 'epl' | 'ucl'>('all')
   const [leagueFilter, setLeagueFilter] = useState<string>('all')
   const [langFilter, setLangFilter] = useState<string>('all')
-  const [replayLimit, setReplayLimit] = useState<number>(isTvEnv ? 12 : 18)
-  const [highlightMode, setHighlightMode] = useState<'all' | 'extended'>('all')
+  const [teamQuery, setTeamQuery] = useState<string>('')
+  const [replayLimit, setReplayLimit] = useState<number>(isTvEnv ? 18 : 24)
+  const [highlightMode, setHighlightMode] = useState<'all' | 'extended' | 'epl'>('all')
 
   const liveSportsChannels = (liveChannels ?? []).filter(
     (ch) => (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.streamUrl),
   )
 
   const hasLiveFeeds = liveSportsChannels.length > 0
+
+  const filteredFixtures = matchFixtures.filter((fx) => {
+    if (fixtureFilter === 'live') return fx.isLive
+    if (fixtureFilter === 'epl') return Boolean(fx.isEpl)
+    if (fixtureFilter === 'ucl') return Boolean(fx.isUcl)
+    if (teamQuery.trim()) {
+      const q = teamQuery.trim().toLowerCase()
+      return fx.title.toLowerCase().includes(q) || fx.competition.toLowerCase().includes(q)
+    }
+    return true
+  })
 
   const filteredLiveChannels = liveSportsChannels.filter((ch) => {
     const n = ch.name.toLowerCase()
@@ -63,7 +79,7 @@ export default function SportsView({
   const availableLeagues =
     replayLeagues.length > 0
       ? replayLeagues
-      : Array.from(new Set(matchReplays.map((r) => r.league).filter(Boolean))).sort()
+      : Array.from(new Set(matchReplays.map((r) => r.league).filter(Boolean)))
 
   const filteredReplays = matchReplays.filter((r) => {
     if (leagueFilter !== 'all' && r.league.toLowerCase() !== leagueFilter.toLowerCase()) {
@@ -72,6 +88,12 @@ export default function SportsView({
     if (langFilter !== 'all' && !r.languages.some((l) => l.toLowerCase() === langFilter.toLowerCase())) {
       return false
     }
+    if (teamQuery.trim()) {
+      const q = teamQuery.trim().toLowerCase()
+      if (!r.title.toLowerCase().includes(q) && !r.league.toLowerCase().includes(q)) {
+        return false
+      }
+    }
     return true
   })
 
@@ -79,13 +101,39 @@ export default function SportsView({
 
   const filteredHighlights = matchHighlights.filter((hl) => {
     if (highlightMode === 'extended' && !hl.isExtended) return false
+    if (highlightMode === 'epl' && !hl.isEpl && !hl.isUcl) return false
     if (leagueFilter !== 'all' && !hl.league.toLowerCase().includes(leagueFilter.toLowerCase())) {
       return false
+    }
+    if (teamQuery.trim()) {
+      const q = teamQuery.trim().toLowerCase()
+      if (!hl.title.toLowerCase().includes(q) && !hl.league.toLowerCase().includes(q)) {
+        return false
+      }
     }
     return true
   })
 
+  const featuredFixture = matchFixtures.find((fx) => fx.isLive && fx.isEpl) ?? matchFixtures.find((fx) => fx.isLive) ?? matchFixtures.find((fx) => fx.isEpl) ?? matchFixtures[0]
   const featuredChannel = liveSportsChannels[0]
+
+  const launchFixture = (fx: MatchFixtureDTO) => {
+    const mirrors = fx.mirrors ?? []
+    if (mirrors.length === 0) return
+    onPlay({
+      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+      subtitle: `${fx.competition} • ${fx.statusText}`,
+      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+      progress: 0,
+      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+      league: fx.competition,
+      sportsReplayMirrors: mirrors.map((m) => ({
+        label: m.label,
+        url: m.url,
+        embedUrl: m.embedUrl,
+      })),
+    })
+  }
 
   const launchChannel = (ch: LiveChannelDTO) => {
     onPlay({
@@ -113,7 +161,7 @@ export default function SportsView({
     onPlay({
       title: replay.title,
       subtitle: `${replay.league} • ${replay.dateLabel} • Full Match Replay`,
-      backdrop: '',
+      backdrop: replay.coverUrl || replay.homeLogo || replay.competitionLogo || '',
       progress: 0,
       timeText: replay.dateLabel,
       league: replay.league,
@@ -126,6 +174,23 @@ export default function SportsView({
   }
 
   const launchHighlight = (hl: MatchHighlightDTO) => {
+    const mirrors = hl.mirrors ?? []
+    if (mirrors.length > 0) {
+      onPlay({
+        title: hl.title,
+        subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
+        backdrop: hl.thumbnail || hl.homeLogo || '',
+        progress: 0,
+        timeText: hl.dateLabel,
+        league: hl.league,
+        sportsReplayMirrors: mirrors.map((m) => ({
+          label: m.label,
+          url: m.url,
+          embedUrl: m.embedUrl,
+        })),
+      })
+      return
+    }
     onPlay({
       title: hl.title,
       subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
@@ -144,7 +209,30 @@ export default function SportsView({
   return (
     <div class="page-stack">
       {/* Matchday Featured Banner */}
-      {hasLiveFeeds && featuredChannel ? (
+      {featuredFixture && featuredFixture.isLive ? (
+        <section
+          class="sports-hero-banner sport-pl"
+          onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.34)')}
+          onMouseLeave={() => onHoverAmbient('')}
+        >
+          <div class="sports-hero-inner">
+            <div class="hero-badge-row">
+              <span class="sport-status-pill live">● LIVE NOW • {featuredFixture.competition.toUpperCase()}</span>
+              {featuredFixture.scoreText && <span class="badge-genre">SCORE {featuredFixture.scoreText}</span>}
+            </div>
+            <h1 class="sports-hero-title">{featuredFixture.title}</h1>
+            <p class="sports-hero-sub">{featuredFixture.competition} • {featuredFixture.statusText} • Multiple HD Streams</p>
+            <div class="hero-actions">
+              <button type="button" class="btn-primary" onClick={() => launchFixture(featuredFixture)}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                WATCH LIVE
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : hasLiveFeeds && featuredChannel ? (
         <section
           class="sports-hero-banner sport-pl"
           onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.32)')}
@@ -171,10 +259,55 @@ export default function SportsView({
         <section class="sports-hero-banner sport-pl">
           <div class="sports-hero-inner">
             <div class="hero-badge-row">
-              <span class="sport-status-pill">LIVE SPORTS</span>
+              <span class="sport-status-pill">PREMIER LEAGUE &amp; CHAMPIONS LEAGUE</span>
             </div>
-            <h1 class="sports-hero-title">Live Sports &amp; Full Match Replays</h1>
-            <p class="sports-hero-sub">Stream live sports networks, rewatch recent full football matches, or catch extended highlights.</p>
+            <h1 class="sports-hero-title">Live Football, Replays &amp; Highlights</h1>
+            <p class="sports-hero-sub">Watch live EPL fixtures, rewatch full matches with multi-server failover, or catch extended highlights.</p>
+          </div>
+        </section>
+      )}
+
+      {/* Live & Upcoming Football (EPL Prioritized #1) */}
+      {matchFixtures.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">PREMIER LEAGUE PRIORITY • CAMEL1 LIVE &amp; UPCOMING</div>
+              <h2 class="section-title">Live &amp; Upcoming Matches ({filteredFixtures.length})</h2>
+            </div>
+            <FilterSelect
+              label="Filter Matches"
+              value={fixtureFilter}
+              options={[
+                { value: 'all', label: 'All Top Fixtures' },
+                { value: 'live', label: 'Live Now Only' },
+                { value: 'epl', label: 'Premier League' },
+                { value: 'ucl', label: 'Champions League' },
+              ]}
+              onChange={(val) => setFixtureFilter(val as typeof fixtureFilter)}
+            />
+          </div>
+
+          <div class="sports-priority-grid">
+            {filteredFixtures.slice(0, isTvEnv ? 12 : 16).map((fx, idx) => (
+              <MatchPosterCard
+                key={fx.id}
+                title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                statusText={fx.statusText}
+                statusTone={fx.isLive ? 'live' : 'upcoming'}
+                rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                footerText={fx.isLive ? 'Click to Stream Live • HD' : `Kickoff ${fx.timeLabel}`}
+                coverUrl={fx.coverUrl}
+                homeLogo={fx.homeLogo}
+                awayLogo={fx.awayLogo}
+                competitionLogo={fx.competitionLogo}
+                variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-nba', 'sport-f1'][idx % 4]}
+                onHover={() => onHoverAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.3)')}
+                onLeave={() => onHoverAmbient('')}
+                onClick={() => launchFixture(fx)}
+              />
+            ))}
           </div>
         </section>
       )}
@@ -187,6 +320,17 @@ export default function SportsView({
             <h2 class="section-title">Full Match Replays ({filteredReplays.length})</h2>
           </div>
           <div class="section-header-right">
+            <input
+              type="search"
+              class="tv-filter-select sports-search-input"
+              aria-label="Search club or match"
+              placeholder="Search team (e.g. Arsenal)…"
+              value={teamQuery}
+              onInput={(e) => {
+                setReplayLimit(isTvEnv ? 18 : 24)
+                setTeamQuery((e.target as HTMLInputElement).value)
+              }}
+            />
             <FilterSelect
               label="Filter Replay League"
               value={leagueFilter}
@@ -195,7 +339,7 @@ export default function SportsView({
                 ...availableLeagues.map((lg) => ({ value: lg, label: lg })),
               ]}
               onChange={(val) => {
-                setReplayLimit(isTvEnv ? 12 : 18)
+                setReplayLimit(isTvEnv ? 18 : 24)
                 setLeagueFilter(val)
               }}
             />
@@ -214,7 +358,7 @@ export default function SportsView({
                 { value: 'ru', label: 'Русский (RU)' },
               ]}
               onChange={(val) => {
-                setReplayLimit(isTvEnv ? 12 : 18)
+                setReplayLimit(isTvEnv ? 18 : 24)
                 setLangFilter(val)
               }}
             />
@@ -236,56 +380,46 @@ export default function SportsView({
             <div class="admin-user-sub">
               {matchReplays.length === 0
                 ? 'Loading recent football match replays…'
-                : 'No match replays match the selected league/language filter.'}
+                : 'No match replays match the selected team, league, or language filter.'}
             </div>
           ) : (
             visibleReplays.map((replay, idx) => (
-              <button
+              <MatchPosterCard
                 key={replay.id}
-                type="button"
-                tabIndex={0}
-                class={`sport-card wide-sport-card interactive-card ${['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}`}
-                onMouseEnter={() => onHoverAmbient('rgba(32, 74, 178, 0.3)')}
-                onMouseLeave={() => onHoverAmbient('')}
-                onFocus={() => onHoverAmbient('rgba(32, 74, 178, 0.3)')}
+                title={replay.title}
+                subtitle={`${replay.league} • ${replay.dateLabel}`}
+                statusText={formatReplayAgeBadge(replay.daysAgo, replay.dateLabel)}
+                statusTone={replay.daysAgo <= 1 ? 'live' : 'ended'}
+                rightBadge={replay.languages.slice(0, 3).map((l) => l.toUpperCase()).join(' · ') || 'HD'}
+                footerText={`${replay.mirrors.length} ${replay.mirrors.length === 1 ? 'Server' : 'Servers'} • ${replay.provider === 'fullmatchshows' ? 'Backup Archive' : 'Full Match'}`}
+                coverUrl={replay.coverUrl}
+                homeLogo={replay.homeLogo}
+                awayLogo={replay.awayLogo}
+                competitionLogo={replay.competitionLogo}
+                variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                onHover={() => onHoverAmbient('rgba(32, 74, 178, 0.3)')}
+                onLeave={() => onHoverAmbient('')}
                 onClick={() => launchReplay(replay)}
-              >
-                <div class="sport-card-top-row">
-                  <span class={`sport-status-pill ${replay.daysAgo <= 1 ? 'live' : 'ended'}`}>
-                    {formatReplayAgeBadge(replay.daysAgo, replay.dateLabel)}
-                  </span>
-                  <span class="sport-score-chip">
-                    {replay.languages.slice(0, 3).map((l) => l.toUpperCase()).join(' · ') || 'HD'}
-                  </span>
-                </div>
-                <div class="sport-title">{replay.title}</div>
-                <div class="sport-sub">
-                  {replay.league} • {replay.dateLabel}
-                </div>
-                <div class="sport-channel-foot">
-                  {replay.mirrors.length} {replay.mirrors.length === 1 ? 'Server' : 'Servers'} •{' '}
-                  {replay.provider === 'fullmatchshows' ? 'Backup Archive' : 'Full Match'}
-                </div>
-              </button>
+              />
             ))
           )}
         </div>
 
         {filteredReplays.length > visibleReplays.length && (
           <div class="grid-load-more-wrap">
-            <button type="button" class="btn-secondary" onClick={() => setReplayLimit((c) => c + 18)}>
+            <button type="button" class="btn-secondary" onClick={() => setReplayLimit((c) => c + 24)}>
               Load More Replays ({filteredReplays.length - visibleReplays.length} more)
             </button>
           </div>
         )}
       </section>
 
-      {/* Match Highlights & Extended Highlights */}
+      {/* Match Highlights & Extended Highlights (EPL & Champions League Priority) */}
       {matchHighlights.length > 0 && (
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">OFFICIAL LEAGUE &amp; BROADCASTER FEEDS</div>
+              <div class="eyebrow-tag">PREMIER LEAGUE &amp; CHAMPIONS LEAGUE HIGHLIGHTS</div>
               <h2 class="section-title">Match Highlights &amp; Extended ({filteredHighlights.length})</h2>
             </div>
             <FilterSelect
@@ -293,34 +427,32 @@ export default function SportsView({
               value={highlightMode}
               options={[
                 { value: 'all', label: 'All Highlights' },
+                { value: 'epl', label: 'EPL & Champions League' },
                 { value: 'extended', label: 'Extended Highlights Only' },
               ]}
-              onChange={(val) => setHighlightMode(val as 'all' | 'extended')}
+              onChange={(val) => setHighlightMode(val as 'all' | 'extended' | 'epl')}
             />
           </div>
 
           <div class="sports-priority-grid">
             {filteredHighlights.slice(0, isTvEnv ? 12 : 16).map((hl, idx) => (
-              <button
+              <MatchPosterCard
                 key={hl.id}
-                type="button"
-                tabIndex={0}
-                class={`sport-card wide-sport-card interactive-card ${['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}`}
-                onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.28)')}
-                onMouseLeave={() => onHoverAmbient('')}
-                onFocus={() => onHoverAmbient('rgba(16, 135, 92, 0.28)')}
+                title={hl.title}
+                subtitle={`${hl.league} • ${hl.channel}`}
+                statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                statusTone={hl.isExtended ? 'live' : 'upcoming'}
+                rightBadge={hl.dateLabel}
+                footerText={`${(hl.mirrors?.length ?? 1)} ${(hl.mirrors?.length ?? 1) === 1 ? 'Server' : 'Servers'} • ${hl.channel}`}
+                coverUrl={hl.thumbnail}
+                homeLogo={hl.homeLogo}
+                awayLogo={hl.awayLogo}
+                competitionLogo={hl.competitionLogo}
+                variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                onHover={() => onHoverAmbient('rgba(16, 135, 92, 0.28)')}
+                onLeave={() => onHoverAmbient('')}
                 onClick={() => launchHighlight(hl)}
-              >
-                <div class="sport-card-top-row">
-                  <span class={`sport-status-pill ${hl.isExtended ? 'live' : 'upcoming'}`}>
-                    {hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
-                  </span>
-                  <span class="sport-score-chip">{hl.dateLabel}</span>
-                </div>
-                <div class="sport-title">{hl.title}</div>
-                <div class="sport-sub">{hl.league}</div>
-                <div class="sport-channel-foot">{hl.channel}</div>
-              </button>
+              />
             ))}
           </div>
         </section>
@@ -358,24 +490,20 @@ export default function SportsView({
             <div class="admin-user-sub">No verified online Sports channels match this filter right now.</div>
           ) : (
             filteredLiveChannels.map((ch, idx) => (
-              <button
+              <MatchPosterCard
                 key={ch.id}
-                type="button"
-                tabIndex={0}
-                class={`sport-card wide-sport-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
-                onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
-                onMouseLeave={() => onHoverAmbient('')}
-                onFocus={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
+                title={ch.name}
+                subtitle={ch.nowPlaying || 'Live Sports Broadcast'}
+                statusText="● LIVE"
+                statusTone="live"
+                rightBadge={`CH ${ch.number ?? 101 + idx}`}
+                footerText={ch.nextUp ? `Next: ${ch.nextUp}` : undefined}
+                coverUrl={ch.nowIcon || ch.logoUrl}
+                variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                onHover={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
+                onLeave={() => onHoverAmbient('')}
                 onClick={() => launchChannel(ch)}
-              >
-                <div class="sport-card-top-row">
-                  <span class="sport-status-pill live">● LIVE</span>
-                  <span class="sport-score-chip">CH {ch.number ?? 101 + idx}</span>
-                </div>
-                <div class="sport-title">{ch.name}</div>
-                <div class="sport-sub">{ch.nowPlaying || 'Live Sports Broadcast'}</div>
-                {ch.nextUp && <div class="sport-channel-foot">Next: {ch.nextUp}</div>}
-              </button>
+              />
             ))
           )}
         </div>

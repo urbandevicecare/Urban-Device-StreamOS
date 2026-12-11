@@ -1,20 +1,30 @@
 package sportsengine
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"strings"
 	"time"
 )
 
 // DefaultHighlightFeeds lists verified official football YouTube Atom RSS feeds
-// (no API key required) that publish match highlights and extended highlights.
+// focused on English Premier League and UEFA Champions League match highlights.
 var DefaultHighlightFeeds = []HighlightFeedSource{
-	{ChannelID: "UCET00YnetHT7tOpu12v8jxg", ChannelName: "CBS Sports Golazo", DefaultLeague: "Champions & EFL"},
+	{ChannelID: "UCET00YnetHT7tOpu12v8jxg", ChannelName: "CBS Sports Golazo", DefaultLeague: "UEFA Champions League", RequireSoccerHint: true},
 	{ChannelID: "UCNAf1k0yIjyGu3k9BwAg3lg", ChannelName: "Sky Sports Premier League", DefaultLeague: "Premier League"},
-	{ChannelID: "UCG5qGWdu8nIRZqJ_GgDwQ-w", ChannelName: "Premier League", DefaultLeague: "Premier League"},
-	{ChannelID: "UCBJeMCIeLQos7wacox4hmLQ", ChannelName: "Serie A", DefaultLeague: "Serie A"},
-	{ChannelID: "UC6UL29enLNe4mqwTfAyeNuw", ChannelName: "Bundesliga", DefaultLeague: "Bundesliga"},
+	{ChannelID: "UCpryVRk_VDudG8SHXgWcG0w", ChannelName: "Arsenal", DefaultLeague: "Premier League"},
+	{ChannelID: "UC9LQwHZoucFT94I2h6JOcjw", ChannelName: "Liverpool FC", DefaultLeague: "Premier League"},
+	{ChannelID: "UCU2PacFf99vhb3hNiYDmxww", ChannelName: "Chelsea FC", DefaultLeague: "Premier League"},
 	{ChannelID: "UCqZQlzSHbVJrwrn5XvzrzcA", ChannelName: "NBC Sports", DefaultLeague: "Premier League", RequireSoccerHint: true},
+}
+
+// HighlightSearchQueries lists reliable Invidious search queries for fresh EPL & UCL highlights.
+var HighlightSearchQueries = []struct {
+	Query  string
+	League string
+}{
+	{Query: "Premier League highlights", League: "Premier League"},
+	{Query: "UEFA Champions League extended highlights", League: "UEFA Champions League"},
 }
 
 type atomFeed struct {
@@ -97,6 +107,9 @@ func ParseYouTubeHighlightsFeed(rawXML string, src HighlightFeedSource, now time
 
 		isExtended := strings.Contains(lower, "extended") || strings.Contains(lower, "maxi sintesi")
 		league := inferHighlightLeague(lower+" "+lowerDesc, src.DefaultLeague)
+		if isNonFootballNoise(lower + " " + lowerDesc) {
+			continue
+		}
 		thumb := strings.TrimSpace(entry.Group.Thumbnail.URL)
 		if thumb == "" {
 			thumb = "https://i.ytimg.com/vi/" + videoID + "/hqdefault.jpg"
@@ -105,6 +118,10 @@ func ParseYouTubeHighlightsFeed(rawXML string, src HighlightFeedSource, now time
 		if watchURL == "" {
 			watchURL = "https://www.youtube.com/watch?v=" + videoID
 		}
+		embedURL := "https://www.youtube-nocookie.com/embed/" + videoID + "?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3"
+		lowerLeague := strings.ToLower(league)
+		isEPL := strings.Contains(lowerLeague, "premier league")
+		isUCL := strings.Contains(lowerLeague, "champions league")
 
 		out = append(out, MatchHighlight{
 			ID:          "hl_" + videoID,
@@ -115,15 +132,137 @@ func ParseYouTubeHighlightsFeed(rawXML string, src HighlightFeedSource, now time
 			DateLabel:   pubUTC.Format("02 Jan 2006"),
 			DaysAgo:     calcDaysAgo(pubDay, now),
 			IsExtended:  isExtended,
+			IsEPL:       isEPL,
+			IsUCL:       isUCL,
 			VideoID:     videoID,
-			EmbedURL:    "https://www.youtube-nocookie.com/embed/" + videoID + "?autoplay=1&rel=0",
+			EmbedURL:    embedURL,
 			WatchURL:    watchURL,
 			Thumbnail:   thumb,
+			Mirrors: []ReplayMirror{{
+				Label:    channelName + " • HD",
+				Host:     "youtube",
+				Language: "en",
+				URL:      watchURL,
+				EmbedURL: embedURL,
+				Provider: ProviderYouTubeHL,
+			}},
 			Provider:    ProviderYouTubeHL,
 			PublishedTs: pubUTC.Unix(),
 		})
 	}
 	return out
+}
+
+type invidiousSearchItem struct {
+	Type            string `json:"type"`
+	Title           string `json:"title"`
+	VideoID         string `json:"videoId"`
+	Author          string `json:"author"`
+	Published       int64  `json:"published"`
+	LengthSeconds   int    `json:"lengthSeconds"`
+	VideoThumbnails []struct {
+		Quality string `json:"quality"`
+		URL     string `json:"url"`
+		Width   int    `json:"width"`
+	} `json:"videoThumbnails"`
+}
+
+// ParseInvidiousSearchHighlights parses Invidious /api/v1/search JSON into soccer highlights.
+func ParseInvidiousSearchHighlights(rawJSON string, defaultLeague string, now time.Time) []MatchHighlight {
+	var items []invidiousSearchItem
+	if err := json.Unmarshal([]byte(rawJSON), &items); err != nil || len(items) == 0 {
+		return nil
+	}
+
+	out := make([]MatchHighlight, 0, len(items))
+	for _, it := range items {
+		if it.Type != "" && it.Type != "video" {
+			continue
+		}
+		vid := strings.TrimSpace(it.VideoID)
+		title := strings.Join(strings.Fields(strings.TrimSpace(it.Title)), " ")
+		if vid == "" || title == "" {
+			continue
+		}
+		// Skip sub-60s shorts/clips and 3h livestreams
+		if it.LengthSeconds > 0 && (it.LengthSeconds < 60 || it.LengthSeconds > 3600) {
+			continue
+		}
+		lower := strings.ToLower(title)
+		if isNonFootballNoise(lower) {
+			continue
+		}
+		if !containsHighlightCue(lower) {
+			continue
+		}
+		pubUTC := now.UTC()
+		if it.Published > 0 {
+			pubUTC = time.Unix(it.Published, 0).UTC()
+		}
+		pubDay := time.Date(pubUTC.Year(), pubUTC.Month(), pubUTC.Day(), 0, 0, 0, 0, time.UTC)
+		league := inferHighlightLeague(lower, defaultLeague)
+		lowerLeague := strings.ToLower(league)
+		isEPL := strings.Contains(lowerLeague, "premier league")
+		isUCL := strings.Contains(lowerLeague, "champions league")
+		channel := strings.TrimSpace(it.Author)
+		if channel == "" {
+			channel = "Official Broadcast"
+		}
+		thumb := "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg"
+		for _, t := range it.VideoThumbnails {
+			if (t.Quality == "maxres" || t.Quality == "sddefault" || t.Quality == "high") && strings.HasPrefix(t.URL, "http") {
+				thumb = t.URL
+				break
+			}
+		}
+		watchURL := "https://www.youtube.com/watch?v=" + vid
+		embedURL := "https://www.youtube-nocookie.com/embed/" + vid + "?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3"
+		out = append(out, MatchHighlight{
+			ID:          "hl_" + vid,
+			Title:       title,
+			League:      league,
+			Channel:     channel,
+			PublishedAt: pubUTC.Format(time.RFC3339),
+			DateLabel:   pubUTC.Format("02 Jan 2006"),
+			DaysAgo:     calcDaysAgo(pubDay, now),
+			IsExtended:  strings.Contains(lower, "extended"),
+			IsEPL:       isEPL,
+			IsUCL:       isUCL,
+			VideoID:     vid,
+			EmbedURL:    embedURL,
+			WatchURL:    watchURL,
+			Thumbnail:   thumb,
+			Mirrors: []ReplayMirror{{
+				Label:    channel + " • HD",
+				Host:     "youtube",
+				Language: "en",
+				URL:      watchURL,
+				EmbedURL: embedURL,
+				Provider: ProviderYouTubeHL,
+			}},
+			Provider:    ProviderYouTubeHL,
+			PublishedTs: pubUTC.Unix(),
+		})
+	}
+	return out
+}
+
+func containsHighlightCue(lower string) bool {
+	return strings.Contains(lower, "highlight") ||
+		strings.Contains(lower, "extended") ||
+		strings.Contains(lower, "all goals")
+}
+
+func isNonFootballNoise(lower string) bool {
+	for _, bad := range []string{
+		"nfl", "nba", "nhl", "mlb", "ncaa football", "touchdown", "quarterback",
+		"nascar", "indycar", "pga tour", "formula 1", "wwe", "ufc", "cricket",
+	} {
+		if strings.Contains(lower, bad) {
+			return true
+		}
+	}
+	return false
 }
 
 func containsSoccerHint(text string) bool {

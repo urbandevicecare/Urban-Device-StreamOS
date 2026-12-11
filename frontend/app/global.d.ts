@@ -15,6 +15,7 @@ export interface AndroidHubBridge {
   tapPlayerCenter?: () => void
   getStreamOsUrl?: () => string
   configureStreamOsUrl?: () => void
+  resolveSportsReplayStream?: (rawUrl: string) => string
 }
 
 declare global {

@@ -55,6 +55,7 @@ export default function WatchPlayerView({
   const [adminBusy, setAdminBusy] = useState<boolean>(false)
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
   const [adminNotice, setAdminNotice] = useState<string>('')
+  const [mirrorSwitchNote, setMirrorSwitchNote] = useState<string>('')
   const [channelEpgSlots, setChannelEpgSlots] = useState<EpgSlotDTO[]>([])
   const [watchedEpKeys, setWatchedEpKeys] = useState<string[]>([])
   const [nextUnwatchedEp, setNextUnwatchedEp] = useState<{ season: number; episode: number } | null>(null)
@@ -110,13 +111,70 @@ export default function WatchPlayerView({
     setMirrorTypes([])
     setActiveMirrorIdx(0)
     setErrorMsg('')
+    setMirrorSwitchNote('')
     retriedAhRef.current = false
 
-    // Resolve Full Match Replays to ad-free direct MP4/HLS streams first (fallback to sandboxed iframe)
+    // Resolve Sports Replays, Live Fixtures, & Multi-Server Highlights in parallel
+    // Priority: Direct AD-FREE MP4/HLS (backend or TV residential hub) -> Sandboxed Embed fallback
     if (!initial.streamUrl && initial.sportsReplayMirrors && initial.sportsReplayMirrors.length > 0) {
       let cancelled = false
       const run = async () => {
         setResolving(true)
+        const candidates = (initial.sportsReplayMirrors ?? []).slice(0, 5)
+        const tryAndroidNative = (rawUrl: string): Array<{ label: string; streamType: 'hls' | 'direct_url'; url: string }> => {
+          try {
+            if (typeof window === 'undefined' || typeof window.AndroidHub?.resolveSportsReplayStream !== 'function') {
+              return []
+            }
+            const raw = window.AndroidHub.resolveSportsReplayStream(rawUrl)
+            if (!raw) return []
+            const parsed = JSON.parse(raw) as { ok?: boolean; parts?: Array<{ label?: string; streamType?: string; url?: string }> }
+            if (!parsed.ok || !Array.isArray(parsed.parts)) return []
+            return parsed.parts
+              .filter((p) => Boolean(p.url))
+              .map((p) => ({
+                label: p.label || 'TV Direct',
+                streamType: p.streamType === 'hls' ? 'hls' : 'direct_url',
+                url: p.url!,
+              }))
+          } catch {
+            return []
+          }
+        }
+
+        const resolvedList = await Promise.all(
+          candidates.map(async (m) => {
+            // Handle YouTube highlight mirror when videoId is known
+            const ytMatch = m.url.match(/[?&]v=([a-zA-Z0-9_-]{6,20})/) || m.embedUrl.match(/\/embed\/([a-zA-Z0-9_-]{6,20})/)
+            if (ytMatch && (m.url.includes('youtube.com') || m.embedUrl.includes('youtube'))) {
+              try {
+                const hlRes = await ApiClient.resolveSportsHighlightStream(ytMatch[1])
+                if (hlRes.ok && hlRes.parts?.length) {
+                  return { mirror: m, parts: hlRes.parts }
+                }
+              } catch {
+                // Fall back to embedUrl
+              }
+              return { mirror: m, parts: [] }
+            }
+
+            try {
+              const res = await ApiClient.resolveSportsReplayStream(m.url)
+              if (res.ok && Array.isArray(res.parts) && res.parts.length > 0) {
+                return { mirror: m, parts: res.parts }
+              }
+            } catch {
+              // Try native Android TV residential resolver if backend datacenter IP was blocked
+            }
+            const nativeParts = tryAndroidNative(m.url)
+            if (nativeParts.length > 0) {
+              return { mirror: m, parts: nativeParts }
+            }
+            return { mirror: m, parts: [] }
+          }),
+        )
+
+        if (cancelled) return
         const directUrls: string[] = []
         const directTypes: Array<'iframe' | 'hls' | 'direct_url' | 'video'> = []
         const directLabels: string[] = []
@@ -124,39 +182,28 @@ export default function WatchPlayerView({
         const fallbackTypes: Array<'iframe' | 'hls' | 'direct_url' | 'video'> = []
         const fallbackLabels: string[] = []
 
-        for (const m of initial.sportsReplayMirrors ?? []) {
-          try {
-            const res = await ApiClient.resolveSportsReplayStream(m.url)
-            if (cancelled) return
-            if (res.ok && Array.isArray(res.parts) && res.parts.length > 0) {
-              for (const part of res.parts) {
-                directUrls.push(part.url)
-                directTypes.push(part.streamType)
-                directLabels.push(res.parts.length > 1 ? `${m.label} (${part.label})` : m.label)
-              }
-              if (directUrls.length >= 2) break
-            } else if (m.embedUrl) {
-              fallbackUrls.push(m.embedUrl)
-              fallbackTypes.push('iframe')
-              fallbackLabels.push(`${m.label} (Embed)`)
+        for (const item of resolvedList) {
+          const { mirror: m, parts } = item
+          if (parts.length > 0) {
+            for (const part of parts) {
+              directUrls.push(part.url)
+              directTypes.push(part.streamType)
+              directLabels.push(parts.length > 1 ? `${m.label} (${part.label})` : m.label)
             }
-          } catch {
-            if (m.embedUrl) {
-              fallbackUrls.push(m.embedUrl)
-              fallbackTypes.push('iframe')
-              fallbackLabels.push(`${m.label} (Embed)`)
-            }
+          } else if (m.embedUrl && !m.embedUrl.startsWith('camel-match://')) {
+            fallbackUrls.push(m.embedUrl)
+            fallbackTypes.push('iframe')
+            fallbackLabels.push(m.label)
           }
         }
 
-        if (cancelled) return
         const allUrls = [...directUrls, ...fallbackUrls]
         const allTypes = [...directTypes, ...fallbackTypes]
         const allLabels = [...directLabels, ...fallbackLabels]
 
         setResolving(false)
         if (allUrls.length === 0) {
-          setErrorMsg('No playable replay stream available for this match right now.')
+          setErrorMsg('No active stream available for this match yet — try Check New or another fixture.')
           return
         }
         setMirrors(allUrls)
@@ -592,7 +639,15 @@ export default function WatchPlayerView({
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
     if (mirrors.length > activeMirrorIdx + 1) {
-      selectMirror(activeMirrorIdx + 1)
+      const nextIdx = activeMirrorIdx + 1
+      const nextLabel = playerState.mirrorLabels?.[nextIdx] || `Server ${nextIdx + 1}`
+      setMirrorSwitchNote(
+        reason === 'buffering_stalled'
+          ? `Server ${activeMirrorIdx + 1} buffered too long — switched to ${nextLabel}`
+          : `Server ${activeMirrorIdx + 1} unavailable — switched to ${nextLabel}`,
+      )
+      setErrorMsg('')
+      selectMirror(nextIdx)
       return
     }
     if (!retriedAhRef.current && mediaItem?.provider === 'ah' && mediaItem.detailUrl) {
@@ -646,7 +701,8 @@ export default function WatchPlayerView({
             <div class="cinema-topbar-titles">
               <span class="cinema-now-title">{playerState.title}</span>
               <span class="cinema-now-sub">
-                {isLive && <span class="guide-time-pill live">● LIVE</span>} {playerState.subtitle}
+                {isLive && <span class="guide-time-pill live">● LIVE</span>}{' '}
+                {mirrorSwitchNote ? `${playerState.subtitle} • ${mirrorSwitchNote}` : playerState.subtitle}
               </span>
             </div>
           </div>
@@ -672,18 +728,21 @@ export default function WatchPlayerView({
               </>
             )}
             {mirrors.length > 1 && (
-              <div class="filter-pill" aria-label="Server mirrors">
+              <select
+                class="tv-filter-select cinema-server-select"
+                aria-label="Select server"
+                value={String(activeMirrorIdx)}
+                onChange={(e) => {
+                  setMirrorSwitchNote('')
+                  selectMirror(Number((e.target as HTMLSelectElement).value))
+                }}
+              >
                 {mirrors.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    class={`filter-btn${activeMirrorIdx === idx ? ' active' : ''}`}
-                    onClick={() => selectMirror(idx)}
-                  >
-                    {playerState.mirrorLabels?.[idx] || `Server ${idx + 1}`}
-                  </button>
+                  <option key={idx} value={String(idx)}>
+                    {`Server ${idx + 1}: ${playerState.mirrorLabels?.[idx] || `Mirror ${idx + 1}`}`}
+                  </option>
                 ))}
-              </div>
+              </select>
             )}
             <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
               {tvFullscreen ? 'Cinema View' : 'Fullscreen'}

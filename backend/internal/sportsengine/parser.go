@@ -171,6 +171,11 @@ type wpPost struct {
 	Content struct {
 		Rendered string `json:"rendered"`
 	} `json:"content"`
+	Embedded struct {
+		FeaturedMedia []struct {
+			SourceURL string `json:"source_url"`
+		} `json:"wp:featuredmedia"`
+	} `json:"_embedded"`
 }
 
 type wpCategory struct {
@@ -221,6 +226,10 @@ func ParseBackupWPPosts(rawJSON string, catMap map[int]string, now time.Time) []
 			continue
 		}
 		sortMirrors(mirrors)
+		coverURL := ""
+		if len(post.Embedded.FeaturedMedia) > 0 {
+			coverURL = strings.TrimSpace(post.Embedded.FeaturedMedia[0].SourceURL)
+		}
 
 		out = append(out, MatchReplay{
 			ID:         buildReplayID(title, parsedDate),
@@ -232,6 +241,7 @@ func ParseBackupWPPosts(rawJSON string, catMap map[int]string, now time.Time) []
 			Provider:   ProviderBackup,
 			Languages:  orderedLanguages(langSet),
 			Mirrors:    mirrors,
+			CoverURL:   coverURL,
 			SourcePage: strings.TrimSpace(post.Link),
 			MatchEpoch: parsedDate.Unix(),
 			RowOrder:   len(posts) - idx,
@@ -367,12 +377,16 @@ func isDoodCloneHost(host string) bool {
 
 func friendlyHostName(host string) string {
 	switch {
+	case strings.Contains(host, "camel"):
+		return "Camel Stream"
 	case isDoodCloneHost(host):
 		return "DoodStream"
 	case strings.Contains(host, "vidara"):
 		return "Vidara"
 	case strings.Contains(host, "mixdrop") || strings.Contains(host, "mxdrop"):
 		return "Mixdrop"
+	case strings.Contains(host, "vixeo"):
+		return "Vixeo"
 	case strings.Contains(host, "streamruby"):
 		return "StreamRuby"
 	case strings.Contains(host, "ok.ru"):
@@ -390,16 +404,21 @@ func friendlyHostName(host string) string {
 func mirrorHostPriority(host string) int {
 	lower := strings.ToLower(host)
 	switch {
-	case isDoodCloneHost(lower):
+	case strings.Contains(lower, "camel"):
 		return 0
-	case strings.Contains(lower, "mixdrop") || strings.Contains(lower, "mxdrop"):
-		return 1
 	case strings.Contains(lower, "ok.ru") || strings.Contains(lower, "dailymotion"):
+		return 0
+	case strings.Contains(lower, "vidara") || strings.Contains(lower, "goqbiq"):
 		return 1
-	case strings.Contains(lower, "vidara"):
+	case strings.Contains(lower, "mixdrop") || strings.Contains(lower, "mxdrop"):
 		return 2
-	case strings.Contains(lower, "streamruby"):
+	case strings.Contains(lower, "vixeo"):
+		return 3
+	case isDoodCloneHost(lower):
+		// Dood clones reject sandboxed desktop iframes when direct extraction fails on VPS IPs.
 		return 4
+	case strings.Contains(lower, "streamruby"):
+		return 5
 	default:
 		return 3
 	}
@@ -517,8 +536,20 @@ func calcDaysAgo(matchDay time.Time, now time.Time) int {
 func canonicalMatchKey(title string, matchDate string) string {
 	norm := strings.ToLower(strings.TrimSpace(title))
 	norm = nonAlphaNumRe.ReplaceAllString(norm, " ")
-	norm = strings.Join(strings.Fields(norm), "-")
-	return norm + "|" + matchDate
+	var tokens []string
+	for _, w := range strings.Fields(norm) {
+		switch w {
+		case "hotspur", "fc", "afc", "cf", "ac", "sc", "united", "city":
+			if w == "united" || w == "city" {
+				tokens = append(tokens, w)
+			}
+		case "v":
+			tokens = append(tokens, "vs")
+		default:
+			tokens = append(tokens, w)
+		}
+	}
+	return strings.Join(tokens, "-") + "|" + matchDate
 }
 
 func buildReplayID(title string, matchDay time.Time) string {
@@ -559,6 +590,18 @@ func MergeAndRankReplays(primary []MatchReplay, backup []MatchReplay) []MatchRep
 		}
 		if (existing.League == "" || existing.League == "Football") && item.League != "" {
 			existing.League = item.League
+		}
+		if existing.CoverURL == "" && item.CoverURL != "" {
+			existing.CoverURL = item.CoverURL
+		}
+		if existing.HomeLogo == "" && item.HomeLogo != "" {
+			existing.HomeLogo = item.HomeLogo
+		}
+		if existing.AwayLogo == "" && item.AwayLogo != "" {
+			existing.AwayLogo = item.AwayLogo
+		}
+		if existing.CompetitionLogo == "" && item.CompetitionLogo != "" {
+			existing.CompetitionLogo = item.CompetitionLogo
 		}
 		sortMirrors(existing.Mirrors)
 		existing.Languages = orderedLanguages(langSet)

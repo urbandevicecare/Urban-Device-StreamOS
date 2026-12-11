@@ -196,6 +196,10 @@ export interface MatchReplayDTO {
   provider: string
   languages: string[]
   mirrors: ReplayMirrorDTO[]
+  coverUrl?: string
+  homeLogo?: string
+  awayLogo?: string
+  competitionLogo?: string
   sourcePage?: string
 }
 
@@ -208,10 +212,41 @@ export interface MatchHighlightDTO {
   dateLabel: string
   daysAgo: number
   isExtended: boolean
+  isEpl?: boolean
+  isUcl?: boolean
   videoId?: string
   embedUrl: string
   watchUrl: string
   thumbnail?: string
+  homeLogo?: string
+  awayLogo?: string
+  competitionLogo?: string
+  mirrors?: ReplayMirrorDTO[]
+  provider: string
+}
+
+export interface MatchFixtureDTO {
+  id: string
+  title: string
+  homeTeam: string
+  awayTeam: string
+  homeLogo?: string
+  awayLogo?: string
+  competition: string
+  competitionId?: string
+  competitionLogo?: string
+  coverUrl?: string
+  matchTime: number
+  kickoffIso: string
+  dateLabel: string
+  timeLabel: string
+  isLive: boolean
+  isEpl?: boolean
+  isUcl?: boolean
+  statusText: string
+  scoreText?: string
+  priorityScore: number
+  mirrors?: ReplayMirrorDTO[]
   provider: string
 }
 
@@ -219,6 +254,7 @@ export interface SportsReplaysResponseDTO {
   ok: boolean
   replays: MatchReplayDTO[]
   highlights: MatchHighlightDTO[]
+  fixtures?: MatchFixtureDTO[]
   leagues: string[]
   source: string
   updatedAt?: string

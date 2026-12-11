@@ -4,6 +4,7 @@ import type {
   AuthMeResponse,
   EpgRowDTO,
   LiveChannelDTO,
+  MatchFixtureDTO,
   MatchHighlightDTO,
   MatchReplayDTO,
   SportsReplaysResponseDTO,
@@ -27,6 +28,7 @@ export function getBrowseProps() {
     liveEpgRows: [] as EpgRowDTO[],
     matchReplays: [] as MatchReplayDTO[],
     matchHighlights: [] as MatchHighlightDTO[],
+    matchFixtures: [] as MatchFixtureDTO[],
     replayLeagues: [] as string[],
     tvGuidePrograms: [] as TvGuideProgram[],
     initialContinueWatching: [] as ContinueWatchingItem[],
@@ -67,7 +69,7 @@ export async function loadBrowseProps(c: Context) {
     fetchJson<{ ok?: boolean; channels?: LiveChannelDTO[] }>('/api/v1/livetv/channels?limit=120'),
     fetchJson<{ ok?: boolean; rows?: EpgRowDTO[] }>('/api/v1/livetv/epg'),
     fetchJson<AuthMeResponse>('/api/v1/auth/me'),
-    fetchJson<SportsReplaysResponseDTO>('/api/v1/sports/replays?limit=60'),
+    fetchJson<SportsReplaysResponseDTO>('/api/v1/sports/replays?limit=120'),
   ])
 
   const liveCatalog = catRes?.items && catRes.items.length > 0 ? catRes.items : base.catalog
@@ -125,6 +127,7 @@ export async function loadBrowseProps(c: Context) {
     liveEpgRows,
     matchReplays: replaysRes?.ok && Array.isArray(replaysRes.replays) ? replaysRes.replays : [],
     matchHighlights: replaysRes?.ok && Array.isArray(replaysRes.highlights) ? replaysRes.highlights : [],
+    matchFixtures: replaysRes?.ok && Array.isArray(replaysRes.fixtures) ? replaysRes.fixtures : [],
     replayLeagues: replaysRes?.ok && Array.isArray(replaysRes.leagues) ? replaysRes.leagues : [],
     initialContinueWatching: initialCw,
     initialMyList,

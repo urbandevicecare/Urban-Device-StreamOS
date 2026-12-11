@@ -713,6 +713,11 @@ class MainActivity : Activity() {
                 }
             }
         }
+
+        @JavascriptInterface
+        fun resolveSportsReplayStream(rawUrl: String): String {
+            return SportsStreamResolver.resolve(rawUrl)
+        }
     }
 
     private fun deliverHubCallback(callbackId: String, jsonPayload: String) {

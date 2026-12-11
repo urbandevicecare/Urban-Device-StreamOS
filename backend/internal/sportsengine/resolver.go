@@ -144,6 +144,29 @@ func resolveRelativeURL(base *url.URL, ref string) string {
 // (DoodStream/My3Cloud/Playmogo, Mixdrop/Mxdrop, Vidara/Goqbiqgfas).
 func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySecret string) StreamResolveResult {
 	cleanURL := strings.TrimSpace(rawURL)
+	if strings.HasPrefix(cleanURL, "camel-match://") || strings.Contains(strings.ToLower(cleanURL), "camel4.live") {
+		resolveCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+		defer cancel()
+		mirrors, _, err := ResolveCamelFixtureStreams(resolveCtx, cleanURL)
+		if err != nil || len(mirrors) == 0 {
+			errMsg := "camel1 live stream unavailable"
+			if err != nil {
+				errMsg = err.Error()
+			}
+			return StreamResolveResult{Ok: false, Error: errMsg}
+		}
+		parts := make([]ResolvedStreamPart, 0, len(mirrors))
+		for _, m := range mirrors {
+			parts = append(parts, ResolvedStreamPart{
+				Label:      m.Label,
+				StreamType: "hls",
+				Upstream:   m.EmbedURL,
+				Referer:    CamelReferer,
+			})
+		}
+		return signParts(parts, proxySecret)
+	}
+
 	parsed, err := url.Parse(cleanURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return StreamResolveResult{Ok: false, Error: "invalid replay URL"}
@@ -159,16 +182,20 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		}
 	}
 
+	// Keep datacenter direct-host extraction tight so blocked hosts fail over to sandboxed iframe immediately.
+	resolveCtx, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+	defer cancel()
+
 	host := strings.ToLower(parsed.Hostname())
 	var parts []ResolvedStreamPart
 
 	switch {
 	case isDoodCloneHost(host):
-		parts = e.resolveDoodCloneStream(ctx, parsed)
+		parts = e.resolveDoodCloneStream(resolveCtx, parsed)
 	case strings.Contains(host, "mixdrop") || strings.Contains(host, "mxdrop"):
-		parts = e.resolveMixdropStream(ctx, parsed)
+		parts = e.resolveMixdropStream(resolveCtx, parsed)
 	case strings.Contains(host, "vidara") || strings.Contains(host, "goqbiqgfas"):
-		parts = e.resolveVidaraStream(ctx, parsed)
+		parts = e.resolveVidaraStream(resolveCtx, parsed)
 	}
 
 	if len(parts) == 0 {
@@ -449,7 +476,7 @@ func (e *Engine) resolveSingleVidaraFile(ctx context.Context, pageURL *url.URL, 
 	req.Header.Set("Referer", embedURL)
 	req.Header.Set("Origin", embParsed.Scheme+"://"+embParsed.Host)
 
-	client := &http.Client{Timeout: httpTimeout}
+	client := &http.Client{Timeout: 2500 * time.Millisecond}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil
@@ -465,7 +492,7 @@ func (e *Engine) resolveSingleVidaraFile(ctx context.Context, pageURL *url.URL, 
 	var payload struct {
 		StreamingURL string `json:"streaming_url"`
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil || payload.StreamingURL == "" {
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload.StreamingURL == "" {
 		return nil
 	}
 
@@ -506,7 +533,7 @@ func (e *Engine) ResolveHighlightStream(ctx context.Context, videoID string, pro
 		return StreamResolveResult{Ok: false, Error: "yt-dlp not installed"}
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	cmdCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	watchURL := "https://www.youtube.com/watch?v=" + id
 	cmd := exec.CommandContext(
@@ -514,6 +541,7 @@ func (e *Engine) ResolveHighlightStream(ctx context.Context, videoID string, pro
 		ytDlpPath,
 		"-g",
 		"-f", "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best",
+		"--extractor-args", "youtube:player_client=tv_downgraded,web_embedded,mweb,android_vr",
 		"--no-playlist",
 		"--no-warnings",
 		watchURL,
