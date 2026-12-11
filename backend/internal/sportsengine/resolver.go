@@ -387,6 +387,11 @@ func (e *Engine) resolveStreamRubyStream(ctx context.Context, parsed *url.URL) [
 		return nil
 	}
 	streamURL := strings.TrimSpace(m[1])
+	// Verify CDN accessibility from this backend IP before returning; datacenter IPs are sometimes 403-blocked
+	// on StreamRuby edge nodes (while residential Android TV devices still extract natively via AndroidHub).
+	if body, checkErr := e.fetcher(ctx, streamURL, map[string]string{"Referer": refererBase}); checkErr != nil || !strings.Contains(body, "#EXTM3U") {
+		return nil
+	}
 	streamType := "hls"
 	if strings.Contains(strings.ToLower(streamURL), ".mp4") && !strings.Contains(strings.ToLower(streamURL), ".m3u8") {
 		streamType = "direct_url"

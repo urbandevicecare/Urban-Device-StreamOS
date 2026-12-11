@@ -254,6 +254,8 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 			return mixdropHTML, nil
 		case "https://streamruby.com/ofevtokejzpa.html":
 			return `sources: [{file:"https://cdn.streamruby.net/hls2/master.m3u8?t=abc"}]`, nil
+		case "https://cdn.streamruby.net/hls2/master.m3u8?t=abc":
+			return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\nseg.m3u8\n", nil
 		case "https://vixeo.io/e/Fp6wGSUinErD":
 			streamURL := "https://cdn.zfs-bucket.online/secure/Fp6wGSUinErD/video.mp4/index.m3u8?server_id=3"
 			rev := make([]byte, len(streamURL))
