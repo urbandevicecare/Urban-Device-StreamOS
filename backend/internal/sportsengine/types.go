@@ -3,12 +3,16 @@ package sportsengine
 const (
 	PrimaryCSVURL       = "https://raspy-sea-269e.adebayoor.workers.dev/api/ana.csv"
 	PrimaryReferer      = "https://fullmatchreplays.net/"
-	BackupPostsAPIURL   = "https://fullmatchshows.com/wp-json/wp/v2/posts?per_page=35&_embed=wp:featuredmedia"
+	BackupPostsAPIURL   = "https://fullmatchshows.com/wp-json/wp/v2/posts?per_page=60&_embed=wp:featuredmedia"
 	BackupCategoriesURL = "https://fullmatchshows.com/wp-json/wp/v2/categories?per_page=100&_fields=id,name,slug"
 	BackupReferer       = "https://fullmatchshows.com/"
 	CamelHomeMatchURL   = "https://api.cameltv.live/camel-service/ee/sports_live/home_match"
 	CamelEPLLeagueURL   = "https://www.camel1.tv/r/league/English%20Premier%20League"
 	CamelUCLLeagueURL   = "https://www.camel1.tv/r/league/UEFA%20Champions%20League"
+	CamelLaLigaURL      = "https://www.camel1.tv/r/league/Spanish%20La%20Liga"
+	CamelBundesligaURL  = "https://www.camel1.tv/r/league/German%20Bundesliga"
+	CamelSerieAURL      = "https://www.camel1.tv/r/league/Italian%20Serie%20A"
+	CamelLigue1URL      = "https://www.camel1.tv/r/league/French%20Ligue%201"
 	CamelReferer        = "https://www.camel1.tv/"
 	InvidiousAPIBase    = "https://yt.chocolatemoo53.com"
 

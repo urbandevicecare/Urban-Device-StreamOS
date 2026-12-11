@@ -152,14 +152,16 @@ func TestLoadReplaysMergesBackupAndFallsBackWhenPrimaryDown(t *testing.T) {
 
 func TestCamelFixturesEPLPriorityAndCovers(t *testing.T) {
 	now := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
-	homeMatchJSON := `{
+	soonUnix := now.Add(10 * time.Minute).Unix()
+	laterUnix := now.Add(25 * time.Minute).Unix()
+	homeMatchJSON := fmt.Sprintf(`{
 		"status": 200,
 		"data": {
 			"living_group": [
 				{
 					"competition": {"id":"comp-aus","name_en":"Australia W-League","logo":"https://img.thesports.com/comp/aus.png"},
 					"match": [{
-						"id": "aus1", "match_time": 1796976000, "status_id": 2,
+						"id": "aus1", "match_time": %d, "status_id": 2,
 						"home_scores": [1], "away_scores": [0],
 						"coverage": {"has_stream": 1, "mlive": 1},
 						"home_team": {"name_en": "Sydney W", "logo": "https://img.thesports.com/t/syd.png"},
@@ -171,22 +173,32 @@ func TestCamelFixturesEPLPriorityAndCovers(t *testing.T) {
 				{
 					"competition": {"id":"jednm9whz0ryox8","name_en":"English Premier League","logo":"https://img.thesports.com/comp/epl.png"},
 					"match": [{
-						"id": "epl1", "match_time": 1796990400, "status_id": 1,
+						"id": "epl1", "match_time": %d, "status_id": 1,
 						"coverage": {"has_stream": 1, "mlive": 1},
 						"home_team": {"name_en": "Arsenal", "logo": "https://img.thesports.com/t/ars.png"},
 						"away_team": {"name_en": "Chelsea", "logo": "https://img.thesports.com/t/che.png"}
+					},{
+						"id": "epl_far", "match_time": %d, "status_id": 1,
+						"coverage": {"has_stream": 1, "mlive": 1},
+						"home_team": {"name_en": "Liverpool", "logo": "https://img.thesports.com/t/liv.png"},
+						"away_team": {"name_en": "Everton", "logo": "https://img.thesports.com/t/eve.png"}
 					}]
 				}
 			]
 		}
-	}`
+	}`, now.Unix(), soonUnix, laterUnix)
 
 	fixtures, crests := ParseCamelHomeMatchJSON(homeMatchJSON, now)
 	if len(fixtures) != 2 {
-		t.Fatalf("expected 2 parsed fixtures, got %d", len(fixtures))
+		t.Fatalf("expected 2 live/<=15m fixtures (excluding +25m kickoff), got %d", len(fixtures))
 	}
-	if !fixtures[0].IsEPL || fixtures[0].Title != "Arsenal vs Chelsea" {
-		t.Fatalf("expected EPL fixture prioritized #1, got %+v", fixtures[0])
+	if !fixtures[0].IsEPL || fixtures[0].Title != "Arsenal vs Chelsea" || fixtures[0].StatusText != "IN 10 MIN" {
+		t.Fatalf("expected EPL fixture <=15m prioritized #1 with IN 10 MIN, got %+v", fixtures[0])
+	}
+	// Verify +25m Liverpool/Everton crests were STILL indexed for replays even though far fixture is excluded!
+	hlFar, alFar, _ := LookupTeamCrestsForTitle("Liverpool vs Everton", crests)
+	if hlFar == "" || alFar == "" {
+		t.Fatalf("expected crest lookup hit for excluded >30m fixture, got hl=%q al=%q", hlFar, alFar)
 	}
 	if !strings.Contains(fixtures[0].HomeLogo, "img.cameltv.live/t/ars.png") {
 		t.Fatalf("expected normalized cameltv team logo, got %q", fixtures[0].HomeLogo)
@@ -282,6 +294,9 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 	vixRes := eng.ResolveReplayStream(context.Background(), "https://vixeo.io/e/Fp6wGSUinErD", secret)
 	if !vixRes.Ok || len(vixRes.Parts) != 1 || vixRes.Parts[0].StreamType != "hls" {
 		t.Fatalf("expected HLS stream from Vixeo, got %+v", vixRes)
+	}
+	if !strings.HasPrefix(vixRes.Parts[0].URL, "https://cdn.zfs-bucket.online/") {
+		t.Fatalf("expected direct zero-proxy CDN URL from Vixeo, got %q", vixRes.Parts[0].URL)
 	}
 
 	// Verify HMAC signature validation & HLS playlist rewriting

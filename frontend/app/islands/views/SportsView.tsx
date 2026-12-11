@@ -1,5 +1,5 @@
 import { useState } from 'hono/jsx'
-import type { LiveChannelDTO, MatchFixtureDTO, MatchHighlightDTO, MatchReplayDTO } from '../../data/apiClient'
+import { isFixtureLiveOrStartingSoon, type LiveChannelDTO, type MatchFixtureDTO, type MatchHighlightDTO, type MatchReplayDTO } from '../../data/apiClient'
 import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
@@ -56,7 +56,9 @@ export default function SportsView({
 
   const hasLiveFeeds = liveSportsChannels.length > 0
 
-  const filteredFixtures = matchFixtures.filter((fx) => {
+  const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
+
+  const filteredFixtures = activeFixtures.filter((fx) => {
     if (fixtureFilter === 'live') return fx.isLive
     if (fixtureFilter === 'epl') return Boolean(fx.isEpl)
     if (fixtureFilter === 'ucl') return Boolean(fx.isUcl)
@@ -114,7 +116,7 @@ export default function SportsView({
     return true
   })
 
-  const featuredFixture = matchFixtures.find((fx) => fx.isLive && fx.isEpl) ?? matchFixtures.find((fx) => fx.isLive) ?? matchFixtures.find((fx) => fx.isEpl) ?? matchFixtures[0]
+  const featuredFixture = activeFixtures.find((fx) => fx.isLive && fx.isEpl) ?? activeFixtures.find((fx) => fx.isLive) ?? activeFixtures.find((fx) => fx.isEpl) ?? activeFixtures[0]
   const featuredChannel = liveSportsChannels[0]
 
   const launchFixture = (fx: MatchFixtureDTO) => {
@@ -267,13 +269,13 @@ export default function SportsView({
         </section>
       )}
 
-      {/* Live & Upcoming Football (EPL Prioritized #1) */}
-      {matchFixtures.length > 0 && (
+      {/* Live & Starting Soon Football (EPL Prioritized #1 — Live or <=30m Kickoff) */}
+      {activeFixtures.length > 0 && (
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">PREMIER LEAGUE PRIORITY • CAMEL1 LIVE &amp; UPCOMING</div>
-              <h2 class="section-title">Live &amp; Upcoming Matches ({filteredFixtures.length})</h2>
+              <div class="eyebrow-tag">PREMIER LEAGUE PRIORITY • LIVE &amp; KICKOFF WITHIN 15 MIN</div>
+              <h2 class="section-title">Live &amp; Starting Soon ({filteredFixtures.length})</h2>
             </div>
             <FilterSelect
               label="Filter Matches"

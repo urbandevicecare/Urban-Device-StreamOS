@@ -1752,7 +1752,7 @@ input:focus-visible,
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.44;
+  opacity: 0.72;
   transform: scale(1.03);
   transition: opacity 0.25s ease, transform 0.35s ease;
   pointer-events: none;
@@ -1760,14 +1760,14 @@ input:focus-visible,
 
 .match-poster-card:hover .match-poster-bg,
 .match-poster-card:focus-visible .match-poster-bg {
-  opacity: 0.56;
+  opacity: 0.85;
   transform: scale(1.08);
 }
 
 .match-poster-scrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(8, 10, 15, 0.34) 0%, rgba(8, 10, 15, 0.78) 58%, rgba(8, 10, 15, 0.94) 100%);
+  background: linear-gradient(180deg, rgba(8, 10, 15, 0.16) 0%, rgba(8, 10, 15, 0.68) 54%, rgba(8, 10, 15, 0.94) 100%);
   pointer-events: none;
 }
 
@@ -4255,4 +4255,84 @@ html.tv-mode .match-poster-card:focus .match-poster-scrim {
 html.tv-mode .match-poster-card:focus-visible *,
 html.tv-mode .match-poster-card:focus * {
   color: #0f0f0f !important;
+}
+
+/* Kickoff Friendly Waiting Stage + Auto-Poll Overlay */
+.kickoff-wait-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  overflow: hidden;
+  background: radial-gradient(circle at 50% 35%, rgba(22, 163, 74, 0.22) 0%, #090b10 74%);
+}
+
+.kickoff-wait-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.22;
+  filter: blur(8px) saturate(1.2);
+  pointer-events: none;
+}
+
+.kickoff-wait-card {
+  position: relative;
+  z-index: 2;
+  max-width: 540px;
+  width: 100%;
+  padding: 28px 30px;
+  border-radius: 20px;
+  background: rgba(14, 17, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(14px);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.kickoff-ball-bounce {
+  font-size: 46px;
+  line-height: 1;
+  animation: kickoffBounce 1.3s ease-in-out infinite;
+}
+
+@keyframes kickoffBounce {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  50% { transform: translateY(-10px) rotate(16deg); }
+}
+
+.kickoff-wait-title {
+  margin: 0;
+  font-size: clamp(20px, 2.4vw, 26px);
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.kickoff-wait-sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.kickoff-wait-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(22, 163, 74, 0.18);
+  border: 1px solid rgba(22, 163, 74, 0.45);
+  color: #86efac;
+  font-size: 12.5px;
+  font-weight: 700;
 }

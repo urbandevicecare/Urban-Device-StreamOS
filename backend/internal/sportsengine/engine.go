@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	replaysCacheKey = "sports:replays:v3"
-	replaysTTL      = 10 * time.Minute
+	replaysCacheKey = "sports:replays:v5"
+	replaysTTL      = 3 * time.Minute
 	httpTimeout     = 10 * time.Second
 	browserUA       = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
@@ -176,14 +176,23 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	go func() {
 		defer wg.Done()
 		var cWg sync.WaitGroup
-		eplComp := camelCompetition{ID: "jednm9whz0ryox8", Name: "Premier League", NameEn: "English Premier League", Logo: "https://img.cameltv.live/football/competition/ec6a685bcbc7413d9165918787e889fd.png"}
-		uclComp := camelCompetition{ID: "z8yomo4h7wq0j6l", Name: "UEFA Champions League", NameEn: "UEFA Champions League", Logo: "https://img.cameltv.live/football/competition/631756c938574d2095e62448ec2e741b.png"}
+		leaguePages := []struct {
+			URL  string
+			Comp camelCompetition
+		}{
+			{CamelEPLLeagueURL, camelCompetition{ID: "jednm9whz0ryox8", Name: "Premier League", NameEn: "English Premier League", Logo: "https://img.cameltv.live/football/competition/ec6a685bcbc7413d9165918787e889fd.png"}},
+			{CamelUCLLeagueURL, camelCompetition{ID: "z8yomo4h7wq0j6l", Name: "UEFA Champions League", NameEn: "UEFA Champions League", Logo: "https://img.cameltv.live/football/competition/631756c938574d2095e62448ec2e741b.png"}},
+			{CamelLaLigaURL, camelCompetition{ID: "vl7oqdehlyr510j", Name: "Spanish La Liga", NameEn: "Spanish La Liga", Logo: "https://img.cameltv.live/football/competition/3f3a136c558e4aefa30f173ea58e8490.png"}},
+			{CamelBundesligaURL, camelCompetition{ID: "gy0or5jhg6qwzv3", Name: "German Bundesliga", NameEn: "German Bundesliga", Logo: "https://img.cameltv.live/football/competition/6425566304b743839b13a431730cb77a.png"}},
+			{CamelSerieAURL, camelCompetition{ID: "4zp5rzghp5q82w1", Name: "Italian Serie A", NameEn: "Italian Serie A", Logo: "https://img.cameltv.live/football/competition/e9be1b3413d8414fb0656fc119d3aa70.png"}},
+			{CamelLigue1URL, camelCompetition{ID: "yl5ergphnzr8k0o", Name: "French Ligue 1", NameEn: "French Ligue 1", Logo: "https://img.cameltv.live/football/competition/9eb75fb2f2b44472a7eb63f7cc1b6a9a.png"}},
+		}
 		camelHeaders := map[string]string{
 			"Referer": CamelReferer,
 			"Origin":  strings.TrimSuffix(CamelReferer, "/"),
 		}
 
-		cWg.Add(3)
+		cWg.Add(1 + len(leaguePages))
 		go func() {
 			defer cWg.Done()
 			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
@@ -200,38 +209,25 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 				fxMu.Unlock()
 			}
 		}()
-		go func() {
-			defer cWg.Done()
-			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			raw, err := e.fetcher(cCtx, CamelEPLLeagueURL, camelHeaders)
-			if err != nil || raw == "" {
-				return
-			}
-			parsed, cr := ParseCamelLeagueSSRHTML(raw, eplComp, now)
-			mergeCrests(cr)
-			if len(parsed) > 0 {
-				fxMu.Lock()
-				fixtures = append(fixtures, parsed...)
-				fxMu.Unlock()
-			}
-		}()
-		go func() {
-			defer cWg.Done()
-			cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-			defer cancel()
-			raw, err := e.fetcher(cCtx, CamelUCLLeagueURL, camelHeaders)
-			if err != nil || raw == "" {
-				return
-			}
-			parsed, cr := ParseCamelLeagueSSRHTML(raw, uclComp, now)
-			mergeCrests(cr)
-			if len(parsed) > 0 {
-				fxMu.Lock()
-				fixtures = append(fixtures, parsed...)
-				fxMu.Unlock()
-			}
-		}()
+		for _, lp := range leaguePages {
+			cWg.Add(0) // already counted above
+			go func(pageURL string, comp camelCompetition) {
+				defer cWg.Done()
+				cCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+				defer cancel()
+				raw, err := e.fetcher(cCtx, pageURL, camelHeaders)
+				if err != nil || raw == "" {
+					return
+				}
+				parsed, cr := ParseCamelLeagueSSRHTML(raw, comp, now)
+				mergeCrests(cr)
+				if len(parsed) > 0 {
+					fxMu.Lock()
+					fixtures = append(fixtures, parsed...)
+					fxMu.Unlock()
+				}
+			}(lp.URL, lp.Comp)
+		}
 		cWg.Wait()
 	}()
 
@@ -418,6 +414,11 @@ func enrichReplaysAndHighlights(replays []MatchReplay, highlights []MatchHighlig
 		highlights[i].CompetitionLogo = cl
 		k := canonicalMatchTitleOnlyKey(highlights[i].Title)
 		if k != "" {
+			if highlights[i].Thumbnail == "" {
+				if c := coverByKey[k]; c != "" {
+					highlights[i].Thumbnail = c
+				}
+			}
 			if extra := replayMirrorsByKey[k]; len(extra) > 0 {
 				for _, m := range extra {
 					if m.Language == "en" {

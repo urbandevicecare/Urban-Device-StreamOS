@@ -261,6 +261,17 @@ export interface SportsReplaysResponseDTO {
   error?: string
 }
 
+/**
+ * Returns true only for football fixtures that are currently live or kick off within 15 minutes
+ * (plus a 15-minute grace window after scheduled kickoff in case a feed transitions late).
+ */
+export function isFixtureLiveOrStartingSoon(fx: MatchFixtureDTO, nowMs: number = Date.now()): boolean {
+  if (fx.isLive) return true
+  if (!fx.matchTime) return false
+  const diffSec = fx.matchTime - Math.floor(nowMs / 1000)
+  return diffSec >= -900 && diffSec <= 900
+}
+
 export interface SportsStreamPartDTO {
   label: string
   streamType: 'direct_url' | 'hls' | 'iframe'

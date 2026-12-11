@@ -41,18 +41,20 @@ var (
 )
 
 type ResolvedStreamPart struct {
-	Label      string `json:"label"`
-	StreamType string `json:"streamType"` // direct_url | hls | iframe
-	URL        string `json:"url"`
-	Upstream   string `json:"-"`
-	Referer    string `json:"-"`
+	Label        string `json:"label"`
+	StreamType   string `json:"streamType"` // direct_url | hls | iframe
+	URL          string `json:"url"`
+	Upstream     string `json:"-"`
+	Referer      string `json:"-"`
+	DirectClient bool   `json:"-"`
 }
 
 type cachedStreamEntry struct {
-	Label      string `json:"label"`
-	StreamType string `json:"streamType"`
-	Upstream   string `json:"upstream"`
-	Referer    string `json:"referer"`
+	Label        string `json:"label"`
+	StreamType   string `json:"streamType"`
+	Upstream     string `json:"upstream"`
+	Referer      string `json:"referer"`
+	DirectClient bool   `json:"directClient,omitempty"`
 }
 
 type StreamResolveResult struct {
@@ -182,7 +184,7 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		return StreamResolveResult{Ok: false, Error: "invalid replay URL"}
 	}
 
-	cacheKey := "sports:stream:v2:" + cleanURL
+	cacheKey := "sports:stream:v3:" + cleanURL
 	if e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, cacheKey); ok && raw != "" {
 			var cached []cachedStreamEntry
@@ -190,10 +192,11 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 				restored := make([]ResolvedStreamPart, 0, len(cached))
 				for _, c := range cached {
 					restored = append(restored, ResolvedStreamPart{
-						Label:      c.Label,
-						StreamType: c.StreamType,
-						Upstream:   c.Upstream,
-						Referer:    c.Referer,
+						Label:        c.Label,
+						StreamType:   c.StreamType,
+						Upstream:     c.Upstream,
+						Referer:      c.Referer,
+						DirectClient: c.DirectClient,
 					})
 				}
 				return signCachedParts(restored, proxySecret)
@@ -229,10 +232,11 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		toCache := make([]cachedStreamEntry, len(parts))
 		for i, p := range parts {
 			toCache[i] = cachedStreamEntry{
-				Label:      p.Label,
-				StreamType: p.StreamType,
-				Upstream:   p.Upstream,
-				Referer:    p.Referer,
+				Label:        p.Label,
+				StreamType:   p.StreamType,
+				Upstream:     p.Upstream,
+				Referer:      p.Referer,
+				DirectClient: p.DirectClient,
 			}
 		}
 		if b, err := json.Marshal(toCache); err == nil {
@@ -253,10 +257,14 @@ func signParts(parts []ResolvedStreamPart, proxySecret string) StreamResolveResu
 		if p.Upstream == "" {
 			continue
 		}
+		playURL := p.Upstream
+		if !p.DirectClient {
+			playURL = SignSportsProxyURL(proxySecret, p.Upstream, p.Referer)
+		}
 		out = append(out, ResolvedStreamPart{
 			Label:      p.Label,
 			StreamType: p.StreamType,
-			URL:        SignSportsProxyURL(proxySecret, p.Upstream, p.Referer),
+			URL:        playURL,
 		})
 	}
 	if len(out) == 0 {
@@ -384,10 +392,11 @@ func (e *Engine) resolveStreamRubyStream(ctx context.Context, parsed *url.URL) [
 		streamType = "direct_url"
 	}
 	return []ResolvedStreamPart{{
-		Label:      "Full Match",
-		StreamType: streamType,
-		Upstream:   streamURL,
-		Referer:    refererBase,
+		Label:        "Full Match",
+		StreamType:   streamType,
+		Upstream:     streamURL,
+		Referer:      refererBase,
+		DirectClient: true,
 	}}
 }
 
@@ -431,10 +440,11 @@ func (e *Engine) resolveVixeoStream(ctx context.Context, parsed *url.URL) []Reso
 		streamType = "direct_url"
 	}
 	return []ResolvedStreamPart{{
-		Label:      "Full Match",
-		StreamType: streamType,
-		Upstream:   streamURL,
-		Referer:    refererBase,
+		Label:        "Full Match",
+		StreamType:   streamType,
+		Upstream:     streamURL,
+		Referer:      refererBase,
+		DirectClient: true,
 	}}
 }
 

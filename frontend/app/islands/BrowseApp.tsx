@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Child } from 'hono/jsx'
 import {
   ApiClient,
+  isFixtureLiveOrStartingSoon,
   type ApiMediaItem,
   type AuthUser,
   type EpgRowDTO,
@@ -403,6 +404,16 @@ export default function BrowseApp({
       await refreshBackendCatalog()
     }
     void init()
+    const liveFixturePoll = window.setInterval(() => {
+      if (nav === 'all' || nav === 'sports' || nav === 'channels') {
+        void refreshSportsReplays(false)
+      }
+    }, 60000)
+    return () => {
+      window.removeEventListener('popstate', onPopState)
+      window.removeEventListener('pageshow', onPageShow)
+      window.clearInterval(liveFixturePoll)
+    }
 
     // Auto-refresh Live TV & "ON NOW" EPG every 90s so program rollovers stay current
     const epgRefreshTimer = window.setInterval(() => {
@@ -920,12 +931,6 @@ export default function BrowseApp({
             {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
             {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
           </button>
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M5 12.55a11 11 0 0 1 14.08 0" />
-            <path d="M1.42 9a16 16 0 0 1 21.16 0" />
-            <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
-            <line x1="12" y1="20" x2="12.01" y2="20" />
-          </svg>
           <span>{clock}</span>
         </div>
       </header>
@@ -1107,9 +1112,9 @@ export default function BrowseApp({
                   </div>
                 )
               })}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* My Channels & Live TV */}
         {nav === 'all' && !q && (
@@ -1155,7 +1160,7 @@ export default function BrowseApp({
             </div>
             <div class="home-guide-strip">
               {matchFixtures
-                .filter((fx) => fx.isLive || fx.isEpl)
+                .filter((fx) => isFixtureLiveOrStartingSoon(fx))
                 .slice(0, 6)
                 .map((fx) => (
                   <button
@@ -1182,7 +1187,7 @@ export default function BrowseApp({
                     }
                   >
                     <span class={`guide-time-pill${fx.isLive ? ' live' : ''}`}>
-                      {fx.isLive ? '● LIVE' : fx.timeLabel}
+                      {fx.isLive ? '● LIVE' : fx.statusText}
                     </span>
                     {fx.homeLogo && <img src={fx.homeLogo} alt="" class="home-guide-crest" loading="lazy" />}
                     <span class="home-guide-title">
@@ -1191,7 +1196,9 @@ export default function BrowseApp({
                     <span class="home-guide-ch">{fx.isEpl ? 'Premier League' : fx.competition}</span>
                   </button>
                 ))}
-              {homeOnNowItems.slice(0, matchFixtures.some((f) => f.isLive || f.isEpl) ? 4 : 8).map((prog) => (
+              {homeOnNowItems
+                .slice(0, matchFixtures.some((f) => isFixtureLiveOrStartingSoon(f)) ? 4 : 8)
+                .map((prog) => (
                 <button
                   key={prog.id}
                   type="button"
@@ -1232,59 +1239,112 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Premier League & Live Matchday Suggestions (Poster Cover Cards) */}
-        {(matchFixtures.length > 0 || matchReplays.length > 0 || liveSportsChannels.length > 0) && nav === 'all' && !q && (
-          <section class="content-section">
-            <div class="section-header">
-              <div>
-                <div class="eyebrow-tag">PREMIER LEAGUE &amp; CHAMPIONS LEAGUE PRIORITY</div>
-                <h2 class="section-title">Live Football &amp; Matchday Suggestions</h2>
+        {/* Premier League, European Leagues & Live Matchday Suggestions (Poster Cover Cards) */}
+        {(matchFixtures.some((fx) => isFixtureLiveOrStartingSoon(fx)) ||
+          matchReplays.length > 0 ||
+          matchHighlights.length > 0 ||
+          liveSportsChannels.length > 0) &&
+          nav === 'all' &&
+          !q && (
+            <section class="content-section">
+              <div class="section-header">
+                <div>
+                  <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
+                  <h2 class="section-title">Live Football &amp; Matchday Suggestions</h2>
+                </div>
+                <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
+                  All Sports →
+                </button>
               </div>
-              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
-                All Sports →
-              </button>
-            </div>
-            <ScrollableRow label="Live Football & Matchday">
-              {matchFixtures.slice(0, 8).map((fx, idx) => (
-                <MatchPosterCard
-                  key={fx.id}
-                  wide={false}
-                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${fx.dateLabel}`}
-                  statusText={fx.statusText}
-                  statusTone={fx.isLive ? 'live' : 'upcoming'}
-                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                  footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
-                  coverUrl={fx.coverUrl}
-                  homeLogo={fx.homeLogo}
-                  awayLogo={fx.awayLogo}
-                  competitionLogo={fx.competitionLogo}
-                  variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
-                  onHover={() => setAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
-                  onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                  onClick={() =>
-                    openPlayer({
-                      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-                      subtitle: `${fx.competition} • ${fx.statusText}`,
-                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
-                      progress: 0,
-                      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
-                      league: fx.competition,
-                      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
-                        label: m.label,
-                        url: m.url,
-                        embedUrl: m.embedUrl,
-                      })),
-                    })
-                  }
-                />
-              ))}
-              {[
-                ...matchReplays.filter((r) => r.league.toLowerCase().includes('premier league') || r.league.toLowerCase().includes('champions league')),
-                ...matchReplays.filter((r) => !r.league.toLowerCase().includes('premier league') && !r.league.toLowerCase().includes('champions league')),
-              ]
-                .slice(0, 6)
-                .map((rp, idx) => (
+              <ScrollableRow label="Live Football & Matchday">
+                {matchFixtures
+                  .filter((fx) => isFixtureLiveOrStartingSoon(fx))
+                  .slice(0, 8)
+                  .map((fx, idx) => (
+                    <MatchPosterCard
+                      key={fx.id}
+                      wide={false}
+                      title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                      subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                      statusText={fx.statusText}
+                      statusTone={fx.isLive ? 'live' : 'upcoming'}
+                      rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                      footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
+                      coverUrl={fx.coverUrl}
+                      homeLogo={fx.homeLogo}
+                      awayLogo={fx.awayLogo}
+                      competitionLogo={fx.competitionLogo}
+                      variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                      onHover={() => setAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
+                      onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                      onClick={() =>
+                        openPlayer({
+                          title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+                          subtitle: `${fx.competition} • ${fx.statusText}`,
+                          backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+                          progress: 0,
+                          timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+                          league: fx.competition,
+                          sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+                            label: m.label,
+                            url: m.url,
+                            embedUrl: m.embedUrl,
+                          })),
+                        })
+                      }
+                    />
+                  ))}
+                {matchHighlights.slice(0, 4).map((hl, idx) => (
+                  <MatchPosterCard
+                    key={`home_hl_${hl.id}`}
+                    wide={false}
+                    title={hl.title}
+                    subtitle={`${hl.league} • ${hl.channel}`}
+                    statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                    statusTone={hl.isExtended ? 'live' : 'upcoming'}
+                    rightBadge={hl.dateLabel}
+                    footerText={`${hl.mirrors?.length ?? 1} ${(hl.mirrors?.length ?? 1) === 1 ? 'Server' : 'Servers'} • Highlights`}
+                    coverUrl={hl.thumbnail}
+                    homeLogo={hl.homeLogo}
+                    awayLogo={hl.awayLogo}
+                    competitionLogo={hl.competitionLogo}
+                    variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                    onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
+                    onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                    onClick={() =>
+                      openPlayer({
+                        title: hl.title,
+                        subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
+                        backdrop: hl.thumbnail || hl.homeLogo || '',
+                        progress: 0,
+                        timeText: hl.dateLabel,
+                        league: hl.league,
+                        sportsReplayMirrors: (hl.mirrors ?? []).map((m) => ({
+                          label: m.label,
+                          url: m.url,
+                          embedUrl: m.embedUrl,
+                        })),
+                        sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
+                        sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
+                      })
+                    }
+                  />
+                ))}
+                {[
+                  ...matchReplays.filter((r) =>
+                    ['premier league', 'champions league', 'la liga', 'serie a', 'bundesliga', 'ligue 1'].some((k) =>
+                      r.league.toLowerCase().includes(k),
+                    ),
+                  ),
+                  ...matchReplays.filter(
+                    (r) =>
+                      !['premier league', 'champions league', 'la liga', 'serie a', 'bundesliga', 'ligue 1'].some((k) =>
+                        r.league.toLowerCase().includes(k),
+                      ),
+                  ),
+                ]
+                  .slice(0, 8)
+                  .map((rp, idx) => (
                   <MatchPosterCard
                     key={`home_rp_${rp.id}`}
                     wide={false}
@@ -1346,9 +1406,9 @@ export default function BrowseApp({
                   }
                 />
               ))}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* My Favorites (1:1 Boxed Square Ratio) */}
         {isLoggedIn && favoriteItems.length > 0 && nav === 'all' && !q && (
@@ -1358,9 +1418,9 @@ export default function BrowseApp({
             </div>
             <ScrollableRow label="My Favorites">
               {favoriteItems.map((item) => renderPosterCard(item, { frameClass: 'fav-frame', showHeart: true }))}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* Curated Pinned Trakt List Spotlight (only shown when Admin configures Trakt + Pinned List) */}
         {curatedSpotlight?.enabled && curatedSpotlight.items.length > 0 && nav === 'all' && !q && (
@@ -1370,9 +1430,9 @@ export default function BrowseApp({
             </div>
             <ScrollableRow label={`Curated Spotlight: ${curatedSpotlight.title}`}>
               {curatedSpotlight.items.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* Trending Anime & Donghua */}
         {nav === 'all' && !q && (
@@ -1401,9 +1461,9 @@ export default function BrowseApp({
                   onHighlight: () => setActiveTrendingId(item.id),
                 })
               })}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* Series (Wide 16:9 Cards) */}
         {nav === 'all' && !q && (
@@ -1425,9 +1485,9 @@ export default function BrowseApp({
               {seriesItems.map((item) =>
                 renderPosterCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }),
               )}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* Movies (Tall Theatrical 2:3 Posters) */}
         {nav === 'all' && !q && (
@@ -1447,9 +1507,9 @@ export default function BrowseApp({
             </div>
             <ScrollableRow label="Movies">
               {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
-            </ScrollableRow>
-          </section>
-        )}
+              </ScrollableRow>
+            </section>
+          )}
 
         {/* Explore by Genre Row (Dropdown Filter for effortless TV navigation) */}
         {nav === 'all' && !q && (
@@ -1483,6 +1543,7 @@ export default function BrowseApp({
             allChannels={allLiveChannels}
             liveChannels={liveChannels}
             liveEpgRows={liveEpgRows}
+            matchFixtures={matchFixtures}
             guidePrograms={[]}
             liveAndUpcomingSports={[]}
             recentReplays={[]}

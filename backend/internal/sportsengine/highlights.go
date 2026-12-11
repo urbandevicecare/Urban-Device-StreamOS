@@ -8,23 +8,26 @@ import (
 )
 
 // DefaultHighlightFeeds lists verified official football YouTube Atom RSS feeds
-// focused on English Premier League and UEFA Champions League match highlights.
+// focused on English Premier League, UEFA Champions League, and top European leagues.
 var DefaultHighlightFeeds = []HighlightFeedSource{
 	{ChannelID: "UCET00YnetHT7tOpu12v8jxg", ChannelName: "CBS Sports Golazo", DefaultLeague: "UEFA Champions League", RequireSoccerHint: true},
 	{ChannelID: "UCNAf1k0yIjyGu3k9BwAg3lg", ChannelName: "Sky Sports Premier League", DefaultLeague: "Premier League"},
 	{ChannelID: "UCpryVRk_VDudG8SHXgWcG0w", ChannelName: "Arsenal", DefaultLeague: "Premier League"},
 	{ChannelID: "UC9LQwHZoucFT94I2h6JOcjw", ChannelName: "Liverpool FC", DefaultLeague: "Premier League"},
 	{ChannelID: "UCU2PacFf99vhb3hNiYDmxww", ChannelName: "Chelsea FC", DefaultLeague: "Premier League"},
+	{ChannelID: "UCBJeMCIeLQos7wacox4hmLQ", ChannelName: "Serie A", DefaultLeague: "Serie A"},
+	{ChannelID: "UC6UL29enLNe4mqwTfAyeNuw", ChannelName: "Bundesliga", DefaultLeague: "Bundesliga"},
 	{ChannelID: "UCqZQlzSHbVJrwrn5XvzrzcA", ChannelName: "NBC Sports", DefaultLeague: "Premier League", RequireSoccerHint: true},
 }
 
-// HighlightSearchQueries lists reliable Invidious search queries for fresh EPL & UCL highlights.
+// HighlightSearchQueries lists reliable Invidious search queries for fresh EPL, UCL, and European highlights.
 var HighlightSearchQueries = []struct {
 	Query  string
 	League string
 }{
 	{Query: "Premier League highlights", League: "Premier League"},
 	{Query: "UEFA Champions League extended highlights", League: "UEFA Champions League"},
+	{Query: "La Liga Serie A Bundesliga highlights", League: "La Liga"},
 }
 
 type atomFeed struct {

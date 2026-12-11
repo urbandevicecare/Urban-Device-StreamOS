@@ -123,10 +123,12 @@ func ParseCamelHomeMatchJSON(rawJSON string, now time.Time) ([]MatchFixture, map
 		for _, g := range groups {
 			comp := g.Competition
 			for _, m := range g.Match {
-				if fx, ok := buildCamelFixture(m, comp, groupWeight, now); ok {
-					out = append(out, fx)
+				if fx, includeFixture, ok := buildCamelFixture(m, comp, groupWeight, now); ok {
 					recordTeamCrest(crests, fx.HomeTeam, fx.HomeLogo, fx.CompetitionLogo)
 					recordTeamCrest(crests, fx.AwayTeam, fx.AwayLogo, fx.CompetitionLogo)
+					if includeFixture {
+						out = append(out, fx)
+					}
 				}
 			}
 		}
@@ -173,10 +175,12 @@ func ParseCamelLeagueSSRHTML(rawHTML string, defaultComp camelCompetition, now t
 		if m.Competition != nil && (m.Competition.NameEn != "" || m.Competition.Name != "") {
 			comp = *m.Competition
 		}
-		if fx, ok := buildCamelFixture(m, comp, 30, now); ok {
-			out = append(out, fx)
+		if fx, includeFixture, ok := buildCamelFixture(m, comp, 30, now); ok {
 			recordTeamCrest(crests, fx.HomeTeam, fx.HomeLogo, fx.CompetitionLogo)
 			recordTeamCrest(crests, fx.AwayTeam, fx.AwayLogo, fx.CompetitionLogo)
+			if includeFixture {
+				out = append(out, fx)
+			}
 		}
 	}
 	return dedupeAndRankFixtures(out), crests
@@ -277,9 +281,9 @@ func findBalancedJSONObjectEnd(s string, start int, maxLen int) int {
 	return -1
 }
 
-func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, now time.Time) (MatchFixture, bool) {
+func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, now time.Time) (MatchFixture, bool, bool) {
 	if m.IsBlocked == 1 || m.SEOBlocked == 1 {
-		return MatchFixture{}, false
+		return MatchFixture{}, false, false
 	}
 	home := strings.TrimSpace(m.HomeTeam.NameEn)
 	if home == "" {
@@ -290,7 +294,7 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		away = strings.TrimSpace(m.AwayTeam.Name)
 	}
 	if home == "" || away == "" || m.ID == "" {
-		return MatchFixture{}, false
+		return MatchFixture{}, false, false
 	}
 
 	compName := strings.TrimSpace(comp.NameEn)
@@ -308,12 +312,18 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		compName = "Football"
 	}
 
-	// Filter out long-stale finished fixtures (> 12h old).
-	if m.StatusID == 8 && m.MatchTime > 0 && now.Unix()-m.MatchTime > 43200 {
-		return MatchFixture{}, false
+	isLive := m.StatusID >= 2 && m.StatusID <= 7
+	// Only show football matches that are currently LIVE or kicking off within 15 minutes.
+	includeFixture := false
+	if isLive {
+		includeFixture = true
+	} else if m.StatusID != 8 && m.MatchTime > 0 {
+		diffSec := m.MatchTime - now.Unix()
+		if diffSec >= -900 && diffSec <= 900 {
+			includeFixture = true
+		}
 	}
 
-	isLive := m.StatusID >= 2 && m.StatusID <= 7
 	scoreText := ""
 	if isLive || m.StatusID == 8 {
 		hs := 0
@@ -339,6 +349,13 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		}
 	case m.StatusID == 8:
 		statusText = "FT"
+	case includeFixture && m.MatchTime > 0:
+		mins := int((m.MatchTime - now.Unix()) / 60)
+		if mins <= 1 {
+			statusText = "STARTING NOW"
+		} else {
+			statusText = fmt.Sprintf("IN %d MIN", mins)
+		}
 	case m.MatchTime > 0 && now.UTC().Format("2006-01-02") == kickoff.Format("2006-01-02"):
 		statusText = "Today • " + timeLabel
 	}
@@ -382,7 +399,7 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		PriorityScore:   priority,
 		Mirrors:         mirrors,
 		Provider:        ProviderCamelLive,
-	}, true
+	}, includeFixture, true
 }
 
 func computeFixturePriority(isEPL, isUCL, isLive bool, lowerComp string, groupWeight int, hasStream bool, kickoffUnix, nowUnix int64) int {

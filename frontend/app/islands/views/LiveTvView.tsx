@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'hono/jsx'
-import type { EpgRowDTO, LiveChannelDTO } from '../../data/apiClient'
+import { isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
 import FilterSelect from '../FilterSelect'
+import MatchPosterCard from './MatchPosterCard'
 
 export interface PlayerLaunchPayload {
   title: string
@@ -29,6 +30,7 @@ interface LiveTvViewProps {
   allChannels: ChannelItem[]
   liveChannels?: LiveChannelDTO[]
   liveEpgRows?: EpgRowDTO[]
+  matchFixtures?: MatchFixtureDTO[]
   guidePrograms: TvGuideProgram[]
   liveAndUpcomingSports: SportGame[]
   recentReplays: SportGame[]
@@ -43,11 +45,13 @@ const CHANNEL_BATCH_SIZE = 30
 export default function LiveTvView({
   liveChannels = [],
   liveEpgRows = [],
+  matchFixtures = [],
   profile,
   onPlay,
   onManageChannels,
   onHoverAmbient,
 }: LiveTvViewProps) {
+  const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const isTvEnv = isTvEnvironment()
   const initialChannelBatch = isTvEnv ? 18 : CHANNEL_BATCH_SIZE
   const [guideFilter, setGuideFilter] = useState<'all' | 'now' | 'Sports' | 'News' | 'Movies' | 'Entertainment'>('all')
@@ -381,17 +385,51 @@ export default function LiveTvView({
         </div>
       </section>
 
-      {/* 2. Merged Row: Real Live Sports Networks + Currently Showing Programs */}
-      {(primarySportsCards.length > 0 || orderedPrograms.length > 0) && (
+      {/* 2. Merged Row: Live & Upcoming Football (<=30m) + Live Sports Networks + Currently Showing Programs */}
+      {(activeFixtures.length > 0 || primarySportsCards.length > 0 || orderedPrograms.length > 0) && (
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">ON NOW • LIVE SPORTS &amp; ACTIVE BROADCASTS</div>
+              <div class="eyebrow-tag">ON NOW • LIVE MATCHES &amp; ACTIVE BROADCASTS</div>
               <h2 class="section-title">Live &amp; Upcoming Today</h2>
             </div>
           </div>
           <div class="row-carousel">
             <div ref={horizTrackRef} class="row-track">
+              {activeFixtures.map((fx, idx) => (
+                <MatchPosterCard
+                  key={`fx-livetv-${fx.id}`}
+                  wide={false}
+                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                  subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                  statusText={fx.statusText}
+                  statusTone={fx.isLive ? 'live' : 'upcoming'}
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                  footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
+                  coverUrl={fx.coverUrl}
+                  homeLogo={fx.homeLogo}
+                  awayLogo={fx.awayLogo}
+                  competitionLogo={fx.competitionLogo}
+                  variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onHover={() => onHoverAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
+                  onLeave={() => onHoverAmbient('')}
+                  onClick={() =>
+                    onPlay({
+                      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+                      subtitle: `${fx.competition} • ${fx.statusText}`,
+                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+                      progress: 0,
+                      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+                      league: fx.competition,
+                      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+                        label: m.label,
+                        url: m.url,
+                        embedUrl: m.embedUrl,
+                      })),
+                    })
+                  }
+                />
+              ))}
               {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) => (
                 <>
                   {primarySportsCards.map((ch, idx) => (

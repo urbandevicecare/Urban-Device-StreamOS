@@ -885,6 +885,8 @@ export default function MediaPlayerStage({
     const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode)
     const isYouTubeHost =
       rawIframeUrl.includes('youtube.com') || rawIframeUrl.includes('youtube-nocookie.com')
+    const isDoodBlockedSandboxHost =
+      /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i.test(rawIframeUrl)
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
@@ -905,7 +907,11 @@ export default function MediaPlayerStage({
           tabIndex={tvMode && !passthroughMode ? -1 : undefined}
           class={tvMode && !passthroughMode ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-          sandbox={isYouTubeHost ? undefined : 'allow-scripts allow-same-origin allow-presentation'}
+          sandbox={
+            isYouTubeHost || (tvMode && isDoodBlockedSandboxHost)
+              ? undefined
+              : 'allow-scripts allow-same-origin allow-presentation'
+          }
           referrerPolicy={isYouTubeHost ? undefined : 'no-referrer'}
           allowFullScreen
           onLoad={() => {

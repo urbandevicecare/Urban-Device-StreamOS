@@ -56,6 +56,7 @@ export default function WatchPlayerView({
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
   const [adminNotice, setAdminNotice] = useState<string>('')
   const [mirrorSwitchNote, setMirrorSwitchNote] = useState<string>('')
+  const [waitingRoom, setWaitingRoom] = useState<{ countdownSec: number; checks: number; offlineReconnecting: boolean } | null>(null)
   const [channelEpgSlots, setChannelEpgSlots] = useState<EpgSlotDTO[]>([])
   const [watchedEpKeys, setWatchedEpKeys] = useState<string[]>([])
   const [nextUnwatchedEp, setNextUnwatchedEp] = useState<{ season: number; episode: number } | null>(null)
@@ -112,14 +113,15 @@ export default function WatchPlayerView({
     setActiveMirrorIdx(0)
     setErrorMsg('')
     setMirrorSwitchNote('')
+    setWaitingRoom(null)
     retriedAhRef.current = false
 
     // Resolve Sports Replays, Live Fixtures, & Multi-Server Highlights in parallel
     // Priority: Direct AD-FREE MP4/HLS (backend or TV residential hub) -> Sandboxed Embed fallback
     if (!initial.streamUrl && initial.sportsReplayMirrors && initial.sportsReplayMirrors.length > 0) {
       let cancelled = false
-      const run = async () => {
-        setResolving(true)
+      const isCamelFixture = (initial.sportsReplayMirrors ?? []).some((m) => m.url.startsWith('camel-match://'))
+      const resolveSportsMirrorsOnce = async () => {
         const candidates = (initial.sportsReplayMirrors ?? []).slice(0, 5)
         const tryAndroidNative = (rawUrl: string): Array<{ label: string; streamType: 'hls' | 'direct_url'; url: string }> => {
           try {
@@ -144,7 +146,6 @@ export default function WatchPlayerView({
 
         const resolvedList = await Promise.all(
           candidates.map(async (m) => {
-            // Handle YouTube highlight mirror when videoId is known
             const ytMatch = m.url.match(/[?&]v=([a-zA-Z0-9_-]{6,20})/) || m.embedUrl.match(/\/embed\/([a-zA-Z0-9_-]{6,20})/)
             if (ytMatch && (m.url.includes('youtube.com') || m.embedUrl.includes('youtube'))) {
               try {
@@ -174,7 +175,6 @@ export default function WatchPlayerView({
           }),
         )
 
-        if (cancelled) return
         const directUrls: string[] = []
         const directTypes: Array<'iframe' | 'hls' | 'direct_url' | 'video'> = []
         const directLabels: string[] = []
@@ -193,33 +193,46 @@ export default function WatchPlayerView({
           } else if (
             m.embedUrl &&
             !m.embedUrl.startsWith('camel-match://') &&
-            !m.embedUrl.toLowerCase().includes('streamruby.')
+            !m.embedUrl.toLowerCase().includes('streamruby.') &&
+            (isTVDevice() || !/my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i.test(m.embedUrl))
           ) {
-            // StreamRuby sends X-Frame-Options: SAMEORIGIN so only direct extracted HLS playback can work.
+            // StreamRuby sends X-Frame-Options: SAMEORIGIN and Dood clones block desktop iframe sandboxes.
             fallbackUrls.push(m.embedUrl)
             fallbackTypes.push('iframe')
             fallbackLabels.push(m.label)
           }
         }
 
-        const allUrls = [...directUrls, ...fallbackUrls]
-        const allTypes = [...directTypes, ...fallbackTypes]
-        const allLabels = [...directLabels, ...fallbackLabels]
+        return {
+          allUrls: [...directUrls, ...fallbackUrls],
+          allTypes: [...directTypes, ...fallbackTypes],
+          allLabels: [...directLabels, ...fallbackLabels],
+        }
+      }
 
+      const run = async () => {
+        setResolving(true)
+        const outcome = await resolveSportsMirrorsOnce()
+        if (cancelled) return
         setResolving(false)
-        if (allUrls.length === 0) {
+        if (outcome.allUrls.length === 0) {
+          if (isCamelFixture) {
+            setWaitingRoom({ countdownSec: 15, checks: 1, offlineReconnecting: false })
+            return
+          }
           setErrorMsg('No active stream available for this match yet — try Check New or another fixture.')
           return
         }
-        setMirrors(allUrls)
-        setMirrorTypes(allTypes)
+        setWaitingRoom(null)
+        setMirrors(outcome.allUrls)
+        setMirrorTypes(outcome.allTypes)
         setActiveMirrorIdx(0)
         setPlayerState((prev) => ({
           ...prev,
-          streamUrl: allUrls[0],
-          sourceType: allTypes[0],
-          mirrors: allUrls,
-          mirrorLabels: allLabels,
+          streamUrl: outcome.allUrls[0],
+          sourceType: outcome.allTypes[0],
+          mirrors: outcome.allUrls,
+          mirrorLabels: outcome.allLabels,
         }))
       }
       void run()
@@ -381,6 +394,63 @@ export default function WatchPlayerView({
       }
     }
   }, [initial.title, initial.streamUrl, initial.mediaItem?.id, initial.channelId, initial.activeEpNum])
+
+  // Auto-poll upcoming / temporarily offline football streams every 15s and autoplay as soon as live.
+  useEffect(() => {
+    if (!waitingRoom || !initial.sportsReplayMirrors?.length) return
+    let cancelled = false
+    const checkNow = async () => {
+      const camelMirror = (initial.sportsReplayMirrors ?? []).find((m) => m.url.startsWith('camel-match://'))
+      if (!camelMirror) return
+      try {
+        const res = await ApiClient.resolveSportsReplayStream(camelMirror.url)
+        if (cancelled) return
+        if (res.ok && Array.isArray(res.parts) && res.parts.length > 0) {
+          const urls = res.parts.map((p) => p.url)
+          const types = res.parts.map((p) => p.streamType)
+          const labels = res.parts.map((p) => p.label)
+          setWaitingRoom(null)
+          setErrorMsg('')
+          setMirrors(urls)
+          setMirrorTypes(types)
+          setActiveMirrorIdx(0)
+          setPlayerState((prev) => ({
+            ...prev,
+            streamUrl: urls[0],
+            sourceType: types[0],
+            mirrors: urls,
+            mirrorLabels: labels,
+          }))
+          return
+        }
+      } catch {
+        // Still offline; retry on next countdown tick
+      }
+      if (!cancelled) {
+        setWaitingRoom((prev) => (prev ? { ...prev, countdownSec: 15, checks: prev.checks + 1 } : null))
+      }
+    }
+
+    const tick = window.setInterval(() => {
+      setWaitingRoom((prev) => {
+        if (!prev) return null
+        if (prev.countdownSec <= 1) {
+          void checkNow()
+          return { ...prev, countdownSec: 15 }
+        }
+        return { ...prev, countdownSec: prev.countdownSec - 1 }
+      })
+    }, 1000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(tick)
+    }
+  }, [Boolean(waitingRoom), initial.sportsReplayMirrors])
+
+  const triggerManualStreamRecheck = () => {
+    setWaitingRoom((prev) => (prev ? { ...prev, countdownSec: 0 } : prev))
+  }
 
   // Auto-enter fullscreen on TV devices + keyboard Escape handler
   useEffect(() => {
@@ -655,6 +725,12 @@ export default function WatchPlayerView({
       selectMirror(nextIdx)
       return
     }
+    const hasCamelFixture = (initial.sportsReplayMirrors ?? []).some((m) => m.url.startsWith('camel-match://'))
+    if (hasCamelFixture) {
+      setErrorMsg('')
+      setWaitingRoom({ countdownSec: 15, checks: 1, offlineReconnecting: true })
+      return
+    }
     if (!retriedAhRef.current && mediaItem?.provider === 'ah' && mediaItem.detailUrl) {
       retriedAhRef.current = true
       try {
@@ -756,35 +832,71 @@ export default function WatchPlayerView({
         </div>
 
         <div class="cinema-theater-stage">
-          <MediaPlayerStage
-            playerData={playerState}
-            isTV={tvFullscreen || isTVDevice()}
-            loading={resolving}
-            errorMsg={errorMsg}
-            onTvHudVisibilityChange={setTvHudVisible}
-            onPrevious={handlePreviousMedia}
-            onNext={handleNextMedia}
-            onEnded={!isLive && nextEpisode && mediaItem?.format !== 'movie' ? () => switchToEpisode(nextEpisode) : undefined}
-            onPlaybackOk={handlePlaybackOk}
-            onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
-            onProgressUpdate={
-              isLoggedIn && !isLive && mediaItem?.id
-                ? (info) => {
-                    void ApiClient.recordProgress({
-                      mediaItemId: mediaItem.id,
-                      season: 1,
-                      episode: activeEpNum,
-                      progressSeconds: Math.floor(info.currentTime),
-                      durationSeconds: Math.floor(info.duration),
-                      progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
-                      action: info.action,
-                    }).catch(() => {})
-                  }
-                : undefined
-            }
-            actionLabel={nextWorkingChannel ? `Switch to ${nextWorkingChannel.name}` : undefined}
-            onAction={nextWorkingChannel ? () => onSelectChannel(nextWorkingChannel) : undefined}
-          />
+          {waitingRoom ? (
+            <div class="kickoff-wait-stage" role="status" aria-live="polite">
+              {playerState.backdrop && (
+                <img src={playerState.backdrop} alt="" class="kickoff-wait-backdrop" />
+              )}
+              <div class="kickoff-wait-card">
+                <div class="kickoff-ball-bounce" aria-hidden="true">⚽</div>
+                <span class="kickoff-wait-meta">
+                  ● {waitingRoom.offlineReconnecting ? 'STREAM INTERRUPTED' : 'WARMING UP IN THE TUNNEL'}
+                </span>
+                <h2 class="kickoff-wait-title">
+                  {waitingRoom.offlineReconnecting
+                    ? 'Waiting for Live Feed to Reconnect…'
+                    : 'Match Has Not Started Yet'}
+                </h2>
+                <p class="kickoff-wait-sub">
+                  {waitingRoom.offlineReconnecting
+                    ? 'The broadcast went offline momentarily. Keep this screen open — it will resume playing automatically the moment the feed returns.'
+                    : 'Grab a snack while the teams warm up! This stream turns on right around kickoff and will start playing automatically for you.'}
+                </p>
+                <div class="kickoff-wait-meta">
+                  <span>Auto-checking in {Math.max(1, waitingRoom.countdownSec)}s</span>
+                  <span>•</span>
+                  <span>Checks: {waitingRoom.checks}</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn-primary compact-btn"
+                  onClick={triggerManualStreamRecheck}
+                >
+                  ↻ Check Stream Now
+                </button>
+              </div>
+            </div>
+          ) : (
+            <MediaPlayerStage
+              playerData={playerState}
+              isTV={tvFullscreen || isTVDevice()}
+              loading={resolving}
+              errorMsg={errorMsg}
+              onTvHudVisibilityChange={setTvHudVisible}
+              onPrevious={handlePreviousMedia}
+              onNext={handleNextMedia}
+              onEnded={!isLive && nextEpisode && mediaItem?.format !== 'movie' ? () => switchToEpisode(nextEpisode) : undefined}
+              onPlaybackOk={handlePlaybackOk}
+              onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
+              onProgressUpdate={
+                isLoggedIn && !isLive && mediaItem?.id
+                  ? (info) => {
+                      void ApiClient.recordProgress({
+                        mediaItemId: mediaItem.id,
+                        season: 1,
+                        episode: activeEpNum,
+                        progressSeconds: Math.floor(info.currentTime),
+                        durationSeconds: Math.floor(info.duration),
+                        progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
+                        action: info.action,
+                      }).catch(() => {})
+                    }
+                  : undefined
+              }
+              actionLabel={nextWorkingChannel ? `Switch to ${nextWorkingChannel.name}` : undefined}
+              onAction={nextWorkingChannel ? () => onSelectChannel(nextWorkingChannel) : undefined}
+            />
+          )}
         </div>
       </div>
 
