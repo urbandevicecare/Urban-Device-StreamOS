@@ -287,8 +287,8 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 	}
 
 	rubyRes := eng.ResolveReplayStream(context.Background(), "https://streamruby.com/ofevtokejzpa.html", secret)
-	if !rubyRes.Ok || len(rubyRes.Parts) != 1 || rubyRes.Parts[0].StreamType != "hls" {
-		t.Fatalf("expected HLS stream from StreamRuby, got %+v", rubyRes)
+	if !rubyRes.Ok || len(rubyRes.Parts) != 1 || rubyRes.Parts[0].StreamType != "hls" || !strings.HasPrefix(rubyRes.Parts[0].URL, "/api/v1/sports/proxy?") {
+		t.Fatalf("expected proxied HLS stream from StreamRuby, got %+v", rubyRes)
 	}
 
 	vixRes := eng.ResolveReplayStream(context.Background(), "https://vixeo.io/e/Fp6wGSUinErD", secret)

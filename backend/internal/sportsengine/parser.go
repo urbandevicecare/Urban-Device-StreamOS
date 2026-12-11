@@ -408,7 +408,10 @@ func mirrorHostPriority(host string) int {
 		return 0
 	case strings.Contains(lower, "ok.ru") || strings.Contains(lower, "dailymotion"):
 		return 0
-	case strings.Contains(lower, "streamruby") || strings.Contains(lower, "vidara") || strings.Contains(lower, "goqbiq") || strings.Contains(lower, "vixeo"):
+	case strings.Contains(lower, "vixeo"):
+		// Vixeo plays directly from edge CDN without VPS proxy bandwidth.
+		return 0
+	case strings.Contains(lower, "streamruby") || strings.Contains(lower, "vidara") || strings.Contains(lower, "goqbiq"):
 		return 1
 	case strings.Contains(lower, "mixdrop") || strings.Contains(lower, "mxdrop"):
 		return 2

@@ -184,7 +184,7 @@ func (e *Engine) ResolveReplayStream(ctx context.Context, rawURL string, proxySe
 		return StreamResolveResult{Ok: false, Error: "invalid replay URL"}
 	}
 
-	cacheKey := "sports:stream:v3:" + cleanURL
+	cacheKey := "sports:stream:v4:" + cleanURL
 	if e.cache != nil {
 		if raw, ok := e.cache.Get(ctx, cacheKey); ok && raw != "" {
 			var cached []cachedStreamEntry
@@ -392,11 +392,10 @@ func (e *Engine) resolveStreamRubyStream(ctx context.Context, parsed *url.URL) [
 		streamType = "direct_url"
 	}
 	return []ResolvedStreamPart{{
-		Label:        "Full Match",
-		StreamType:   streamType,
-		Upstream:     streamURL,
-		Referer:      refererBase,
-		DirectClient: true,
+		Label:      "Full Match",
+		StreamType: streamType,
+		Upstream:   streamURL,
+		Referer:    refererBase,
 	}}
 }
 
