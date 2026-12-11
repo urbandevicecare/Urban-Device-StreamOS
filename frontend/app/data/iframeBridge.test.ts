@@ -4,7 +4,12 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
-import { buildIframeCommandMessages, enhanceIframeEmbedUrl, parseIframeMessage } from './iframeBridge.ts'
+import {
+  buildIframeCommandMessages,
+  enhanceIframeEmbedUrl,
+  parseIframeMessage,
+  shouldSandboxIframeEmbed,
+} from './iframeBridge.ts'
 
 describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () => {
   it('autostarts async video unmuted, hides chrome, and executes all parent TV remote commands', () => {
@@ -197,5 +202,22 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(enhanced.includes('mute=0'))
     assert.ok(enhanced.includes('controls=0'))
     assert.ok(enhanced.includes('api=postMessage'))
+  })
+
+  it('never sandboxes anime, donghua, movie, series, or Lulustream iframes', () => {
+    for (const url of [
+      'https://lplaygo.com/e/h3g7pm9vhopj',
+      'https://lulustream.com/e/abc123',
+      'https://yurn.online/embed/bkaegy296yff',
+      'https://geo.dailymotion.com/player/xdcdz.html?video=kfI1Fcko6kUClUNmxxM',
+      'https://rumble.com/embed/v7h6v16/?pub=4pc9ma',
+      'https://misterdonghua.in/#dcztla',
+      'https://ok.ru/videoembed/123456',
+    ]) {
+      assert.equal(shouldSandboxIframeEmbed(url, false, false), false, `Expected unsandboxed video embed: ${url}`)
+      assert.equal(shouldSandboxIframeEmbed(url, false, true), false, `Expected unsandboxed TV embed: ${url}`)
+    }
+    assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
+    assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
   })
 })

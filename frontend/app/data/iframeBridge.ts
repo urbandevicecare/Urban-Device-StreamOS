@@ -27,6 +27,23 @@ export interface ParsedIframeMessage {
   needTap?: boolean
 }
 
+const SANDBOX_INCOMPATIBLE_HOST_RE =
+  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\./i
+
+const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
+
+/**
+ * Only sandbox untrusted third-party sports replay/highlight fallback embeds.
+ * Anime, donghua, movies, series, and video embeds (Lulustream, lplaygo, yurn, Dailymotion,
+ * Rumble, OK.ru, YouTube, etc.) break or show "Streaming Blocked" inside sandboxed iframes.
+ */
+export function shouldSandboxIframeEmbed(rawUrl: string, isSportsFallback: boolean, tvMode: boolean): boolean {
+  if (!isSportsFallback) return false
+  if (SANDBOX_INCOMPATIBLE_HOST_RE.test(rawUrl)) return false
+  if (tvMode && DOOD_CLONE_HOST_RE.test(rawUrl)) return false
+  return true
+}
+
 /**
  * Enhances known embed URLs so embedded videos autostart with sound when selected,
  * and hides native embed chrome on TV while enabling cross-origin postMessage APIs.

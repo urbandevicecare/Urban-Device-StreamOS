@@ -6,6 +6,7 @@ import {
   enhanceIframeEmbedUrl,
   formatMediaClock,
   parseIframeMessage,
+  shouldSandboxIframeEmbed,
   type IframeCommandType,
   type IframeTelemetry,
 } from '../data/iframeBridge'
@@ -883,10 +884,12 @@ export default function MediaPlayerStage({
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
     const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode)
-    const isYouTubeHost =
-      rawIframeUrl.includes('youtube.com') || rawIframeUrl.includes('youtube-nocookie.com')
-    const isDoodBlockedSandboxHost =
-      /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i.test(rawIframeUrl)
+    const isSportsContext = Boolean(
+      playerData.sportsReplayMirrors?.length ||
+      playerData.sportsHighlightVideoId ||
+      playerData.sportsHighlightFallbackUrl,
+    )
+    const shouldSandbox = shouldSandboxIframeEmbed(rawIframeUrl, isSportsContext, tvMode)
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
@@ -901,18 +904,15 @@ export default function MediaPlayerStage({
         onMouseMove={tvMode ? () => bumpTvHud(true) : undefined}
       >
         <iframe
+          key={rawIframeUrl}
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
           tabIndex={tvMode && !passthroughMode ? -1 : undefined}
           class={tvMode && !passthroughMode ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
-          sandbox={
-            isYouTubeHost || (tvMode && isDoodBlockedSandboxHost)
-              ? undefined
-              : 'allow-scripts allow-same-origin allow-presentation'
-          }
-          referrerPolicy={isYouTubeHost ? undefined : 'no-referrer'}
+          sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
+          referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}
           allowFullScreen
           onLoad={() => {
             reportOkOnce(rawIframeUrl)
