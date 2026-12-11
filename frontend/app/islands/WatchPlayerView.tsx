@@ -3,6 +3,7 @@ import { ApiClient, type ApiMediaItem, type EpgRowDTO, type EpgSlotDTO, type Liv
 import type { Episode } from '../data/catalog'
 import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
+import { inferMediaSourceType } from '../data/iframeBridge'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
@@ -91,14 +92,14 @@ export default function WatchPlayerView({
       return
     }
     setMirrors(outcome.urls)
-    setMirrorTypes([])
+    setMirrorTypes(outcome.urls.map((u) => inferMediaSourceType(u, outcome.sourceType ?? 'iframe')))
     setActiveMirrorIdx(0)
     setActiveEpNum(epNum)
     setPlayerState((prev) => ({
       ...prev,
       subtitle: `Episode ${epNum} • ${epTitle}`,
       streamUrl: outcome.urls[0],
-      sourceType: outcome.sourceType,
+      sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
       mirrors: outcome.urls,
     }))
   }
@@ -502,10 +503,11 @@ export default function WatchPlayerView({
   const selectMirror = (idx: number) => {
     if (idx < 0 || idx >= mirrors.length) return
     setActiveMirrorIdx(idx)
+    const nextUrl = mirrors[idx]
     setPlayerState((prev) => ({
       ...prev,
-      streamUrl: mirrors[idx],
-      sourceType: mirrorTypes[idx] ?? prev.sourceType,
+      streamUrl: nextUrl,
+      sourceType: mirrorTypes[idx] ?? inferMediaSourceType(nextUrl, prev.sourceType ?? 'iframe'),
     }))
   }
 

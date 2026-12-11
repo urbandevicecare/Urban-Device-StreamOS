@@ -7,6 +7,7 @@ import {
   type TraktNextEpisodeDTO,
 } from '../data/apiClient'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
+import { inferMediaSourceType } from '../data/iframeBridge'
 import {
   buildSeasonAccordionGroups,
   isEpisodeHidden,
@@ -433,7 +434,7 @@ export default function DetailApp({
             ...prev,
             subtitle: resolvedEp ? `S${resolvedEp.season} E${resolvedEp.ep} • ${resolvedEp.title}` : prev.subtitle,
             streamUrl: outcome.urls[0],
-            sourceType: outcome.sourceType,
+            sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
             mirrors: outcome.urls,
             activeEpNum: activeNum,
           }
@@ -508,7 +509,10 @@ export default function DetailApp({
   const selectMirror = (idx: number) => {
     if (idx < 0 || idx >= mirrors.length) return
     setActiveMirrorIdx(idx)
-    setPlayerState((prev) => (prev ? { ...prev, streamUrl: mirrors[idx] } : prev))
+    const nextUrl = mirrors[idx]
+    setPlayerState((prev) =>
+      prev ? { ...prev, streamUrl: nextUrl, sourceType: inferMediaSourceType(nextUrl, prev.sourceType ?? 'iframe') } : prev,
+    )
   }
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {

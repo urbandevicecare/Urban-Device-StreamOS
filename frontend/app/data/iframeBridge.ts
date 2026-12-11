@@ -44,6 +44,27 @@ export function shouldSandboxIframeEmbed(rawUrl: string, isSportsFallback: boole
   return true
 }
 
+export type MediaSourceKind = 'iframe' | 'hls' | 'direct_url' | 'video'
+
+/**
+ * Infers the correct player mode for each individual mirror URL (handles mixed lists containing
+ * both embed iframes like Dailymotion/Rumble and extracted ad-free HLS/MP4 proxy streams).
+ */
+export function inferMediaSourceType(url: string, fallback: MediaSourceKind = 'iframe'): MediaSourceKind {
+  const lower = url.trim().toLowerCase()
+  if (!lower) return fallback
+  if (lower.startsWith('/api/v1/sports/proxy') || /\.m3u8(?:$|\?)/.test(lower)) {
+    return 'hls'
+  }
+  if (lower.startsWith('/api/v1/stream/proxy') || /\.(?:mp4|webm|m4v)(?:$|\?)/.test(lower)) {
+    return 'direct_url'
+  }
+  if (/dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|youtube\.com|youtube-nocookie\.com/i.test(lower)) {
+    return 'iframe'
+  }
+  return fallback
+}
+
 /**
  * Enhances known embed URLs so embedded videos autostart with sound when selected,
  * and hides native embed chrome on TV while enabling cross-origin postMessage APIs.

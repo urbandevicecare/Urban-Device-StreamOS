@@ -7,6 +7,7 @@ import vm from 'node:vm'
 import {
   buildIframeCommandMessages,
   enhanceIframeEmbedUrl,
+  inferMediaSourceType,
   parseIframeMessage,
   shouldSandboxIframeEmbed,
 } from './iframeBridge.ts'
@@ -219,5 +220,11 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     }
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
+
+    assert.equal(inferMediaSourceType('/api/v1/sports/proxy?url=abc&ref=def&exp=1&sig=2', 'iframe'), 'hls')
+    assert.equal(inferMediaSourceType('https://cdn.example.com/master.m3u8?t=1', 'iframe'), 'hls')
+    assert.equal(inferMediaSourceType('/api/v1/stream/proxy?url=abc', 'iframe'), 'direct_url')
+    assert.equal(inferMediaSourceType('https://rumble.com/embed/v7h6v16/?pub=4pc9ma', 'hls'), 'iframe')
+    assert.equal(inferMediaSourceType('https://geo.dailymotion.com/player/xdcdz.html?video=1', 'hls'), 'iframe')
   })
 })

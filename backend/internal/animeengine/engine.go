@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -29,22 +30,34 @@ type FetchFunc func(ctx context.Context, targetURL string, headers map[string]st
 type ProbeFunc func(ctx context.Context, targetURL string) bool
 
 type Engine struct {
-	fetcher FetchFunc
-	prober  ProbeFunc
-	cache   cache.Store
-	mu      sync.Mutex
+	fetcher       FetchFunc
+	prober        ProbeFunc
+	cache         cache.Store
+	customFetcher bool
+	mu            sync.Mutex
+}
+
+var animeIPv4Transport = &http.Transport{
+	Proxy: http.ProxyFromEnvironment,
+	DialContext: func(ctx context.Context, _ string, addr string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, "tcp4", addr)
+	},
+	TLSHandshakeTimeout: 8 * time.Second,
 }
 
 func NewEngine(store cache.Store, fetcher FetchFunc) *Engine {
 	prober := alwaysAliveProbe
+	customFetcher := true
 	if fetcher == nil {
 		fetcher = defaultHTTPGet
 		prober = defaultHTTPProbeAlive
+		customFetcher = false
 	}
 	return &Engine{
-		fetcher: fetcher,
-		prober:  prober,
-		cache:   store,
+		fetcher:       fetcher,
+		prober:        prober,
+		cache:         store,
+		customFetcher: customFetcher,
 	}
 }
 
@@ -71,7 +84,7 @@ func defaultHTTPProbeAlive(ctx context.Context, targetURL string) bool {
 		return false
 	}
 	req.Header.Set("User-Agent", userAgent)
-	client := &http.Client{Timeout: 2800 * time.Millisecond}
+	client := &http.Client{Timeout: 2800 * time.Millisecond, Transport: animeIPv4Transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return false
@@ -117,7 +130,7 @@ func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]st
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: animeIPv4Transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -285,10 +298,18 @@ func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string
 }
 
 func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarget, refererURL string) (*StreamResolution, error) {
+	return e.ResolveEpisodeStreamWithSecret(ctx, provider, episodeTarget, refererURL, "")
+}
+
+func (e *Engine) ResolveEpisodeStreamWithSecret(ctx context.Context, provider, episodeTarget, refererURL, proxySecret string) (*StreamResolution, error) {
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cacheKey := fmt.Sprintf("animeengine:stream:v2:%s|%s", provider, episodeTarget)
+	cachePrefix := "animeengine:stream:v3:"
+	if proxySecret == "" {
+		cachePrefix = "animeengine:stream:v3_raw:"
+	}
+	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 		var s StreamResolution
 		if json.Unmarshal([]byte(raw), &s) == nil && len(s.URLs) > 0 {
@@ -314,7 +335,7 @@ func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarg
 			}
 		}
 	case ProviderLD:
-		res = e.resolveLuciferWithMirrors(ctx, episodeTarget)
+		res = e.resolveLuciferWithMirrors(ctx, episodeTarget, proxySecret)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -350,7 +371,7 @@ func embedHostPriority(rawURL string) int {
 	}
 }
 
-func (e *Engine) resolveLuciferWithMirrors(ctx context.Context, episodeURL string) *StreamResolution {
+func (e *Engine) resolveLuciferWithMirrors(ctx context.Context, episodeURL string, proxySecret string) *StreamResolution {
 	primaryHTML := e.safeFetch(ctx, episodeURL, map[string]string{"Referer": LDBase})
 	if primaryHTML == "" {
 		return nil
@@ -425,29 +446,48 @@ func (e *Engine) resolveLuciferWithMirrors(ctx context.Context, episodeURL strin
 		return embedHostPriority(candidates[i]) < embedHostPriority(candidates[j])
 	})
 
+	resolvedURLs := make([]string, len(candidates))
 	alive := make([]bool, len(candidates))
 	var probeWg sync.WaitGroup
 	for idx, rawURL := range candidates {
 		probeWg.Add(1)
 		go func(i int, target string) {
 			defer probeWg.Done()
+			if extracted, handled := e.resolvePopunderHostToDirectOrDrop(ctx, target, proxySecret, 0); handled {
+				if extracted != "" {
+					resolvedURLs[i] = extracted
+					alive[i] = true
+				}
+				return
+			}
+			resolvedURLs[i] = target
 			alive[i] = e.prober(ctx, target)
 		}(idx, rawURL)
 	}
 	probeWg.Wait()
 
+	finalSeen := make(map[string]bool, len(candidates))
 	finalURLs := make([]string, 0, len(candidates))
-	for idx, rawURL := range candidates {
-		if alive[idx] {
-			finalURLs = append(finalURLs, rawURL)
+	for idx := range candidates {
+		u := resolvedURLs[idx]
+		if alive[idx] && u != "" && !finalSeen[u] {
+			finalSeen[u] = true
+			finalURLs = append(finalURLs, u)
 		}
 	}
 	if len(finalURLs) == 0 {
 		return nil
 	}
 
+	primaryType := "iframe"
+	if strings.Contains(strings.ToLower(finalURLs[0]), "/api/v1/sports/proxy?") || strings.Contains(strings.ToLower(finalURLs[0]), ".m3u8") {
+		primaryType = "hls"
+	} else if strings.Contains(strings.ToLower(finalURLs[0]), ".mp4") {
+		primaryType = "direct_url"
+	}
+
 	return &StreamResolution{
-		StreamType:  "iframe",
+		StreamType:  primaryType,
 		URLs:        finalURLs,
 		DurationSec: bestDuration,
 	}

@@ -167,6 +167,56 @@ func TestResolveLuciferWithMirrorsCollectsAndPrioritizesWorkingMirrors(t *testin
 	}
 }
 
+func TestResolveLuciferUnpacksYurnDropsDeadLplaygoAndMisterDonghua(t *testing.T) {
+	yurnHTML := `<script>eval(function(p,a,c,k,e,d){e=function(c){return c};if(!''.replace(/^/,String)){while(c--){d[c]=k[c]||c}k=[function(e){return d[e]}];e=function(){return'\\w+'};c=1};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}}return p}('0 1={"2":"3://4.5.6/7/8.9?t=ok"};',10,10,'var|links|hls2|https|cdn1|acek|com|hls2|good|m3u8'.split('|'),0,{}))</script>`
+	deadLplaygoHTML := `<script>eval(function(p,a,c,k,e,d){e=function(c){return c};if(!''.replace(/^/,String)){while(c--){d[c]=k[c]||c}k=[function(e){return d[e]}];e=function(){return'\\w+'};c=1};while(c--){if(k[c]){p=p.replace(new RegExp('\\b'+e(c)+'\\b','g'),k[c])}}return p}('0("1").2({3:[{4:"5://6.7.8/9/a.b"}]});',12,12,'jwplayer|vplayer|setup|sources|file|https|edge|tnmr|org|hls2|dead|m3u8'.split('|'),0,{}))</script>`
+
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch targetURL {
+		case "https://luciferdonghua.in/soul-land-ep-182/":
+			return `
+<div id="pembed"><iframe src="https://geo.dailymotion.com/player/xdcdz.html?video=kfI1Fcko6kUClUNmxxM"></iframe></div>
+<div class="item video-nav"></div>
+<option value="https://luciferdonghua.in/soul-land-ep-182/v/2/">M2</option>
+<option value="https://luciferdonghua.in/soul-land-ep-182/v/3/">M3</option>
+<option value="https://luciferdonghua.in/soul-land-ep-182/v/4/">M4</option>
+`, nil
+		case "https://luciferdonghua.in/soul-land-ep-182/v/2/":
+			return `<div id="pembed"><iframe src="https://yurn.online/embed/aj5ocswb2djm"></iframe></div>`, nil
+		case "https://luciferdonghua.in/soul-land-ep-182/v/3/":
+			return `<div id="pembed"><iframe src="https://lplaygo.com/e/h3g7pm9vhopj"></iframe></div>`, nil
+		case "https://luciferdonghua.in/soul-land-ep-182/v/4/":
+			return `<div id="pembed"><iframe src="https://misterdonghua.in/#dcztla"></iframe></div>`, nil
+		case "https://yurn.online/embed/aj5ocswb2djm":
+			return yurnHTML, nil
+		case "https://cdn1.acek.com/hls2/good.m3u8?t=ok":
+			return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\nseg.m3u8\n", nil
+		case "https://lplaygo.com/e/h3g7pm9vhopj":
+			return deadLplaygoHTML, nil
+		case "https://edge.tnmr.org/hls2/dead.m3u8":
+			return "", fmt.Errorf("HTTP 404")
+		case "https://misterdonghua.in/api/public/resolve?file1=dcztla&host=misterdonghua.in":
+			return "", fmt.Errorf("HTTP 404")
+		default:
+			return "", nil
+		}
+	})
+
+	res, err := eng.ResolveEpisodeStreamWithSecret(context.Background(), ProviderLD, "https://luciferdonghua.in/soul-land-ep-182/", "https://luciferdonghua.in/anime/soul-land-2/", "test-secret")
+	if err != nil {
+		t.Fatalf("expected resolved episode stream, got err: %v", err)
+	}
+	if len(res.URLs) != 2 {
+		t.Fatalf("expected 2 clean servers (Dailymotion + unpacked yurn HLS, dropping dead lplaygo & misterdonghua), got %d: %+v", len(res.URLs), res.URLs)
+	}
+	if !strings.Contains(res.URLs[0], "dailymotion.com") {
+		t.Fatalf("expected Dailymotion first, got %q", res.URLs[0])
+	}
+	if !strings.HasPrefix(res.URLs[1], "/api/v1/sports/proxy?") || !strings.Contains(res.URLs[1], "cdn1.acek.com") {
+		t.Fatalf("expected extracted ad-free proxied HLS for yurn.online, got %q", res.URLs[1])
+	}
+}
+
 func TestInferSeasonInfoAndBaseSeriesKey(t *testing.T) {
 	cases := []struct {
 		title     string

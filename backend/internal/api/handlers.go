@@ -626,7 +626,7 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 		seasonNum = animeengine.InferSeasonInfo(epTitle, referer, 1).Season
 	}
 
-	stream, err := s.AnimeEngine.ResolveEpisodeStream(r.Context(), provider, target, referer)
+	stream, err := s.AnimeEngine.ResolveEpisodeStreamWithSecret(r.Context(), provider, target, referer, s.sportsProxySecret())
 	if err != nil {
 		if mediaID != "" && epNum > 0 && !errors.Is(err, context.Canceled) && r.Context().Err() == nil && shouldTreatReasonAsMissing(err.Error()) {
 			_, _, _ = s.recordEpisodeFailure(r.Context(), mediaID, seasonNum, epNum, epTitle, target, "", err.Error())
