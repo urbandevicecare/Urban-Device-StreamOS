@@ -2050,10 +2050,13 @@ func (s *Server) HandleSportsProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	if referer != "" {
 		req.Header.Set("Referer", referer)
-		if refParsed, pErr := url.Parse(referer); pErr == nil && refParsed.Host != "" {
-			req.Header.Set("Origin", refParsed.Scheme+"://"+refParsed.Host)
+		if !strings.Contains(strings.ToLower(upstreamURL), "streamruby") && !strings.Contains(strings.ToLower(referer), "streamruby") {
+			if refParsed, pErr := url.Parse(referer); pErr == nil && refParsed.Host != "" {
+				req.Header.Set("Origin", refParsed.Scheme+"://"+refParsed.Host)
+			}
 		}
 	}
 	if rng := r.Header.Get("Range"); rng != "" {
