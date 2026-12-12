@@ -11,6 +11,7 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
+import { buildHlsPlayerConfig, decideHlsFatalRecovery } from '../data/hlsConfig'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
 
@@ -701,6 +702,7 @@ export default function MediaPlayerStage({
 
     reportedRef.current = null
     let hlsInstance: { destroy: () => void } | null = null
+    let retryTimer: number | null = null
     let cancelled = false
 
     watchdogRef.current = window.setTimeout(() => {
@@ -728,20 +730,59 @@ export default function MediaPlayerStage({
           const mod = await import('hls.js')
           const Hls = mod.default
           if (!cancelled && Hls.isSupported()) {
-            const hls = new Hls({ enableWorker: true })
+            const hls = new Hls(buildHlsPlayerConfig({ isLive: Boolean(playerData?.channelId), isTV: tvMode }))
+            let networkRecoveries = 0
+            let mediaRecoveries = 0
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
               tryApplyResumeSeek()
               void video.play().catch(() => {})
             })
-            hls.on(Hls.Events.ERROR, (_ev: unknown, data: { fatal?: boolean; details?: string }) => {
-              if (data?.fatal && !cancelled) {
+            hls.on(Hls.Events.FRAG_BUFFERED, () => {
+              if (!video.paused && video.currentTime > 0) {
+                networkRecoveries = 0
+                mediaRecoveries = 0
+              }
+            })
+            hls.on(
+              Hls.Events.ERROR,
+              (
+                _ev: unknown,
+                data: { fatal?: boolean; type?: string; details?: string; response?: { code?: number } },
+              ) => {
+                if (!data?.fatal || cancelled) return
+                const decision = decideHlsFatalRecovery({
+                  errorType: String(data.type ?? ''),
+                  httpStatus: data.response?.code,
+                  networkRecoveries,
+                  mediaRecoveries,
+                })
+                if (decision.action === 'retry_network') {
+                  networkRecoveries += 1
+                  if (retryTimer !== null) window.clearTimeout(retryTimer)
+                  retryTimer = window.setTimeout(() => {
+                    retryTimer = null
+                    if (!cancelled) hls.startLoad()
+                  }, decision.delayMs)
+                  return
+                }
+                if (decision.action === 'recover_media') {
+                  mediaRecoveries += 1
+                  hls.recoverMediaError()
+                  return
+                }
+                if (decision.action === 'swap_and_recover_media') {
+                  mediaRecoveries += 1
+                  hls.swapAudioCodec()
+                  hls.recoverMediaError()
+                  return
+                }
                 const detail = data.details || 'hls_fatal_error'
                 setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
                 reportFailedOnce(detail, url)
-              }
-            })
+              },
+            )
             hlsInstance = hls
             return
           }
@@ -759,6 +800,10 @@ export default function MediaPlayerStage({
       flushVideoOnLeave()
       cancelled = true
       clearWatchdog()
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
       video.removeEventListener('loadedmetadata', tryApplyResumeSeek)
       video.removeEventListener('canplay', tryApplyResumeSeek)
       window.removeEventListener('pagehide', flushVideoOnLeave)
