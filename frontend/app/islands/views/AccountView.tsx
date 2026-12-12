@@ -11,6 +11,7 @@ import {
   type TraktAdminSettings,
   type TraktDeviceCodeResponse,
   type TraktProfileResponse,
+  type UserIPTVSourceDTO,
 } from '../../data/apiClient'
 
 interface AccountViewProps {
@@ -84,6 +85,16 @@ export default function AccountView({
   const [traktCuratedInput, setTraktCuratedInput] = useState('')
   const [traktTestConn, setTraktTestConn] = useState(true)
 
+  // Private per-user BYO IPTV (M3U / Xtream Codes)
+  const [iptvSources, setIptvSources] = useState<UserIPTVSourceDTO[]>([])
+  const [iptvKind, setIptvKind] = useState<'xtream' | 'm3u'>('xtream')
+  const [iptvLabel, setIptvLabel] = useState('')
+  const [iptvM3uUrl, setIptvM3uUrl] = useState('')
+  const [iptvHost, setIptvHost] = useState('')
+  const [iptvUser, setIptvUser] = useState('')
+  const [iptvPass, setIptvPass] = useState('')
+  const [iptvMsg, setIptvMsg] = useState('')
+
   useEffect(() => {
     setProfName(user?.displayName ?? '')
     setProfTrakt(user?.traktUsername ?? '')
@@ -156,6 +167,15 @@ export default function AccountView({
       void loadTraktProfile()
     } else {
       setTraktProfile(null)
+    }
+    if (user && user.status !== 'rejected') {
+      void ApiClient.getUserIPTVSources()
+        .then((res) => {
+          if (res.ok && Array.isArray(res.sources)) setIptvSources(res.sources)
+        })
+        .catch(() => {})
+    } else {
+      setIptvSources([])
     }
   }, [user?.id, user?.status, user?.traktConnected, traktEnabled, traktOAuthEnabled])
 
@@ -558,6 +578,46 @@ export default function AccountView({
     }
   }
 
+  const handleAddUserIPTV = async (e: Event) => {
+    e.preventDefault()
+    setBusy(true)
+    setIptvMsg('')
+    try {
+      const res = await ApiClient.addUserIPTVSource({
+        label: iptvLabel.trim() || (iptvKind === 'xtream' ? 'My Xtream IPTV' : 'My M3U IPTV'),
+        sourceKind: iptvKind,
+        m3uUrl: iptvKind === 'm3u' ? iptvM3uUrl.trim() : undefined,
+        xtreamHost: iptvKind === 'xtream' ? iptvHost.trim() : undefined,
+        xtreamUsername: iptvKind === 'xtream' ? iptvUser.trim() : undefined,
+        xtreamPassword: iptvKind === 'xtream' ? iptvPass.trim() : undefined,
+      })
+      setIptvSources((prev) => [res.source, ...prev])
+      setIptvM3uUrl('')
+      setIptvPass('')
+      setIptvMsg(`Connected! Merged ${res.liveCount} live channels & ${res.vodCount} VOD items into your catalog.`)
+      await onCatalogRefresh()
+    } catch (err) {
+      setIptvMsg(err instanceof Error ? err.message : 'Unable to connect IPTV playlist')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDeleteUserIPTV = async (id: string) => {
+    setBusy(true)
+    setIptvMsg('')
+    try {
+      await ApiClient.deleteUserIPTVSource(id)
+      setIptvSources((prev) => prev.filter((s) => s.id !== id))
+      setIptvMsg('IPTV source removed.')
+      await onCatalogRefresh()
+    } catch (err) {
+      setIptvMsg(err instanceof Error ? err.message : 'Failed to remove IPTV source')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const handleStartTraktConnect = async () => {
     setBusy(true)
     setAuthMsg('')
@@ -859,6 +919,110 @@ export default function AccountView({
                 )}
               </div>
             )}
+
+            {/* Private Per-User IPTV (BYO M3U / Xtream Codes merged directly into Live TV & VOD) */}
+            <div class="admin-subcard">
+              <div class="trakt-connect-head">
+                <div>
+                  <h3 class="admin-card-title">Private IPTV Account (M3U / Xtream)</h3>
+                  <div class="admin-user-sub">
+                    Connect your own M3U link or Xtream login to merge live channels and VOD directly into Live TV, Movies &amp; Series for your account only.
+                  </div>
+                </div>
+                <div class="admin-sync-actions">
+                  <button
+                    type="button"
+                    class={iptvKind === 'xtream' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                    onClick={() => setIptvKind('xtream')}
+                  >
+                    Xtream Login
+                  </button>
+                  <button
+                    type="button"
+                    class={iptvKind === 'm3u' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                    onClick={() => setIptvKind('m3u')}
+                  >
+                    M3U URL
+                  </button>
+                </div>
+              </div>
+
+              <form class="admin-form-grid" onSubmit={(e) => void handleAddUserIPTV(e)}>
+                <input
+                  type="text"
+                  class="admin-input"
+                  placeholder="Label (e.g. SkyCast)"
+                  value={iptvLabel}
+                  onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
+                />
+                {iptvKind === 'xtream' ? (
+                  <>
+                    <input
+                      type="url"
+                      class="admin-input"
+                      placeholder="Server URL (e.g. http://cf.business-cloud-8.ru)"
+                      value={iptvHost}
+                      onInput={(e) => setIptvHost((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                    <input
+                      type="text"
+                      class="admin-input"
+                      placeholder="Username"
+                      value={iptvUser}
+                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                    <input
+                      type="password"
+                      class="admin-input"
+                      placeholder="Password"
+                      value={iptvPass}
+                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </>
+                ) : (
+                  <input
+                    type="url"
+                    class="admin-input"
+                    placeholder="https://.../get.php?...&type=m3u_plus"
+                    value={iptvM3uUrl}
+                    onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                )}
+                <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                  {busy ? 'Connecting…' : 'Connect & Merge IPTV'}
+                </button>
+              </form>
+
+              {iptvSources.length > 0 && (
+                <div class="admin-tracker-list">
+                  {iptvSources.map((src) => (
+                    <div key={src.id} class="admin-tracker-row">
+                      <div>
+                        <div class="admin-user-email">{src.label}</div>
+                        <div class="admin-user-sub">
+                          {src.sourceKind === 'xtream'
+                            ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
+                            : `M3U • ${src.m3uUrl}`}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        class="saved-remove-pill"
+                        disabled={busy}
+                        onClick={() => void handleDeleteUserIPTV(src.id)}
+                      >
+                        Disconnect
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {iptvMsg && <div class="account-feedback">{iptvMsg}</div>}
+            </div>
 
             {topGenres.length > 0 && (
               <div class="taste-dna-row">

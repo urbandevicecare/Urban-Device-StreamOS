@@ -54,7 +54,28 @@ export default function MoviesView({
           onMouseEnter={() => onHoverAmbient(marquee.ambient)}
           onMouseLeave={() => onHoverAmbient('')}
         >
-          <a href={`/title/${marquee.id}`} tabIndex={0} class="cinema-marquee-poster interactive-card">
+          <a
+            href={(marquee as { provider?: string }).provider === 'iptv' ? '#' : `/title/${marquee.id}`}
+            tabIndex={0}
+            class="cinema-marquee-poster interactive-card"
+            onClick={
+              (marquee as { provider?: string }).provider === 'iptv'
+                ? (e) => {
+                    e.preventDefault()
+                    onPlay(
+                      {
+                        title: marquee.title,
+                        subtitle: `${marquee.year} • ${marquee.duration ?? 'Feature Film'}`,
+                        backdrop: marquee.backdrop || marquee.poster,
+                        progress: 0,
+                        timeText: marquee.duration ?? 'HD',
+                      },
+                      marquee,
+                    )
+                  }
+                : undefined
+            }
+          >
             <img src={marquee.poster} alt={marquee.title} decoding="async" />
           </a>
           <div class="cinema-marquee-info">

@@ -1,4 +1,26 @@
 import type { ChannelItem, ContinueWatchingItem, TitleItem } from './catalog'
+import type { SkipIntervalDTO } from './skipTimes'
+
+export interface UserIPTVSourceDTO {
+  id: string
+  label: string
+  sourceKind: 'm3u' | 'xtream' | string
+  m3uUrl?: string
+  xtreamHost?: string
+  xtreamUsername?: string
+  isActive: boolean
+  createdAt?: string
+}
+
+export interface PrivateIPTVItemDTO {
+  id: string
+  name: string
+  groupTitle: string
+  logoUrl: string
+  streamUrl: string
+  sourceType: 'hls' | 'direct_url' | 'video'
+  kind: 'live' | 'vod'
+}
 
 export interface AuthUser {
   id: string
@@ -871,5 +893,37 @@ export const ApiClient = {
     apiFetch<{ ok: boolean }>('/api/v1/trakt/scrobble', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  getAnimeSkipTimes: (opts: { mediaId?: string; title?: string; season?: number; episode: number }) => {
+    const params = new URLSearchParams({ episode: String(Math.max(1, opts.episode)) })
+    if (opts.mediaId) params.set('mediaId', opts.mediaId)
+    if (opts.title) params.set('title', opts.title)
+    if (opts.season && opts.season > 0) params.set('season', String(opts.season))
+    return apiFetch<{ ok: boolean; malId: number; intervals: SkipIntervalDTO[] }>(
+      `/api/v1/anime/skip-times?${params.toString()}`,
+    )
+  },
+  getUserIPTVSources: () =>
+    apiFetch<{ ok: boolean; sources: UserIPTVSourceDTO[] }>('/api/v1/user/iptv/sources'),
+  addUserIPTVSource: (payload: {
+    label: string
+    sourceKind: 'm3u' | 'xtream'
+    m3uUrl?: string
+    xtreamHost?: string
+    xtreamUsername?: string
+    xtreamPassword?: string
+  }) =>
+    apiFetch<{ ok: boolean; source: UserIPTVSourceDTO; liveCount: number; vodCount: number }>('/api/v1/user/iptv/sources', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteUserIPTVSource: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/user/iptv/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getUserIPTVPlaylist: () =>
+    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>('/api/v1/user/iptv/playlist'),
+  startABRStream: (url: string, referer?: string) =>
+    apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {
+      method: 'POST',
+      body: JSON.stringify({ url, referer }),
     }),
 }

@@ -230,3 +230,58 @@ func (e *Engine) resolveAniListFallback(ctx context.Context, showTitle, jpTitle 
 	}
 	return nil
 }
+
+// ResolveAniListMALID returns the canonical MyAnimeList ID for an anime/donghua title via AniList.
+func (e *Engine) ResolveAniListMALID(ctx context.Context, showTitle string, wantSeason int) int {
+	title := strings.TrimSpace(showTitle)
+	if title == "" {
+		return 0
+	}
+	normKey := NormalizeTitle(title)
+	cacheKey := ""
+	if normKey != "" && e.cache != nil {
+		cacheKey = "animeengine:malid:v1:" + normKey
+		if cached, ok := e.cache.Get(ctx, cacheKey); ok && cached != "" {
+			var parsed int
+			if json.Unmarshal([]byte(cached), &parsed) == nil && parsed > 0 {
+				return parsed
+			}
+		}
+	}
+
+	queries := []string{title}
+	for _, q := range cleanAnimeGGSearchQueries(title) {
+		queries = append(queries, q)
+		if len(queries) >= 3 {
+			break
+		}
+	}
+
+	bestMAL := 0
+	bestScore := -1
+	seen := make(map[int]bool)
+	for _, q := range queries {
+		for _, m := range e.searchAniList(ctx, q) {
+			if m.ID <= 0 || m.IDMal <= 0 || seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			primary := firstNonEmpty(m.Title.English, m.Title.Romaji)
+			altText := strings.TrimSpace(m.Title.Romaji + " " + m.Title.Native + " " + strings.Join(m.Synonyms, " "))
+			sc := scoreAnimeCandidateMatch(title, "", primary, altText, m.Episodes, wantSeason, 1)
+			if sc > bestScore {
+				bestScore = sc
+				bestMAL = m.IDMal
+			}
+		}
+		if bestScore >= 70 {
+			break
+		}
+	}
+	if bestMAL > 0 && cacheKey != "" && e.cache != nil {
+		if b, err := json.Marshal(bestMAL); err == nil {
+			e.cache.Set(ctx, cacheKey, string(b), anilistCacheTTL)
+		}
+	}
+	return bestMAL
+}

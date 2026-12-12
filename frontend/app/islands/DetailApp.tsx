@@ -28,6 +28,14 @@ import {
 } from '../data/watchHistory'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
+import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
+import {
+  buildPreloadKey,
+  consumePreloadedEpisode,
+  hasPreloadedEpisode,
+  setPreloadedEpisode,
+  shouldTriggerNextPreload,
+} from '../data/nextEpisodePreload'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 import ServerControlMenu from './ServerControlMenu'
 
@@ -102,9 +110,13 @@ export default function DetailApp({
   const [playerError, setPlayerError] = useState<string>('')
   const [playerFullscreen, setPlayerFullscreen] = useState<boolean>(false)
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
+  const [skipIntervals, setSkipIntervals] = useState<SkipIntervalDTO[]>([])
+  const [autoSkipEnabled, setAutoSkipEnabled] = useState<boolean>(() => loadAutoSkipPref())
+  const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
+  const preloadingKeyRef = useRef<string>('')
   const myListBusyRef = useRef<boolean>(false)
   const playerSlotRef = useRef<HTMLDivElement | null>(null)
 
@@ -366,6 +378,7 @@ export default function DetailApp({
     autoSwitchedFromIdxRef.current = null
     setServerLocked(false)
     setMirrorSwitchNote('')
+    setSkipIntervals([])
     setActiveEpNum(epNum)
     setActiveEpSeason(epSeason)
     setActivePlayEpMeta(targetEp)
@@ -377,7 +390,12 @@ export default function DetailApp({
       provider: epProvider,
       detailUrl: epDetailUrl,
     }
-    setResolving(Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')))
+    const isTvNow = typeof window !== 'undefined' && (isTvEnvironment() || Boolean(window.AndroidHub))
+    if (isTvNow) {
+      setPlayerFullscreen(true)
+    }
+    const preloaded = consumePreloadedEpisode(epMediaId, epSeason, epNum)
+    setResolving(!preloaded && Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')))
     setPlayerState({
       ...data,
       subtitle: targetEp ? `S${epSeason} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
@@ -392,21 +410,46 @@ export default function DetailApp({
       mirrors: undefined,
     })
 
+    if (item.format !== 'movie' && item.origin === 'anime') {
+      void ApiClient.getAnimeSkipTimes({
+        mediaId: epMediaId,
+        title: epShowTitle,
+        season: epSeason,
+        episode: epNum,
+      })
+        .then((res) => {
+          if (res?.ok && Array.isArray(res.intervals)) {
+            setSkipIntervals(res.intervals)
+          }
+        })
+        .catch(() => {})
+    }
+
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
     }
 
     let resolvedEp = targetEp
-    let outcome = await resolveEpisodePlayback({
-      provider: epProvider,
-      target: targetEp?.target,
-      referer: epDetailUrl ?? '',
-      mediaItem: playbackItem,
-      episode: targetEp,
-      fallbackSeason: epSeason,
-      fallbackEpNum: epNum,
-      recordProgress: isLoggedIn,
-    })
+    let outcome =
+      preloaded ??
+      (await resolveEpisodePlayback({
+        provider: epProvider,
+        target: targetEp?.target,
+        referer: epDetailUrl ?? '',
+        mediaItem: playbackItem,
+        episode: targetEp,
+        fallbackSeason: epSeason,
+        fallbackEpNum: epNum,
+        recordProgress: isLoggedIn,
+      }))
+    if (preloaded && isLoggedIn && epMediaId) {
+      void ApiClient.recordProgress({
+        mediaItemId: epMediaId,
+        season: epSeason,
+        episode: epNum,
+        progressPct: 15,
+      }).catch(() => {})
+    }
 
     if (outcome.episodeHidden || outcome.episodeDeleted) {
       markEpisodeHiddenLocally(epMediaId, epSeason, epNum, targetEp?.target)
@@ -570,6 +613,40 @@ export default function DetailApp({
     setMirrorSwitchNote('')
     setPlayerError('')
     setPlayerState((prev) => (prev ? { ...prev, reloadKey: (prev.reloadKey ?? 0) + 1 } : prev))
+  }
+
+  const canOfferABR =
+    Boolean(playerState?.streamUrl) &&
+    playerState?.sourceType !== 'iframe' &&
+    (playerState?.streamUrl?.startsWith('/api/v1/sports/proxy?') ||
+      playerState?.streamUrl?.startsWith('/api/v1/stream/proxy?') ||
+      playerState?.streamUrl?.startsWith('/api/v1/user/iptv/stream?') ||
+      playerState?.streamUrl?.startsWith('/api/v1/stream/abr/'))
+
+  const handleEnableABR = async () => {
+    const curUrl = playerState?.streamUrl
+    if (!curUrl || curUrl.startsWith('/api/v1/stream/abr/') || abrLoading) return
+    setAbrLoading(true)
+    try {
+      const res = await ApiClient.startABRStream(curUrl)
+      if (res.ok && res.masterUrl) {
+        setMirrorSwitchNote('ABR Auto (360p–1080p)')
+        setPlayerState((prev) =>
+          prev
+            ? {
+                ...prev,
+                streamUrl: res.masterUrl,
+                sourceType: 'hls',
+                mirrors: [res.masterUrl!, ...(prev.mirrors ?? [])],
+              }
+            : prev,
+        )
+      }
+    } catch {
+      // Keep original stream smoothly if transcoder busy
+    } finally {
+      setAbrLoading(false)
+    }
   }
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
@@ -815,6 +892,9 @@ export default function DetailApp({
                     mirrors={mirrors}
                     activeIdx={activeMirrorIdx}
                     serverLocked={serverLocked}
+                    abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
+                    abrLoading={abrLoading}
+                    onEnableABR={canOfferABR ? () => void handleEnableABR() : undefined}
                     onSelectMirror={(idx) => selectMirror(idx, false)}
                     onToggleLock={() => {
                       autoSwitchedFromIdxRef.current = null
@@ -851,6 +931,15 @@ export default function DetailApp({
                   errorMsg={playerError}
                   serverLocked={serverLocked}
                   canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
+                  skipIntervals={skipIntervals}
+                  autoSkipEnabled={autoSkipEnabled}
+                  onToggleAutoSkip={() => {
+                    setAutoSkipEnabled((prev) => {
+                      const next = !prev
+                      saveAutoSkipPref(next)
+                      return next
+                    })
+                  }}
                   onTvHudVisibilityChange={setTvHudVisible}
                   onToggleFullscreen={toggleFullscreen}
                   onPrevious={handlePreviousMedia}
@@ -902,6 +991,56 @@ export default function DetailApp({
                         },
                       }
                     })
+                    if (
+                      nextEp &&
+                      item.format !== 'movie' &&
+                      nextEp.target &&
+                      shouldTriggerNextPreload(info.currentTime, info.duration)
+                    ) {
+                      const nextMediaId = nextEp.mediaItemId ?? item.id
+                      const nextSeasonNum = nextEp.season || activeEpSeason
+                      const nextEpNum = nextEp.ep
+                      const preloadKey = buildPreloadKey(nextMediaId, nextSeasonNum, nextEpNum)
+                      if (!hasPreloadedEpisode(nextMediaId, nextSeasonNum, nextEpNum) && preloadingKeyRef.current !== preloadKey) {
+                        preloadingKeyRef.current = preloadKey
+                        const nextGroup =
+                          seasonGroups.find((g) => g.mediaItemId === nextMediaId && g.seasonNumber === nextSeasonNum) ??
+                          seasonGroups[0]
+                        const nextShowTitle = nextGroup?.showTitle || item.title
+                        void resolveEpisodePlayback({
+                          provider: nextEp.provider ?? item.provider,
+                          target: nextEp.target,
+                          referer: nextEp.detailUrl ?? item.detailUrl ?? '',
+                          mediaItem: {
+                            ...item,
+                            id: nextMediaId,
+                            title: nextShowTitle,
+                            provider: nextEp.provider ?? item.provider,
+                            detailUrl: nextEp.detailUrl ?? item.detailUrl,
+                          },
+                          episode: nextEp,
+                          fallbackSeason: nextSeasonNum,
+                          fallbackEpNum: nextEpNum,
+                          recordProgress: false,
+                        })
+                          .then((res) => {
+                            if (res.ok && res.urls.length > 0) {
+                              setPreloadedEpisode(nextMediaId, nextSeasonNum, nextEpNum, res)
+                              if (typeof document !== 'undefined' && res.sourceType !== 'iframe') {
+                                const firstUrl = res.urls[0]
+                                if (firstUrl && !document.head.querySelector(`link[data-preload-key="${preloadKey}"]`)) {
+                                  const link = document.createElement('link')
+                                  link.rel = 'prefetch'
+                                  link.href = firstUrl
+                                  link.setAttribute('data-preload-key', preloadKey)
+                                  document.head.appendChild(link)
+                                }
+                              }
+                            }
+                          })
+                          .catch(() => {})
+                      }
+                    }
                   }}
                 />
               </div>

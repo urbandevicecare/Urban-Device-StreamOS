@@ -102,8 +102,25 @@ export default function SeriesView({
             {seriesCw.map(({ cw, item }) => (
               <a
                 key={item.id}
-                href={`/title/${item.id}`}
+                href={(item as { provider?: string }).provider === 'iptv' ? '#' : `/title/${item.id}`}
                 class="cw-card wide-cw-card interactive-card"
+                onClick={
+                  (item as { provider?: string }).provider === 'iptv'
+                    ? (e) => {
+                        e.preventDefault()
+                        onPlay(
+                          {
+                            title: item.title,
+                            subtitle: `${item.type} • Private IPTV`,
+                            backdrop: item.backdrop || item.poster,
+                            progress: 5,
+                            timeText: 'HD',
+                          },
+                          item,
+                        )
+                      }
+                    : undefined
+                }
                 onMouseEnter={() => onHoverAmbient(item.ambient)}
                 onMouseLeave={() => onHoverAmbient('')}
               >

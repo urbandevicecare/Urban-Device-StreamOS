@@ -65,44 +65,27 @@ func alwaysAliveProbe(ctx context.Context, targetURL string) bool {
 	return true
 }
 
-func defaultHTTPProbeAlive(ctx context.Context, targetURL string) bool {
-	lower := strings.ToLower(targetURL)
-	if !strings.Contains(lower, "filelions") &&
-		!strings.Contains(lower, "vidhide") &&
-		!strings.Contains(lower, "streamwish") &&
-		!strings.Contains(lower, "dood") &&
-		!strings.Contains(lower, "mixdrop") &&
-		!strings.Contains(lower, "filemoon") &&
-		!strings.Contains(lower, "dhtpre") &&
-		!strings.Contains(lower, "vidmoly") {
-		return true
-	}
-	pCtx, cancel := context.WithTimeout(ctx, 2800*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, targetURL, nil)
-	if err != nil {
+// IsEmbedHTMLPlayable validates HTTP headers and HTML body snippets from embed hosts
+// to reject 403/404s, parked domains, JS/meta redirectors, adult spam pages, and empty HTML
+// pages that lack any video player or media stream indicator.
+func IsEmbedHTMLPlayable(statusCode int, contentType, xfo, csp, body string) bool {
+	if statusCode < 200 || statusCode >= 400 {
 		return false
 	}
-	req.Header.Set("User-Agent", userAgent)
-	client := &http.Client{Timeout: 2800 * time.Millisecond, Transport: animeIPv4Transport}
-	resp, err := client.Do(req)
-	if err != nil {
+	lowerXFO := strings.ToLower(xfo)
+	if strings.Contains(lowerXFO, "deny") || strings.Contains(lowerXFO, "sameorigin") {
 		return false
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
+	lowerCSP := strings.ToLower(csp)
+	if strings.Contains(lowerCSP, "frame-ancestors 'none'") || strings.Contains(lowerCSP, "frame-ancestors 'self'") {
 		return false
 	}
-	xfo := strings.ToLower(resp.Header.Get("X-Frame-Options"))
-	if strings.Contains(xfo, "deny") || strings.Contains(xfo, "sameorigin") {
-		return false
+
+	snippet := strings.ToLower(body)
+	if len(snippet) > 32768 {
+		snippet = snippet[:32768]
 	}
-	csp := strings.ToLower(resp.Header.Get("Content-Security-Policy"))
-	if strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "frame-ancestors 'self'") {
-		return false
-	}
-	snippetBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 16384))
-	snippet := strings.ToLower(string(snippetBytes))
+
 	for _, deadMarker := range []string{
 		"file was deleted",
 		"video not found",
@@ -111,12 +94,118 @@ func defaultHTTPProbeAlive(ctx context.Context, targetURL string) bool {
 		"file has been removed",
 		"error_nofile",
 		"404 not found",
+		"access denied",
+		"<title>redirecting",
+		"window.location.replace(",
+		`http-equiv="refresh"`,
+		"http-equiv='refresh'",
+		"domain is for sale",
+		"sedoparking",
+		"parkingcrew",
+		"bodis.com",
+		"afternic",
+		"hugedomains",
+		"dan.com",
+		"pornhub",
+		"xvideos",
+		"xnxx",
+		"chaturbate",
+		"stripchat",
+		"bongacams",
+		"livejasmin",
+		"cam4",
+		"onlyfans",
+		"adult content",
+		"18+",
+		"porn",
+		"xxx",
+		"casino",
+		"betting",
 	} {
 		if strings.Contains(snippet, deadMarker) {
 			return false
 		}
 	}
-	return true
+
+	ctLower := strings.ToLower(contentType)
+	trimmed := strings.TrimSpace(snippet)
+	isHTML := strings.Contains(ctLower, "text/html") || strings.HasPrefix(trimmed, "<")
+	if !isHTML {
+		return true
+	}
+
+	for _, playerMarker := range []string{
+		"<video",
+		"<source",
+		"jwplayer",
+		"videojs",
+		"plyr",
+		"clappr",
+		"artplayer",
+		"dplayer",
+		"hls.js",
+		".m3u8",
+		".mp4",
+		"eval(function(p,a,c,k,e,d)",
+		"sources:",
+		"file:",
+	} {
+		if strings.Contains(snippet, playerMarker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTrustedAdFreeEmbedHost(lower string) bool {
+	for _, host := range []string{
+		"geo.dailymotion.com",
+		"dailymotion.com",
+		"megaplay.buzz",
+		"youtube-nocookie.com",
+		"youtube.com",
+		"ok.ru",
+		"rumble.com",
+		"vk.com",
+		"vkvideo.ru",
+		"drive.google.com",
+	} {
+		if strings.Contains(lower, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func defaultHTTPProbeAlive(ctx context.Context, targetURL string) bool {
+	lower := strings.ToLower(strings.TrimSpace(targetURL))
+	if !IsAllowedEmbedHost(lower) {
+		return false
+	}
+	if isTrustedAdFreeEmbedHost(lower) {
+		return true
+	}
+	pCtx, cancel := context.WithTimeout(ctx, 3200*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(pCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return false
+	}
+	req.Header.Set("User-Agent", userAgent)
+	client := &http.Client{Timeout: 3200 * time.Millisecond, Transport: animeIPv4Transport}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	snippetBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 32768))
+	return IsEmbedHTMLPlayable(
+		resp.StatusCode,
+		resp.Header.Get("Content-Type"),
+		resp.Header.Get("X-Frame-Options"),
+		resp.Header.Get("Content-Security-Policy"),
+		string(snippetBytes),
+	)
 }
 
 func defaultHTTPGet(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
@@ -343,9 +432,9 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cachePrefix := "animeengine:stream:v6:"
+	cachePrefix := "animeengine:stream:v7:"
 	if proxySecret == "" {
-		cachePrefix = "animeengine:stream:v6_raw:"
+		cachePrefix = "animeengine:stream:v7_raw:"
 	}
 	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
@@ -417,6 +506,26 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 		res = e.resolveHiAnimeEpisodeURLs(ctx, episodeTarget, showTitle, seasonNum, epNum, proxySecret)
 	case ProviderLD:
 		res = e.resolveLuciferWithMirrors(ctx, episodeTarget, proxySecret)
+		if (res == nil || len(res.URLs) == 0) && strings.TrimSpace(showTitle) != "" {
+			resolvedEp := epNum
+			if resolvedEp <= 0 && epTitle != "" {
+				resolvedEp = parseFirstInt(epTitle, 1)
+			}
+			if resolvedEp <= 0 {
+				resolvedEp = 1
+			}
+			resolvedSeason := seasonNum
+			if resolvedSeason <= 0 {
+				resolvedSeason = InferSeasonInfo(showTitle, epTitle, 1).Season
+			}
+			res = e.resolveHiAnimeFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveAniListFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			}
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveAnimeGGFallback(ctx, showTitle, resolvedSeason, resolvedEp, proxySecret)
+			}
+		}
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}

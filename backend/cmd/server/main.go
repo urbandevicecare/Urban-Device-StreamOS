@@ -161,6 +161,7 @@ func main() {
 				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)
 				if err == nil {
 					srv.AuditAndRepairCatalogItems(syncCtx)
+					srv.SweepCatalogHealth(syncCtx, 25)
 					_, _ = metadata.SyncTrendingCatalog(syncCtx, pool, store, nil, srv.EffectiveConfig())
 					store.DeletePrefix(syncCtx, "catalog:")
 					log.Printf("[freshness-monitor] hourly anime sync total=%d ah=%d ld=%d new_eps=%d sources=%d",

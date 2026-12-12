@@ -10,6 +10,7 @@ import {
   type MatchFixtureDTO,
   type MatchHighlightDTO,
   type MatchReplayDTO,
+  type PrivateIPTVItemDTO,
   type TraktCustomListDTO,
 } from '../data/apiClient'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
@@ -157,6 +158,8 @@ export default function BrowseApp({
   const [nav, setNav] = useState<NavTab>(initialNav)
   const [catalog, setCatalog] = useState<ApiMediaItem[]>(initialCatalog)
   const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
+  const [privateIptvLive, setPrivateIptvLive] = useState<LiveChannelDTO[]>([])
+  const [privateIptvVod, setPrivateIptvVod] = useState<ApiMediaItem[]>([])
   const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
   const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
   const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
@@ -246,6 +249,7 @@ export default function BrowseApp({
       if (recRes.status === 'fulfilled' && recRes.value?.topGenres) {
         setRecTopGenres(recRes.value.topGenres)
       }
+      void refreshPrivateIPTV()
       if (user.status === 'approved' && user.traktConnected) {
         void ApiClient.traktGetCustomLists()
           .then((res) => {
@@ -269,6 +273,90 @@ export default function BrowseApp({
       setRecTopGenres([])
       setTraktLists([])
       setDismissedIds([])
+      setPrivateIptvLive([])
+      setPrivateIptvVod([])
+    }
+  }
+
+  const mapIptvGroupToChannelCategory = (groupTitle: string): LiveChannelDTO['category'] => {
+    const g = groupTitle.toLowerCase()
+    if (g.includes('sport') || g.includes('epl') || g.includes('football') || g.includes('soccer')) return 'Sports'
+    if (g.includes('news')) return 'News'
+    if (g.includes('anime')) return 'Anime'
+    if (g.includes('movie') || g.includes('film') || g.includes('cinema')) return 'Movies'
+    if (g.includes('doc')) return 'Documentary'
+    if (g.includes('kid') || g.includes('cartoon') || g.includes('junior')) return 'Kids'
+    return 'Entertainment'
+  }
+
+  const mapPrivateIPTVToState = (live: PrivateIPTVItemDTO[], vod: PrivateIPTVItemDTO[]) => {
+    setPrivateIptvLive(
+      live.map((ch) => ({
+        id: ch.id,
+        name: ch.name,
+        logoText: ch.name.slice(0, 3).toUpperCase(),
+        logoClass: 'c-blue',
+        category: mapIptvGroupToChannelCategory(ch.groupTitle || ''),
+        dot: 'green',
+        active: true,
+        logoUrl: ch.logoUrl,
+        streamUrl: ch.streamUrl,
+        sourceType: ch.sourceType === 'direct_url' || ch.sourceType === 'hls' ? ch.sourceType : 'hls',
+        popularityScore: 50,
+      })),
+    )
+    setPrivateIptvVod(
+      vod.map((v) => {
+        const lowerGroup = (v.groupTitle || '').toLowerCase()
+        const isSeries = lowerGroup.includes('series') || /\bs\d{1,2}e\d{1,2}\b/i.test(v.name)
+        return {
+          id: v.id,
+          title: v.name,
+          type: isSeries ? 'Series' : 'Movie',
+          category: isSeries ? 'series' : 'movies',
+          format: isSeries ? 'series' : 'movie',
+          origin: 'real',
+          provider: 'iptv',
+          badge: v.groupTitle || 'IPTV',
+          genres: [v.groupTitle || 'IPTV', isSeries ? 'Series' : 'Action'],
+          rating: 'HD',
+          year: 2025,
+          episodesCount: 1,
+          seasonsCount: 1,
+          duration: isSeries ? 'Series' : 'Movie',
+          studio: 'My IPTV',
+          quality: 'HD',
+          desc: `${v.name} — Private IPTV Library`,
+          poster: v.logoUrl || '',
+          backdrop: v.logoUrl || '',
+          ambient: 'rgba(64, 112, 184, 0.28)',
+          suggestions: [],
+          sources: [
+            {
+              id: `${v.id}_src`,
+              mediaItemId: v.id,
+              season: 1,
+              episode: 1,
+              episodeTitle: v.name,
+              sourceType: v.sourceType,
+              url: v.streamUrl,
+              label: 'Private IPTV',
+              quality: 'HD',
+            },
+          ],
+        }
+      }),
+    )
+  }
+
+  const refreshPrivateIPTV = async () => {
+    try {
+      const res = await ApiClient.getUserIPTVPlaylist()
+      if (res?.ok) {
+        mapPrivateIPTVToState(res.live ?? [], res.vod ?? [])
+      }
+    } catch {
+      // Ignore if offline or unauthenticated
     }
   }
 
@@ -332,6 +420,9 @@ export default function BrowseApp({
         if (Array.isArray(replaysRes.highlights)) setMatchHighlights(replaysRes.highlights)
         if (Array.isArray(replaysRes.fixtures)) setMatchFixtures(replaysRes.fixtures)
         if (Array.isArray(replaysRes.leagues)) setReplayLeagues(replaysRes.leagues)
+      }
+      if (currentUser && currentUser.status !== 'rejected') {
+        await refreshPrivateIPTV()
       }
     } catch {
       // Go API offline -> SSR catalog & local channels remain active
@@ -550,12 +641,20 @@ export default function BrowseApp({
     })
   }
 
+  const mergedLiveChannels = (() => {
+    if (privateIptvLive.length === 0) return liveChannels
+    const seen = new Set(liveChannels.map((c) => c.id))
+    return [...liveChannels, ...privateIptvLive.filter((c) => !seen.has(c.id))]
+  })()
+
+  const effectiveCatalog = mergeCatalogExtras(catalog, privateIptvVod)
+
   const homeChannels = (() => {
-    if (pinnedChannelIds.length === 0) return liveChannels.slice(0, 7)
+    if (pinnedChannelIds.length === 0) return mergedLiveChannels.slice(0, 7)
     const pinned = pinnedChannelIds
-      .map((id) => liveChannels.find((c) => c.id === id))
+      .map((id) => mergedLiveChannels.find((c) => c.id === id))
       .filter((c): c is LiveChannelDTO => Boolean(c))
-    const rest = liveChannels.filter((c) => !pinnedChannelIds.includes(c.id))
+    const rest = mergedLiveChannels.filter((c) => !pinnedChannelIds.includes(c.id))
     return [...pinned, ...rest].slice(0, 7)
   })()
 
@@ -601,8 +700,8 @@ export default function BrowseApp({
       }))
   })()
 
-  const byId = (id: string) => catalog.find((item) => item.id === id)
-  const balancedCatalog = balanceAnimeProviders(catalog)
+  const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
+  const balancedCatalog = balanceAnimeProviders(effectiveCatalog)
   const heroItem =
     balancedCatalog.find(
       (i) =>
@@ -624,7 +723,7 @@ export default function BrowseApp({
 
   const q = searchQuery.trim().toLowerCase()
   const localSearchResults = q
-    ? catalog.filter(
+    ? effectiveCatalog.filter(
         (item) =>
           item.title.toLowerCase().includes(q) ||
           item.genres.some((g) => g.toLowerCase().includes(q)) ||
@@ -646,15 +745,15 @@ export default function BrowseApp({
     : []
 
   const trendingItems = balanceAnimeProviders(
-    catalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
+    effectiveCatalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
   ).slice(0, 16)
 
   const seriesItems = balanceAnimeProviders(
-    catalog.filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter)),
+    effectiveCatalog.filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter)),
   ).slice(0, 20)
 
   const movieItems = balanceAnimeProviders(
-    catalog.filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter)),
+    effectiveCatalog.filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter)),
   ).slice(0, 20)
 
   const genreBuckets = [
@@ -666,9 +765,9 @@ export default function BrowseApp({
     { label: 'Action', match: (i: TitleItem) => i.genres.includes('Action') },
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreItems = balanceAnimeProviders(catalog.filter(currentGenre.match)).slice(0, 20)
+  const genreItems = balanceAnimeProviders(effectiveCatalog.filter(currentGenre.match)).slice(0, 20)
 
-  const favoriteItems = catalog.filter((item) => favorites.includes(item.id))
+  const favoriteItems = effectiveCatalog.filter((item) => favorites.includes(item.id))
 
   const toggleMyList = (id: string) => {
     if (togglingMyListIdsRef.current.has(id)) return
@@ -708,7 +807,9 @@ export default function BrowseApp({
 
   const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
     const mediaId = item?.id ?? data.mediaItemId
-    if (!data.channelId && mediaId && typeof window !== 'undefined') {
+    const apiItemHint = (item ?? (mediaId ? byId(mediaId) : undefined)) as ApiMediaItem | undefined
+    const isPrivateIPTV = apiItemHint?.provider === 'iptv' || Boolean(data.streamUrl?.startsWith('/api/v1/user/iptv/'))
+    if (!data.channelId && !isPrivateIPTV && mediaId && typeof window !== 'undefined') {
       setWatchPrefs((prev) => {
         const next = item ? recordTitleWatch(prev, item) : prev
         saveWatchPrefs(next)
@@ -819,12 +920,31 @@ export default function BrowseApp({
     opts: { frameClass: string; showHeart?: boolean; isSpotlight?: boolean; showSeriesOverlay?: boolean; onHighlight?: () => void },
   ) => {
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
+    const isPrivateVod = (item as ApiMediaItem).provider === 'iptv'
     return (
       <a
         key={item.id}
-        href={`/title/${item.id}`}
+        href={isPrivateVod ? '#' : `/title/${item.id}`}
         tabIndex={0}
         class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
+        onClick={
+          isPrivateVod
+            ? (e) => {
+                e.preventDefault()
+                openPlayer(
+                  {
+                    title: item.title,
+                    subtitle: `${item.type} • Private IPTV`,
+                    backdrop: item.backdrop || item.poster,
+                    progress: 5,
+                    timeText: item.duration || 'HD',
+                    mediaItemId: item.id,
+                  },
+                  item,
+                )
+              }
+            : undefined
+        }
         onMouseEnter={() => {
           setAmbient(item.ambient)
           opts.onHighlight?.()
@@ -981,9 +1101,9 @@ export default function BrowseApp({
         {activeWatch ? (
           <WatchPlayerView
             initial={activeWatch}
-            liveChannels={liveChannels}
+            liveChannels={mergedLiveChannels}
             liveEpgRows={liveEpgRows}
-            relatedItems={catalog.filter((c) => c.id !== activeWatch.mediaItemId)}
+            relatedItems={effectiveCatalog.filter((c) => c.id !== activeWatch.mediaItemId)}
             isLoggedIn={isLoggedIn}
             inMyList={Boolean(activeWatch.mediaItemId && myList.includes(activeWatch.mediaItemId))}
             isAdmin={Boolean(currentUser && currentUser.role === 'admin' && currentUser.status === 'approved')}
@@ -1556,7 +1676,7 @@ export default function BrowseApp({
         {nav === 'channels' && !q && (
           <LiveTvView
             allChannels={allLiveChannels}
-            liveChannels={liveChannels}
+            liveChannels={mergedLiveChannels}
             liveEpgRows={liveEpgRows}
             matchFixtures={matchFixtures}
             guidePrograms={[]}
@@ -1571,7 +1691,7 @@ export default function BrowseApp({
 
         {nav === 'sports' && !q && (
           <SportsView
-            liveChannels={liveChannels}
+            liveChannels={mergedLiveChannels}
             liveAndUpcoming={[]}
             replays={[]}
             matchFixtures={matchFixtures}
@@ -1601,7 +1721,7 @@ export default function BrowseApp({
 
         {nav === 'series' && !q && (
           <SeriesView
-            catalog={catalog}
+            catalog={effectiveCatalog}
             continueWatching={activeCW}
             profile={tasteProfile}
             onPlay={openPlayer}
@@ -1612,7 +1732,7 @@ export default function BrowseApp({
 
         {nav === 'movies' && !q && (
           <MoviesView
-            catalog={catalog}
+            catalog={effectiveCatalog}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
@@ -1626,7 +1746,7 @@ export default function BrowseApp({
         {nav === 'mylist' && !q && (
           isLoggedIn ? (
             <MyListView
-              catalog={catalog}
+              catalog={effectiveCatalog}
               continueWatching={activeCW}
               myList={myList}
               favorites={favorites}
@@ -1658,12 +1778,12 @@ export default function BrowseApp({
               supabaseUrl={supabaseUrl}
               traktEnabled={traktEnabled}
               traktOAuthEnabled={traktOAuthEnabled}
-              catalog={catalog}
+              catalog={effectiveCatalog}
               topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
               loginPrompt={loginPrompt || 'Sign in to view and manage My List.'}
               onAuthChange={(u) => void syncUserState(u)}
               onTraktConfigChange={() => void refreshAuthConfig()}
-              onCatalogRefresh={refreshBackendCatalog}
+              onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
             />
           )
         )}
@@ -1675,12 +1795,12 @@ export default function BrowseApp({
             supabaseUrl={supabaseUrl}
             traktEnabled={traktEnabled}
             traktOAuthEnabled={traktOAuthEnabled}
-            catalog={catalog}
+            catalog={effectiveCatalog}
             topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
             loginPrompt={loginPrompt}
             onAuthChange={(u) => void syncUserState(u)}
             onTraktConfigChange={() => void refreshAuthConfig()}
-            onCatalogRefresh={refreshBackendCatalog}
+            onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
           />
         )}
         </div>
@@ -1702,7 +1822,7 @@ export default function BrowseApp({
             </button>
           </div>
           <div class="channel-picker-list">
-            {liveChannels.map((ch) => {
+            {mergedLiveChannels.map((ch) => {
               const pinned = pinnedChannelIds.includes(ch.id)
               return (
                 <div key={ch.id} class="channel-picker-item">

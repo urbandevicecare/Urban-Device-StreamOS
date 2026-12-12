@@ -60,7 +60,7 @@ export default function WatchPlayerView({
   const [serverLocked, setServerLocked] = useState<boolean>(false)
   const [resolving, setResolving] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
-  const [tvFullscreen, setTvFullscreen] = useState<boolean>(false)
+  const [tvFullscreen, setTvFullscreen] = useState<boolean>(() => isTVDevice())
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const [adminBusy, setAdminBusy] = useState<boolean>(false)
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
@@ -70,10 +70,32 @@ export default function WatchPlayerView({
   const [channelEpgSlots, setChannelEpgSlots] = useState<EpgSlotDTO[]>([])
   const [watchedEpKeys, setWatchedEpKeys] = useState<string[]>([])
   const [nextUnwatchedEp, setNextUnwatchedEp] = useState<{ season: number; episode: number } | null>(null)
+  const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const epgScrollRef = useRef<HTMLDivElement | null>(null)
   const retriedAhRef = useRef<boolean>(false)
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
+
+  const handleEnableABR = async () => {
+    const curUrl = playerState.streamUrl
+    if (!curUrl || curUrl.startsWith('/api/v1/stream/abr/') || abrLoading) return
+    setAbrLoading(true)
+    try {
+      const res = await ApiClient.startABRStream(curUrl)
+      if (res.ok && res.masterUrl) {
+        setMirrorSwitchNote('ABR Auto (360p–1080p)')
+        setPlayerState((prev) => ({
+          ...prev,
+          streamUrl: res.masterUrl,
+          sourceType: 'hls',
+        }))
+      }
+    } catch {
+      // Fall back smoothly
+    } finally {
+      setAbrLoading(false)
+    }
+  }
 
   const resolveEpisodeTarget = async (
     provider: string,
@@ -507,7 +529,7 @@ export default function WatchPlayerView({
       }
     }
     const onFsChange = () => {
-      if (!document.fullscreenElement && isTVDevice()) {
+      if (!document.fullscreenElement && !window.AndroidHub && isTVDevice()) {
         setTvFullscreen(false)
       }
     }
@@ -898,6 +920,18 @@ export default function WatchPlayerView({
               activeIdx={activeMirrorIdx}
               serverLocked={serverLocked}
               isLive={isLive}
+              abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
+              abrLoading={abrLoading}
+              onEnableABR={
+                playerState.streamUrl &&
+                playerState.sourceType !== 'iframe' &&
+                (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
+                  playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
+                  playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
+                  playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
+                  ? () => void handleEnableABR()
+                  : undefined
+              }
               onSelectMirror={(idx) => selectMirror(idx, false)}
               onToggleLock={() => {
                 autoSwitchedFromIdxRef.current = null
@@ -954,11 +988,13 @@ export default function WatchPlayerView({
             <MediaPlayerStage
               playerData={playerState}
               isTV={tvFullscreen || isTVDevice()}
+              isFullscreen={tvFullscreen}
               loading={resolving}
               errorMsg={errorMsg}
               serverLocked={serverLocked}
               canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
               onTvHudVisibilityChange={setTvHudVisible}
+              onToggleFullscreen={enterFullscreen}
               onPrevious={handlePreviousMedia}
               onNext={handleNextMedia}
               onEnded={!isLive && nextEpisode && mediaItem?.format !== 'movie' ? () => switchToEpisode(nextEpisode) : undefined}

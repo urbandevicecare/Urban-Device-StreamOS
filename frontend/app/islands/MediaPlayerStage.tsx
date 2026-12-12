@@ -12,6 +12,7 @@ import {
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
 import { buildHlsPlayerConfig, decideHlsFatalRecovery } from '../data/hlsConfig'
+import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
 
@@ -47,6 +48,9 @@ interface MediaPlayerStageProps {
   errorMsg?: string
   serverLocked?: boolean
   canAutoSwitch?: boolean
+  skipIntervals?: SkipIntervalDTO[]
+  autoSkipEnabled?: boolean
+  onToggleAutoSkip?: () => void
   onTvHudVisibilityChange?: (visible: boolean) => void
   onToggleFullscreen?: () => void
   onPrevious?: () => void
@@ -108,6 +112,9 @@ export default function MediaPlayerStage({
   errorMsg,
   serverLocked = false,
   canAutoSwitch = false,
+  skipIntervals = [],
+  autoSkipEnabled = false,
+  onToggleAutoSkip,
   onTvHudVisibilityChange,
   onToggleFullscreen,
   onPrevious,
@@ -143,6 +150,7 @@ export default function MediaPlayerStage({
   const lastProgressPingRef = useRef<number>(0)
   const lastIframeScrobbleRef = useRef<{ ts: number; paused?: boolean; stopped?: boolean }>({ ts: 0 })
   const tapSentRef = useRef<boolean>(false)
+  const autoSkippedKeysRef = useRef<Set<string>>(new Set())
   const userPausedRef = useRef<boolean>(false)
   const userMutedRef = useRef<boolean>(false)
   const mountTsRef = useRef<number>(Date.now())
@@ -241,6 +249,17 @@ export default function MediaPlayerStage({
       setSeekBadge('')
       seekTimerRef.current = null
     }, 850)
+  }
+
+  const flashCustomToast = (text: string) => {
+    setSeekBadge(text)
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current)
+    }
+    seekTimerRef.current = window.setTimeout(() => {
+      setSeekBadge('')
+      seekTimerRef.current = null
+    }, 1800)
   }
 
   const triggerNativeIframeTap = () => {
@@ -363,7 +382,7 @@ export default function MediaPlayerStage({
   const toggleVideoPlayPause = () => {
     const v = videoRef.current
     if (!v) return
-    if (tvMode) bumpTvHud(true)
+    bumpTvHud(true)
     if (v.paused || v.ended) {
       userPausedRef.current = false
       void v.play().catch(() => {})
@@ -376,7 +395,7 @@ export default function MediaPlayerStage({
   const seekVideoRelative = (seconds: number) => {
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-    if (tvMode) bumpTvHud(true)
+    bumpTvHud(true)
     flashSeekBadge(seconds)
     v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + seconds))
     syncVideoState()
@@ -385,7 +404,7 @@ export default function MediaPlayerStage({
   const seekVideoTo = (targetSec: number) => {
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-    if (tvMode) bumpTvHud(true)
+    bumpTvHud(true)
     v.currentTime = Math.max(0, Math.min(v.duration, targetSec))
     syncVideoState()
   }
@@ -393,11 +412,40 @@ export default function MediaPlayerStage({
   const toggleVideoMute = () => {
     const v = videoRef.current
     if (!v) return
-    if (tvMode) bumpTvHud(true)
+    bumpTvHud(true)
     v.muted = !v.muted
     userMutedRef.current = v.muted
     syncVideoState()
   }
+
+  useEffect(() => {
+    autoSkippedKeysRef.current.clear()
+  }, [playerData?.streamUrl])
+
+  useEffect(() => {
+    if (!autoSkipEnabled || !playerData?.streamUrl || skipIntervals.length === 0) return
+    const isIframe = playerData.sourceType === 'iframe'
+    const curSec = isIframe ? (iframeTelemetry?.currentTime ?? 0) : videoState.currentTime
+    const activeSkip = findActiveSkipInterval(curSec, skipIntervals)
+    if (!activeSkip) return
+    const skipKey = `${playerData.streamUrl}|${activeSkip.type}`
+    if (autoSkippedKeysRef.current.has(skipKey)) return
+    autoSkippedKeysRef.current.add(skipKey)
+    if (isIframe) {
+      if (tvMode) {
+        bumpTvHud(true)
+        sendIframeCommand('seekTo', activeSkip.endTime)
+        flashCustomToast(activeSkip.type === 'ed' ? 'Auto-skipped Outro' : 'Auto-skipped Intro')
+      }
+      return
+    }
+    const v = videoRef.current
+    if (v && Number.isFinite(v.duration) && v.duration > 0) {
+      v.currentTime = Math.max(0, Math.min(v.duration - 1, activeSkip.endTime))
+      syncVideoState()
+      flashCustomToast(activeSkip.type === 'ed' ? 'Auto-skipped Outro' : 'Auto-skipped Intro')
+    }
+  }, [autoSkipEnabled, videoState.currentTime, iframeTelemetry?.currentTime, skipIntervals, playerData?.streamUrl, playerData?.sourceType, tvMode])
 
   // Synced Cross-Origin Iframe Telemetry Listener + Autostart With Sound + Real Scrobbling
   useEffect(() => {
@@ -818,6 +866,32 @@ export default function MediaPlayerStage({
     }
   }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey])
 
+  const renderSkipOverlay = (curSec: number, onSkipTo: (targetSec: number, label: string) => void) => {
+    const activeSkip = findActiveSkipInterval(curSec, skipIntervals)
+    if (!activeSkip) return null
+    return (
+      <div class="skip-oped-bar">
+        <button
+          type="button"
+          class="skip-oped-btn interactive-card"
+          onClick={() => onSkipTo(activeSkip.endTime, activeSkip.label)}
+        >
+          {activeSkip.label} →
+        </button>
+        {onToggleAutoSkip && (
+          <button
+            type="button"
+            class={`skip-auto-chip${autoSkipEnabled ? ' active' : ''}`}
+            title="Toggle automatic intro and outro skipping"
+            onClick={onToggleAutoSkip}
+          >
+            Auto {autoSkipEnabled ? 'ON' : 'OFF'}
+          </button>
+        )}
+      </div>
+    )
+  }
+
   if (!playerData) return null
 
   if (loading) {
@@ -1115,6 +1189,13 @@ export default function MediaPlayerStage({
             onEnterEmbedUi: () => setPassthroughMode(true),
           })}
 
+        {tvMode && !passthroughMode &&
+          renderSkipOverlay(curSec, (targetSec, label) => {
+            bumpTvHud(true)
+            sendIframeCommand('seekTo', targetSec)
+            flashCustomToast(label === 'Skip Outro' ? 'Skipped Outro' : 'Skipped Intro')
+          })}
+
         {tvMode && passthroughMode && (
           <button
             type="button"
@@ -1144,12 +1225,34 @@ export default function MediaPlayerStage({
     return (
       <div
         class="player-stage player-stage-theater"
-        onMouseMove={tvMode ? () => bumpTvHud(true) : undefined}
+        onMouseMove={() => bumpTvHud(true)}
+        onDoubleClick={() => onToggleFullscreen?.()}
+        onKeyDown={(e) => {
+          if (tvMode) return
+          const activeTag = (document.activeElement as HTMLElement | null)?.tagName
+          if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return
+          if (e.key === ' ' || e.key === 'k') {
+            e.preventDefault()
+            toggleVideoPlayPause()
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            seekVideoRelative(-10)
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            seekVideoRelative(10)
+          } else if (e.key === 'm' || e.key === 'M') {
+            e.preventDefault()
+            toggleVideoMute()
+          } else if ((e.key === 'f' || e.key === 'F') && onToggleFullscreen) {
+            e.preventDefault()
+            onToggleFullscreen()
+          }
+        }}
       >
         <video
           ref={videoRef}
           class="player-video"
-          controls={!tvMode}
+          controls={false}
           autoPlay
           playsInline
           poster={playerData.backdrop || undefined}
@@ -1165,14 +1268,14 @@ export default function MediaPlayerStage({
           }}
           onPlay={() => {
             syncVideoState()
-            if (tvMode) bumpTvHud(true)
+            bumpTvHud(true)
           }}
           onPlaying={() => {
             clearStallWatchdog()
             setStreamErr('')
             reportOkOnce(activeUrl)
             syncVideoState()
-            if (tvMode) bumpTvHud(true)
+            bumpTvHud(true)
             emitProgress('start')
           }}
           onWaiting={() => {
@@ -1190,13 +1293,13 @@ export default function MediaPlayerStage({
           onPause={() => {
             clearStallWatchdog()
             syncVideoState()
-            if (tvMode) bumpTvHud(false)
+            bumpTvHud(false)
             emitProgress('pause')
           }}
           onEnded={() => {
             clearStallWatchdog()
             syncVideoState()
-            if (tvMode) bumpTvHud(false)
+            bumpTvHud(false)
             emitProgress('stop')
             triggerEndedOnce()
           }}
@@ -1216,12 +1319,12 @@ export default function MediaPlayerStage({
             reportFailedOnce(codeStr, activeUrl)
           }}
         />
-        {!tvMode && seekBadge && (
-          <div class="yt-tv-seek-toast" aria-live="polite">
-            {seekBadge}
-          </div>
-        )}
-        {tvMode && !combinedErr &&
+        {!combinedErr &&
+          renderSkipOverlay(curSec, (targetSec, label) => {
+            seekVideoTo(targetSec)
+            flashCustomToast(label === 'Skip Outro' ? 'Skipped Outro' : 'Skipped Intro')
+          })}
+        {!combinedErr &&
           renderYoutubeMinimalHud({
             ready: videoState.ready,
             paused: videoState.paused,

@@ -46,6 +46,9 @@ type Server struct {
 
 	proxySecretOnce sync.Once
 	proxySecretVal  string
+
+	abrOnce sync.Once
+	abrMgr  *ABRManager
 }
 
 type UserDTO struct {

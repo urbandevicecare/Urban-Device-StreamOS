@@ -3850,6 +3850,54 @@ input:focus-visible,
   outline-offset: 2px;
 }
 
+.skip-oped-bar {
+  position: absolute;
+  right: 24px;
+  bottom: 96px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.skip-oped-btn {
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  background: rgba(16, 20, 30, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(10px);
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+
+.skip-oped-btn:hover,
+.skip-oped-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0b0d13;
+  transform: scale(1.03);
+}
+
+.skip-auto-chip {
+  padding: 8px 11px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.78);
+  background: rgba(16, 20, 30, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.skip-auto-chip.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #bae6fd;
+}
+
 /* Unified Title Backdrop <-> Theater Player Swap & Compact Episode Pills */
 .detail-top-slot {
   position: relative;

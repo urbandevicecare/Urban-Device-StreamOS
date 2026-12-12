@@ -228,3 +228,21 @@ CREATE TABLE IF NOT EXISTS admin_notifications (
 
 CREATE INDEX IF NOT EXISTS idx_admin_notifications_unread
   ON admin_notifications (is_read ASC, created_at DESC);
+
+-- Private Per-User BYO IPTV Sources (M3U / Xtream Codes, strictly isolated per user)
+CREATE TABLE IF NOT EXISTS user_iptv_sources (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  label TEXT NOT NULL DEFAULT 'My IPTV',
+  source_kind TEXT NOT NULL DEFAULT 'm3u',
+  m3u_url TEXT NOT NULL DEFAULT '',
+  xtream_host TEXT NOT NULL DEFAULT '',
+  xtream_username TEXT NOT NULL DEFAULT '',
+  xtream_password TEXT NOT NULL DEFAULT '',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_iptv_sources_user
+  ON user_iptv_sources (user_id, created_at DESC);

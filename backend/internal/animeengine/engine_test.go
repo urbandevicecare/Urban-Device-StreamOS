@@ -700,3 +700,39 @@ func TestNormalizationFranchiseAndMovieHelpers(t *testing.T) {
 		t.Fatalf("DetailURLFromMediaID ld failed: %v %s %s", ok, prov, url)
 	}
 }
+
+func TestStrictEmbedHostAndPlayableHTMLValidation(t *testing.T) {
+	for _, blocked := range []string{
+		"https://embedsb.com/e/m8zctr2zehg3.html",
+		"https://streamsb.net/e/abc.html",
+		"https://doodstream.com/e/xyz",
+		"https://lulustream.com/e/123",
+		"https://fembed.com/v/123",
+	} {
+		if IsAllowedEmbedHost(blocked) {
+			t.Fatalf("expected dead/ad host %q to be blocked", blocked)
+		}
+	}
+	if !IsAllowedEmbedHost("https://geo.dailymotion.com/player/xbj0x.html?video=abc") {
+		t.Fatalf("expected dailymotion embed host allowed")
+	}
+
+	if IsEmbedHTMLPlayable(403, "text/html", "", "", "<html>Forbidden</html>") {
+		t.Fatalf("expected 403 rejected")
+	}
+	if IsEmbedHTMLPlayable(200, "text/html", "SAMEORIGIN", "", "<video src='a.mp4'></video>") {
+		t.Fatalf("expected X-Frame-Options SAMEORIGIN rejected")
+	}
+	if IsEmbedHTMLPlayable(200, "text/html", "", "", `<!doctype html><html><head><title>Redirecting...</title></head><body></body></html>`) {
+		t.Fatalf("expected redirecting/parked HTML rejected")
+	}
+	if IsEmbedHTMLPlayable(200, "text/html", "", "", `<html><body><div>Pornhub Live 18+</div></body></html>`) {
+		t.Fatalf("expected adult spam HTML rejected")
+	}
+	if IsEmbedHTMLPlayable(200, "text/html", "", "", `<html><body><h1>Welcome to nginx</h1><p>Just a landing page</p></body></html>`) {
+		t.Fatalf("expected non-video HTML page rejected")
+	}
+	if !IsEmbedHTMLPlayable(200, "text/html", "", "", `<html><body><script>jwplayer("v").setup({sources:[{file:"https://cdn.example.com/v.m3u8"}]});</script></body></html>`) {
+		t.Fatalf("expected HTML with jwplayer and m3u8 source accepted")
+	}
+}
