@@ -2,17 +2,13 @@ package config
 
 import "testing"
 
-func TestMasterAdminEmailDefaultAndLegacyUpgrade(t *testing.T) {
-	t.Setenv("MASTER_ADMIN_EMAIL", "")
-	cfg := Load()
-	if cfg.MasterAdminEmail != "urbandevice.care@gmail.com" {
-		t.Fatalf("expected default MasterAdminEmail urbandevice.care@gmail.com, got %q", cfg.MasterAdminEmail)
-	}
-
-	t.Setenv("MASTER_ADMIN_EMAIL", "admin@streamos.local")
-	cfgLegacy := Load()
-	if cfgLegacy.MasterAdminEmail != "urbandevice.care@gmail.com" {
-		t.Fatalf("expected legacy placeholder upgraded to urbandevice.care@gmail.com, got %q", cfgLegacy.MasterAdminEmail)
+func TestMasterAdminEmailIsCanonicalAdmin(t *testing.T) {
+	for _, envVal := range []string{"", "admin@streamos.local", "old-admin@example.com", "urbandevice.care@gmail.com"} {
+		t.Setenv("MASTER_ADMIN_EMAIL", envVal)
+		cfg := Load()
+		if cfg.MasterAdminEmail != "urbandevice.care@gmail.com" {
+			t.Fatalf("expected MasterAdminEmail urbandevice.care@gmail.com for env=%q, got %q", envVal, cfg.MasterAdminEmail)
+		}
 	}
 }
 

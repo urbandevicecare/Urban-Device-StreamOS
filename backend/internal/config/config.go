@@ -73,10 +73,9 @@ func Load() Config {
 		}
 	}
 
-	masterAdmin := strings.ToLower(strings.TrimSpace(envOr("MASTER_ADMIN_EMAIL", "urbandevice.care@gmail.com")))
-	if masterAdmin == "" || masterAdmin == "admin@streamos.local" {
-		masterAdmin = "urbandevice.care@gmail.com"
-	}
+	// Enforce urbandevice.care@gmail.com as the canonical Master Admin login regardless of stale VPS .env defaults.
+	masterAdmin := "urbandevice.care@gmail.com"
+	_ = envOr("MASTER_ADMIN_EMAIL", masterAdmin)
 
 	return Config{
 		Host:              envOr("HOST", "127.0.0.1"),

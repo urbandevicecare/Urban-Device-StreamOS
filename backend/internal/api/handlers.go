@@ -309,6 +309,14 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 	}
 	u.CreatedAt = created.UTC().Format(time.RFC3339)
 
+	// Self-heal master admin role/status on active sessions so existing tabs promote cleanly without re-login.
+	if s.Cfg.MasterAdminEmail != "" && strings.EqualFold(u.Email, s.Cfg.MasterAdminEmail) && (u.Role != "admin" || u.Status != "approved") {
+		if _, uErr := s.Pool.Exec(r.Context(), `UPDATE users SET role = 'admin', status = 'approved', updated_at = NOW() WHERE id::text = $1`, u.ID); uErr == nil {
+			u.Role = "admin"
+			u.Status = "approved"
+		}
+	}
+
 	// Refresh stateless JWT cookie if admin approved/changed role since token was issued,
 	// or heal a missing CSRF cookie for an existing session.
 	csrfToken := ""
