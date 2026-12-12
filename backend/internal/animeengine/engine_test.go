@@ -519,13 +519,13 @@ func TestEngineHiAnimeJPIndexResolvesDifferentlyTranslatedTitleToAnimeGG(t *test
 		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
 			return decoyGate, nil
 		case strings.Contains(targetURL, "animegg.org/search/?q=Please+Excuse+My+Younger+Brothers"):
-			return `<div class="mse"><a href="/series/please-excuse-my-younger-brothers"><div><span class="first">Please Excuse My Younger Brothers</span><span>24 Episodes</span></div></a></div>`, nil
+			return `<a href="/series/please-excuse-my-younger-brothers" class="mse"><h2>Please Excuse My Younger Brothers</h2><div>Episodes: 24</div></a>`, nil
 		case strings.Contains(targetURL, "animegg.org/series/please-excuse-my-younger-brothers"):
 			return `<a href="/please-excuse-my-younger-brothers-episode-23">23</a>`, nil
 		case strings.Contains(targetURL, "animegg.org/please-excuse-my-younger-brothers-episode-23"):
 			return `<iframe src="/embed/146282"></iframe>`, nil
 		case strings.Contains(targetURL, "animegg.org/embed/146282"):
-			return `var videoSources = [{"file":"/play/999001/video.mp4","label":"1080p"}];`, nil
+			return `var videoSources = [{file:"/play/999001/video.mp4",label:"1080p"}];`, nil
 		default:
 			return "", nil
 		}
