@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'hono/jsx'
-import type { ApiMediaItem } from '../data/apiClient'
+import { ApiClient, type ApiMediaItem } from '../data/apiClient'
 import type { Episode } from '../data/catalog'
 import {
   buildIframeCommandMessages,
@@ -103,6 +103,18 @@ function mapMediaErrorCode(code?: number): string {
   }
 }
 
+export function canAutoTranscodeUnsupportedMedia(url: string | undefined, alreadyAttempted: boolean): boolean {
+  if (alreadyAttempted || !url) return false
+  const trimmed = url.trim()
+  if (!trimmed || trimmed.startsWith('/api/v1/stream/abr/')) return false
+  return (
+    trimmed.startsWith('/api/v1/user/iptv/stream?') ||
+    trimmed.startsWith('/api/v1/sports/proxy?') ||
+    trimmed.startsWith('/api/v1/stream/proxy?') ||
+    /^https?:\/\//i.test(trimmed)
+  )
+}
+
 export default function MediaPlayerStage({
   playerData,
   isTV = false,
@@ -139,6 +151,9 @@ export default function MediaPlayerStage({
   const [hudVisible, setHudVisible] = useState<boolean>(true)
   const [seekBadge, setSeekBadge] = useState<string>('')
   const [passthroughMode, setPassthroughMode] = useState<boolean>(false)
+  const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
+  const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
+  const abrAttemptedRef = useRef<string>('')
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
@@ -702,6 +717,12 @@ export default function MediaPlayerStage({
   }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext, inlineFocusScope, isFullscreen])
 
   useEffect(() => {
+    setAbrFallbackUrl('')
+    setAbrSwitching(false)
+    abrAttemptedRef.current = ''
+  }, [playerData?.streamUrl, playerData?.reloadKey])
+
+  useEffect(() => {
     setStreamErr('')
     setVideoState(INITIAL_VIDEO_STATE)
     setSeekBadge('')
@@ -711,8 +732,8 @@ export default function MediaPlayerStage({
     endedTriggeredRef.current = false
     clearWatchdog()
     const video = videoRef.current
-    const url = playerData?.streamUrl
-    const st = playerData?.sourceType
+    const url = abrFallbackUrl || playerData?.streamUrl
+    const st = abrFallbackUrl ? 'hls' : playerData?.sourceType
     if (!video || !url || st === 'iframe') return
 
     const targetResume = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
@@ -864,7 +885,7 @@ export default function MediaPlayerStage({
         video.load()
       }
     }
-  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey])
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey, abrFallbackUrl])
 
   const renderSkipOverlay = (curSec: number, onSkipTo: (targetSec: number, label: string) => void) => {
     const activeSkip = findActiveSkipInterval(curSec, skipIntervals)
@@ -894,13 +915,13 @@ export default function MediaPlayerStage({
 
   if (!playerData) return null
 
-  if (loading) {
+  if (loading || abrSwitching) {
     return (
       <div class="player-stage player-stage-theater">
         {playerData.backdrop && <img src={playerData.backdrop} alt="" class="player-bg-dim" decoding="async" />}
         <div class="player-status-overlay">
           <div class="player-spinner" />
-          <span>Resolving live stream…</span>
+          <span>{abrSwitching ? 'Transcoding stream for browser playback…' : 'Resolving live stream…'}</span>
         </div>
       </div>
     )
@@ -1214,7 +1235,7 @@ export default function MediaPlayerStage({
   }
 
   if (playerData.streamUrl) {
-    const activeUrl = playerData.streamUrl
+    const activeUrl = abrFallbackUrl || playerData.streamUrl
     const curSec = videoState.currentTime
     const durSec = videoState.duration
     const canSeek = Number.isFinite(durSec) && durSec > 0
@@ -1315,6 +1336,33 @@ export default function MediaPlayerStage({
           onVolumeChange={syncVideoState}
           onError={() => {
             const codeStr = mapMediaErrorCode(videoRef.current?.error?.code)
+            const rawUrl = playerData?.streamUrl ?? ''
+            if (
+              codeStr === 'MEDIA_ERR_SRC_NOT_SUPPORTED' &&
+              canAutoTranscodeUnsupportedMedia(activeUrl, abrAttemptedRef.current === rawUrl)
+            ) {
+              abrAttemptedRef.current = rawUrl
+              clearWatchdog()
+              setStreamErr('')
+              setAbrSwitching(true)
+              void ApiClient.startABRStream(activeUrl)
+                .then((res) => {
+                  if (res.ok && res.masterUrl) {
+                    setAbrFallbackUrl(res.masterUrl)
+                    setAbrSwitching(false)
+                    return
+                  }
+                  setAbrSwitching(false)
+                  setStreamErr(`Unable to load video stream (${codeStr}).`)
+                  reportFailedOnce(codeStr, activeUrl)
+                })
+                .catch(() => {
+                  setAbrSwitching(false)
+                  setStreamErr(`Unable to load video stream (${codeStr}).`)
+                  reportFailedOnce(codeStr, activeUrl)
+                })
+              return
+            }
             setStreamErr(`Unable to load video stream (${codeStr}).`)
             reportFailedOnce(codeStr, activeUrl)
           }}

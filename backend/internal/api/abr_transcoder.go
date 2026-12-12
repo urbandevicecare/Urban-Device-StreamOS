@@ -207,7 +207,7 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string) (string,
 
 	masterPath := filepath.Join(sessDir, "master.m3u8")
 	firstSegPath := filepath.Join(sessDir, "v0", "seg_000.ts")
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(18 * time.Second)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			break
