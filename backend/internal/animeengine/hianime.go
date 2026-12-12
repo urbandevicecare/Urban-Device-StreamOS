@@ -435,6 +435,10 @@ func ParseHiAnimeDetails(detailJSON string, episodePageJSONs []string, detailURL
 		return episodes[i].NumericNum > episodes[j].NumericNum
 	})
 
+	yearStr := ""
+	if item.ReleaseYear > 0 {
+		yearStr = strconv.Itoa(item.ReleaseYear)
+	}
 	return &ShowDetails{
 		ID:           item.ID,
 		Provider:     ProviderHA,
@@ -444,11 +448,11 @@ func ParseHiAnimeDetails(detailJSON string, episodePageJSONs []string, detailURL
 		Genre:        item.Genre,
 		Poster:       item.Poster,
 		Banner:       item.Banner,
-		ReleaseYear:  item.ReleaseYear,
+		Year:         yearStr,
 		Rating:       item.Rating,
+		SeasonsCount: max(1, seasonNum),
 		TotalEps:     max(item.TotalEps, len(episodes)),
 		Episodes:     episodes,
-		Recommendations: nil,
 	}, nil
 }
 
@@ -470,7 +474,7 @@ func (e *Engine) hiAnimePostSearchRaw(ctx context.Context, query string) []hiAni
 		if err != nil {
 			return nil
 		}
-		req.Header.Set("User-Agent", defaultBrowserUA)
+		req.Header.Set("User-Agent", userAgent)
 		req.Header.Set("Content-Type", "application/json")
 		for k, v := range hiAnimeHeaders() {
 			req.Header.Set(k, v)
@@ -708,7 +712,7 @@ func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle 
 	for _, q := range queries {
 		rawItems := e.hiAnimePostSearchRaw(ctx, q)
 		for _, item := range rawItems {
-			key := firstNonEmpty(item.ID, item.AltID, item.Slug)
+			key := firstNonEmpty(firstNonEmpty(item.ID, item.AltID), item.Slug)
 			if key == "" || seenID[key] {
 				continue
 			}
