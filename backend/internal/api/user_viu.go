@@ -122,6 +122,28 @@ func PickBestViuVideoLink(hdLink, uhdLink, sdLink string) (streamURL, sourceType
 	return "", ""
 }
 
+// parseViuAuthResponse parses api.viu.rs /api/4/authenticate JSON where "error" may be a string or int.
+func parseViuAuthResponse(raw []byte) (string, error) {
+	var res struct {
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		Token   string          `json:"token"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return "", fmt.Errorf("unexpected Viu authentication response")
+	}
+	errCode := parseFlexInt(res.Error)
+	tok := strings.TrimSpace(res.Token)
+	if errCode != 0 || tok == "" {
+		msg := strings.TrimSpace(res.Message)
+		if msg == "" {
+			msg = "Viu authentication failed"
+		}
+		return "", fmt.Errorf("%s", msg)
+	}
+	return tok, nil
+}
+
 // AuthenticateViu exchanges Viu credentials via /api/4/authenticate for a session token.
 func AuthenticateViu(ctx context.Context, username, password string) (string, error) {
 	u := strings.TrimSpace(username)
@@ -136,22 +158,7 @@ func AuthenticateViu(ctx context.Context, username, password string) (string, er
 	if err != nil {
 		return "", err
 	}
-	var res struct {
-		Error   int    `json:"error"`
-		Message string `json:"message"`
-		Token   string `json:"token"`
-	}
-	if err := json.Unmarshal(raw, &res); err != nil {
-		return "", fmt.Errorf("unexpected Viu authentication response")
-	}
-	if res.Error != 0 || strings.TrimSpace(res.Token) == "" {
-		msg := strings.TrimSpace(res.Message)
-		if msg == "" {
-			msg = "Viu authentication failed"
-		}
-		return "", fmt.Errorf("%s", msg)
-	}
-	return strings.TrimSpace(res.Token), nil
+	return parseViuAuthResponse(raw)
 }
 
 // FetchViuCatalog loads live TV channels and VOD/series from api.viu.rs for the authenticated token.
@@ -329,15 +336,15 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 
 	if strings.EqualFold(kind, "live") {
 		var res struct {
-			Error    int    `json:"error"`
-			Message  string `json:"message"`
-			LiveLink string `json:"live_link"`
+			Error    json.RawMessage `json:"error"`
+			Message  string          `json:"message"`
+			LiveLink string          `json:"live_link"`
 		}
 		if json.Unmarshal(raw, &res) != nil {
 			return "", "", fmt.Errorf("invalid viu live stream response")
 		}
 		u := strings.TrimSpace(res.LiveLink)
-		if res.Error != 0 || u == "" {
+		if parseFlexInt(res.Error) != 0 || u == "" {
 			msg := strings.TrimSpace(res.Message)
 			if msg == "" {
 				msg = "viu live stream unavailable"
@@ -353,17 +360,17 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 	}
 
 	var res struct {
-		Error   int    `json:"error"`
-		Message string `json:"message"`
-		HDLink  string `json:"hd_link"`
-		UHDLink string `json:"uhd_link"`
-		SDLink  string `json:"sd_link"`
+		Error   json.RawMessage `json:"error"`
+		Message string          `json:"message"`
+		HDLink  string          `json:"hd_link"`
+		UHDLink string          `json:"uhd_link"`
+		SDLink  string          `json:"sd_link"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
 		return "", "", fmt.Errorf("invalid viu video link response")
 	}
 	u, st := PickBestViuVideoLink(res.HDLink, res.UHDLink, res.SDLink)
-	if res.Error != 0 || u == "" {
+	if parseFlexInt(res.Error) != 0 || u == "" {
 		msg := strings.TrimSpace(res.Message)
 		if msg == "" {
 			msg = "viu video link unavailable"

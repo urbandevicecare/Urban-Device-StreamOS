@@ -121,6 +121,16 @@ func TestBuildViuEndpointsAndResolveBestLink(t *testing.T) {
 	if u2 != "https://cdn.viu.rs/v/hd.mp4" || st2 != "direct_url" {
 		t.Fatalf("unexpected PickBestViuVideoLink MP4: url=%q type=%q", u2, st2)
 	}
+
+	if tok, err := parseViuAuthResponse([]byte(`{"error":"0","token":"abc123"}`)); err != nil || tok != "abc123" {
+		t.Fatalf("expected string error \"0\" to succeed, got tok=%q err=%v", tok, err)
+	}
+	if tok, err := parseViuAuthResponse([]byte(`{"error":0,"token":"xyz789"}`)); err != nil || tok != "xyz789" {
+		t.Fatalf("expected int error 0 to succeed, got tok=%q err=%v", tok, err)
+	}
+	if _, err := parseViuAuthResponse([]byte(`{"error":"1","message":"It appears this login information is not the correct one."}`)); err == nil || !strings.Contains(err.Error(), "login information") {
+		t.Fatalf("expected string error \"1\" to surface message, got err=%v", err)
+	}
 }
 
 func TestPickXtreamSeriesEpisode(t *testing.T) {
