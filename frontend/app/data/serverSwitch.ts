@@ -17,6 +17,46 @@ export function normalizeLiveChannelBaseName(name: string): string {
     .toLowerCase()
 }
 
+const QUALITY_UHD_RE = /(?:\b(?:4k|uhd|2160p|8k)\b|ᵁᴴᴰ)/i
+const QUALITY_HD_RE = /(?:\b(?:fhd|1080p|hd|720p)\b|ᴴᴰ)/i
+const QUALITY_SD_RE = /\b(?:sd|480p|360p)\b/i
+
+/**
+ * Extracts a concise stream resolution tier (UHD / HD / SD) from a channel/mirror label or title.
+ */
+export function extractStreamQualityTag(text?: string): 'UHD' | 'HD' | 'SD' | null {
+  const raw = text?.trim()
+  if (!raw) return null
+  if (QUALITY_UHD_RE.test(raw)) return 'UHD'
+  if (QUALITY_HD_RE.test(raw)) return 'HD'
+  if (QUALITY_SD_RE.test(raw)) return 'SD'
+  return null
+}
+
+/**
+ * Builds compact square/round chip labels (SD / HD / UHD when distinguishable, else S1 / S2 / S3)
+ * for the TV bottom-right HUD server switcher.
+ */
+export function buildCompactServerChips(
+  mirrors: readonly string[],
+  mirrorLabels?: readonly string[],
+  primaryTitle?: string,
+): string[] {
+  if (mirrors.length <= 1) return []
+  const tags = mirrors.map(
+    (_, idx) => extractStreamQualityTag(mirrorLabels?.[idx]) ?? (idx === 0 ? extractStreamQualityTag(primaryTitle) : null),
+  )
+  const counts = new Map<'SD' | 'HD' | 'UHD', number>()
+  for (const t of tags) {
+    if (t) counts.set(t, (counts.get(t) ?? 0) + 1)
+  }
+  const hasUniqueTag = Array.from(counts.values()).some((c) => c === 1)
+  if (!hasUniqueTag) {
+    return mirrors.map((_, idx) => `S${idx + 1}`)
+  }
+  return tags.map((tag, idx) => (tag && counts.get(tag) === 1 ? tag : `S${idx + 1}`))
+}
+
 /**
  * Discovers backup Live TV streams sharing the same network base name as the active station,
  * keeping the selected channel's stream as Server 1 cleanly deduplicated by URL.
@@ -31,7 +71,7 @@ export function buildLiveChannelMirrors(
   }
   const seen = new Set<string>([primaryUrl])
   const mirrors = [primaryUrl]
-  const labels = [activeChannel?.quality?.trim() || 'Primary']
+  const labels = [activeChannel?.quality?.trim() || extractStreamQualityTag(activeChannel?.name) || 'Primary']
 
   const base = normalizeLiveChannelBaseName(activeChannel?.name ?? '')
   if (base.length < 3) {

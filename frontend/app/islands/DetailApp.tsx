@@ -119,6 +119,7 @@ export default function DetailApp({
   const preloadingKeyRef = useRef<string>('')
   const myListBusyRef = useRef<boolean>(false)
   const playerSlotRef = useRef<HTMLDivElement | null>(null)
+  const lastLauncherFocusRef = useRef<HTMLElement | null>(null)
 
   const handleToggleMyList = async () => {
     if (myListBusyRef.current) return
@@ -250,6 +251,22 @@ export default function DetailApp({
     setPlayerState(null)
     setPlayerError('')
     setResolving(false)
+    if (typeof window !== 'undefined') {
+      const targetEl = lastLauncherFocusRef.current
+      lastLauncherFocusRef.current = null
+      const restore = () => {
+        window.focus()
+        if (targetEl && targetEl.isConnected) {
+          targetEl.focus({ preventScroll: true })
+        }
+        const active = document.activeElement
+        if ((!active || active === document.body || active === document.documentElement) && isTvEnvironment()) {
+          focusInitialTvTarget()
+        }
+      }
+      window.requestAnimationFrame(restore)
+      window.setTimeout(restore, 75)
+    }
   }
 
   const toggleFullscreen = () => {
@@ -287,11 +304,11 @@ export default function DetailApp({
     window.addEventListener('keydown', onKeyDown)
     document.addEventListener('fullscreenchange', onFsChange)
     window.handleBack = () => {
-      if (playerFullscreen) {
-        toggleFullscreen()
-        return true
-      }
       if (playerState) {
+        if (playerFullscreen && !isTvEnvironment()) {
+          toggleFullscreen()
+          return true
+        }
         closePlayer()
         return true
       }
@@ -324,6 +341,9 @@ export default function DetailApp({
     data: { title: string; subtitle: string; progress: number; timeText: string },
     ep?: SeasonEpisode,
   ) => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      lastLauncherFocusRef.current = document.activeElement
+    }
     const activeGroup =
       (ep ? seasonGroups.find((g) => g.mediaItemId === ep.mediaItemId && g.seasonNumber === ep.season) : undefined) ??
       seasonGroups.find((g) => g.key === activeSeasonKey) ??
@@ -885,7 +905,7 @@ export default function DetailApp({
                   <button
                     type="button"
                     class="btn-secondary compact-btn"
-                    onClick={() => (playerFullscreen ? toggleFullscreen() : closePlayer())}
+                    onClick={() => (playerFullscreen && !isTvEnvironment() ? toggleFullscreen() : closePlayer())}
                   >
                     ← Back
                   </button>
@@ -924,9 +944,11 @@ export default function DetailApp({
                       {inMyList ? '✓ In My List' : '+ My List'}
                     </button>
                   )}
-                  <button type="button" class="btn-secondary compact-btn" onClick={toggleFullscreen}>
-                    {playerFullscreen ? 'Cinema View' : 'Fullscreen'}
-                  </button>
+                  {!isTvEnvironment() && (
+                    <button type="button" class="btn-secondary compact-btn" onClick={toggleFullscreen}>
+                      {playerFullscreen ? 'Cinema View' : 'Fullscreen'}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -940,6 +962,10 @@ export default function DetailApp({
                   errorMsg={playerError}
                   serverLocked={serverLocked}
                   canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
+                  mirrors={mirrors}
+                  mirrorLabels={playerState.mirrorLabels}
+                  activeMirrorIdx={activeMirrorIdx}
+                  onSelectMirror={(idx) => selectMirror(idx, false)}
                   skipIntervals={skipIntervals}
                   autoSkipEnabled={autoSkipEnabled}
                   onToggleAutoSkip={() => {

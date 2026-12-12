@@ -783,9 +783,7 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 
 	stream, err := s.AnimeEngine.ResolveEpisodeStreamDetailed(r.Context(), provider, target, referer, showTitle, seasonNum, epNum, epTitle, s.sportsProxySecret())
 	if err != nil {
-		if mediaID != "" && epNum > 0 && !errors.Is(err, context.Canceled) && r.Context().Err() == nil && shouldTreatReasonAsMissing(err.Error()) {
-			_, _, _ = s.recordEpisodeFailure(r.Context(), mediaID, seasonNum, epNum, epTitle, target, "", err.Error())
-		}
+		// Single user stream failures/timeouts must not hide or strike an episode for all users.
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -1638,10 +1636,12 @@ func isBrowserUnplayableReason(reason string) bool {
 
 func isMediaBrokenReason(reason string) bool {
 	lower := strings.ToLower(reason)
+	if isTransientPlaybackReason(lower) {
+		return false
+	}
 	for _, needle := range []string{
 		"no_episodes", "no_playable_stream", "resolve_failed",
-		"all_mirrors_failed", "media_err_src_not_supported",
-		"playback_timeout", "manifestloaderror", "hls_fatal",
+		"all_mirrors_failed",
 	} {
 		if strings.Contains(lower, needle) {
 			return true
@@ -1752,7 +1752,8 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 		}
 
 		probeRes := iptv.ProbeStreamDeep(r.Context(), &http.Client{Timeout: 5 * time.Second}, streamURL, requestOrigin(r))
-		if probeRes.OK && !isBrowserUnplayableReason(reason) {
+		// A server-side probe that succeeds means the channel is alive; slow/buffering client reports never count as strikes.
+		if probeRes.OK && (isTransientPlaybackReason(reason) || !isBrowserUnplayableReason(reason)) {
 			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "online"})
 			return
 		}
@@ -1772,12 +1773,8 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 			WHERE id = $1
 			RETURNING fail_count
 		`, id, errText).Scan(&newFail)
+		// Client reports alone never hard-delete a channel; only the server-side monitor may remove dead channels.
 		deleted := false
-		if err == nil && newFail >= 3 {
-			if _, delErr := s.Pool.Exec(r.Context(), `DELETE FROM live_channels WHERE id = $1`, id); delErr == nil {
-				deleted = true
-			}
-		}
 		if deleted {
 			s.notifyAdmin(r.Context(), "channel_deleted", "critical",
 				fmt.Sprintf("Deleted dead Live TV channel: %s", chName),
@@ -1800,7 +1797,7 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	}
 
 	// kind == "media"
-	if body.StreamURL != "" {
+	if body.StreamURL != "" && !isTransientPlaybackReason(reason) {
 		_, _ = s.Pool.Exec(r.Context(), `
 			UPDATE media_sources
 			SET is_active = FALSE, fail_count = fail_count + 1, last_error = $3, last_checked_at = NOW()
@@ -1828,21 +1825,26 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	epDeleted := false
 	healthStatus := "online"
 	if body.Episode > 0 && format != "movie" && shouldTreatReasonAsMissing(reason) {
-		epHidden, epDeleted, healthStatus = s.recordEpisodeFailure(
-			r.Context(),
-			id,
-			max(1, body.Season),
-			body.Episode,
-			body.EpisodeTitle,
-			body.Target,
-			body.StreamURL,
-			reason,
-		)
+		// Never trust a single client report: re-resolve on the server first and only hide if it truly cannot be resolved.
+		if s.episodeStillResolves(r.Context(), id, max(1, body.Season), body.Episode, body.EpisodeTitle, body.Target) {
+			s.recordEpisodeOnline(r.Context(), id, max(1, body.Season), body.Episode)
+		} else {
+			epHidden, epDeleted, healthStatus = s.recordEpisodeFailure(
+				r.Context(),
+				id,
+				max(1, body.Season),
+				body.Episode,
+				body.EpisodeTitle,
+				body.Target,
+				body.StreamURL,
+				reason,
+			)
+		}
 	}
 
 	deactivated := false
 	deleted := false
-	shouldHideShow := (format == "movie" || epCount <= 1) && activeSources == 0 && (detailURL == "" || isMediaBrokenReason(reason))
+	shouldHideShow := (format == "movie" || epCount <= 1) && activeSources == 0 && !isTransientPlaybackReason(reason) && (detailURL == "" || isMediaBrokenReason(reason))
 	if shouldHideShow {
 		var newFail int
 		err = s.Pool.QueryRow(r.Context(), `
@@ -1857,14 +1859,9 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 		`, id, reason).Scan(&newFail)
 		deactivated = true
 		healthStatus = "offline"
-		if err == nil && newFail >= 3 {
-			if _, delErr := s.Pool.Exec(r.Context(), `DELETE FROM media_items WHERE id = $1`, id); delErr == nil {
-				deleted = true
-			}
-		}
 		s.notifyAdmin(r.Context(), "media_offline", "warning",
 			fmt.Sprintf("Hidden broken title: %s", title),
-			fmt.Sprintf("Title %s failed playback (%s) with no active sources (strike %d/3).", title, reason, newFail),
+			fmt.Sprintf("Title %s failed playback (%s) with no active sources (strike %d).", title, reason, newFail),
 			id, body.Season, body.Episode)
 		s.Cache.DeletePrefix(r.Context(), "catalog:")
 	}

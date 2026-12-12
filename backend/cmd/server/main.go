@@ -48,6 +48,11 @@ func main() {
 	}
 	srv.LoadRuntimeSettings(ctx)
 	srv.RecoverFalsePositiveCatalogSweeps(ctx)
+	go func() {
+		recCtx, recCancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer recCancel()
+		srv.RecoverHiddenEpisodes(recCtx, 40)
+	}()
 
 	// Load all local .m3u / .m3u8 files from PLAYLISTS_DIR on startup
 	if report, err := iptv.LoadLocalPlaylists(ctx, cfg.PlaylistsDir, pool); err != nil {
@@ -67,12 +72,16 @@ func main() {
 				res.TotalSynced, res.AHCount, res.LDCount, res.HACount, res.NewEpisodesDetected, res.SourcesUpdated)
 		}
 		srv.AuditAndRepairCatalogItems(warmCtx)
-		recoverCtx, rCancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(recoverCtx)
-		rCancel()
-		if checkedEps > 0 || restoredShows > 0 {
-			log.Printf("[health-recovery] checked=%d restored_episodes=%d restored_shows=%d", checkedEps, restoredEps, restoredShows)
-		}
+		go func() {
+			recoverCtx, rCancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer rCancel()
+			checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(recoverCtx)
+			restoredTransient := srv.RecoverHiddenEpisodes(recoverCtx, 150)
+			if checkedEps > 0 || restoredShows > 0 || restoredTransient > 0 {
+				log.Printf("[health-recovery] checked=%d restored_episodes=%d restored_transient=%d restored_shows=%d",
+					checkedEps, restoredEps, restoredTransient, restoredShows)
+			}
+		}()
 		if rep, err := metadata.SyncTrendingCatalog(warmCtx, pool, store, nil, srv.EffectiveConfig()); err == nil {
 			log.Printf("[server] trending APIs boosted %d playable titles", rep.MatchedCount)
 		}
@@ -150,13 +159,15 @@ func main() {
 						summary.Total, summary.Online, summary.Offline, summary.Deleted)
 					srv.NotifyLiveTVMonitorSummary(checkCtx, summary.Online, summary.Offline, summary.Deleted)
 				}
-				if epSum, epErr := srv.VerifyTrackedEpisodes(checkCtx); epErr != nil {
+				cancel()
+				epCtx, epCancel := context.WithTimeout(monitorCtx, 10*time.Minute)
+				if epSum, epErr := srv.VerifyTrackedEpisodes(epCtx); epErr != nil {
 					log.Printf("[health-monitor] episode reverify error: %v", epErr)
 				} else if epSum.Total > 0 {
 					log.Printf("[health-monitor] episodes checked=%d online=%d hidden=%d deleted=%d",
 						epSum.Total, epSum.Online, epSum.Hidden, epSum.Deleted)
 				}
-				cancel()
+				epCancel()
 			case <-animeTicker.C:
 				syncCtx, cancel := context.WithTimeout(monitorCtx, 90*time.Second)
 				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)

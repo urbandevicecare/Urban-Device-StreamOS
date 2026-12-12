@@ -271,8 +271,10 @@ class MainActivity : Activity() {
         keyHandler.onOpenSidebar = { toggle ->
             if (!isYouTubeHostUrl(webView.url)) {
                 switchToYouTube()
+            } else if (!toggle) {
+                switchToAnimeHub()
             } else {
-                openYouTubeSidebar(toggle)
+                openYouTubeSidebar(true)
             }
         }
         keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }

@@ -86,12 +86,22 @@ func TestAssembleSeasonGroupsSplitsCombinedSwallowedStarS2And3(t *testing.T) {
 }
 
 func TestShouldTreatReasonAsMissing(t *testing.T) {
-	for _, positive := range []string{"no_playable_stream", "resolve_failed: http 404", "missing_episode", "hls_fatal_error", ""} {
+	for _, positive := range []string{"no_playable_stream", "resolve_failed: http 404", "missing_episode"} {
 		if !shouldTreatReasonAsMissing(positive) {
 			t.Fatalf("expected %q to count as missing/broken episode", positive)
 		}
 	}
-	if shouldTreatReasonAsMissing("user_aborted") {
-		t.Fatalf("expected user_aborted not to trigger missing episode strike")
+	for _, negative := range []string{
+		"hls_fatal_error",
+		"",
+		"user_aborted",
+		"playback_timeout_12s",
+		"buffering_stalled",
+		"MEDIA_ERR_NETWORK",
+		"context deadline exceeded",
+	} {
+		if shouldTreatReasonAsMissing(negative) {
+			t.Fatalf("expected %q NOT to trigger missing episode strike", negative)
+		}
 	}
 }

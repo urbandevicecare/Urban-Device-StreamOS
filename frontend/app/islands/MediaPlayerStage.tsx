@@ -15,6 +15,7 @@ import { buildHlsPlayerConfig, decideHlsFatalRecovery } from '../data/hlsConfig'
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
+import { buildCompactServerChips } from '../data/serverSwitch'
 
 export interface ActivePlayerPayload {
   title: string
@@ -48,6 +49,10 @@ interface MediaPlayerStageProps {
   errorMsg?: string
   serverLocked?: boolean
   canAutoSwitch?: boolean
+  mirrors?: string[]
+  mirrorLabels?: string[]
+  activeMirrorIdx?: number
+  onSelectMirror?: (idx: number) => void
   skipIntervals?: SkipIntervalDTO[]
   autoSkipEnabled?: boolean
   onToggleAutoSkip?: () => void
@@ -124,6 +129,10 @@ export default function MediaPlayerStage({
   errorMsg,
   serverLocked = false,
   canAutoSwitch = false,
+  mirrors = [],
+  mirrorLabels,
+  activeMirrorIdx = 0,
+  onSelectMirror,
   skipIntervals = [],
   autoSkipEnabled = false,
   onToggleAutoSkip,
@@ -1135,32 +1144,60 @@ export default function MediaPlayerStage({
               </button>
             </div>
 
-            {(opts.onEnterEmbedUi || onToggleFullscreen) && (
-              <div class="yt-controls-right">
-                {opts.onEnterEmbedUi && (
-                  <button
-                    type="button"
-                    class="yt-tv-pill-btn"
-                    onClick={opts.onEnterEmbedUi}
-                  >
-                    Embed UI
-                  </button>
-                )}
-                {onToggleFullscreen && (
-                  <button
-                    type="button"
-                    class="yt-tv-pill-btn"
-                    aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                    onClick={() => {
-                      bumpTvHud(true)
-                      onToggleFullscreen()
-                    }}
-                  >
-                    {isFullscreen ? 'Exit Full' : 'Fullscreen'}
-                  </button>
-                )}
-              </div>
-            )}
+            {(() => {
+              const inTvApp = isTvEnvironment()
+              const compactChips =
+                inTvApp && mirrors.length > 1 && onSelectMirror
+                  ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
+                  : []
+              const showFullscreenBtn = Boolean(onToggleFullscreen && !inTvApp)
+              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0) return null
+              return (
+                <div class="yt-controls-right">
+                  {compactChips.length > 0 && (
+                    <div class="yt-tv-server-chips" role="group" aria-label="Stream server">
+                      {compactChips.map((chip, idx) => (
+                        <button
+                          key={`${chip}-${idx}`}
+                          type="button"
+                          class={`yt-tv-server-chip${idx === activeMirrorIdx ? ' active' : ''}`}
+                          aria-pressed={idx === activeMirrorIdx}
+                          aria-label={`Server ${idx + 1} (${chip})`}
+                          onClick={() => {
+                            bumpTvHud(true)
+                            onSelectMirror?.(idx)
+                          }}
+                        >
+                          {chip}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {opts.onEnterEmbedUi && (
+                    <button
+                      type="button"
+                      class="yt-tv-pill-btn"
+                      onClick={opts.onEnterEmbedUi}
+                    >
+                      Embed UI
+                    </button>
+                  )}
+                  {showFullscreenBtn && onToggleFullscreen && (
+                    <button
+                      type="button"
+                      class="yt-tv-pill-btn"
+                      aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                      onClick={() => {
+                        bumpTvHud(true)
+                        onToggleFullscreen()
+                      }}
+                    >
+                      {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+                    </button>
+                  )}
+                </div>
+              )
+            })()}
           </div>
         </div>
       </>

@@ -512,6 +512,45 @@ export function installTvSpatialNav(): void {
     return handleSpatialArrowKey(dir)
   }
 
+  window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
+    window.focus()
+    let active = document.activeElement as HTMLElement | null
+    if (!active || active === document.body || active === document.documentElement || !isElementFocusableVisible(active)) {
+      recoverLostFocus()
+      active = document.activeElement as HTMLElement | null
+      if (!active || active === document.body || active === document.documentElement) {
+        focusInitialTvTarget()
+        active = document.activeElement as HTMLElement | null
+      }
+    }
+    if (!active || active === document.body || active === document.documentElement) {
+      return 'none'
+    }
+    if (
+      active.tagName === 'INPUT' ||
+      active.tagName === 'SELECT' ||
+      active.tagName === 'TEXTAREA' ||
+      active.isContentEditable
+    ) {
+      return 'native'
+    }
+    if (active.matches('.player-tv-scrubber, .player-tv-shield')) {
+      active.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          code: 'Enter',
+          keyCode: 13,
+          which: 13,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      return 'activated'
+    }
+    active.click()
+    return 'activated'
+  }
+
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {

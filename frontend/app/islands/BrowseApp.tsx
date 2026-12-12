@@ -215,6 +215,7 @@ export default function BrowseApp({
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
   const togglingMyListIdsRef = useRef<Set<string>>(new Set())
   const myListIdsRef = useRef<string[]>(initialMyList)
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
@@ -1040,6 +1041,9 @@ export default function BrowseApp({
         progressPct: Math.max(15, enriched.progress || 15),
       }).catch(() => {})
     }
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+      lastFocusedBeforeWatchRef.current = document.activeElement
+    }
     setActiveWatch(enriched)
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
@@ -1254,8 +1258,11 @@ export default function BrowseApp({
     )
   }
 
+  const hideTopbarForTvPlayer = Boolean(activeWatch && (inAndroidHub || isTvEnvironment()))
+
   return (
     <>
+      {!hideTopbarForTvPlayer && (
       <header class="topbar">
         <nav class="nav-group" aria-label="Primary navigation">
           <button
@@ -1312,21 +1319,23 @@ export default function BrowseApp({
                 {label}
               </button>
             ))}
+            {inAndroidHub && (
+              <button
+                type="button"
+                class="nav-pill yt-switch-pill"
+                aria-label="Switch to YouTube"
+                onClick={() => {
+                  switchToYouTubeTvApp()
+                }}
+              >
+                <span class="yt-switch-icon" aria-hidden="true">⇄</span>
+                <span>YT</span>
+              </button>
+            )}
           </div>
         </nav>
 
         <div class="status-right">
-          {inAndroidHub && (
-            <button
-              type="button"
-              class="nav-pill"
-              onClick={() => {
-                switchToYouTubeTvApp()
-              }}
-            >
-              ⇄ YouTube TV
-            </button>
-          )}
           <button
             type="button"
             class={`nav-pill account-nav-pill${nav === 'account' ? ' active' : ''}`}
@@ -1338,6 +1347,7 @@ export default function BrowseApp({
           <span>{clock}</span>
         </div>
       </header>
+      )}
 
       <main class="view-container">
         {activeWatch ? (
@@ -1386,6 +1396,22 @@ export default function BrowseApp({
             onClose={() => {
               setActiveWatch(null)
               setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
+              if (typeof window !== 'undefined') {
+                const restoreTarget = lastFocusedBeforeWatchRef.current
+                lastFocusedBeforeWatchRef.current = null
+                const applyRestore = () => {
+                  window.focus()
+                  if (restoreTarget && restoreTarget.isConnected) {
+                    restoreTarget.focus({ preventScroll: true })
+                  }
+                  const active = document.activeElement
+                  if ((!active || active === document.body || active === document.documentElement) && (inAndroidHub || isTvEnvironment())) {
+                    focusInitialTvTarget()
+                  }
+                }
+                window.requestAnimationFrame(applyRestore)
+                window.setTimeout(applyRestore, 75)
+              }
             }}
           />
         ) : (

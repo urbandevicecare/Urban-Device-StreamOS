@@ -96,6 +96,9 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
+                if (isStreamOsActive?.invoke() == true) {
+                    return dispatchStreamOsActivate(action, event)
+                }
                 // Remap DPAD_CENTER to KEYCODE_ENTER (scanCode = 0) for reliable selection in Leanback
                 val remappedEvent = KeyEvent(
                     event.downTime,
@@ -182,12 +185,37 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
+                if (isStreamOsActive?.invoke() == true) {
+                    return dispatchStreamOsActivate(action, event)
+                }
                 webView.dispatchKeyEvent(event)
                 return true
             }
 
             else -> return false
         }
+    }
+
+    /**
+     * Activates the focused StreamOS element directly in JS so cross-origin iframe focus-steal
+     * after closing a video never causes dead DPAD_CENTER / ENTER clicks. Falls back to native
+     * KEYCODE_ENTER only for editable controls (<input>/<select>/<textarea>).
+     */
+    private fun dispatchStreamOsActivate(action: Int, event: KeyEvent): Boolean {
+        if (action == KeyEvent.ACTION_UP && !event.isCanceled && event.repeatCount == 0) {
+            webView.evaluateJavascript("window.__streamos_activate ? window.__streamos_activate() : 'native'") { res ->
+                if (res?.trim('"') == "native") {
+                    val now = SystemClock.uptimeMillis()
+                    webView.dispatchKeyEvent(
+                        KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 0, event.metaState, event.deviceId, 0, 0, event.source)
+                    )
+                    webView.dispatchKeyEvent(
+                        KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER, 0, event.metaState, event.deviceId, 0, 0, event.source)
+                    )
+                }
+            }
+        }
+        return true
     }
 
     /**
@@ -209,7 +237,6 @@ class KeyHandler(
                 const isSubView = hash.startsWith('#/watch') ||
                     hash.includes('search') ||
                     hash.includes('results') ||
-                    hash.includes('browse') ||
                     hash.includes('shorts') ||
                     hash.includes('settings');
                 const hasDialog = !!document.querySelector('ytlr-dialog, ytlr-overlay-stage[open], [role="dialog"]');
@@ -263,10 +290,14 @@ class KeyHandler(
                 "prime_youtube" -> {
                     val currentTime = SystemClock.elapsedRealtime()
                     if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
+                        backToast?.cancel()
                         lastBackPressTime = 0L
                         onOpenSidebar?.invoke(false)
                     } else {
                         lastBackPressTime = currentTime
+                        backToast?.cancel()
+                        backToast = Toast.makeText(activity, "Press Back again for Live TV & Entertainment", Toast.LENGTH_SHORT)
+                        backToast?.show()
                     }
                 }
                 else -> {

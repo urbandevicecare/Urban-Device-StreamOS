@@ -150,6 +150,17 @@ input:focus-visible,
   background: rgba(255, 255, 255, 0.07);
 }
 
+.yt-switch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.yt-switch-icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
 .nav-pill.active {
   background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
@@ -3850,6 +3861,44 @@ input:focus-visible,
   outline-offset: 2px;
 }
 
+.yt-tv-server-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.yt-tv-server-chip {
+  min-width: 34px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  cursor: pointer;
+}
+
+.yt-tv-server-chip.active {
+  background: rgba(229, 9, 20, 0.9);
+  border-color: #ff4d57;
+  color: #ffffff;
+}
+
+.yt-tv-server-chip:hover,
+.yt-tv-server-chip:focus-visible,
+.yt-tv-server-chip:focus {
+  background: #ffffff;
+  color: #0f0f0f;
+  border-color: #ffffff;
+  outline: none;
+}
+
 .skip-oped-bar {
   position: absolute;
   right: 24px;
@@ -4158,7 +4207,69 @@ html.tv-mode .ambient-backdrop {
 html.tv-mode .topbar {
   position: relative !important;
   z-index: 30 !important;
-  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.94) 0%, rgba(9, 10, 13, 0.72) 70%, transparent 100%) !important;
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  padding: 10px 32px !important;
+  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.72) 0%, rgba(9, 10, 13, 0.22) 72%, transparent 100%) !important;
+}
+
+html.tv-mode .nav-group {
+  flex-wrap: nowrap !important;
+  gap: 8px !important;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+html.tv-mode .icon-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+html.tv-mode .search-input {
+  width: 170px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+html.tv-mode .nav-pills {
+  flex-wrap: nowrap !important;
+  gap: 4px !important;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+html.tv-mode .nav-pills::-webkit-scrollbar {
+  display: none;
+}
+
+html.tv-mode .nav-pill {
+  padding: 7px 11px;
+  font-size: 13px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html.tv-mode .status-right {
+  flex-shrink: 0;
+  gap: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+html.tv-mode .view-container {
+  padding-top: 0 !important;
+}
+
+html.tv-mode .hero-art,
+html.tv-mode .page-hero-art,
+html.tv-mode .detail-backdrop {
+  top: -76px !important;
+  height: 510px !important;
 }
 
 html.tv-mode .player-tv-hud {
@@ -4215,6 +4326,8 @@ html.tv-mode .player-tv-btn:focus-visible,
 html.tv-mode .cinema-topbar.tv-hud-overlay.is-hidden,
 html.tv-mode .player-tv-hud.is-hidden {
   transform: none !important;
+  visibility: hidden;
+  pointer-events: none;
 }
 
 html.tv-mode .yt-scrubber-thumb,
@@ -4298,6 +4411,8 @@ html.tv-mode .yt-tv-icon-btn:focus-visible:not(:disabled),
 html.tv-mode .yt-tv-icon-btn:focus:not(:disabled),
 html.tv-mode .yt-tv-pill-btn:focus-visible,
 html.tv-mode .yt-tv-pill-btn:focus,
+html.tv-mode .yt-tv-server-chip:focus-visible,
+html.tv-mode .yt-tv-server-chip:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
 html.tv-mode .filter-btn:focus-visible,

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  buildCompactServerChips,
   buildLiveChannelMirrors,
+  extractStreamQualityTag,
   resolveManualServerSelection,
   shouldAutoSwitchServer,
 } from './serverSwitch.ts'
@@ -38,5 +40,30 @@ describe('serverSwitch auto-switch vs lock balance', () => {
     assert.deepEqual(res.mirrors, ['https://cdn.example/pl1.m3u8', 'https://cdn.example/pl2.m3u8'])
     assert.equal(res.labels[0], 'HD')
     assert.equal(res.labels[1], 'Sky Sports PL Backup')
+  })
+
+  it('extracts SD / HD / UHD quality tiers and builds compact server chips', () => {
+    assert.equal(extractStreamQualityTag('Sky Sports Main Event 4K'), 'UHD')
+    assert.equal(extractStreamQualityTag('TNT Sports 1 FHD'), 'HD')
+    assert.equal(extractStreamQualityTag('BBC One (SD)'), 'SD')
+    assert.equal(extractStreamQualityTag('Backup Server 2'), null)
+
+    assert.deepEqual(
+      buildCompactServerChips(['u1', 'u2', 'u3'], ['Primary (SD)', 'Sky Sports HD', 'Sky Sports UHD']),
+      ['SD', 'HD', 'UHD'],
+    )
+    assert.deepEqual(
+      buildCompactServerChips(['u1', 'u2'], ['Server 1', '4K Feed'], 'NBC Sports HD'),
+      ['HD', 'UHD'],
+    )
+    assert.deepEqual(
+      buildCompactServerChips(['u1', 'u2', 'u3'], ['Server 1', 'Server 2', 'Server 3']),
+      ['S1', 'S2', 'S3'],
+    )
+    assert.deepEqual(
+      buildCompactServerChips(['u1', 'u2'], ['ESPN HD', 'ESPN Backup HD']),
+      ['S1', 'S2'],
+    )
+    assert.deepEqual(buildCompactServerChips(['u1'], ['HD']), [])
   })
 })

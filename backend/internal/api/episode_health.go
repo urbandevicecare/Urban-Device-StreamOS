@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -588,32 +590,152 @@ func (s *Server) filterVisibleAnimeDetails(ctx context.Context, details *animeen
 	}
 }
 
-func shouldTreatReasonAsMissing(reason string) bool {
+// isTransientPlaybackReason reports whether a failure reason describes a slow/buffering/flaky delivery
+// problem (timeouts, network blips, rate limits, player stalls) rather than proof that the video is gone.
+// Transient reasons must NEVER hide, quarantine, or delete an episode, movie, or channel on their own.
+func isTransientPlaybackReason(reason string) bool {
 	lower := strings.ToLower(strings.TrimSpace(reason))
 	if lower == "" {
-		return true
+		return false
 	}
 	for _, kw := range []string{
-		"no_playable_stream",
-		"resolve_failed",
-		"playback_failed",
-		"404",
-		"410",
-		"not_found",
-		"missing",
-		"unavailable",
-		"removed",
-		"blank",
-		"video_error",
-		"hls_fatal",
-		"network",
-		"timeout",
+		"buffer", "stall", "timeout", "timed out", "deadline", "context canceled", "canceled",
+		"network", "failed to fetch", "load failed", "networkerror", "abort", "connection reset",
+		"connection refused", "eof", "tls handshake", "temporarily", "rate limit", "too many requests",
+		"429", "502", "503", "504", "bad gateway", "service unavailable", "gateway timeout",
+		"media_err_network", "media_err_aborted", "media_err_decode", "media_err_src_not_supported",
+		"video_error", "hls_fatal", "manifestloaderror", "levelloaderror", "fragloaderror",
+		"fragparsingerror", "buffer", "cors", "playback_failed", "media_element_error",
 	} {
 		if strings.Contains(lower, kw) {
 			return true
 		}
 	}
 	return false
+}
+
+// shouldTreatReasonAsMissing returns true only when the reason is a server-side confirmation that the
+// episode truly does not exist (explicit "no stream"/404/410/removed). Slow or flaky playback is never "missing".
+func shouldTreatReasonAsMissing(reason string) bool {
+	lower := strings.ToLower(strings.TrimSpace(reason))
+	if lower == "" {
+		return false
+	}
+	if isTransientPlaybackReason(lower) {
+		return false
+	}
+	for _, kw := range []string{
+		"no_playable_stream",
+		"no playable stream",
+		"resolve_failed",
+		"404",
+		"410",
+		"not_found",
+		"not found",
+		"missing",
+		"unavailable",
+		"removed",
+		"blank",
+	} {
+		if strings.Contains(lower, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// probeEpisodeResolution re-resolves an episode on the server (full resolver with fallbacks and a generous
+// timeout). resolved=true means a playable stream was found; inconclusive=true means our own probe timed out or hit
+// a flaky upstream, which proves nothing about whether the episode exists.
+func (s *Server) probeEpisodeResolution(ctx context.Context, mediaItemID string, season, episode int, epTitle, target string) (resolved bool, inconclusive bool) {
+	if s.Pool == nil || s.AnimeEngine == nil || mediaItemID == "" || target == "" {
+		return false, true
+	}
+	var provider, detailURL, showTitle string
+	if err := s.Pool.QueryRow(ctx, `SELECT provider, detail_url, title FROM media_items WHERE id = $1`, mediaItemID).Scan(&provider, &detailURL, &showTitle); err != nil {
+		return false, true
+	}
+	if provider != "ah" && provider != "ha" && provider != "ld" {
+		return false, true
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
+	defer cancel()
+	stream, err := s.AnimeEngine.ResolveEpisodeStreamDetailed(probeCtx, provider, target, detailURL, showTitle, max(1, season), episode, epTitle, "")
+	if err == nil && stream != nil && len(stream.URLs) > 0 {
+		return true, false
+	}
+	probeTimedOut := probeCtx.Err() != nil || ctx.Err() != nil
+	if probeTimedOut || (err != nil && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || isTransientPlaybackReason(err.Error()))) {
+		return false, true
+	}
+	return false, false
+}
+
+// episodeStillResolves is true when the episode resolves OR when our verification was inconclusive, so a single
+// slow/buffering client report can never hide an episode that might actually be playable.
+func (s *Server) episodeStillResolves(ctx context.Context, mediaItemID string, season, episode int, epTitle, target string) bool {
+	resolved, inconclusive := s.probeEpisodeResolution(ctx, mediaItemID, season, episode, epTitle, target)
+	return resolved || inconclusive
+}
+
+// RecoverHiddenEpisodes un-hides episodes that were quarantined by slow/buffering/network reports, and re-verifies other
+// hidden episodes server-side, restoring any that actually resolve now (e.g. newly published episodes).
+func (s *Server) RecoverHiddenEpisodes(ctx context.Context, limit int) (restored int) {
+	if s.Pool == nil {
+		return 0
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT media_item_id, season, episode, COALESCE(episode_title, ''), COALESCE(target, ''), COALESCE(last_error, '')
+		FROM episode_health
+		WHERE (is_hidden = TRUE OR health_status IN ('offline', 'deleted') OR deleted_at IS NOT NULL)
+		  AND admin_disabled = FALSE
+		ORDER BY last_checked_at ASC NULLS FIRST
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return 0
+	}
+	type hiddenEp struct {
+		mediaID, title, target, lastErr string
+		season, episode                 int
+	}
+	var list []hiddenEp
+	for rows.Next() {
+		var h hiddenEp
+		if rows.Scan(&h.mediaID, &h.season, &h.episode, &h.title, &h.target, &h.lastErr) == nil {
+			list = append(list, h)
+		}
+	}
+	rows.Close()
+
+	for _, h := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		if isTransientPlaybackReason(h.lastErr) || h.target == "" {
+			s.recordEpisodeOnline(ctx, h.mediaID, h.season, h.episode)
+			restored++
+			continue
+		}
+		resolved, inconclusive := s.probeEpisodeResolution(ctx, h.mediaID, h.season, h.episode, h.title, h.target)
+		if resolved || inconclusive {
+			s.recordEpisodeOnline(ctx, h.mediaID, h.season, h.episode)
+			restored++
+		} else {
+			_, _ = s.Pool.Exec(ctx, `UPDATE episode_health SET last_checked_at = NOW() WHERE media_item_id = $1 AND season = $2 AND episode = $3`, h.mediaID, h.season, h.episode)
+		}
+	}
+	if restored > 0 {
+		log.Printf("[episode-health] restored %d wrongly hidden episodes", restored)
+		if s.Cache != nil {
+			s.Cache.DeletePrefix(ctx, "catalog:")
+			s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
+		}
+	}
+	return restored
 }
 
 // NotifyLiveTVMonitorSummary logs an admin notification when periodic Live TV reverification hides or deletes channels.
@@ -683,6 +805,11 @@ func (s *Server) recordEpisodeOnline(ctx context.Context, mediaItemID string, se
 		  AND (health_status <> 'online' OR is_hidden = TRUE OR deleted_at IS NOT NULL)
 	`, mediaItemID, season, episode)
 	if err == nil && tag.RowsAffected() > 0 {
+		_, _ = s.Pool.Exec(ctx, `
+			DELETE FROM admin_notifications
+			WHERE media_item_id = $1 AND season = $2 AND episode = $3
+			  AND kind IN ('episode_hidden', 'episode_deleted')
+		`, mediaItemID, season, episode)
 		s.Cache.DeletePrefix(ctx, "catalog:")
 		s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
 	}
@@ -691,6 +818,9 @@ func (s *Server) recordEpisodeOnline(ctx context.Context, mediaItemID string, se
 func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, season, episode int, epTitle, target, streamURL, reason string) (hidden bool, deleted bool, status string) {
 	if mediaItemID == "" || episode <= 0 {
 		return false, false, "skipped"
+	}
+	if isTransientPlaybackReason(reason) {
+		return false, false, "transient_ignored"
 	}
 	if season <= 0 {
 		season = 1
@@ -719,19 +849,22 @@ func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, s
 		INSERT INTO episode_health (
 			media_item_id, season, episode, episode_title, target,
 			is_hidden, health_status, fail_count, last_error, last_checked_at
-		) VALUES ($1, $2, $3, $4, $5, TRUE, 'offline', 1, $6, NOW())
+		) VALUES ($1, $2, $3, $4, $5, FALSE, 'degraded', 1, $6, NOW())
 		ON CONFLICT (media_item_id, season, episode) DO UPDATE SET
 			episode_title = CASE WHEN EXCLUDED.episode_title <> '' THEN EXCLUDED.episode_title ELSE episode_health.episode_title END,
 			target = CASE WHEN EXCLUDED.target <> '' THEN EXCLUDED.target ELSE episode_health.target END,
-			is_hidden = TRUE,
+			is_hidden = CASE
+				WHEN episode_health.admin_disabled THEN TRUE
+				WHEN episode_health.fail_count + 1 >= 3 THEN TRUE
+				ELSE episode_health.is_hidden
+			END,
 			health_status = CASE
 				WHEN episode_health.admin_disabled THEN 'disabled'
-				WHEN episode_health.fail_count + 1 >= 3 THEN 'deleted'
-				ELSE 'offline'
+				WHEN episode_health.fail_count + 1 >= 3 THEN 'offline'
+				ELSE 'degraded'
 			END,
 			fail_count = episode_health.fail_count + 1,
 			last_error = EXCLUDED.last_error,
-			deleted_at = CASE WHEN NOT episode_health.admin_disabled AND episode_health.fail_count + 1 >= 3 THEN NOW() ELSE episode_health.deleted_at END,
 			last_checked_at = NOW()
 		RETURNING fail_count, admin_disabled, health_status
 	`, mediaItemID, season, episode, epTitle, target, reason).Scan(&newFail, &adminDisabled, &healthStatus)
@@ -743,36 +876,24 @@ func (s *Server) recordEpisodeFailure(ctx context.Context, mediaItemID string, s
 	}
 
 	epLabel := fmt.Sprintf("%s (S%d E%d)", showTitle, season, episode)
-	if newFail >= 3 {
-		_, _ = s.Pool.Exec(ctx, `DELETE FROM media_sources WHERE media_item_id = $1 AND season = $2 AND episode = $3`, mediaItemID, season, episode)
+	if newFail == 3 {
 		s.notifyAdmin(
 			ctx,
-			"episode_deleted",
-			"critical",
-			fmt.Sprintf("Deleted missing episode: %s", epLabel),
-			fmt.Sprintf("Episode %s failed %d verification checks (%s) and was automatically removed from playback and sources.", epLabel, newFail, reason),
+			"episode_hidden",
+			"warning",
+			fmt.Sprintf("Hidden broken/missing episode: %s", epLabel),
+			fmt.Sprintf("Episode %s failed %d consecutive server verification probes (%s) and was automatically hidden from catalog listings.", epLabel, newFail, reason),
 			mediaItemID,
 			season,
 			episode,
 		)
+	}
+	if newFail >= 3 {
 		s.Cache.DeletePrefix(ctx, "catalog:")
 		s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
-		return true, true, "deleted"
+		return true, false, healthStatus
 	}
-
-	s.notifyAdmin(
-		ctx,
-		"episode_hidden",
-		"warning",
-		fmt.Sprintf("Hidden broken/missing episode: %s", epLabel),
-		fmt.Sprintf("Episode %s failed playback/stream probe (%s). Automatically hidden (strike %d/3 before permanent delete).", epLabel, reason, newFail),
-		mediaItemID,
-		season,
-		episode,
-	)
-	s.Cache.DeletePrefix(ctx, "catalog:")
-	s.Cache.DeletePrefix(ctx, "animeengine:details:v3:")
-	return true, false, healthStatus
+	return false, false, healthStatus
 }
 
 // VerifyTrackedEpisodes re-verifies previously hidden/offline/auto-deleted episodes across all providers,
@@ -796,10 +917,10 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		FROM episode_health eh
 		JOIN media_items m ON m.id = eh.media_item_id
 		WHERE eh.admin_disabled = FALSE
-		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted'))
+		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted') OR eh.deleted_at IS NOT NULL)
 		ORDER BY CASE WHEN m.provider IN ('ah', 'ha') THEN 0 ELSE 1 END,
 		         eh.last_checked_at ASC
-		LIMIT 80
+		LIMIT 20
 	`)
 	if err != nil {
 		return EpisodeVerifySummary{}, err
@@ -820,19 +941,19 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 			break
 		}
 		if r.target != "" && (r.provider == "ah" || r.provider == "ld" || r.provider == "ha") {
-			probeCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+			probeCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 			stream, resolveErr := s.AnimeEngine.ResolveEpisodeStreamDetailed(
 				probeCtx, r.provider, r.target, r.detailURL, r.showTitle, r.season, r.episode, r.epTitle, "",
 			)
+			probeErr := probeCtx.Err()
 			cancel()
 			if resolveErr == nil && stream != nil && len(stream.URLs) > 0 {
 				s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
 				summary.Online++
 				continue
 			}
-			if r.healthStatus == "deleted" {
+			if probeErr != nil || ctx.Err() != nil || (resolveErr != nil && isTransientPlaybackReason(resolveErr.Error())) {
 				_, _ = s.Pool.Exec(ctx, `UPDATE episode_health SET last_checked_at = NOW() WHERE id::text = $1`, r.id)
-				summary.Deleted++
 				continue
 			}
 			errMsg := "no_playable_stream"
@@ -857,16 +978,13 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		if activeSrcCount > 0 {
 			s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
 			summary.Online++
-		} else if r.healthStatus != "deleted" {
+		} else {
 			_, del, _ := s.recordEpisodeFailure(ctx, r.mediaItemID, r.season, r.episode, r.epTitle, r.target, "", "no_active_sources")
 			if del {
 				summary.Deleted++
 			} else {
 				summary.Hidden++
 			}
-		} else {
-			_, _ = s.Pool.Exec(ctx, `UPDATE episode_health SET last_checked_at = NOW() WHERE id::text = $1`, r.id)
-			summary.Deleted++
 		}
 	}
 
@@ -882,7 +1000,7 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
 		  AND provider IN ('ah', 'ld', 'ha') AND detail_url <> ''
 		ORDER BY trending_score DESC, updated_at DESC
-		LIMIT 6
+		LIMIT 2
 	`)
 	if tErr == nil {
 		var trends []trendRow
@@ -913,25 +1031,29 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 				}
 				summary.Total++
 				epSeason := max(1, ep.Season)
-				probeCtx, pCancel := context.WithTimeout(ctx, 18*time.Second)
+				probeCtx, pCancel := context.WithTimeout(ctx, 65*time.Second)
 				stream, sErr := s.AnimeEngine.ResolveEpisodeStreamDetailed(
 					probeCtx, tr.provider, ep.Target, tr.detailURL, details.Title, epSeason, ep.NumericNum, ep.Title, "",
 				)
+				probeErr := probeCtx.Err()
 				pCancel()
-				if sErr != nil || stream == nil || len(stream.URLs) == 0 {
-					reason := "no_playable_stream"
-					if sErr != nil {
-						reason = sErr.Error()
-					}
-					_, del, _ := s.recordEpisodeFailure(ctx, tr.id, epSeason, ep.NumericNum, ep.Title, ep.Target, "", reason)
-					if del {
-						summary.Deleted++
-					} else {
-						summary.Hidden++
-					}
-				} else {
+				if sErr == nil && stream != nil && len(stream.URLs) > 0 {
 					s.recordEpisodeOnline(ctx, tr.id, epSeason, ep.NumericNum)
 					summary.Online++
+					continue
+				}
+				if probeErr != nil || ctx.Err() != nil || (sErr != nil && isTransientPlaybackReason(sErr.Error())) {
+					continue
+				}
+				reason := "no_playable_stream"
+				if sErr != nil {
+					reason = sErr.Error()
+				}
+				_, del, _ := s.recordEpisodeFailure(ctx, tr.id, epSeason, ep.NumericNum, ep.Title, ep.Target, "", reason)
+				if del {
+					summary.Deleted++
+				} else {
+					summary.Hidden++
 				}
 			}
 		}
@@ -956,16 +1078,17 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		target      string
 		provider    string
 		detailURL   string
+		lastError   string
 	}
 
 	rows, err := s.Pool.Query(ctx, `
 		SELECT eh.media_item_id, m.title, eh.season, eh.episode, eh.episode_title, eh.target,
-		       m.provider, m.detail_url
+		       m.provider, m.detail_url, COALESCE(eh.last_error, '')
 		FROM episode_health eh
 		JOIN media_items m ON m.id = eh.media_item_id
-		WHERE m.provider IN ('ah', 'ha')
+		WHERE m.provider IN ('ah', 'ha', 'ld')
 		  AND eh.admin_disabled = FALSE
-		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted'))
+		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted') OR eh.deleted_at IS NOT NULL)
 		ORDER BY eh.last_checked_at DESC
 		LIMIT 200
 	`)
@@ -973,7 +1096,7 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		var list []hiddenRow
 		for rows.Next() {
 			var r hiddenRow
-			if rows.Scan(&r.mediaItemID, &r.showTitle, &r.season, &r.episode, &r.epTitle, &r.target, &r.provider, &r.detailURL) == nil {
+			if rows.Scan(&r.mediaItemID, &r.showTitle, &r.season, &r.episode, &r.epTitle, &r.target, &r.provider, &r.detailURL, &r.lastError) == nil {
 				list = append(list, r)
 			}
 		}
@@ -994,15 +1117,23 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 				go func() {
 					defer wg.Done()
 					for r := range jobs {
-						if ctx.Err() != nil || r.target == "" {
+						if ctx.Err() != nil {
 							continue
 						}
-						probeCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+						if isTransientPlaybackReason(r.lastError) || r.target == "" {
+							s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
+							mu.Lock()
+							restoredEps++
+							mu.Unlock()
+							continue
+						}
+						probeCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 						stream, sErr := s.AnimeEngine.ResolveEpisodeStreamDetailed(
 							probeCtx, r.provider, r.target, r.detailURL, r.showTitle, r.season, r.episode, r.epTitle, "",
 						)
+						probeErr := probeCtx.Err()
 						cancel()
-						if sErr == nil && stream != nil && len(stream.URLs) > 0 {
+						if (sErr == nil && stream != nil && len(stream.URLs) > 0) || probeErr != nil {
 							s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
 							mu.Lock()
 							restoredEps++
@@ -1015,11 +1146,11 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		}
 	}
 
-	// Restore any AH/HA whole media_items accidentally hidden when prior streams were blocked.
+	// Restore any AH/HA/LD whole media_items accidentally hidden when prior streams were blocked.
 	sRows, sErr := s.Pool.Query(ctx, `
 		SELECT id, title, provider, detail_url
 		FROM media_items
-		WHERE provider IN ('ah', 'ha')
+		WHERE provider IN ('ah', 'ha', 'ld')
 		  AND admin_disabled = FALSE
 		  AND (is_active = FALSE OR health_status IN ('offline', 'deleted'))
 		  AND detail_url <> ''
@@ -1045,14 +1176,14 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 			if ctx.Err() != nil {
 				break
 			}
-			dCtx, dCancel := context.WithTimeout(ctx, 15*time.Second)
+			dCtx, dCancel := context.WithTimeout(ctx, 30*time.Second)
 			details, dErr := s.AnimeEngine.LoadShowDetails(dCtx, sr.provider, sr.detailURL)
 			dCancel()
 			if dErr != nil || details == nil || len(details.Episodes) == 0 {
 				continue
 			}
 			ep := details.Episodes[0]
-			pCtx, pCancel := context.WithTimeout(ctx, 18*time.Second)
+			pCtx, pCancel := context.WithTimeout(ctx, 65*time.Second)
 			stream, stErr := s.AnimeEngine.ResolveEpisodeStreamDetailed(
 				pCtx, sr.provider, ep.Target, sr.detailURL, sr.title, max(1, ep.Season), ep.NumericNum, ep.Title, "",
 			)

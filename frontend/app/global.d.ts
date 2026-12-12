@@ -27,5 +27,6 @@ declare global {
     hubTogglePlayPause?: () => void
     hubSeekRelative?: (seconds: number) => void
     __streamos_dpad?: (direction: 'up' | 'down' | 'left' | 'right') => boolean
+    __streamos_activate?: () => 'activated' | 'native' | 'none'
   }
 }

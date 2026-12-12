@@ -1030,9 +1030,11 @@ export default function WatchPlayerView({
               }}
               onReloadCurrent={reloadCurrentMirror}
             />
-            <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
-              {tvFullscreen ? 'Cinema View' : 'Fullscreen'}
-            </button>
+            {!isTvEnvironment() && !(typeof window !== 'undefined' && Boolean(window.AndroidHub)) && (
+              <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
+                {tvFullscreen ? 'Cinema View' : 'Fullscreen'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -1080,6 +1082,10 @@ export default function WatchPlayerView({
               errorMsg={errorMsg}
               serverLocked={serverLocked}
               canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
+              mirrors={mirrors}
+              mirrorLabels={playerState.mirrorLabels}
+              activeMirrorIdx={activeMirrorIdx}
+              onSelectMirror={(idx) => selectMirror(idx, false)}
               onTvHudVisibilityChange={setTvHudVisible}
               onToggleFullscreen={enterFullscreen}
               onPrevious={handlePreviousMedia}
