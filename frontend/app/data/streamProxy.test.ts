@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { isAllowedAnimeHeavenVideoUrl, resolvePlayableVideoUrl } from './streamProxy.ts'
+import {
+  isAllowedAnimeHeavenVideoUrl,
+  isAnimeHeavenDecoyUrl,
+  parseAnimeHeavenGateStreams,
+  resolvePlayableVideoUrl,
+} from './streamProxy.ts'
 
 describe('isAllowedAnimeHeavenVideoUrl', () => {
   it('allows valid AnimeHeaven CDN video.mp4 URLs', () => {
@@ -48,5 +53,37 @@ describe('resolvePlayableVideoUrl', () => {
     assert.equal(resolvePlayableVideoUrl(hls), hls)
     assert.equal(resolvePlayableVideoUrl(spoof), spoof)
     assert.equal(resolvePlayableVideoUrl(internal), internal)
+  })
+})
+
+describe('isAnimeHeavenDecoyUrl & parseAnimeHeavenGateStreams', () => {
+  it('rejects AnimeHeaven 3-second decoy redirect clips and keeps real episode streams', () => {
+    const key = '9edda4613ab62d8826c69dea923e7009'
+    const decoyVps =
+      'https://ax.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d'
+    const decoyComment =
+      'https://ct.animeheaven.me/video.mp4?2c523c8cd9cc129bd13fc7407fa81220&eed805517af9a226eed805517af9a226'
+    const real1 =
+      'https://fi.animeheaven.me/video.mp4?9edda4613ab62d8826c69dea923e7009&b2ae1dfa3dec7d8825285b24857c148e'
+    const real2 =
+      'https://ct.animeheaven.me/video.mp4?9edda4613ab62d8826c69dea923e7009&b2ae1dfa3dec7d8825285b24857c148e&error'
+
+    assert.equal(isAnimeHeavenDecoyUrl(decoyVps, key), true)
+    assert.equal(isAnimeHeavenDecoyUrl(decoyComment, key), true)
+    assert.equal(isAnimeHeavenDecoyUrl(decoyVps), true)
+    assert.equal(isAnimeHeavenDecoyUrl(real1, key), false)
+
+    const decoyOnlyHtml = `<video><source src='${decoyVps}' type='video/mp4'></video>`
+    assert.deepEqual(parseAnimeHeavenGateStreams(decoyOnlyHtml, key), [])
+
+    const mixedHtml = `
+      <!-- <video><source src='${decoyComment}' type='video/mp4'></video> -->
+      <video><source src='${decoyVps}' type='video/mp4'></video>
+      <video id='vid'>
+        <source src='${real1}' type='video/mp4'>
+        <source src='${real2}' type='video/mp4'>
+      </video>
+    `
+    assert.deepEqual(parseAnimeHeavenGateStreams(mixedHtml, key), [real1, real2])
   })
 })

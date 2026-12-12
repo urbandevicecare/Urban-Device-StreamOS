@@ -305,9 +305,9 @@ func (e *Engine) ResolveEpisodeStreamWithSecret(ctx context.Context, provider, e
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cachePrefix := "animeengine:stream:v3:"
+	cachePrefix := "animeengine:stream:v4:"
 	if proxySecret == "" {
-		cachePrefix = "animeengine:stream:v3_raw:"
+		cachePrefix = "animeengine:stream:v4_raw:"
 	}
 	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
@@ -329,7 +329,7 @@ func (e *Engine) ResolveEpisodeStreamWithSecret(ctx context.Context, provider, e
 			"Referer": safeRef,
 		})
 		if htmlBody != "" {
-			parsed := ParseAnimeHeavenGateStreams(htmlBody)
+			parsed := ParseAnimeHeavenGateStreamsForKey(htmlBody, episodeTarget)
 			if len(parsed.URLs) > 0 {
 				res = &parsed
 			}
@@ -933,6 +933,13 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 	if len(sourceTargets) > 0 {
 		result.SourcesUpdated = e.SyncLatestEpisodeSources(ctx, pool, sourceTargets, 16)
 	}
+	// Deactivate any previously synced AnimeHeaven decoy 3-second redirect rows in DB.
+	_, _ = pool.Exec(ctx, `
+		UPDATE media_sources
+		SET is_active = FALSE, last_error = 'animeheaven_decoy_pruned'
+		WHERE is_active = TRUE
+		  AND url LIKE '%.animeheaven.me/video.mp4?%3c8cd9cc129bd13fc7407fa81220%'
+	`)
 	e.cache.DeletePrefix(ctx, "catalog:")
 	return result, nil
 }
@@ -945,6 +952,10 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 	}
 	var filtered []CatalogItem
 	for _, it := range targets {
+		// AnimeHeaven video.mp4 tokens are ephemeral and bulk gate.php scraping triggers IP honeypots.
+		if it.Provider == ProviderAH {
+			continue
+		}
 		ep := max(1, max(it.CurrentEp, it.TotalEps))
 		var exists bool
 		_ = pool.QueryRow(ctx, `

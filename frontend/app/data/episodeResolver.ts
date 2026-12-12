@@ -1,5 +1,45 @@
-import { ApiClient, type ApiMediaItem } from './apiClient'
+import { ApiClient, type ApiMediaItem, type StreamResolutionDTO } from './apiClient'
 import type { Episode } from './catalog'
+import { isAnimeHeavenDecoyUrl } from './streamProxy'
+
+async function resolveEpisodeViaAndroidHub(
+  provider: string,
+  target: string,
+  referer: string,
+): Promise<StreamResolutionDTO | null> {
+  if (typeof window === 'undefined' || typeof window.AndroidHub?.resolveEpisodeStream !== 'function') {
+    return null
+  }
+  const cbId = `ahcb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
+  return new Promise((resolve) => {
+    let settled = false
+    const prevHandler = window.__onAndroidHubResult
+    const finish = (val: StreamResolutionDTO | null) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      if (window.__onAndroidHubResult === handler) {
+        window.__onAndroidHubResult = prevHandler
+      }
+      resolve(val)
+    }
+    const handler = (id: string, payload: unknown) => {
+      if (id !== cbId) {
+        prevHandler?.(id, payload)
+        return
+      }
+      const rec = payload as { ok?: boolean; stream?: StreamResolutionDTO } | null
+      finish(rec?.ok && rec.stream ? rec.stream : null)
+    }
+    window.__onAndroidHubResult = handler
+    const timer = window.setTimeout(() => finish(null), 7000)
+    try {
+      window.AndroidHub?.resolveEpisodeStream?.(cbId, provider, target, referer)
+    } catch {
+      finish(null)
+    }
+  })
+}
 
 export interface EpisodeResolveOutcome {
   ok: boolean
@@ -38,8 +78,17 @@ export async function resolveEpisodePlayback(opts: {
         season,
         episode: epNum,
         episodeTitle: epTitle,
-      })
-      const urls = res.stream?.urls ?? []
+      }).catch(() => ({ ok: false, stream: undefined as StreamResolutionDTO | undefined }))
+      let rawUrls = res.stream?.urls ?? []
+      let resolvedType = res.stream?.streamType
+      let urls = provider === 'ah' ? rawUrls.filter((u) => !isAnimeHeavenDecoyUrl(u, target)) : rawUrls
+      if (urls.length === 0 && provider === 'ah') {
+        const nativeStream = await resolveEpisodeViaAndroidHub(provider, target, referer ?? '')
+        if (nativeStream?.urls?.length) {
+          urls = nativeStream.urls.filter((u) => !isAnimeHeavenDecoyUrl(u, target))
+          resolvedType = nativeStream.streamType ?? resolvedType
+        }
+      }
       if (urls.length === 0) {
         let deactivated = false
         let deleted = false
@@ -88,7 +137,7 @@ export async function resolveEpisodePlayback(opts: {
       return {
         ok: true,
         urls,
-        sourceType: res.stream.streamType,
+        sourceType: resolvedType ?? 'video',
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to resolve episode stream'
@@ -133,7 +182,9 @@ export async function resolveEpisodePlayback(opts: {
   const matchedSources =
     mediaItem?.sources?.filter((s) => s.episode === epNum && (s.season === undefined || s.season === season)) ?? []
   const fallbackSources = matchedSources.length > 0 ? matchedSources : mediaItem?.sources ?? []
-  const urls = fallbackSources.map((s) => s.url).filter(Boolean)
+  const urls = fallbackSources
+    .map((s) => s.url)
+    .filter((u) => Boolean(u) && !isAnimeHeavenDecoyUrl(u, target))
   if (urls.length > 0 && mediaItem?.id && recordProgress) {
     void ApiClient.recordProgress({
       mediaItemId: mediaItem.id,

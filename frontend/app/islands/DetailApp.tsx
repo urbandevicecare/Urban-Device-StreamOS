@@ -8,6 +8,7 @@ import {
 } from '../data/apiClient'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
+import { isAnimeHeavenDecoyUrl } from '../data/streamProxy'
 import {
   buildSeasonAccordionGroups,
   isEpisodeHidden,
@@ -406,7 +407,9 @@ export default function DetailApp({
         }
       }
       if ((!outcome.ok || outcome.urls.length === 0) && item.sources && item.sources.length > 0) {
-        const srcUrls = item.sources.map((s) => s.url).filter(Boolean)
+        const srcUrls = item.sources
+          .map((s) => s.url)
+          .filter((u) => Boolean(u) && !isAnimeHeavenDecoyUrl(u))
         if (srcUrls.length > 0) {
           outcome = {
             ok: true,

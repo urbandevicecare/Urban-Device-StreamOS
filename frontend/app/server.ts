@@ -1,6 +1,6 @@
 import { showRoutes } from 'hono/dev'
 import { createApp } from 'honox/server'
-import { isAllowedAnimeHeavenVideoUrl } from './data/streamProxy'
+import { isAllowedAnimeHeavenVideoUrl, parseAnimeHeavenGateStreams } from './data/streamProxy'
 
 const app = createApp()
 
@@ -99,6 +99,53 @@ app.on(['GET', 'HEAD'], '/api/v1/sports/proxy', async (c) => {
     status: upstream.status,
     headers: outHeaders,
   })
+})
+
+const AH_TARGET_RE = /^[a-fA-F0-9]{16,64}$/
+const AH_EDGE_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
+// Resolve AnimeHeaven gate.php directly at Cloudflare's edge so VPS IP rate-limits/honeypots
+// never serve the 3-second decoy clip. Falls back to the Go API if edge fetch fails.
+app.get('/api/v1/anime/stream', async (c, next) => {
+  const provider = (c.req.query('provider') ?? '').trim().toLowerCase()
+  const target = (c.req.query('target') ?? '').trim()
+  if (provider !== 'ah' || !AH_TARGET_RE.test(target)) {
+    return next()
+  }
+
+  const rawRef = (c.req.query('referer') ?? '').trim()
+  const safeRef = rawRef.startsWith('https://animeheaven.me/') ? rawRef : 'https://animeheaven.me/'
+  try {
+    const resp = await fetch('https://animeheaven.me/gate.php', {
+      method: 'GET',
+      headers: {
+        'User-Agent': AH_EDGE_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Cookie: `key=${target}`,
+        Referer: safeRef,
+      },
+      redirect: 'follow',
+    })
+    if (resp.ok) {
+      const html = await resp.text()
+      const urls = parseAnimeHeavenGateStreams(html, target)
+      if (urls.length > 0) {
+        return c.json({
+          ok: true,
+          stream: {
+            streamType: 'video',
+            urls,
+            durationSec: 0,
+          },
+        })
+      }
+    }
+  } catch {
+    // Fall through to Go backend API
+  }
+  return next()
 })
 
 app.all('/api/v1/*', async (c) => {

@@ -16,11 +16,13 @@ export interface AndroidHubBridge {
   getStreamOsUrl?: () => string
   configureStreamOsUrl?: () => void
   resolveSportsReplayStream?: (rawUrl: string) => string
+  resolveEpisodeStream?: (callbackId: string, provider: string, episodeTarget: string, refererUrl: string) => void
 }
 
 declare global {
   interface Window {
     AndroidHub?: AndroidHubBridge
+    __onAndroidHubResult?: (callbackId: string, payload: unknown) => void
     handleBack?: () => boolean
     hubTogglePlayPause?: () => void
     hubSeekRelative?: (seconds: number) => void

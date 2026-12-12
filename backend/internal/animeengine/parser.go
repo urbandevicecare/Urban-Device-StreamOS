@@ -33,8 +33,9 @@ var (
 	ahScoreRe         = regexp.MustCompile(`(?i)Score:\s*<div[^>]*>([^<]+)</div>`)
 	ahEpisodeRe       = regexp.MustCompile(`(?is)<a[^>]*id\s*=\s*["']([a-fA-F0-9]{16,64})["'][^>]*href\s*=\s*['"]gate\.php['"][^>]*>.*?class\s*=\s*['"][^'"]*watch2[^'"]*['"][^>]*>\s*([^<]+?)\s*</div>(?:\s*<div\s+class=['"]watch1[^'"]*['"][^>]*>([^<]*)</div>)?`)
 
-	htmlCommentRe   = regexp.MustCompile(`<!--[\s\S]*?-->`)
-	ahVideoSourceRe = regexp.MustCompile(`(?i)<source[^>]+src=['"](https://[^'"]+video\.mp4[^'"]*)['"]`)
+	ahVideoVidBlockRe = regexp.MustCompile(`(?is)<video\b[^>]*\bid\s*=\s*['"]vid['"][^>]*>([\s\S]*?)</video>`)
+	htmlCommentRe     = regexp.MustCompile(`<!--[\s\S]*?-->`)
+	ahVideoSourceRe   = regexp.MustCompile(`(?i)<source[^>]+src=['"](https://[^'"]+video\.mp4[^'"]*)['"]`)
 
 	ldArticleRe      = regexp.MustCompile(`(?i)<article\s+class=["']bs["'][^>]*>([\s\S]*?)</article>`)
 	ldHrefRe         = regexp.MustCompile(`(?i)<a[^>]+href=["'](https://luciferdonghua\.in/[^"']+)["']`)
@@ -601,20 +602,60 @@ func ParseAnimeHeavenDetails(detailURL, htmlBody string) ShowDetails {
 	}
 }
 
+// IsAnimeHeavenDecoyURL detects AnimeHeaven's 3-second anti-bot/honeypot redirect clip
+// (e.g. ?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d) whose first query
+// param doesn't match the requested episode key or uses a doubled 16+16 hex decoy token.
+func IsAnimeHeavenDecoyURL(rawURL string, expectedKey string) bool {
+	qIdx := strings.IndexByte(rawURL, '?')
+	if qIdx < 0 || qIdx+1 >= len(rawURL) {
+		return false
+	}
+	query := rawURL[qIdx+1:]
+	parts := strings.Split(query, "&")
+	first := strings.TrimSpace(parts[0])
+	if strings.HasSuffix(strings.ToLower(first), "3c8cd9cc129bd13fc7407fa81220") {
+		return true
+	}
+	if expectedKey != "" && first != "" && !strings.EqualFold(first, strings.TrimSpace(expectedKey)) {
+		return true
+	}
+	if len(parts) >= 2 {
+		tok := strings.TrimSpace(parts[1])
+		if len(tok) == 32 && tok[:16] == tok[16:] {
+			return true
+		}
+	}
+	return false
+}
+
 func ParseAnimeHeavenGateStreams(htmlBody string) StreamResolution {
+	return ParseAnimeHeavenGateStreamsForKey(htmlBody, "")
+}
+
+func ParseAnimeHeavenGateStreamsForKey(htmlBody string, expectedKey string) StreamResolution {
 	withoutComments := htmlCommentRe.ReplaceAllString(htmlBody, "")
 	seen := make(map[string]bool)
 	var urls []string
-	for _, m := range ahVideoSourceRe.FindAllStringSubmatch(withoutComments, -1) {
-		if len(m) < 2 {
-			continue
-		}
-		u := strings.TrimSpace(DecodeHTMLEntities(m[1]))
-		if strings.HasPrefix(u, "https://") && !seen[u] {
+	collect := func(chunk string) {
+		for _, m := range ahVideoSourceRe.FindAllStringSubmatch(chunk, -1) {
+			if len(m) < 2 {
+				continue
+			}
+			u := strings.TrimSpace(DecodeHTMLEntities(m[1]))
+			if !strings.HasPrefix(u, "https://") || seen[u] {
+				continue
+			}
+			if IsAnimeHeavenDecoyURL(u, expectedKey) {
+				continue
+			}
 			seen[u] = true
 			urls = append(urls, u)
 		}
 	}
+	if vidBlock := ahVideoVidBlockRe.FindStringSubmatch(withoutComments); len(vidBlock) >= 2 {
+		collect(vidBlock[1])
+	}
+	collect(withoutComments)
 	return StreamResolution{
 		StreamType:  "video",
 		URLs:        urls,

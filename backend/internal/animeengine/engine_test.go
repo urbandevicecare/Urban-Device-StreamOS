@@ -72,6 +72,18 @@ func TestParsersAndEngine(t *testing.T) {
 		t.Fatalf("unexpected gate urls: %+v", gate.URLs)
 	}
 
+	// Verify AnimeHeaven 3-second decoy clips are rejected even when uncommented
+	decoyOnlyHTML := `<video><source src='https://ax.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	decoyRes := ParseAnimeHeavenGateStreamsForKey(decoyOnlyHTML, "9edda4613ab62d8826c69dea923e7009")
+	if len(decoyRes.URLs) != 0 {
+		t.Fatalf("expected decoy-only gate HTML to return 0 URLs, got: %+v", decoyRes.URLs)
+	}
+	mixedGateHTML := decoyOnlyHTML + `<video id='vid'><source src='https://fi.animeheaven.me/video.mp4?9edda4613ab62d8826c69dea923e7009&b2ae1dfa3dec7d8825285b24857c148e' type='video/mp4'></video>`
+	realRes := ParseAnimeHeavenGateStreamsForKey(mixedGateHTML, "9edda4613ab62d8826c69dea923e7009")
+	if len(realRes.URLs) != 1 || !strings.Contains(realRes.URLs[0], "9edda4613ab62d8826c69dea923e7009") {
+		t.Fatalf("expected only real episode stream matching key, got: %+v", realRes.URLs)
+	}
+
 	store := cache.NewMemoryStore()
 	eng := NewEngine(store, func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
 		if strings.Contains(targetURL, "animeheaven.me") {
