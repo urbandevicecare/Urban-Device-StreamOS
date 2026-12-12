@@ -146,16 +146,30 @@ export default function WatchPlayerView({
       !initial.channelId && initMid && initial.resumeSeconds === undefined
         ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
         : (initial.resumeSeconds ?? 0)
-    const isLazyPrivatePlay =
-      Boolean(initial.streamUrl?.startsWith('/api/v1/user/viu/play')) ||
-      Boolean(initial.streamUrl?.startsWith('/api/v1/user/xtream/series/play'))
-    const initBasePayload = isLazyPrivatePlay
+    const candidateUrls =
+      initial.mirrors && initial.mirrors.length > 0
+        ? initial.mirrors
+        : initial.mediaItem?.sources && initial.mediaItem.sources.length > 0
+          ? initial.mediaItem.sources.map((s) => s.url).filter(Boolean)
+          : initial.streamUrl
+            ? [initial.streamUrl]
+            : []
+    const candidateLabels =
+      initial.mirrorLabels && initial.mirrorLabels.length === candidateUrls.length
+        ? initial.mirrorLabels
+        : initial.mediaItem?.sources && initial.mediaItem.sources.length === candidateUrls.length
+          ? initial.mediaItem.sources.map((s) => s.label).filter(Boolean)
+          : undefined
+    const hasLazyPrivate = candidateUrls.some(
+      (u) => u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play'),
+    )
+    const initBasePayload = hasLazyPrivate
       ? { ...initial, resumeSeconds: initResumeSec > 0 ? initResumeSec : initial.resumeSeconds, streamUrl: undefined, mirrors: undefined }
       : initResumeSec > 0
         ? { ...initial, resumeSeconds: initResumeSec }
         : initial
     const initChannelMirrors =
-      !isLazyPrivatePlay && initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
+      !hasLazyPrivate && initial.channelId && initial.streamUrl && candidateUrls.length <= 1
         ? buildLiveChannelMirrors(
             liveChannels.find((c) => c.id === initial.channelId) ?? {
               id: initial.channelId,
@@ -165,15 +179,23 @@ export default function WatchPlayerView({
             liveChannels,
           )
         : null
-    const resolvedMirrors = isLazyPrivatePlay
+    const resolvedMirrors = hasLazyPrivate
       ? []
       : initChannelMirrors && initChannelMirrors.mirrors.length > 0
         ? initChannelMirrors.mirrors
-        : initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : [])
+        : candidateUrls
     setPlayerState(
-      initChannelMirrors && initChannelMirrors.mirrors.length > 1
-        ? { ...initBasePayload, mirrors: initChannelMirrors.mirrors, mirrorLabels: initChannelMirrors.labels }
-        : initBasePayload,
+      !hasLazyPrivate && initChannelMirrors && initChannelMirrors.mirrors.length > 1
+        ? { ...initBasePayload, streamUrl: initChannelMirrors.mirrors[0], mirrors: initChannelMirrors.mirrors, mirrorLabels: initChannelMirrors.labels }
+        : !hasLazyPrivate && candidateUrls.length > 0
+          ? {
+              ...initBasePayload,
+              streamUrl: candidateUrls[0],
+              mirrors: candidateUrls,
+              mirrorLabels: candidateLabels,
+              sourceType: initBasePayload.sourceType ?? inferMediaSourceType(candidateUrls[0], 'direct_url'),
+            }
+          : initBasePayload,
     )
     setEpisodes(initial.episodes ?? [])
     setActiveEpNum(initial.activeEpNum ?? 1)
@@ -187,32 +209,50 @@ export default function WatchPlayerView({
     retriedAhRef.current = false
     autoSwitchedFromIdxRef.current = null
 
-    // Resolve private Viu or Xtream/SkyCast series play URLs lazily on playback start
-    if (
-      initial.streamUrl &&
-      (initial.streamUrl.startsWith('/api/v1/user/viu/play') ||
-        initial.streamUrl.startsWith('/api/v1/user/xtream/series/play'))
-    ) {
+    // Resolve private Viu or Xtream/SkyCast play URLs (across all consolidated servers) lazily on playback start
+    if (hasLazyPrivate) {
       let cancelled = false
       const run = async () => {
         setResolving(true)
         try {
-          const res = await ApiClient.resolveViuPlay(initial.streamUrl!)
+          const settled = await Promise.all(
+            candidateUrls.map(async (u, idx) => {
+              const lbl = candidateLabels?.[idx] || (u.includes('/viu/') ? 'Viu' : 'SkyCast')
+              if (u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play')) {
+                try {
+                  const res = await ApiClient.resolveViuPlay(u)
+                  if (res.ok && res.streamUrl) {
+                    const st: 'hls' | 'direct_url' = res.sourceType === 'hls' ? 'hls' : 'direct_url'
+                    return { url: res.streamUrl, label: lbl, sourceType: st }
+                  }
+                } catch {
+                  return null
+                }
+                return null
+              }
+              return { url: u, label: lbl, sourceType: inferMediaSourceType(u, 'direct_url') as 'hls' | 'direct_url' }
+            }),
+          )
           if (cancelled) return
-          if (res.ok && res.streamUrl) {
-            const st = res.sourceType === 'hls' ? 'hls' : 'direct_url'
-            setMirrors([res.streamUrl])
-            setMirrorTypes([st])
+          const usable = settled.filter((x): x is NonNullable<typeof x> => Boolean(x?.url))
+          if (usable.length > 0) {
+            const urls = usable.map((x) => x.url)
+            const labels = usable.map((x) => x.label)
+            const types = usable.map((x) => x.sourceType)
+            setMirrors(urls)
+            setMirrorTypes(types)
             setActiveMirrorIdx(0)
             setPlayerState((prev) => ({
               ...prev,
-              streamUrl: res.streamUrl,
-              sourceType: st,
-              mirrors: [res.streamUrl],
+              streamUrl: urls[0],
+              sourceType: types[0],
+              mirrors: urls,
+              mirrorLabels: labels,
             }))
             setResolving(false)
             return
           }
+          setErrorMsg('Unable to load stream from any connected server.')
         } catch (err) {
           if (!cancelled) {
             setErrorMsg(err instanceof Error ? err.message : 'Unable to load Viu stream.')

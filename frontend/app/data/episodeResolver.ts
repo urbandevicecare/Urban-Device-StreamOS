@@ -44,6 +44,7 @@ async function resolveEpisodeViaAndroidHub(
 export interface EpisodeResolveOutcome {
   ok: boolean
   urls: string[]
+  mirrorLabels?: string[]
   sourceType: 'iframe' | 'hls' | 'direct_url' | 'video' | undefined
   errorMsg?: string
   deactivated?: boolean
@@ -189,9 +190,43 @@ export async function resolveEpisodePlayback(opts: {
   const matchedSources =
     mediaItem?.sources?.filter((s) => s.episode === epNum && (s.season === undefined || s.season === season)) ?? []
   const fallbackSources = matchedSources.length > 0 ? matchedSources : mediaItem?.sources ?? []
-  const urls = fallbackSources
-    .map((s) => s.url)
-    .filter((u) => Boolean(u) && !isAnimeHeavenDecoyUrl(u, target))
+  const validSources = fallbackSources.filter((s) => Boolean(s.url) && !isAnimeHeavenDecoyUrl(s.url, target))
+
+  // Lazily resolve Viu / Xtream series endpoints in parallel across consolidated mirrors,
+  // skipping any broken server (e.g., 404 on a 4K-only item) while keeping working fallbacks.
+  const hasLazyEndpoint = validSources.some(
+    (s) => s.url.startsWith('/api/v1/user/viu/play') || s.url.startsWith('/api/v1/user/xtream/series/play'),
+  )
+  let urls: string[] = []
+  let mirrorLabels: string[] = []
+  let firstType = validSources[0]?.sourceType
+
+  if (hasLazyEndpoint) {
+    const resolvedEntries = await Promise.all(
+      validSources.map(async (s) => {
+        if (s.url.startsWith('/api/v1/user/viu/play') || s.url.startsWith('/api/v1/user/xtream/series/play')) {
+          try {
+            const res = await ApiClient.resolveViuPlay(s.url)
+            if (res.ok && res.streamUrl) {
+              return { url: res.streamUrl, label: s.label || 'Viu', sourceType: res.sourceType }
+            }
+          } catch {
+            return null
+          }
+          return null
+        }
+        return { url: s.url, label: s.label || 'SkyCast', sourceType: s.sourceType }
+      }),
+    )
+    const usable = resolvedEntries.filter((x): x is NonNullable<typeof x> => Boolean(x?.url))
+    urls = usable.map((x) => x.url)
+    mirrorLabels = usable.map((x) => x.label)
+    firstType = usable[0]?.sourceType ?? firstType
+  } else {
+    urls = validSources.map((s) => s.url)
+    mirrorLabels = validSources.map((s) => s.label).filter(Boolean)
+  }
+
   if (urls.length > 0 && mediaItem?.id && recordProgress) {
     void ApiClient.recordProgress({
       mediaItemId: mediaItem.id,
@@ -203,7 +238,8 @@ export async function resolveEpisodePlayback(opts: {
   return {
     ok: urls.length > 0,
     urls,
-    sourceType: fallbackSources[0]?.sourceType,
+    mirrorLabels: mirrorLabels.length === urls.length ? mirrorLabels : undefined,
+    sourceType: firstType,
     errorMsg: urls.length > 0 ? undefined : 'No playable stream attached to this title yet.',
   }
 }

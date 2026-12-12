@@ -42,7 +42,12 @@ export default function SeriesView({
     .filter((x): x is { cw: ContinueWatchingItem; item: TitleItem } => Boolean(x.item))
 
   const filtered = allSeries.filter((item) => {
-    if (filter === '4k') return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k')
+    if (filter === '4k') {
+      const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
+        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+      )
+      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+    }
     return true
   })
 
@@ -133,25 +138,8 @@ export default function SeriesView({
             {seriesCw.map(({ cw, item }) => (
               <a
                 key={item.id}
-                href={(item as { provider?: string }).provider === 'iptv' ? '#' : `/title/${item.id}`}
+                href={`/title/${item.id}`}
                 class="cw-card wide-cw-card interactive-card"
-                onClick={
-                  (item as { provider?: string }).provider === 'iptv'
-                    ? (e) => {
-                        e.preventDefault()
-                        onPlay(
-                          {
-                            title: item.title,
-                            subtitle: `${item.type} • Private IPTV`,
-                            backdrop: item.backdrop || item.poster,
-                            progress: 5,
-                            timeText: 'HD',
-                          },
-                          item,
-                        )
-                      }
-                    : undefined
-                }
                 onMouseEnter={() => onHoverAmbient(item.ambient)}
                 onMouseLeave={() => onHoverAmbient('')}
               >

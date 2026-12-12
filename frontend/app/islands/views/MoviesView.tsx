@@ -43,7 +43,12 @@ export default function MoviesView({
   const marquee = allMovies[0]
 
   const filtered = allMovies.filter((item) => {
-    if (filter === '4k') return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k')
+    if (filter === '4k') {
+      const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
+        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+      )
+      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+    }
     return true
   })
 
@@ -74,7 +79,6 @@ export default function MoviesView({
         >
           <a
             href={
-              (marquee as { provider?: string }).provider === 'iptv' ||
               (marquee as { provider?: string }).provider === 'trakt_preview'
                 ? '#'
                 : `/title/${marquee.id}`
@@ -86,20 +90,6 @@ export default function MoviesView({
                 ? (e) => {
                     e.preventDefault()
                     onConnectAccount?.()
-                  }
-                : (marquee as { provider?: string }).provider === 'iptv'
-                ? (e) => {
-                    e.preventDefault()
-                    onPlay(
-                      {
-                        title: marquee.title,
-                        subtitle: `${marquee.year} • ${marquee.duration ?? 'Feature Film'}`,
-                        backdrop: marquee.backdrop || marquee.poster,
-                        progress: 0,
-                        timeText: marquee.duration ?? 'HD',
-                      },
-                      marquee,
-                    )
                   }
                 : undefined
             }

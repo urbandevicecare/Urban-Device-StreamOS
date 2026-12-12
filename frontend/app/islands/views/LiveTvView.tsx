@@ -176,6 +176,8 @@ export default function LiveTvView({
 
   const openStation = (channelId: string, channelName: string, programTitle?: string, backdrop?: string) => {
     const matched = effectiveChannels.find((c) => c.id === channelId)
+    const chMirrors = matched?.mirrors?.map((m) => m.streamUrl).filter(Boolean)
+    const chLabels = matched?.mirrors?.map((m) => m.label).filter(Boolean)
     onPlay({
       title: channelName,
       subtitle: programTitle || matched?.nowPlaying || 'Live Broadcast',
@@ -185,6 +187,8 @@ export default function LiveTvView({
       channelId,
       streamUrl: matched?.streamUrl,
       sourceType: matched?.sourceType ?? (matched?.streamUrl ? 'hls' : undefined),
+      mirrors: chMirrors && chMirrors.length > 0 ? chMirrors : undefined,
+      mirrorLabels: chLabels && chLabels.length > 0 ? chLabels : undefined,
     })
   }
 

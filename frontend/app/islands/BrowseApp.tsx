@@ -18,8 +18,12 @@ import { formatIsoTime } from '../data/epg'
 import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
+  cleanDisplayTitle,
+  deduplicateCatalogItems,
   interleaveAllSources,
   matchesGenreKeywords,
+  normalizeCatalogTitle,
+  selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
@@ -166,6 +170,7 @@ export default function BrowseApp({
   const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
   const [privateIptvLive, setPrivateIptvLive] = useState<LiveChannelDTO[]>([])
   const [privateIptvVod, setPrivateIptvVod] = useState<ApiMediaItem[]>([])
+  const [privateIptvEpgRows, setPrivateIptvEpgRows] = useState<EpgRowDTO[]>([])
   const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
   const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
   const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
@@ -186,6 +191,8 @@ export default function BrowseApp({
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
+  const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
+  const [remoteIptvLive, setRemoteIptvLive] = useState<LiveChannelDTO[]>([])
   const [trendingFilter, setTrendingFilter] = useState<'all' | 'series' | 'movie'>('all')
   const [seriesFilter, setSeriesFilter] = useState<'all' | '4k'>('all')
   const [moviesFilter, setMoviesFilter] = useState<'all' | '4k'>('all')
@@ -298,49 +305,23 @@ export default function BrowseApp({
     return 'Entertainment'
   }
 
-  const mapPrivateIPTVToState = (live: PrivateIPTVItemDTO[], vod: PrivateIPTVItemDTO[]) => {
-    setPrivateIptvLive(
-      live.map((ch) => ({
-        id: ch.id,
-        name: ch.name,
-        logoText: ch.name.slice(0, 3).toUpperCase(),
-        logoClass: 'c-blue',
-        category: mapIptvGroupToChannelCategory(ch.groupTitle || ''),
-        dot: 'green',
-        active: true,
-        logoUrl: ch.logoUrl,
-        streamUrl: ch.streamUrl,
-        sourceType: ch.sourceType === 'direct_url' || ch.sourceType === 'hls' ? ch.sourceType : 'hls',
-        popularityScore: 50,
-      })),
-    )
-    setPrivateIptvVod(
-      vod.map((v) => {
-        const lowerGroup = (v.groupTitle || '').toLowerCase()
-        const isSeries = lowerGroup.includes('series') || /\bs\d{1,2}e\d{1,2}\b/i.test(v.name)
-        return {
-          id: v.id,
-          title: v.name,
-          type: isSeries ? 'Series' : 'Movie',
-          category: isSeries ? 'series' : 'movies',
-          format: isSeries ? 'series' : 'movie',
-          origin: 'real',
-          provider: 'iptv',
-          badge: v.groupTitle || 'IPTV',
-          genres: [v.groupTitle || 'IPTV', isSeries ? 'Series' : 'Action'],
-          rating: 'HD',
-          year: 2025,
-          episodesCount: 1,
-          seasonsCount: 1,
-          duration: isSeries ? 'Series' : 'Movie',
-          studio: 'My IPTV',
-          quality: 'HD',
-          desc: `${v.name} — Private IPTV Library`,
-          poster: v.logoUrl || '',
-          backdrop: v.logoUrl || '',
-          ambient: 'rgba(64, 112, 184, 0.28)',
-          suggestions: [],
-          sources: [
+  const mapPrivateItemToMedia = (v: PrivateIPTVItemDTO): ApiMediaItem => {
+    const lowerGroup = (v.groupTitle || '').toLowerCase()
+    const isSeries = v.format === 'series' || lowerGroup.includes('series') || /\bs\d{1,2}e\d{1,2}\b/i.test(v.name)
+    const mirrorSources =
+      v.mirrors && v.mirrors.length > 0
+        ? v.mirrors.map((m, idx) => ({
+            id: `${v.id}_src_${idx + 1}`,
+            mediaItemId: v.id,
+            season: 1,
+            episode: 1,
+            episodeTitle: v.name,
+            sourceType: m.sourceType,
+            url: m.streamUrl,
+            label: m.label,
+            quality: m.label.toLowerCase().includes('4k') ? '4K' : 'HD',
+          }))
+        : [
             {
               id: `${v.id}_src`,
               mediaItemId: v.id,
@@ -349,20 +330,69 @@ export default function BrowseApp({
               episodeTitle: v.name,
               sourceType: v.sourceType,
               url: v.streamUrl,
-              label: 'Private IPTV',
-              quality: 'HD',
+              label: v.provider === 'viu' ? 'Viu' : v.provider === 'xtream' ? 'SkyCast' : 'Private IPTV',
+              quality: v.name.toLowerCase().includes('4k') ? '4K' : 'HD',
             },
-          ],
-        }
-      }),
-    )
+          ]
+    const has4kMirror = mirrorSources.some((s) => s.quality === '4K' || s.label.toLowerCase().includes('4k'))
+    return {
+      id: v.id,
+      title: cleanDisplayTitle(v.name),
+      type: isSeries ? 'Series' : 'Movie',
+      category: isSeries ? 'series' : 'movies',
+      format: isSeries ? 'series' : 'movie',
+      origin: 'real',
+      provider: 'iptv',
+      badge: v.groupTitle || (v.provider === 'viu' ? 'Viu' : 'SkyCast'),
+      genres: [v.groupTitle || 'IPTV', isSeries ? 'Series' : 'Movie'],
+      rating: has4kMirror ? '4K' : 'HD',
+      year: 2025,
+      episodesCount: 1,
+      seasonsCount: 1,
+      duration: isSeries ? 'Series' : 'Movie',
+      studio: v.provider === 'viu' ? 'Viu' : v.provider === 'xtream' ? 'SkyCast' : 'My IPTV',
+      quality: has4kMirror ? '4K' : 'HD',
+      desc: `${cleanDisplayTitle(v.name)} — Private Library`,
+      poster: v.logoUrl || '',
+      backdrop: v.backdrop || v.logoUrl || '',
+      ambient: 'rgba(64, 112, 184, 0.28)',
+      suggestions: [],
+      sources: mirrorSources,
+    }
+  }
+
+  const mapPrivateChannelToLive = (ch: PrivateIPTVItemDTO, idx: number): LiveChannelDTO => ({
+    id: ch.id,
+    name: ch.name,
+    logoText: ch.name.slice(0, 3).toUpperCase(),
+    logoClass: 'c-blue',
+    category: mapIptvGroupToChannelCategory(ch.groupTitle || ''),
+    dot: (ch.groupTitle || '').toLowerCase() === 'news' ? 'red' : 'green',
+    active: true,
+    popular: Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70),
+    number: 101 + idx,
+    logoUrl: ch.logoUrl,
+    streamUrl: ch.streamUrl,
+    sourceType: ch.sourceType === 'direct_url' || ch.sourceType === 'hls' ? ch.sourceType : 'hls',
+    popularityScore: ch.popularityScore ?? 50,
+    hasLiveEpg: Boolean(ch.nowPlaying),
+    nowPlaying: ch.nowPlaying,
+    nowEnd: ch.nowEnd,
+    nowProgressPct: ch.nowProgressPct,
+    mirrors: ch.mirrors,
+  })
+
+  const mapPrivateIPTVToState = (live: PrivateIPTVItemDTO[], vod: PrivateIPTVItemDTO[], epgRows?: EpgRowDTO[]) => {
+    setPrivateIptvLive(live.map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+    setPrivateIptvVod(deduplicateCatalogItems(vod.map(mapPrivateItemToMedia)))
+    setPrivateIptvEpgRows(Array.isArray(epgRows) ? epgRows : [])
   }
 
   const refreshPrivateIPTV = async () => {
     try {
       const res = await ApiClient.getUserIPTVPlaylist()
       if (res?.ok) {
-        mapPrivateIPTVToState(res.live ?? [], res.vod ?? [])
+        mapPrivateIPTVToState(res.live ?? [], res.vod ?? [], res.epgRows)
       }
     } catch {
       // Ignore if offline or unauthenticated
@@ -615,6 +645,8 @@ export default function BrowseApp({
     const trimmed = searchQuery.trim()
     if (trimmed.length < 2) {
       setRemoteSearchItems([])
+      setRemoteIptvVod([])
+      setRemoteIptvLive([])
       return
     }
     const timer = setTimeout(() => {
@@ -654,9 +686,19 @@ export default function BrowseApp({
           setRemoteSearchItems(mapped)
         })
         .catch(() => {})
+
+      if (isLoggedIn) {
+        void ApiClient.searchUserIPTV(trimmed)
+          .then((iptvRes) => {
+            if (!iptvRes?.ok) return
+            setRemoteIptvVod(deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
+            setRemoteIptvLive((iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+          })
+          .catch(() => {})
+      }
     }, 250)
     return () => clearTimeout(timer)
-  }, [searchQuery])
+  }, [searchQuery, isLoggedIn])
 
   const togglePinChannel = (id: string) => {
     setPinnedChannelIds((prev) => {
@@ -670,69 +712,103 @@ export default function BrowseApp({
     })
   }
 
-  const mergedLiveChannels = (() => {
-    if (privateIptvLive.length === 0) return liveChannels
-    const seen = new Set(liveChannels.map((c) => c.id))
-    return [...liveChannels, ...privateIptvLive.filter((c) => !seen.has(c.id))]
+  // When Viu/SkyCast Live TV is connected, replace the custom free M3U list everywhere (Home, EPG, Channel Directory).
+  const hasPrivateLiveAccount = privateIptvLive.length > 0
+  const mergedLiveChannels = hasPrivateLiveAccount ? privateIptvLive : liveChannels
+
+  const effectiveEpgRows: EpgRowDTO[] = (() => {
+    if (!hasPrivateLiveAccount) return liveEpgRows
+    if (privateIptvEpgRows.length > 0) return privateIptvEpgRows
+    return privateIptvLive.slice(0, 25).map((ch) => ({
+      channel: ch,
+      slots: ch.nowPlaying
+        ? [
+            {
+              id: `${ch.id}-now`,
+              title: ch.nowPlaying,
+              description: `${ch.name} • Live Broadcast`,
+              category: ch.category || 'Entertainment',
+              startOffsetMins: 0,
+              durationMins: 60,
+              progressPct: ch.nowProgressPct ?? 50,
+              isLiveNow: true,
+              backdrop: ch.logoUrl || '',
+              ambient: 'rgba(56, 102, 184, 0.28)',
+            },
+          ]
+        : [],
+    }))
   })()
 
   const realReferenceCatalog = mergeCatalogExtras(catalog, traktTrendingItems)
-  const effectiveCatalog = mergeCatalogExtras(realReferenceCatalog, privateIptvVod)
+  const effectiveCatalog = deduplicateCatalogItems(mergeCatalogExtras(realReferenceCatalog, privateIptvVod))
+  const hasPrivateVodAccount = privateIptvVod.length > 0
+  const homePopularConnected = hasPrivateVodAccount
+    ? selectPopularConnectedForHome(realReferenceCatalog, privateIptvVod)
+    : null
 
   const homeChannels = (() => {
-    if (pinnedChannelIds.length === 0) return mergedLiveChannels.slice(0, 7)
+    const popularFirst = [...mergedLiveChannels].sort(
+      (a, b) => (b.popularityScore ?? (b.popular ? 80 : 40)) - (a.popularityScore ?? (a.popular ? 80 : 40)),
+    )
+    if (pinnedChannelIds.length === 0) return popularFirst.slice(0, 7)
     const pinned = pinnedChannelIds
-      .map((id) => mergedLiveChannels.find((c) => c.id === id))
+      .map((id) => popularFirst.find((c) => c.id === id))
       .filter((c): c is LiveChannelDTO => Boolean(c))
-    const rest = mergedLiveChannels.filter((c) => !pinnedChannelIds.includes(c.id))
+    const rest = popularFirst.filter((c) => !pinnedChannelIds.includes(c.id))
     return [...pinned, ...rest].slice(0, 7)
   })()
 
   const homeOnNowItems = (() => {
-    const withRealSlots = liveEpgRows
+    const channelById = new Map(mergedLiveChannels.map((c) => [c.id, c]))
+    const withRealSlots = effectiveEpgRows
       .filter((row) => row.slots && row.slots.length > 0)
       .map((row) => {
         const slot = row.slots.find((s) => s.isLiveNow) ?? row.slots[0]
+        const fullCh = channelById.get(row.channel.id) ?? row.channel
         return {
           id: slot.id,
-          channelId: row.channel.id,
-          channelName: row.channel.name,
+          channelId: fullCh.id,
+          channelName: fullCh.name,
           title: slot.title,
-          backdrop: slot.backdrop || row.channel.nowIcon || row.channel.logoUrl || '',
+          backdrop: slot.backdrop || fullCh.nowIcon || fullCh.logoUrl || '',
           ambient: slot.ambient || 'rgba(56, 102, 184, 0.28)',
           isLiveNow: Boolean(slot.isLiveNow ?? true),
           timeSlot: slot.isLiveNow ? 'ON NOW' : formatIsoTime(slot.startTime) || 'UPCOMING',
           endLabel: formatIsoTime(slot.endTime),
           progressPct: slot.progressPct ?? 0,
-          streamUrl: row.channel.streamUrl,
-          sourceType: row.channel.sourceType ?? 'hls',
+          streamUrl: fullCh.streamUrl,
+          sourceType: fullCh.sourceType ?? 'hls',
+          mirrors: fullCh.mirrors?.map((m) => m.streamUrl),
+          mirrorLabels: fullCh.mirrors?.map((m) => m.label),
         }
       })
     if (withRealSlots.length > 0) return withRealSlots.slice(0, 4)
 
-    // Fallback to channels that already have lateral nowPlaying metadata
-    return liveChannels
-      .filter((ch) => Boolean(ch.nowPlaying))
-      .slice(0, 4)
-      .map((ch) => ({
-        id: ch.id,
-        channelId: ch.id,
-        channelName: ch.name,
-        title: ch.nowPlaying || ch.name,
-        backdrop: ch.nowIcon || ch.logoUrl || '',
-        ambient: 'rgba(56, 102, 184, 0.28)',
-        isLiveNow: true,
-        timeSlot: 'ON NOW',
-        endLabel: formatIsoTime(ch.nowEnd),
-        progressPct: ch.nowProgressPct ?? 0,
-        streamUrl: ch.streamUrl,
-        sourceType: ch.sourceType ?? 'hls',
-      }))
+    const withNow = mergedLiveChannels.filter((ch) => Boolean(ch.nowPlaying))
+    const pool = withNow.length > 0 ? withNow : mergedLiveChannels.slice(0, 6)
+    return pool.slice(0, 4).map((ch) => ({
+      id: ch.id,
+      channelId: ch.id,
+      channelName: ch.name,
+      title: ch.nowPlaying || ch.name,
+      backdrop: ch.nowIcon || ch.logoUrl || '',
+      ambient: 'rgba(56, 102, 184, 0.28)',
+      isLiveNow: true,
+      timeSlot: 'ON NOW',
+      endLabel: formatIsoTime(ch.nowEnd),
+      progressPct: ch.nowProgressPct ?? 0,
+      streamUrl: ch.streamUrl,
+      sourceType: ch.sourceType ?? 'hls',
+      mirrors: ch.mirrors?.map((m) => m.streamUrl),
+      mirrorLabels: ch.mirrors?.map((m) => m.label),
+    }))
   })()
 
   const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
   const balancedCatalog = balanceAnimeProviders(effectiveCatalog)
   const heroItem =
+    homePopularConnected?.heroCandidate ??
     balancedCatalog.find(
       (i) =>
         i.format === 'series' &&
@@ -740,11 +816,13 @@ export default function BrowseApp({
     ) ??
     balancedCatalog[0] ??
     byId('berserk')
-  const heroBadgeLabel = heroItem?.priorityTags?.includes('popular_today')
-    ? 'POPULAR TODAY'
-    : heroItem?.priorityTags?.includes('latest_release')
-      ? 'LATEST RELEASE'
-      : 'FEATURED'
+  const heroBadgeLabel = homePopularConnected?.heroCandidate
+    ? 'POPULAR ON VIU / SKYCAST'
+    : heroItem?.priorityTags?.includes('popular_today')
+      ? 'POPULAR TODAY'
+      : heroItem?.priorityTags?.includes('latest_release')
+        ? 'LATEST RELEASE'
+        : 'FEATURED'
 
   const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const europeanHighlights = matchHighlights.filter((hl) => isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl)
@@ -752,26 +830,56 @@ export default function BrowseApp({
   const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
 
   const q = searchQuery.trim().toLowerCase()
+  const normQ = normalizeCatalogTitle(searchQuery)
+  const searchableCatalogPool = hasPrivateVodAccount
+    ? [...privateIptvVod, ...effectiveCatalog.filter((it) => it.origin === 'anime')]
+    : effectiveCatalog
   const localSearchResults = q
-    ? effectiveCatalog.filter(
+    ? searchableCatalogPool.filter(
         (item) =>
           item.title.toLowerCase().includes(q) ||
+          (normQ.length >= 2 && normalizeCatalogTitle(item.title).includes(normQ)) ||
           item.genres.some((g) => g.toLowerCase().includes(q)) ||
           item.type.toLowerCase().includes(q),
       )
     : []
   const searchResults = q
-    ? [
+    ? deduplicateCatalogItems([
         ...localSearchResults,
-        ...remoteSearchItems.filter(
-          (r) =>
-            !localSearchResults.some(
-              (l) =>
-                l.id === r.id ||
-                (l.title.toLowerCase().trim() === r.title.toLowerCase().trim() && l.format === r.format),
-            ),
-        ),
-      ]
+        ...(remoteIptvVod as ApiMediaItem[]),
+        ...remoteSearchItems,
+      ])
+    : []
+
+  const liveSearchChannels = q
+    ? (() => {
+        const fixtureLiveMatch = activeHomeFixtures.some(
+          (fx) => fx.title.toLowerCase().includes(q) || fx.competition.toLowerCase().includes(q),
+        )
+        const epgTextByChannelId = new Map<string, string>()
+        for (const row of effectiveEpgRows) {
+          const text = row.slots.map((s) => `${s.title} ${s.description ?? ''}`).join(' ').toLowerCase()
+          epgTextByChannelId.set(row.channel.id, text)
+        }
+        const combinedChannels = [...mergedLiveChannels]
+        const seenCh = new Set(combinedChannels.map((c) => c.id))
+        for (const ch of remoteIptvLive) {
+          if (!seenCh.has(ch.id)) {
+            seenCh.add(ch.id)
+            combinedChannels.push(ch)
+          }
+        }
+        return combinedChannels
+          .filter((ch) => {
+            const nameMatch = ch.name.toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
+            const nowMatch = (ch.nowPlaying ?? '').toLowerCase().includes(q)
+            const epgMatch = (epgTextByChannelId.get(ch.id) ?? '').includes(q)
+            const sportsBroadcastFallback =
+              fixtureLiveMatch && (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70)
+            return nameMatch || nowMatch || epgMatch || sportsBroadcastFallback
+          })
+          .slice(0, 12)
+      })()
     : []
 
   const trendingItems = balanceAnimeProviders(
@@ -780,23 +888,38 @@ export default function BrowseApp({
 
   const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
 
-  const hasPrivateVodAccount = privateIptvVod.length > 0
-  const homeSeriesSelection = selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+  const homeSeriesSelection = homePopularConnected
+    ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
+    : selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
   const seriesItems = (
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
       : rankTitlesByTaste(homeSeriesSelection.items, tasteProfile)
   )
-    .filter((item) => seriesFilter === 'all' || item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k'))
+    .filter((item) => {
+      if (seriesFilter === 'all') return true
+      const has4kSrc = (item as ApiMediaItem).sources?.some(
+        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+      )
+      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+    })
     .slice(0, 20)
 
-  const homeMoviesSelection = selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+  const homeMoviesSelection = homePopularConnected
+    ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
+    : selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
   const movieItems = (
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
       : rankTitlesByTaste(homeMoviesSelection.items, tasteProfile)
   )
-    .filter((item) => moviesFilter === 'all' || item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k'))
+    .filter((item) => {
+      if (moviesFilter === 'all') return true
+      const has4kSrc = (item as ApiMediaItem).sources?.some(
+        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+      )
+      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+    })
     .slice(0, 20)
 
   const genreBuckets = [
@@ -871,6 +994,9 @@ export default function BrowseApp({
     const targetId = item?.id ?? data.mediaItemId
     const apiItem = (item ?? (data.mediaItemId ? byId(data.mediaItemId) : undefined)) as ApiMediaItem | undefined
     const primarySource = apiItem?.sources?.[0]
+    const allSources = apiItem?.sources ?? []
+    const itemMirrors = allSources.map((s) => s.url).filter(Boolean)
+    const itemMirrorLabels = allSources.map((s) => s.label).filter(Boolean)
     const localRec = targetId ? getLocalShowRecord(targetId) : null
     const resumeEpNum = localRec?.lastEpisode ?? primarySource?.episode ?? 1
     const resumeSeconds =
@@ -885,6 +1011,8 @@ export default function BrowseApp({
       resumeSeconds,
       streamUrl: data.streamUrl ?? primarySource?.url,
       sourceType: data.sourceType ?? primarySource?.sourceType,
+      mirrors: data.mirrors ?? (itemMirrors.length > 0 ? itemMirrors : undefined),
+      mirrorLabels: data.mirrorLabels ?? (itemMirrorLabels.length > 0 ? itemMirrorLabels : undefined),
     }
     setWatchPrefs((prev) => {
       let next = prev
@@ -970,12 +1098,11 @@ export default function BrowseApp({
     opts: { frameClass: string; showHeart?: boolean; isSpotlight?: boolean; showSeriesOverlay?: boolean; onHighlight?: () => void },
   ) => {
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
-    const isPrivateVod = (item as ApiMediaItem).provider === 'iptv'
     const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
     return (
       <a
         key={item.id}
-        href={isPrivateVod || isTraktPreview ? '#' : `/title/${item.id}`}
+        href={isTraktPreview ? '#' : `/title/${item.id}`}
         tabIndex={0}
         class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
         onClick={
@@ -985,22 +1112,7 @@ export default function BrowseApp({
                 setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
                 switchNav('account')
               }
-            : isPrivateVod
-              ? (e) => {
-                  e.preventDefault()
-                  openPlayer(
-                    {
-                      title: item.title,
-                      subtitle: `${item.type} • Private IPTV`,
-                      backdrop: item.backdrop || item.poster,
-                      progress: 5,
-                      timeText: item.duration || 'HD',
-                      mediaItemId: item.id,
-                    },
-                    item,
-                  )
-                }
-              : undefined
+            : undefined
         }
         onMouseEnter={() => {
           setAmbient(item.ambient)
@@ -1336,6 +1448,50 @@ export default function BrowseApp({
 
         {q && (
           <section class="content-section">
+            {liveSearchChannels.length > 0 && (
+              <div style="margin-bottom: 24px">
+                <div class="section-header">
+                  <h2 class="section-title">Live Channels &amp; Broadcasts</h2>
+                  <span class="section-count">
+                    {liveSearchChannels.length} channel{liveSearchChannels.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                <div class="channels-row">
+                  {liveSearchChannels.map((ch) => (
+                    <button
+                      key={`search-ch-${ch.id}`}
+                      type="button"
+                      tabIndex={0}
+                      class="channel-tile"
+                      onClick={() =>
+                        openPlayer({
+                          title: ch.name,
+                          subtitle: ch.nowPlaying || 'Live Broadcast',
+                          backdrop: ch.nowIcon || ch.logoUrl || '',
+                          progress: ch.nowProgressPct ?? 100,
+                          timeText: 'LIVE',
+                          channelId: ch.id,
+                          streamUrl: ch.streamUrl,
+                          sourceType: ch.sourceType ?? (ch.streamUrl ? 'hls' : undefined),
+                          mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                          mirrorLabels: ch.mirrors?.map((m) => m.label),
+                        })
+                      }
+                    >
+                      <div class="channel-box">
+                        <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                        {ch.logoUrl ? (
+                          <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                        ) : (
+                          <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                        )}
+                      </div>
+                      <div class="ch-name">{ch.nowPlaying ? `${ch.name} • ${ch.nowPlaying}` : ch.name}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div class="section-header">
               <h2 class="section-title">Search Results</h2>
               <span class="section-count">
@@ -1444,6 +1600,8 @@ export default function BrowseApp({
                       channelId: ch.id,
                       streamUrl: ch.streamUrl,
                       sourceType: ch.sourceType ?? (ch.streamUrl ? 'hls' : undefined),
+                      mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                      mirrorLabels: ch.mirrors?.map((m) => m.label),
                     })
                   }
                 >
@@ -1514,6 +1672,8 @@ export default function BrowseApp({
                       channelId: prog.channelId,
                       streamUrl: prog.streamUrl,
                       sourceType: prog.sourceType,
+                      mirrors: prog.mirrors,
+                      mirrorLabels: prog.mirrorLabels,
                     })
                   }
                 >
@@ -1805,7 +1965,7 @@ export default function BrowseApp({
           <LiveTvView
             allChannels={allLiveChannels}
             liveChannels={mergedLiveChannels}
-            liveEpgRows={liveEpgRows}
+            liveEpgRows={effectiveEpgRows}
             matchFixtures={matchFixtures}
             guidePrograms={[]}
             liveAndUpcomingSports={[]}

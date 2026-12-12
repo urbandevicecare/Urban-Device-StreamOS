@@ -12,14 +12,29 @@ export interface UserIPTVSourceDTO {
   createdAt?: string
 }
 
+export interface PrivateIPTVMirrorDTO {
+  label: string
+  streamUrl: string
+  sourceType: 'hls' | 'direct_url' | 'video'
+}
+
 export interface PrivateIPTVItemDTO {
   id: string
   name: string
   groupTitle: string
   logoUrl: string
+  backdrop?: string
   streamUrl: string
   sourceType: 'hls' | 'direct_url' | 'video'
   kind: 'live' | 'vod'
+  format?: 'movie' | 'series' | string
+  provider?: string
+  popular?: boolean
+  popularityScore?: number
+  nowPlaying?: string
+  nowEnd?: string
+  nowProgressPct?: number
+  mirrors?: PrivateIPTVMirrorDTO[]
 }
 
 export interface AuthUser {
@@ -203,6 +218,7 @@ export interface LiveChannelDTO extends ChannelItem {
   nowDescription?: string
   nowIcon?: string
   nextStart?: string
+  mirrors?: Array<{ label: string; streamUrl: string; sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe' }>
 }
 
 export interface EpgSlotDTO {
@@ -957,7 +973,13 @@ export const ApiClient = {
   deleteUserIPTVSource: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/v1/user/iptv/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getUserIPTVPlaylist: () =>
-    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>('/api/v1/user/iptv/playlist'),
+    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[]; epgRows?: EpgRowDTO[] }>(
+      '/api/v1/user/iptv/playlist',
+    ),
+  searchUserIPTV: (q: string) =>
+    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>(
+      `/api/v1/user/iptv/search?q=${encodeURIComponent(q)}`,
+    ),
   resolveViuPlay: (playPath: string) => {
     const sep = playPath.includes('?') ? '&' : '?'
     return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)

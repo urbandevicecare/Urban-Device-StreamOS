@@ -844,6 +844,39 @@ export default function MediaPlayerStage({
                   return
                 }
                 const detail = data.details || 'hls_fatal_error'
+                const rawUrl = playerData?.streamUrl ?? ''
+                if (
+                  (detail === 'manifestParsingError' ||
+                    detail === 'manifestLoadError' ||
+                    detail === 'bufferAddCodecError' ||
+                    detail === 'fragParsingError') &&
+                  canAutoTranscodeUnsupportedMedia(url, abrAttemptedRef.current === rawUrl)
+                ) {
+                  abrAttemptedRef.current = rawUrl
+                  clearWatchdog()
+                  setStreamErr('')
+                  setAbrSwitching(true)
+                  hls.destroy()
+                  void ApiClient.startABRStream(url)
+                    .then((res) => {
+                      if (cancelled) return
+                      if (res.ok && res.masterUrl) {
+                        setAbrFallbackUrl(res.masterUrl)
+                        setAbrSwitching(false)
+                        return
+                      }
+                      setAbrSwitching(false)
+                      setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
+                      reportFailedOnce(detail, url)
+                    })
+                    .catch(() => {
+                      if (cancelled) return
+                      setAbrSwitching(false)
+                      setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
+                      reportFailedOnce(detail, url)
+                    })
+                  return
+                }
                 setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
                 reportFailedOnce(detail, url)
               },

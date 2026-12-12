@@ -38,9 +38,10 @@ export default createRoute(async (c) => {
   let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
 
   try {
+    const reqInit: RequestInit | undefined = cookieHeader ? { headers: { cookie: cookieHeader } } : undefined
     const [itemRes, catRes] = await Promise.all([
-      fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}`),
-      fetch(`${goUrl}/api/v1/catalog`),
+      fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}`, reqInit),
+      fetch(`${goUrl}/api/v1/catalog`, reqInit),
     ])
     if (itemRes.ok) {
       const data = (await itemRes.json()) as {

@@ -395,7 +395,15 @@ export default function DetailApp({
       setPlayerFullscreen(true)
     }
     const preloaded = consumePreloadedEpisode(epMediaId, epSeason, epNum)
-    setResolving(!preloaded && Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')))
+    const hasLazySource = Boolean(
+      playbackItem.sources?.some(
+        (s) => s.url.startsWith('/api/v1/user/viu/play') || s.url.startsWith('/api/v1/user/xtream/series/play'),
+      ),
+    )
+    setResolving(
+      !preloaded &&
+        (hasLazySource || Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha'))),
+    )
     setPlayerState({
       ...data,
       subtitle: targetEp ? `S${epSeason} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
@@ -514,6 +522,7 @@ export default function DetailApp({
             streamUrl: outcome.urls[0],
             sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
             mirrors: outcome.urls,
+            mirrorLabels: outcome.mirrorLabels,
             activeEpNum: activeNum,
             resumeSeconds: resolvedResumeSec,
           }

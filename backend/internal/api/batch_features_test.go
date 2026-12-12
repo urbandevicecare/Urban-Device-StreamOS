@@ -188,3 +188,39 @@ func TestIsTransientSweepErrorSkipsTimeouts(t *testing.T) {
 		t.Fatalf("expected explicit unplayable error not to be treated as transient timeout")
 	}
 }
+
+func TestConsolidateAndPrioritizePrivateItemsDeduplicates(t *testing.T) {
+	if CanonicalIPTVTitleKey("Spider-Man") != "spiderman" ||
+		CanonicalIPTVTitleKey("Spider Man 4K") != "spiderman" ||
+		CanonicalIPTVTitleKey("IR - Spider-Man (2021)") != "spiderman" {
+		t.Fatalf("expected all Spiderman variants to canonicalize to spiderman")
+	}
+	if CanonicalIPTVTitleKey("Spider-Man 2 4K") != "spiderman2" {
+		t.Fatalf("expected sequel number preserved: %q", CanonicalIPTVTitleKey("Spider-Man 2 4K"))
+	}
+
+	rawLive := []PrivateIPTVItemDTO{
+		{ID: "iptv_ch_1", Name: "Entertainment Plus", GroupTitle: "Entertainment", StreamURL: "http://sky.example/live/1.m3u8", SourceType: "hls", Kind: "live", Provider: "xtream", PopularityScore: 40},
+		{ID: "iptv_ch_2", Name: "Sky Sports Main Event", GroupTitle: "Sports", StreamURL: "http://sky.example/live/2.m3u8", SourceType: "hls", Kind: "live", Provider: "xtream", PopularityScore: 105},
+		{ID: "viu_ch_2", Name: "Sky Sports Main Event HD", GroupTitle: "Sports", StreamURL: "/api/v1/user/viu/play?kind=live&code=2", SourceType: "hls", Kind: "live", Provider: "viu", PopularityScore: 105},
+	}
+	rawVod := []PrivateIPTVItemDTO{
+		{ID: "iptv_vod_xt_99", Name: "4K - Spider-Man (2021)", GroupTitle: "Top Movies", StreamURL: "http://sky.example/movie/99.mkv", SourceType: "direct_url", Kind: "vod", Format: "movie", Provider: "xtream"},
+		{ID: "viu_movie_10", Name: "Spiderman 4K", GroupTitle: "Viu", StreamURL: "/api/v1/user/viu/play?kind=movie&code=10", SourceType: "direct_url", Kind: "vod", Format: "movie", Provider: "viu"},
+		{ID: "viu_movie_11", Name: "Spider Man", GroupTitle: "Viu", StreamURL: "/api/v1/user/viu/play?kind=movie&code=11", SourceType: "direct_url", Kind: "vod", Format: "movie", Provider: "viu"},
+	}
+
+	live, vod := ConsolidateAndPrioritizePrivateItems(rawLive, rawVod, "secret", false)
+	if len(vod) != 1 {
+		t.Fatalf("expected 1 consolidated VOD movie, got %d", len(vod))
+	}
+	if len(vod[0].Mirrors) != 3 {
+		t.Fatalf("expected 3 server mirrors (Viu, Viu 4K, SkyCast), got %d: %+v", len(vod[0].Mirrors), vod[0].Mirrors)
+	}
+	if vod[0].Mirrors[0].Label != "Viu" || vod[0].Mirrors[2].Label != "SkyCast 4K" {
+		t.Fatalf("expected Viu first and SkyCast last, got %+v", vod[0].Mirrors)
+	}
+	if len(live) != 2 || live[0].ID != "viu_ch_2" || len(live[0].Mirrors) != 2 {
+		t.Fatalf("expected Viu popular sports channel first with 2 mirrors, got %+v", live)
+	}
+}

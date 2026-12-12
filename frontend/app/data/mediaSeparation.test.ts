@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { TitleItem } from './catalog.ts'
 import {
+  deduplicateCatalogItems,
   interleaveAllSources,
+  normalizeCatalogTitle,
+  selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
   sourceBucketKey,
@@ -152,5 +155,27 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     const mixed = interleaveAllSources(pool)
     const firstFiveBuckets = mixed.slice(0, 5).map(sourceBucketKey)
     assert.deepEqual(new Set(firstFiveBuckets), new Set(['ah', 'ld', 'ha', 'trakt_real', 'iptv']))
+  })
+
+  it('deduplicates Spiderman / Spiderman 4K / Spider Man variants into one item with merged servers and picks popular home hero', () => {
+    assert.equal(normalizeCatalogTitle('Spider-Man'), 'spiderman')
+    assert.equal(normalizeCatalogTitle('Spider Man 4K'), 'spiderman')
+    assert.equal(normalizeCatalogTitle('IR - Spiderman (2021)'), 'spiderman')
+
+    const v1 = {
+      ...mkItem({ id: 'viu_movie_1', title: 'Spiderman', format: 'movie', provider: 'iptv' }),
+      sources: [{ id: 's1', mediaItemId: 'viu_movie_1', season: 1, episode: 1, episodeTitle: 'Spiderman', sourceType: 'direct_url' as const, url: '/api/v1/user/viu/play?kind=movie&code=1', label: 'Viu', quality: 'HD' }],
+    }
+    const v2 = {
+      ...mkItem({ id: 'viu_movie_2', title: 'Spider Man 4K', format: 'movie', provider: 'iptv' }),
+      sources: [{ id: 's2', mediaItemId: 'viu_movie_2', season: 1, episode: 1, episodeTitle: 'Spider Man 4K', sourceType: 'direct_url' as const, url: '/api/v1/user/viu/play?kind=movie&code=2', label: 'Viu 4K', quality: '4K' }],
+    }
+    const merged = deduplicateCatalogItems([v1, v2])
+    assert.equal(merged.length, 1)
+    assert.equal(merged[0].sources?.length, 2)
+
+    const homePick = selectPopularConnectedForHome([traktMovie1, traktSeries], [v1, v2, mkItem({ id: 'viu_movie_3', title: 'Dune: Part Two', format: 'movie', provider: 'iptv' })])
+    assert.equal(homePick.popularMovies[0].id, 'viu_movie_3')
+    assert.equal(homePick.heroCandidate?.id, 'viu_movie_3')
   })
 })

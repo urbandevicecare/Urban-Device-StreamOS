@@ -603,6 +603,17 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if !resolved && ok && claims.UserID != "" && (strings.HasPrefix(id, "viu_") || strings.HasPrefix(id, "iptv_")) {
+			allowDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+			if privItem, privSeasons, pOk := s.loadPrivateCatalogDetail(r.Context(), claims.UserID, id, allowDirect); pOk {
+				resp := map[string]any{"ok": true, "item": privItem}
+				if len(privSeasons) > 0 {
+					resp["seasons"] = privSeasons
+				}
+				auth.WriteJSON(w, http.StatusOK, resp)
+				return
+			}
+		}
 		if !resolved {
 			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
 			return
