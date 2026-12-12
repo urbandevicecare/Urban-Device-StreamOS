@@ -21,6 +21,7 @@ export interface ActivePlayerPayload {
   progress: number
   timeText: string
   resumeSeconds?: number
+  reloadKey?: number
   channelId?: string
   league?: string
   mediaItemId?: string
@@ -43,6 +44,8 @@ interface MediaPlayerStageProps {
   inlineFocusScope?: boolean
   loading?: boolean
   errorMsg?: string
+  serverLocked?: boolean
+  canAutoSwitch?: boolean
   onTvHudVisibilityChange?: (visible: boolean) => void
   onToggleFullscreen?: () => void
   onPrevious?: () => void
@@ -102,6 +105,8 @@ export default function MediaPlayerStage({
   inlineFocusScope = false,
   loading,
   errorMsg,
+  serverLocked = false,
+  canAutoSwitch = false,
   onTvHudVisibilityChange,
   onToggleFullscreen,
   onPrevious,
@@ -146,6 +151,10 @@ export default function MediaPlayerStage({
   const iframeResumeSentRef = useRef<boolean>(true)
   const onProgressUpdateRef = useRef(onProgressUpdate)
   onProgressUpdateRef.current = onProgressUpdate
+  const serverLockedRef = useRef<boolean>(Boolean(serverLocked))
+  serverLockedRef.current = Boolean(serverLocked)
+  const canAutoSwitchRef = useRef<boolean>(Boolean(canAutoSwitch))
+  canAutoSwitchRef.current = Boolean(canAutoSwitch)
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
 
@@ -185,14 +194,14 @@ export default function MediaPlayerStage({
   }
 
   const armStallWatchdog = (activeUrl: string) => {
-    if (stallWatchdogRef.current !== null) return
+    if (serverLockedRef.current || stallWatchdogRef.current !== null) return
     stallWatchdogRef.current = window.setTimeout(() => {
       stallWatchdogRef.current = null
       const v = videoRef.current
-      if (!v || v.paused || v.ended) return
-      setStreamErr('Stream stalled while buffering — switching server…')
+      if (!v || v.paused || v.ended || serverLockedRef.current) return
+      setStreamErr(canAutoSwitchRef.current ? 'Buffering too long — switching server…' : 'Stream stalled while buffering.')
       reportFailedOnce('buffering_stalled', activeUrl)
-    }, 6500)
+    }, 11000)
   }
 
   const updateHudVisible = (visible: boolean) => {
@@ -700,9 +709,12 @@ export default function MediaPlayerStage({
       if (v && (v.readyState >= 3 || (!v.paused && v.currentTime > 0))) {
         return
       }
+      if (serverLockedRef.current && v && v.networkState === 2) {
+        return
+      }
       setStreamErr('Stream timed out while loading.')
       reportFailedOnce('playback_timeout_12s', url)
-    }, 12000)
+    }, serverLockedRef.current ? 22000 : 12000)
 
     const setup = async () => {
       const playbackUrl = resolvePlayableVideoUrl(url)
@@ -758,7 +770,7 @@ export default function MediaPlayerStage({
         video.load()
       }
     }
-  }, [playerData?.streamUrl, playerData?.sourceType])
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey])
 
   if (!playerData) return null
 
@@ -1004,7 +1016,7 @@ export default function MediaPlayerStage({
         onMouseMove={tvMode ? () => bumpTvHud(true) : undefined}
       >
         <iframe
-          key={rawIframeUrl}
+          key={`${rawIframeUrl}|${playerData.reloadKey ?? 0}`}
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}

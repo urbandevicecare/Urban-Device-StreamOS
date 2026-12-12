@@ -27,7 +27,9 @@ import {
   type ShowProgressEntry,
 } from '../data/watchHistory'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
+import { resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
+import ServerControlMenu from './ServerControlMenu'
 
 interface DetailAppProps {
   item: ApiMediaItem
@@ -92,12 +94,15 @@ export default function DetailApp({
   const [activePlayEpMeta, setActivePlayEpMeta] = useState<SeasonEpisode | undefined>(undefined)
   const [mirrors, setMirrors] = useState<string[]>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
+  const [serverLocked, setServerLocked] = useState<boolean>(false)
+  const [mirrorSwitchNote, setMirrorSwitchNote] = useState<string>('')
   const [resolving, setResolving] = useState<boolean>(false)
   const [playerError, setPlayerError] = useState<string>('')
   const [playerFullscreen, setPlayerFullscreen] = useState<boolean>(false)
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
+  const autoSwitchedFromIdxRef = useRef<number | null>(null)
   const myListBusyRef = useRef<boolean>(false)
   const playerSlotRef = useRef<HTMLDivElement | null>(null)
 
@@ -354,6 +359,9 @@ export default function DetailApp({
     const initialResumeSec = getSavedEpisodeResumeSeconds(item.id, epSeason, epNum, showProgressMap)
 
     retriedAhRef.current = false
+    autoSwitchedFromIdxRef.current = null
+    setServerLocked(false)
+    setMirrorSwitchNote('')
     setActiveEpNum(epNum)
     setActiveEpSeason(epSeason)
     setActivePlayEpMeta(targetEp)
@@ -535,18 +543,45 @@ export default function DetailApp({
         }
       : undefined
 
-  const selectMirror = (idx: number) => {
+  const selectMirror = (idx: number, isAuto = false) => {
     if (idx < 0 || idx >= mirrors.length) return
-    setActiveMirrorIdx(idx)
+    if (isAuto) {
+      autoSwitchedFromIdxRef.current = activeMirrorIdx
+      setActiveMirrorIdx(idx)
+    } else {
+      const sel = resolveManualServerSelection(idx, autoSwitchedFromIdxRef.current, serverLocked)
+      autoSwitchedFromIdxRef.current = null
+      setActiveMirrorIdx(sel.nextIdx)
+      setServerLocked(sel.nextLocked)
+      setMirrorSwitchNote(sel.autoPinned ? `Pinned to Server ${sel.nextIdx + 1}` : '')
+    }
     const nextUrl = mirrors[idx]
     setPlayerState((prev) =>
       prev ? { ...prev, streamUrl: nextUrl, sourceType: inferMediaSourceType(nextUrl, prev.sourceType ?? 'iframe') } : prev,
     )
   }
 
+  const reloadCurrentMirror = () => {
+    setMirrorSwitchNote('')
+    setPlayerError('')
+    setPlayerState((prev) => (prev ? { ...prev, reloadKey: (prev.reloadKey ?? 0) + 1 } : prev))
+  }
+
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
-    if (mirrors.length > activeMirrorIdx + 1) {
-      selectMirror(activeMirrorIdx + 1)
+    if (serverLocked && reason === 'buffering_stalled') {
+      return
+    }
+    if (shouldAutoSwitchServer({ locked: serverLocked, activeIdx: activeMirrorIdx, totalMirrors: mirrors.length })) {
+      const nextIdx = activeMirrorIdx + 1
+      setMirrorSwitchNote(
+        reason === 'buffering_stalled'
+          ? `S${activeMirrorIdx + 1} buffered too long → S${nextIdx + 1}`
+          : `S${activeMirrorIdx + 1} failed → S${nextIdx + 1}`,
+      )
+      selectMirror(nextIdx, true)
+      return
+    }
+    if (serverLocked) {
       return
     }
     const targetMediaId = activePlayEpMeta?.mediaItemId ?? item.id
@@ -765,24 +800,27 @@ export default function DetailApp({
                   </button>
                   <div class="cinema-topbar-titles">
                     <span class="cinema-now-title">{playerState.title}</span>
-                    <span class="cinema-now-sub">{playerState.subtitle}</span>
+                    <span class="cinema-now-sub">
+                      {mirrorSwitchNote ? `${playerState.subtitle} • ${mirrorSwitchNote}` : playerState.subtitle}
+                    </span>
                   </div>
                 </div>
                 <div class="cinema-topbar-right">
-                  {mirrors.length > 1 && (
-                    <div class="filter-pill" aria-label="Server mirrors">
-                      {mirrors.map((_, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          class={`filter-btn${activeMirrorIdx === idx ? ' active' : ''}`}
-                          onClick={() => selectMirror(idx)}
-                        >
-                          Server {idx + 1}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <ServerControlMenu
+                    mirrors={mirrors}
+                    activeIdx={activeMirrorIdx}
+                    serverLocked={serverLocked}
+                    onSelectMirror={(idx) => selectMirror(idx, false)}
+                    onToggleLock={() => {
+                      autoSwitchedFromIdxRef.current = null
+                      setServerLocked((prev) => {
+                        const next = !prev
+                        setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
+                        return next
+                      })
+                    }}
+                    onReloadCurrent={reloadCurrentMirror}
+                  />
                   {isLoggedIn && (
                     <button
                       type="button"
@@ -806,6 +844,8 @@ export default function DetailApp({
                   inlineFocusScope={!playerFullscreen}
                   loading={resolving}
                   errorMsg={playerError}
+                  serverLocked={serverLocked}
+                  canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
                   onTvHudVisibilityChange={setTvHudVisible}
                   onToggleFullscreen={toggleFullscreen}
                   onPrevious={handlePreviousMedia}

@@ -1,0 +1,83 @@
+export interface LiveChannelLike {
+  id: string
+  name: string
+  streamUrl?: string
+  quality?: string
+}
+
+const CHANNEL_TAG_STRIP_RE = /(?:\[[^\]]*\]|\([^)]*\)|\b(?:uhd|fhd|hd|sd|4k|1080p|720p|480p|backup|alt|mirror|server)\b|\s*#\d+$|\s+\d+$)/gi
+const MULTI_SPACE_RE = /\s+/g
+
+export function normalizeLiveChannelBaseName(name: string): string {
+  return name
+    .replace(CHANNEL_TAG_STRIP_RE, ' ')
+    .replace(/[^a-z0-9\s]/gi, ' ')
+    .replace(MULTI_SPACE_RE, ' ')
+    .trim()
+    .toLowerCase()
+}
+
+/**
+ * Discovers backup Live TV streams sharing the same network base name as the active station,
+ * keeping the selected channel's stream as Server 1 cleanly deduplicated by URL.
+ */
+export function buildLiveChannelMirrors(
+  activeChannel: LiveChannelLike | undefined,
+  allChannels: readonly LiveChannelLike[],
+): { mirrors: string[]; labels: string[] } {
+  const primaryUrl = activeChannel?.streamUrl?.trim() ?? ''
+  if (!primaryUrl) {
+    return { mirrors: [], labels: [] }
+  }
+  const seen = new Set<string>([primaryUrl])
+  const mirrors = [primaryUrl]
+  const labels = [activeChannel?.quality?.trim() || 'Primary']
+
+  const base = normalizeLiveChannelBaseName(activeChannel?.name ?? '')
+  if (base.length < 3) {
+    return { mirrors, labels }
+  }
+
+  for (const ch of allChannels) {
+    if (!ch.streamUrl || ch.id === activeChannel?.id) continue
+    const u = ch.streamUrl.trim()
+    if (!u || seen.has(u)) continue
+    if (normalizeLiveChannelBaseName(ch.name) !== base) continue
+    seen.add(u)
+    mirrors.push(u)
+    const diffTag = ch.name.trim() !== activeChannel?.name.trim() ? ch.name.trim() : ch.quality || `Backup ${mirrors.length}`
+    labels.push(diffTag)
+    if (mirrors.length >= 6) break
+  }
+
+  return { mirrors, labels }
+}
+
+/**
+ * Determines whether playback failure or heavy stall should advance to the next server.
+ * When the viewer explicitly locks/pins a server, auto-switching is paused so they can wait out buffering.
+ */
+export function shouldAutoSwitchServer(opts: {
+  locked: boolean
+  activeIdx: number
+  totalMirrors: number
+}): boolean {
+  if (opts.locked) return false
+  return opts.activeIdx + 1 < opts.totalMirrors
+}
+
+/**
+ * Computes updated server index and lock state after a manual server click.
+ * Switching back to a server that auto-switch just abandoned automatically pins it so
+ * auto-switch will not immediately yank the viewer away again.
+ */
+export function resolveManualServerSelection(
+  clickedIdx: number,
+  autoSwitchedFromIdx: number | null,
+  currentLocked: boolean,
+): { nextIdx: number; nextLocked: boolean; autoPinned: boolean } {
+  if (autoSwitchedFromIdx !== null && clickedIdx === autoSwitchedFromIdx) {
+    return { nextIdx: clickedIdx, nextLocked: true, autoPinned: true }
+  }
+  return { nextIdx: clickedIdx, nextLocked: currentLocked, autoPinned: false }
+}

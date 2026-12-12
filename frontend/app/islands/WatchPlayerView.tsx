@@ -5,6 +5,7 @@ import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import { buildLiveChannelMirrors, resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import {
   getLocalShowRecord,
   getSavedEpisodeResumeSeconds,
@@ -12,6 +13,7 @@ import {
   persistPlaybackProgress,
 } from '../data/watchHistory'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
+import ServerControlMenu from './ServerControlMenu'
 
 export function isTVDevice(): boolean {
   if (isTvEnvironment()) return true
@@ -55,6 +57,7 @@ export default function WatchPlayerView({
   const [mirrors, setMirrors] = useState<string[]>(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
   const [mirrorTypes, setMirrorTypes] = useState<Array<'iframe' | 'hls' | 'direct_url' | 'video'>>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
+  const [serverLocked, setServerLocked] = useState<boolean>(false)
   const [resolving, setResolving] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
   const [tvFullscreen, setTvFullscreen] = useState<boolean>(false)
@@ -70,6 +73,7 @@ export default function WatchPlayerView({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const epgScrollRef = useRef<HTMLDivElement | null>(null)
   const retriedAhRef = useRef<boolean>(false)
+  const autoSwitchedFromIdxRef = useRef<number | null>(null)
 
   const resolveEpisodeTarget = async (
     provider: string,
@@ -120,16 +124,38 @@ export default function WatchPlayerView({
       !initial.channelId && initMid && initial.resumeSeconds === undefined
         ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
         : (initial.resumeSeconds ?? 0)
-    setPlayerState(initResumeSec > 0 ? { ...initial, resumeSeconds: initResumeSec } : initial)
+    const initBasePayload = initResumeSec > 0 ? { ...initial, resumeSeconds: initResumeSec } : initial
+    const initChannelMirrors =
+      initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
+        ? buildLiveChannelMirrors(
+            liveChannels.find((c) => c.id === initial.channelId) ?? {
+              id: initial.channelId,
+              name: initial.title,
+              streamUrl: initial.streamUrl,
+            },
+            liveChannels,
+          )
+        : null
+    const resolvedMirrors =
+      initChannelMirrors && initChannelMirrors.mirrors.length > 0
+        ? initChannelMirrors.mirrors
+        : initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : [])
+    setPlayerState(
+      initChannelMirrors && initChannelMirrors.mirrors.length > 1
+        ? { ...initBasePayload, mirrors: initChannelMirrors.mirrors, mirrorLabels: initChannelMirrors.labels }
+        : initBasePayload,
+    )
     setEpisodes(initial.episodes ?? [])
     setActiveEpNum(initial.activeEpNum ?? 1)
-    setMirrors(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+    setMirrors(resolvedMirrors)
     setMirrorTypes([])
     setActiveMirrorIdx(0)
+    setServerLocked(false)
     setErrorMsg('')
     setMirrorSwitchNote('')
     setWaitingRoom(null)
     retriedAhRef.current = false
+    autoSwitchedFromIdxRef.current = null
 
     // Resolve Sports Replays, Live Fixtures, & Multi-Server Highlights in parallel
     // Priority: Direct AD-FREE MP4/HLS (backend or TV residential hub) -> Sandboxed Embed fallback
@@ -514,15 +540,30 @@ export default function WatchPlayerView({
     }
   }
 
-  const selectMirror = (idx: number) => {
+  const selectMirror = (idx: number, isAuto = false) => {
     if (idx < 0 || idx >= mirrors.length) return
-    setActiveMirrorIdx(idx)
+    if (isAuto) {
+      autoSwitchedFromIdxRef.current = activeMirrorIdx
+      setActiveMirrorIdx(idx)
+    } else {
+      const sel = resolveManualServerSelection(idx, autoSwitchedFromIdxRef.current, serverLocked)
+      autoSwitchedFromIdxRef.current = null
+      setActiveMirrorIdx(sel.nextIdx)
+      setServerLocked(sel.nextLocked)
+      setMirrorSwitchNote(sel.autoPinned ? `Pinned to Server ${sel.nextIdx + 1}` : '')
+    }
     const nextUrl = mirrors[idx]
     setPlayerState((prev) => ({
       ...prev,
       streamUrl: nextUrl,
       sourceType: mirrorTypes[idx] ?? inferMediaSourceType(nextUrl, prev.sourceType ?? 'iframe'),
     }))
+  }
+
+  const reloadCurrentMirror = () => {
+    setMirrorSwitchNote('')
+    setErrorMsg('')
+    setPlayerState((prev) => ({ ...prev, reloadKey: (prev.reloadKey ?? 0) + 1 }))
   }
 
   const isLive = Boolean(playerState.channelId) || playerState.timeText === 'LIVE'
@@ -750,16 +791,22 @@ export default function WatchPlayerView({
   }
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
-    if (mirrors.length > activeMirrorIdx + 1) {
+    if (serverLocked && reason === 'buffering_stalled') {
+      return
+    }
+    if (shouldAutoSwitchServer({ locked: serverLocked, activeIdx: activeMirrorIdx, totalMirrors: mirrors.length })) {
       const nextIdx = activeMirrorIdx + 1
       const nextLabel = playerState.mirrorLabels?.[nextIdx] || `Server ${nextIdx + 1}`
       setMirrorSwitchNote(
         reason === 'buffering_stalled'
-          ? `Server ${activeMirrorIdx + 1} buffered too long — switched to ${nextLabel}`
-          : `Server ${activeMirrorIdx + 1} unavailable — switched to ${nextLabel}`,
+          ? `S${activeMirrorIdx + 1} buffered too long → ${nextLabel}`
+          : `S${activeMirrorIdx + 1} unavailable → ${nextLabel}`,
       )
       setErrorMsg('')
-      selectMirror(nextIdx)
+      selectMirror(nextIdx, true)
+      return
+    }
+    if (serverLocked) {
       return
     }
     const hasCamelFixture = (initial.sportsReplayMirrors ?? []).some((m) => m.url.startsWith('camel-match://'))
@@ -845,23 +892,23 @@ export default function WatchPlayerView({
                 </button>
               </>
             )}
-            {mirrors.length > 1 && (
-              <select
-                class="tv-filter-select cinema-server-select"
-                aria-label="Select server"
-                value={String(activeMirrorIdx)}
-                onChange={(e) => {
-                  setMirrorSwitchNote('')
-                  selectMirror(Number((e.target as HTMLSelectElement).value))
-                }}
-              >
-                {mirrors.map((_, idx) => (
-                  <option key={idx} value={String(idx)}>
-                    {`Server ${idx + 1}: ${playerState.mirrorLabels?.[idx] || `Mirror ${idx + 1}`}`}
-                  </option>
-                ))}
-              </select>
-            )}
+            <ServerControlMenu
+              mirrors={mirrors}
+              mirrorLabels={playerState.mirrorLabels}
+              activeIdx={activeMirrorIdx}
+              serverLocked={serverLocked}
+              isLive={isLive}
+              onSelectMirror={(idx) => selectMirror(idx, false)}
+              onToggleLock={() => {
+                autoSwitchedFromIdxRef.current = null
+                setServerLocked((prev) => {
+                  const next = !prev
+                  setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
+                  return next
+                })
+              }}
+              onReloadCurrent={reloadCurrentMirror}
+            />
             <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
               {tvFullscreen ? 'Cinema View' : 'Fullscreen'}
             </button>
@@ -909,6 +956,8 @@ export default function WatchPlayerView({
               isTV={tvFullscreen || isTVDevice()}
               loading={resolving}
               errorMsg={errorMsg}
+              serverLocked={serverLocked}
+              canAutoSwitch={!serverLocked && mirrors.length > activeMirrorIdx + 1}
               onTvHudVisibilityChange={setTvHudVisible}
               onPrevious={handlePreviousMedia}
               onNext={handleNextMedia}
