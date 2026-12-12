@@ -863,6 +863,8 @@ export const ApiClient = {
     apiFetch<{ ok: boolean; lists: TraktCustomListDTO[] }>('/api/v1/trakt/lists'),
   getCuratedCatalog: () =>
     apiFetch<CuratedCatalogResponse>('/api/v1/catalog/curated'),
+  getTraktTrending: () =>
+    apiFetch<{ ok: boolean; items: ApiMediaItem[] }>('/api/v1/trakt/trending'),
   traktStartOAuth: (redirectUri: string) =>
     apiFetch<{ ok: boolean; authorizeUrl: string }>('/api/v1/trakt/oauth/start', {
       method: 'POST',

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -116,5 +117,25 @@ func TestBuildViuEndpointsAndResolveBestLink(t *testing.T) {
 	u2, st2 := PickBestViuVideoLink("https://cdn.viu.rs/v/hd.mp4", "", "https://cdn.viu.rs/v/sd.mp4")
 	if u2 != "https://cdn.viu.rs/v/hd.mp4" || st2 != "direct_url" {
 		t.Fatalf("unexpected PickBestViuVideoLink MP4: url=%q type=%q", u2, st2)
+	}
+}
+
+func TestPickXtreamSeriesEpisode(t *testing.T) {
+	episodes := map[string][]xtreamEpisodeRow{
+		"1": {
+			{ID: json.RawMessage(`"2260636"`), EpisodeNum: json.RawMessage(`1`), ContainerExtension: "mkv"},
+			{ID: json.RawMessage(`2260637`), EpisodeNum: json.RawMessage(`2`), ContainerExtension: "mp4"},
+		},
+		"2": {
+			{ID: json.RawMessage(`2260700`), EpisodeNum: json.RawMessage(`1`), ContainerExtension: "m3u8"},
+		},
+	}
+	id, ext, ok := PickXtreamSeriesEpisode(episodes, 1, 2)
+	if !ok || id != 2260637 || ext != "mp4" {
+		t.Fatalf("unexpected exact episode pick: id=%d ext=%q ok=%v", id, ext, ok)
+	}
+	id2, ext2, ok2 := PickXtreamSeriesEpisode(episodes, 3, 1)
+	if !ok2 || id2 != 2260636 || ext2 != "mkv" {
+		t.Fatalf("unexpected fallback pick: id=%d ext=%q ok=%v", id2, ext2, ok2)
 	}
 }

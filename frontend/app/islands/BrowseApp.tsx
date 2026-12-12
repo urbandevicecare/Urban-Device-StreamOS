@@ -18,6 +18,12 @@ import { formatIsoTime } from '../data/epg'
 import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
+  interleaveAllSources,
+  matchesGenreKeywords,
+  selectRealMoviesForView,
+  selectRealSeriesForView,
+} from '../data/mediaSeparation'
+import {
   balanceAnimeProviders,
   computeTasteProfile,
   emptyWatchPrefs,
@@ -174,13 +180,14 @@ export default function BrowseApp({
   const [traktLists, setTraktLists] = useState<TraktCustomListDTO[]>([])
   const [dismissedIds, setDismissedIds] = useState<string[]>([])
   const [curatedSpotlight, setCuratedSpotlight] = useState<{ enabled: boolean; title: string; items: ApiMediaItem[] } | null>(null)
+  const [traktTrendingItems, setTraktTrendingItems] = useState<ApiMediaItem[]>([])
   const [recTopGenres, setRecTopGenres] = useState<string[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
   const [trendingFilter, setTrendingFilter] = useState<'all' | 'series' | 'movie'>('all')
-  const [seriesFilter, setSeriesFilter] = useState<'all' | 'real' | 'anime'>('all')
-  const [moviesFilter, setMoviesFilter] = useState<'all' | 'real' | 'anime'>('all')
+  const [seriesFilter, setSeriesFilter] = useState<'all' | '4k'>('all')
+  const [moviesFilter, setMoviesFilter] = useState<'all' | '4k'>('all')
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(initialContinueWatching)
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
   const [myList, setMyList] = useState<string[]>(initialMyList)
@@ -392,12 +399,13 @@ export default function BrowseApp({
 
   const refreshBackendCatalog = async () => {
     try {
-      const [catRes, chRes, epgRes, curRes, replaysRes] = await Promise.all([
+      const [catRes, chRes, epgRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
         ApiClient.getLiveChannels('', 120, 0),
         ApiClient.getLiveEPG(),
         ApiClient.getCuratedCatalog().catch(() => null),
         ApiClient.getSportsReplays({ limit: 120 }).catch(() => null),
+        ApiClient.getTraktTrending().catch(() => null),
       ])
       if (catRes.ok && Array.isArray(catRes.items)) {
         const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
@@ -414,6 +422,9 @@ export default function BrowseApp({
       }
       if (curRes && curRes.ok) {
         setCuratedSpotlight({ enabled: curRes.enabled, title: curRes.title, items: curRes.items ?? [] })
+      }
+      if (traktTrendRes && traktTrendRes.ok && Array.isArray(traktTrendRes.items)) {
+        setTraktTrendingItems(traktTrendRes.items)
       }
       if (replaysRes && replaysRes.ok) {
         if (Array.isArray(replaysRes.replays)) setMatchReplays(replaysRes.replays)
@@ -647,7 +658,8 @@ export default function BrowseApp({
     return [...liveChannels, ...privateIptvLive.filter((c) => !seen.has(c.id))]
   })()
 
-  const effectiveCatalog = mergeCatalogExtras(catalog, privateIptvVod)
+  const realReferenceCatalog = mergeCatalogExtras(catalog, traktTrendingItems)
+  const effectiveCatalog = mergeCatalogExtras(realReferenceCatalog, privateIptvVod)
 
   const homeChannels = (() => {
     if (pinnedChannelIds.length === 0) return mergedLiveChannels.slice(0, 7)
@@ -748,24 +760,37 @@ export default function BrowseApp({
     effectiveCatalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
   ).slice(0, 16)
 
-  const seriesItems = balanceAnimeProviders(
-    effectiveCatalog.filter((item) => item.format === 'series' && (seriesFilter === 'all' || item.origin === seriesFilter)),
-  ).slice(0, 20)
+  const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
 
-  const movieItems = balanceAnimeProviders(
-    effectiveCatalog.filter((item) => item.format === 'movie' && (moviesFilter === 'all' || item.origin === moviesFilter)),
-  ).slice(0, 20)
+  const hasPrivateVodAccount = privateIptvVod.length > 0
+  const homeSeriesSelection = selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+  const seriesItems = (
+    homeSeriesSelection.mode === 'connected'
+      ? homeSeriesSelection.items
+      : rankTitlesByTaste(homeSeriesSelection.items, tasteProfile)
+  )
+    .filter((item) => seriesFilter === 'all' || item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k'))
+    .slice(0, 20)
+
+  const homeMoviesSelection = selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+  const movieItems = (
+    homeMoviesSelection.mode === 'connected'
+      ? homeMoviesSelection.items
+      : rankTitlesByTaste(homeMoviesSelection.items, tasteProfile)
+  )
+    .filter((item) => moviesFilter === 'all' || item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k'))
+    .slice(0, 20)
 
   const genreBuckets = [
-    { label: 'Dark Fantasy & Action', match: (i: TitleItem) => i.genres.includes('Dark Fantasy') || i.genres.includes('Action') },
-    { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => i.genres.includes('Sci-Fi') || i.genres.includes('Thriller') },
+    { label: 'Dark Fantasy & Action', match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
+    { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
     { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
-    { label: 'Top Rated Animation', match: (i: TitleItem) => i.origin === 'anime' },
-    { label: 'Romance', match: (i: TitleItem) => i.genres.includes('Romance') },
-    { label: 'Action', match: (i: TitleItem) => i.genres.includes('Action') },
+    { label: 'Top Rated Animation', match: (i: TitleItem) => i.origin === 'anime' || matchesGenreKeywords(i, ['animation', 'anime', 'donghua']) },
+    { label: 'Romance & Drama', match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
+    { label: 'All Sources Featured', match: () => true },
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreItems = balanceAnimeProviders(effectiveCatalog.filter(currentGenre.match)).slice(0, 20)
+  const genreItems = interleaveAllSources(effectiveCatalog.filter(currentGenre.match)).slice(0, 20)
 
   const favoriteItems = effectiveCatalog.filter((item) => favorites.includes(item.id))
 
@@ -803,15 +828,19 @@ export default function BrowseApp({
     }
   }
 
-  const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
-
   const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
     const mediaId = item?.id ?? data.mediaItemId
     const apiItemHint = (item ?? (mediaId ? byId(mediaId) : undefined)) as ApiMediaItem | undefined
+    if (apiItemHint?.provider === 'trakt_preview') {
+      setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
+      switchNav('account')
+      return
+    }
     const isPrivateIPTV =
       apiItemHint?.provider === 'iptv' ||
       Boolean(data.streamUrl?.startsWith('/api/v1/user/iptv/')) ||
-      Boolean(data.streamUrl?.startsWith('/api/v1/user/viu/'))
+      Boolean(data.streamUrl?.startsWith('/api/v1/user/viu/')) ||
+      Boolean(data.streamUrl?.startsWith('/api/v1/user/xtream/series/'))
     if (!data.channelId && !isPrivateIPTV && mediaId && typeof window !== 'undefined') {
       setWatchPrefs((prev) => {
         const next = item ? recordTitleWatch(prev, item) : prev
@@ -924,29 +953,36 @@ export default function BrowseApp({
   ) => {
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
     const isPrivateVod = (item as ApiMediaItem).provider === 'iptv'
+    const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
     return (
       <a
         key={item.id}
-        href={isPrivateVod ? '#' : `/title/${item.id}`}
+        href={isPrivateVod || isTraktPreview ? '#' : `/title/${item.id}`}
         tabIndex={0}
         class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
         onClick={
-          isPrivateVod
+          isTraktPreview
             ? (e) => {
                 e.preventDefault()
-                openPlayer(
-                  {
-                    title: item.title,
-                    subtitle: `${item.type} • Private IPTV`,
-                    backdrop: item.backdrop || item.poster,
-                    progress: 5,
-                    timeText: item.duration || 'HD',
-                    mediaItemId: item.id,
-                  },
-                  item,
-                )
+                setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
+                switchNav('account')
               }
-            : undefined
+            : isPrivateVod
+              ? (e) => {
+                  e.preventDefault()
+                  openPlayer(
+                    {
+                      title: item.title,
+                      subtitle: `${item.type} • Private IPTV`,
+                      backdrop: item.backdrop || item.poster,
+                      progress: 5,
+                      timeText: item.duration || 'HD',
+                      mediaItemId: item.id,
+                    },
+                    item,
+                  )
+                }
+              : undefined
         }
         onMouseEnter={() => {
           setAmbient(item.ambient)
@@ -1613,10 +1649,9 @@ export default function BrowseApp({
                 value={seriesFilter}
                 options={[
                   { value: 'all', label: 'All' },
-                  { value: 'real', label: 'Live Action' },
-                  { value: 'anime', label: 'Anime' },
+                  { value: '4k', label: '4K UHD' },
                 ]}
-                onChange={(val) => setSeriesFilter(val as 'all' | 'real' | 'anime')}
+                onChange={(val) => setSeriesFilter(val as 'all' | '4k')}
               />
             </div>
             <ScrollableRow label="Series">
@@ -1637,10 +1672,9 @@ export default function BrowseApp({
                 value={moviesFilter}
                 options={[
                   { value: 'all', label: 'All' },
-                  { value: 'real', label: 'Live Action' },
-                  { value: 'anime', label: 'Anime' },
+                  { value: '4k', label: '4K UHD' },
                 ]}
-                onChange={(val) => setMoviesFilter(val as 'all' | 'real' | 'anime')}
+                onChange={(val) => setMoviesFilter(val as 'all' | '4k')}
               />
             </div>
             <ScrollableRow label="Movies">
@@ -1724,9 +1758,12 @@ export default function BrowseApp({
 
         {nav === 'series' && !q && (
           <SeriesView
-            catalog={effectiveCatalog}
+            catalog={realReferenceCatalog}
+            privateVod={privateIptvVod}
+            hasPrivateAccount={hasPrivateVodAccount}
             continueWatching={activeCW}
             profile={tasteProfile}
+            onConnectAccount={() => switchNav('account')}
             onPlay={openPlayer}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
             renderCard={(item, opts) => renderPosterCard(item, opts)}
@@ -1735,11 +1772,14 @@ export default function BrowseApp({
 
         {nav === 'movies' && !q && (
           <MoviesView
-            catalog={effectiveCatalog}
+            catalog={realReferenceCatalog}
+            privateVod={privateIptvVod}
+            hasPrivateAccount={hasPrivateVodAccount}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
             onToggleMyList={toggleMyList}
+            onConnectAccount={() => switchNav('account')}
             onPlay={openPlayer}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
             renderCard={(item, opts) => renderPosterCard(item, opts)}

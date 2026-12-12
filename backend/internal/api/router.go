@@ -23,6 +23,7 @@ func NewRouter(s *Server) http.Handler {
 	// Catalog & Playable Sources
 	mux.HandleFunc("GET /api/v1/catalog", s.HandleCatalog)
 	mux.HandleFunc("GET /api/v1/catalog/curated", s.HandleCuratedCatalog)
+	mux.HandleFunc("GET /api/v1/trakt/trending", s.HandleTraktTrendingPreview)
 	mux.HandleFunc("GET /api/v1/catalog/{id}", s.HandleCatalogDetail)
 
 	// Ported AnimeCatalogEngine (AnimeHeaven + LuciferDonghua)
@@ -43,6 +44,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/user/iptv/stream", s.HandleUserIPTVStream)
 	mux.Handle("GET /api/v1/user/viu/play", auth.RequireAuth(http.HandlerFunc(s.HandleViuPlayResolve)))
 	mux.Handle("GET /api/v1/user/viu/seasons/{code}", auth.RequireAuth(http.HandlerFunc(s.HandleViuSeriesSeasons)))
+	mux.Handle("GET /api/v1/user/xtream/series/play", auth.RequireAuth(http.HandlerFunc(s.HandleXtreamSeriesPlayResolve)))
 
 	// Watch History, Lists & Recommendations
 	mux.Handle("POST /api/v1/history/progress", auth.RequireApproved(http.HandlerFunc(s.HandleHistoryProgress)))

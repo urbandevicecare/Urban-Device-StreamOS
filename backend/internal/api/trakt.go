@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"streamflix-api/internal/auth"
@@ -1313,6 +1315,171 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 		"items":   matched,
 	})
 	if s.Cache != nil {
+		s.Cache.Set(r.Context(), cacheKey, string(payload), 30*time.Minute)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
+	const cacheKey = "trakt:trending:preview:v1"
+	if s.Cache != nil {
+		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(raw))
+			return
+		}
+	}
+
+	cfg := s.EffectiveConfig()
+	candidates, err := metadata.FetchTraktTrending(r.Context(), cfg.TraktClientID)
+	if err != nil || len(candidates) == 0 {
+		if tmdbCands, tErr := metadata.FetchTMDBTrending(r.Context(), cfg.TMDBAPIKey); tErr == nil {
+			candidates = tmdbCands
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].Score > candidates[j].Score
+	})
+
+	var picked []metadata.TrendingCandidate
+	movieCnt, seriesCnt := 0, 0
+	for _, c := range candidates {
+		switch c.Category {
+		case "movies":
+			if movieCnt >= 18 {
+				continue
+			}
+			movieCnt++
+			picked = append(picked, c)
+		case "series":
+			if seriesCnt >= 18 {
+				continue
+			}
+			seriesCnt++
+			picked = append(picked, c)
+		}
+	}
+
+	type enrichedItem struct {
+		cand     metadata.TrendingCandidate
+		poster   string
+		backdrop string
+		desc     string
+	}
+	results := make([]enrichedItem, len(picked))
+	sem := make(chan struct{}, 6)
+	var wg sync.WaitGroup
+	for i, c := range picked {
+		wg.Add(1)
+		go func(idx int, cand metadata.TrendingCandidate) {
+			defer wg.Done()
+			poster := strings.TrimSpace(cand.PosterURL)
+			backdrop := strings.TrimSpace(cand.BackdropURL)
+			desc := ""
+			if (poster == "" || backdrop == "") && cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
+				sem <- struct{}{}
+				format := "series"
+				if cand.Category == "movies" {
+					format = "movie"
+				}
+				p, b, ov, aErr := metadata.FetchTMDBArtworkByID(r.Context(), cfg.TMDBAPIKey, format, cand.TMDBID)
+				<-sem
+				if aErr == nil {
+					if poster == "" {
+						poster = p
+					}
+					if backdrop == "" {
+						backdrop = b
+					}
+					desc = ov
+				}
+			}
+			results[idx] = enrichedItem{
+				cand:     cand,
+				poster:   poster,
+				backdrop: backdrop,
+				desc:     desc,
+			}
+		}(i, c)
+	}
+	wg.Wait()
+
+	hasAnyPoster := false
+	for _, res := range results {
+		if res.poster != "" {
+			hasAnyPoster = true
+			break
+		}
+	}
+
+	curYear := time.Now().UTC().Year()
+	out := make([]map[string]any, 0, len(results))
+	for i, res := range results {
+		if hasAnyPoster && res.poster == "" {
+			continue
+		}
+		c := res.cand
+		format := "series"
+		typeLabel := "Series"
+		cat := "series"
+		duration := "Series"
+		genres := []string{"Trending", "Drama", "Action"}
+		if c.Category == "movies" {
+			format = "movie"
+			typeLabel = "Movie"
+			cat = "movies"
+			duration = "Feature Film"
+			genres = []string{"Trending", "Action", "Thriller"}
+		}
+		idNum := c.TraktID
+		if idNum <= 0 {
+			idNum = c.TMDBID
+		}
+		if idNum <= 0 {
+			idNum = i + 1
+		}
+		desc := strings.TrimSpace(res.desc)
+		if desc == "" {
+			desc = fmt.Sprintf("Trending %s on Trakt — connect Viu or SkyCast to unlock instant playback.", strings.ToLower(typeLabel))
+		}
+		backdrop := res.backdrop
+		if backdrop == "" {
+			backdrop = res.poster
+		}
+		out = append(out, map[string]any{
+			"id":            fmt.Sprintf("trakt_%s_%d", format, idNum),
+			"title":         strings.TrimSpace(c.Title),
+			"type":          typeLabel,
+			"category":      cat,
+			"format":        format,
+			"origin":        "real",
+			"provider":      "trakt_preview",
+			"badge":         "TRENDING ON TRAKT",
+			"genres":        genres,
+			"rating":        "HD",
+			"year":          curYear,
+			"seasonsCount":  1,
+			"episodesCount": 1,
+			"duration":      duration,
+			"studio":        "Trakt Trending",
+			"quality":       "4K",
+			"desc":          desc,
+			"poster":        res.poster,
+			"backdrop":      backdrop,
+			"ambient":       "rgba(229, 9, 20, 0.28)",
+			"trendingScore": c.Score,
+			"sources":       []any{},
+		})
+	}
+
+	payload, _ := json.Marshal(map[string]any{
+		"ok":    true,
+		"items": out,
+	})
+	if s.Cache != nil && len(out) > 0 {
 		s.Cache.Set(r.Context(), cacheKey, string(payload), 30*time.Minute)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

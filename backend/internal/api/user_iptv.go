@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,10 +248,10 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 		return nil, nil, fmt.Errorf("missing xtream credentials")
 	}
 
-	var liveCats, vodCats []xtreamCategory
-	var liveCatErr, vodCatErr error
+	var liveCats, vodCats, seriesCats []xtreamCategory
+	var liveCatErr, vodCatErr, seriesCatErr error
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
 		raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_live_categories", ""), 4*1024*1024)
@@ -269,14 +270,24 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 		}
 		vodCatErr = json.Unmarshal(raw, &vodCats)
 	}()
+	go func() {
+		defer wg.Done()
+		raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_series_categories", ""), 4*1024*1024)
+		if err != nil {
+			seriesCatErr = err
+			return
+		}
+		seriesCatErr = json.Unmarshal(raw, &seriesCats)
+	}()
 	wg.Wait()
 
-	if liveCatErr != nil && vodCatErr != nil {
+	if liveCatErr != nil && vodCatErr != nil && seriesCatErr != nil {
 		return nil, nil, fmt.Errorf("xtream categories unavailable: %v", liveCatErr)
 	}
 
 	selLiveCats := SelectCuratedXtreamCategories(liveCats, false, 6)
 	selVodCats := SelectCuratedXtreamCategories(vodCats, true, 5)
+	selSeriesCats := SelectCuratedXtreamCategories(seriesCats, true, 4)
 
 	type rawLiveRow struct {
 		Name       string          `json:"name"`
@@ -291,9 +302,15 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 		IsAdult            json.RawMessage `json:"is_adult"`
 		ContainerExtension string          `json:"container_extension"`
 	}
+	type rawSeriesRow struct {
+		Name     string          `json:"name"`
+		SeriesID json.RawMessage `json:"series_id"`
+		Cover    string          `json:"cover"`
+	}
 
 	liveBuckets := make([][]PrivateIPTVItemDTO, len(selLiveCats))
 	vodBuckets := make([][]PrivateIPTVItemDTO, len(selVodCats))
+	seriesBuckets := make([][]PrivateIPTVItemDTO, len(selSeriesCats))
 
 	sem := make(chan struct{}, 4)
 	var fetchWG sync.WaitGroup
@@ -377,6 +394,47 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 			vodBuckets[idx] = bucket
 		}(i, cat)
 	}
+
+	for i, cat := range selSeriesCats {
+		fetchWG.Add(1)
+		go func(idx int, c xtreamCategory) {
+			defer fetchWG.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_series", c.CategoryID), 8*1024*1024)
+			if err != nil {
+				return
+			}
+			var rows []rawSeriesRow
+			if json.Unmarshal(raw, &rows) != nil {
+				return
+			}
+			bucket := make([]PrivateIPTVItemDTO, 0, len(rows))
+			for _, r := range rows {
+				name := strings.TrimSpace(r.Name)
+				sid := parseFlexInt(r.SeriesID)
+				if sid <= 0 || name == "" || strings.HasPrefix(name, "###") || strings.HasPrefix(name, "---") {
+					continue
+				}
+				group := strings.TrimSpace(c.CategoryName)
+				if group == "" {
+					group = "Series"
+				} else if !strings.Contains(strings.ToLower(group), "series") {
+					group = "Series • " + group
+				}
+				bucket = append(bucket, PrivateIPTVItemDTO{
+					ID:         fmt.Sprintf("iptv_series_xt_%d", sid),
+					Name:       name,
+					GroupTitle: group,
+					LogoURL:    strings.TrimSpace(r.Cover),
+					StreamURL:  fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
+					SourceType: "direct_url",
+					Kind:       "vod",
+				})
+			}
+			seriesBuckets[idx] = bucket
+		}(i, cat)
+	}
 	fetchWG.Wait()
 
 	var allLive, allVod []PrivateIPTVItemDTO
@@ -396,6 +454,7 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 			break
 		}
 	}
+	movieCount := 0
 	for _, b := range vodBuckets {
 		for _, item := range b {
 			if seen[item.ID] {
@@ -403,11 +462,29 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 			}
 			seen[item.ID] = true
 			allVod = append(allVod, item)
-			if len(allVod) >= 350 {
+			movieCount++
+			if movieCount >= 200 {
 				break
 			}
 		}
-		if len(allVod) >= 350 {
+		if movieCount >= 200 {
+			break
+		}
+	}
+	seriesCount := 0
+	for _, b := range seriesBuckets {
+		for _, item := range b {
+			if seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			allVod = append(allVod, item)
+			seriesCount++
+			if seriesCount >= 150 || len(allVod) >= 350 {
+				break
+			}
+		}
+		if seriesCount >= 150 || len(allVod) >= 350 {
 			break
 		}
 	}
@@ -820,7 +897,7 @@ func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		seenID[item.ID] = true
-		if !strings.HasPrefix(item.StreamURL, "/api/v1/user/viu/play") {
+		if !strings.HasPrefix(item.StreamURL, "/api/v1/user/viu/play") && !strings.HasPrefix(item.StreamURL, "/api/v1/user/xtream/series/play") {
 			item.StreamURL = signUserIPTVProxyURL(secret, item.StreamURL)
 		}
 		if item.Kind == "vod" {
@@ -961,4 +1038,130 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, resp.Body)
 	}
+}
+
+type xtreamEpisodeRow struct {
+	ID                 json.RawMessage `json:"id"`
+	EpisodeNum         json.RawMessage `json:"episode_num"`
+	ContainerExtension string          `json:"container_extension"`
+}
+
+// PickXtreamSeriesEpisode finds the requested season/episode ID + extension from Xtream get_series_info episodes map.
+func PickXtreamSeriesEpisode(episodes map[string][]xtreamEpisodeRow, wantSeason, wantEpisode int) (epID int, ext string, ok bool) {
+	if len(episodes) == 0 {
+		return 0, "", false
+	}
+	seasonKey := strconv.Itoa(wantSeason)
+	if list := episodes[seasonKey]; len(list) > 0 {
+		for _, ep := range list {
+			id := parseFlexInt(ep.ID)
+			if id > 0 && parseFlexInt(ep.EpisodeNum) == wantEpisode {
+				e := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ep.ContainerExtension)), ".")
+				if e == "" {
+					e = "mp4"
+				}
+				return id, e, true
+			}
+		}
+		for _, ep := range list {
+			if id := parseFlexInt(ep.ID); id > 0 {
+				e := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ep.ContainerExtension)), ".")
+				if e == "" {
+					e = "mp4"
+				}
+				return id, e, true
+			}
+		}
+	}
+	keys := make([]string, 0, len(episodes))
+	for k := range episodes {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		for _, ep := range episodes[k] {
+			if id := parseFlexInt(ep.ID); id > 0 {
+				e := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(ep.ContainerExtension)), ".")
+				if e == "" {
+					e = "mp4"
+				}
+				return id, e, true
+			}
+		}
+	}
+	return 0, "", false
+}
+
+func (s *Server) HandleXtreamSeriesPlayResolve(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		return
+	}
+	seriesID, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("seriesId")))
+	season, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("season")))
+	episode, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("episode")))
+	if seriesID <= 0 {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_series_id"})
+		return
+	}
+	if season <= 0 {
+		season = 1
+	}
+	if episode <= 0 {
+		episode = 1
+	}
+
+	var xHost, xUser, xPass string
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT xtream_host, xtream_username, xtream_password
+		FROM user_iptv_sources
+		WHERE user_id = $1::uuid AND source_kind = 'xtream' AND is_active = TRUE
+		ORDER BY created_at DESC
+		LIMIT 1
+	`, claims.UserID).Scan(&xHost, &xUser, &xPass)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "xtream_account_not_connected"})
+		return
+	}
+
+	baseHost := normalizeXtreamBaseHost(xHost)
+	infoURL := BuildXtreamPlayerAPIURL(baseHost, xUser, xPass, "get_series_info", "") + "&series_id=" + strconv.Itoa(seriesID)
+	raw, err := fetchXtreamJSONBytes(r.Context(), infoURL, 8*1024*1024)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	var payload struct {
+		Episodes map[string][]xtreamEpisodeRow `json:"episodes"`
+	}
+	if json.Unmarshal(raw, &payload) != nil {
+		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "invalid_xtream_series_info"})
+		return
+	}
+	epID, ext, found := PickXtreamSeriesEpisode(payload.Episodes, season, episode)
+	if !found {
+		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "xtream_episode_not_found"})
+		return
+	}
+
+	streamURL := fmt.Sprintf("%s/series/%s/%s/%d.%s", baseHost, url.PathEscape(strings.TrimSpace(xUser)), url.PathEscape(strings.TrimSpace(xPass)), epID, url.PathEscape(ext))
+	if !IsSafePublicIPTVURL(streamURL) {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_xtream_stream_url"})
+		return
+	}
+	sourceType := "direct_url"
+	if ext == "m3u8" {
+		sourceType = "hls"
+	}
+	signedURL := signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
+	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":         true,
+			"streamUrl":  signedURL,
+			"sourceType": sourceType,
+		})
+		return
+	}
+	http.Redirect(w, r, signedURL, http.StatusFound)
 }

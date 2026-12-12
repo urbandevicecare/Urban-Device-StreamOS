@@ -146,14 +146,16 @@ export default function WatchPlayerView({
       !initial.channelId && initMid && initial.resumeSeconds === undefined
         ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
         : (initial.resumeSeconds ?? 0)
-    const isLazyViu = Boolean(initial.streamUrl?.startsWith('/api/v1/user/viu/play'))
-    const initBasePayload = isLazyViu
+    const isLazyPrivatePlay =
+      Boolean(initial.streamUrl?.startsWith('/api/v1/user/viu/play')) ||
+      Boolean(initial.streamUrl?.startsWith('/api/v1/user/xtream/series/play'))
+    const initBasePayload = isLazyPrivatePlay
       ? { ...initial, resumeSeconds: initResumeSec > 0 ? initResumeSec : initial.resumeSeconds, streamUrl: undefined, mirrors: undefined }
       : initResumeSec > 0
         ? { ...initial, resumeSeconds: initResumeSec }
         : initial
     const initChannelMirrors =
-      !isLazyViu && initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
+      !isLazyPrivatePlay && initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
         ? buildLiveChannelMirrors(
             liveChannels.find((c) => c.id === initial.channelId) ?? {
               id: initial.channelId,
@@ -163,7 +165,7 @@ export default function WatchPlayerView({
             liveChannels,
           )
         : null
-    const resolvedMirrors = isLazyViu
+    const resolvedMirrors = isLazyPrivatePlay
       ? []
       : initChannelMirrors && initChannelMirrors.mirrors.length > 0
         ? initChannelMirrors.mirrors
@@ -185,8 +187,12 @@ export default function WatchPlayerView({
     retriedAhRef.current = false
     autoSwitchedFromIdxRef.current = null
 
-    // Resolve private Viu channel/VOD/series play URLs lazily on playback start
-    if (initial.streamUrl && initial.streamUrl.startsWith('/api/v1/user/viu/play')) {
+    // Resolve private Viu or Xtream/SkyCast series play URLs lazily on playback start
+    if (
+      initial.streamUrl &&
+      (initial.streamUrl.startsWith('/api/v1/user/viu/play') ||
+        initial.streamUrl.startsWith('/api/v1/user/xtream/series/play'))
+    ) {
       let cancelled = false
       const run = async () => {
         setResolving(true)

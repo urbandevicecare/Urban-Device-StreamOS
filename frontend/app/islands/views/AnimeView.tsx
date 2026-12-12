@@ -30,11 +30,13 @@ export default function AnimeView({
   const [mood, setMood] = useState<string>('All')
   const [format, setFormat] = useState<'all' | 'series' | 'movie'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
+  const [moviesLimit, setMoviesLimit] = useState<number>(18)
 
   const animeAll = rankTitlesByTaste(
     catalog.filter((item) => item.origin === 'anime'),
     profile,
   )
+  const animeMovies = balanceAnimeProviders(animeAll.filter((i) => i.format === 'movie'))
 
   // Always spotlight an active, fresh Popular Today / Latest Release series instead of an older spin-off movie
   const spotlight =
@@ -170,6 +172,28 @@ export default function AnimeView({
           </div>
         )}
       </section>
+
+      {/* Dedicated Anime & Donghua Movies Section */}
+      {animeMovies.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">THEATRICAL ANIME &amp; DONGHUA FEATURES</div>
+              <h2 class="section-title">Anime Movies &amp; Films</h2>
+            </div>
+          </div>
+          <div class="poster-grid">
+            {animeMovies.slice(0, moviesLimit).map((item) => renderCard(item, { frameClass: 'movie-tall-frame' }))}
+          </div>
+          {animeMovies.length > moviesLimit && (
+            <div class="grid-load-more-wrap">
+              <button type="button" class="btn-secondary" onClick={() => setMoviesLimit((c) => c + 18)}>
+                Load More Anime Films ({animeMovies.length - moviesLimit} remaining)
+              </button>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   )
 }

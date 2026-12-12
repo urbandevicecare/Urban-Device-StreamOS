@@ -1,14 +1,18 @@
 import { useState, type Child } from 'hono/jsx'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
+import { selectRealSeriesForView } from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
-import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
+import { rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface SeriesViewProps {
   catalog: TitleItem[]
+  privateVod?: TitleItem[]
+  hasPrivateAccount?: boolean
   continueWatching: ContinueWatchingItem[]
   profile: TasteProfile
+  onConnectAccount?: () => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient: (color: string) => void
   renderCard: (item: TitleItem, opts: { frameClass: string; showSeriesOverlay?: boolean }) => Child
@@ -16,29 +20,50 @@ interface SeriesViewProps {
 
 export default function SeriesView({
   catalog,
+  privateVod = [],
+  hasPrivateAccount = false,
   continueWatching,
   profile,
+  onConnectAccount,
   onPlay,
   onHoverAmbient,
   renderCard,
 }: SeriesViewProps) {
-  const [origin, setOrigin] = useState<'all' | 'real' | 'anime'>('all')
+  const [filter, setFilter] = useState<'all' | '4k'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
-  const allSeries = rankTitlesByTaste(
-    catalog.filter((item) => item.format === 'series'),
-    profile,
-  )
+  const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount)
+  const allSeries =
+    selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
-  const featured = allSeries.find((s) => s.origin === 'real') ?? allSeries[0]
+  const featured = allSeries[0]
   const seriesCw = continueWatching
-    .map((cw) => ({ cw, item: catalog.find((t) => t.id === cw.id && t.format === 'series') }))
+    .map((cw) => ({ cw, item: allSeries.find((t) => t.id === cw.id) }))
     .filter((x): x is { cw: ContinueWatchingItem; item: TitleItem } => Boolean(x.item))
 
-  const filtered = balanceAnimeProviders(allSeries.filter((item) => origin === 'all' || item.origin === origin))
+  const filtered = allSeries.filter((item) => {
+    if (filter === '4k') return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k')
+    return true
+  })
 
   return (
     <div class="page-stack">
+      {selection.mode === 'trakt_preview' && (
+        <section class="account-connect-banner">
+          <div class="account-connect-copy">
+            <div class="eyebrow-tag">TRAKT TRENDING PREVIEW • REAL SERIES</div>
+            <h2 class="account-connect-title">Connect Viu or SkyCast to Stream Real Series</h2>
+            <p class="account-connect-desc">
+              Series are powered by your personal Viu or SkyCast (Xtream / M3U) account. Browse trending Trakt series below — sign in and connect your account to populate full episodes prioritized by Trakt.
+            </p>
+          </div>
+          {onConnectAccount && (
+            <button type="button" class="btn-primary" onClick={onConnectAccount}>
+              Connect Viu / SkyCast Account
+            </button>
+          )}
+        </section>
+      )}
       {/* Widescreen Series Showcase */}
       {featured && (
         <section
@@ -81,9 +106,15 @@ export default function SeriesView({
                 </svg>
                 PLAY EPISODE 1
               </button>
-              <a href={`/title/${featured.id}`} class="btn-ghost">
-                All Episodes
-              </a>
+              {(featured as { provider?: string }).provider === 'trakt_preview' ? (
+                <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.()}>
+                  Connect Account
+                </button>
+              ) : (
+                <a href={`/title/${featured.id}`} class="btn-ghost">
+                  All Episodes
+                </a>
+              )}
             </div>
           </div>
         </section>
@@ -150,23 +181,22 @@ export default function SeriesView({
         <div class="section-header">
           <div>
             <div class="eyebrow-tag">
-              {profile.topGenres.length > 0
-                ? `RANKED BY YOUR TOP GENRES: ${profile.topGenres.join(' • ').toUpperCase()}`
-                : 'ALL SERIES'}
+              {selection.mode === 'connected'
+                ? 'YOUR VIU / SKYCAST SERIES • PRIORITIZED BY TRAKT'
+                : 'TRENDING ON TRAKT • CONNECT VIU OR SKYCAST TO STREAM'}
             </div>
             <h2 class="section-title">Series &amp; Limited Runs</h2>
           </div>
           <FilterSelect
             label="Filter Series"
-            value={origin}
+            value={filter}
             options={[
               { value: 'all', label: 'All Series' },
-              { value: 'real', label: 'Live Action' },
-              { value: 'anime', label: 'Anime' },
+              { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {
               setVisibleLimit(30)
-              setOrigin(val as 'all' | 'real' | 'anime')
+              setFilter(val as 'all' | '4k')
             }}
           />
         </div>
