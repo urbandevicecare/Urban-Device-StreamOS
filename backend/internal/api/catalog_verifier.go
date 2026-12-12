@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -20,6 +21,72 @@ type CatalogSweepSummary struct {
 	Healthy int `json:"healthy"`
 	Hidden  int `json:"hidden"`
 	Errors  int `json:"errors"`
+}
+
+// IsTransientSweepError reports whether a sweep failure is a timeout/cancel/rate-limit that must never quarantine titles.
+func IsTransientSweepError(ctxErr, opErr error) bool {
+	if ctxErr != nil {
+		return true
+	}
+	if opErr == nil {
+		return false
+	}
+	if errors.Is(opErr, context.DeadlineExceeded) || errors.Is(opErr, context.Canceled) {
+		return true
+	}
+	low := strings.ToLower(opErr.Error())
+	for _, transient := range []string{"deadline exceeded", "context canceled", "timeout", "timed out", "429", "rate limit", "connection reset", "eof"} {
+		if strings.Contains(low, transient) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecoverFalsePositiveCatalogSweeps restores episodes/shows hidden by earlier sweep timeouts.
+func (s *Server) RecoverFalsePositiveCatalogSweeps(ctx context.Context) {
+	if s.Pool == nil {
+		return
+	}
+	resEp, errEp := s.Pool.Exec(ctx, `
+		UPDATE episode_health
+		SET is_hidden = FALSE,
+		    fail_count = 0,
+		    health_status = 'online',
+		    last_error = '',
+		    updated_at = NOW()
+		WHERE is_hidden = TRUE
+		  AND admin_disabled = FALSE
+		  AND last_error = 'catalog_sweep_unplayable'
+	`)
+	resMedia, errMedia := s.Pool.Exec(ctx, `
+		UPDATE media_items
+		SET is_active = TRUE,
+		    fail_count = 0,
+		    health_status = 'online',
+		    last_error = '',
+		    updated_at = NOW()
+		WHERE is_active = FALSE
+		  AND admin_disabled = FALSE
+		  AND last_error IN ('catalog_sweep_unplayable', 'catalog_sweep_no_episodes')
+	`)
+	_, _ = s.Pool.Exec(ctx, `
+		DELETE FROM admin_notifications
+		WHERE message LIKE '%catalog_sweep_unplayable%'
+	`)
+	if s.Cache != nil {
+		s.Cache.DeletePrefix(ctx, "catalog:")
+	}
+	var epCount, mediaCount int64
+	if errEp == nil {
+		epCount = resEp.RowsAffected()
+	}
+	if errMedia == nil {
+		mediaCount = resMedia.RowsAffected()
+	}
+	if epCount > 0 || mediaCount > 0 {
+		log.Printf("[catalog-sweep] recovered false-positive quarantines: episodes=%d media=%d", epCount, mediaCount)
+	}
 }
 
 // SweepCatalogHealth verifies oldest/unchecked catalog shows (Ep 1 resolution + embed/proxy probe)
@@ -123,7 +190,7 @@ func (s *Server) SweepCatalogHealth(ctx context.Context, limit int) CatalogSweep
 	close(jobs)
 
 	var wg sync.WaitGroup
-	workers := 4
+	workers := 1
 	for w := 0; w < workers; w++ {
 		wg.Add(1)
 		go func() {
@@ -133,10 +200,15 @@ func (s *Server) SweepCatalogHealth(ctx context.Context, limit int) CatalogSweep
 					return
 				}
 				checked.Add(1)
-				itemCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				itemCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 				details, dErr := s.AnimeEngine.LoadShowDetails(itemCtx, t.provider, t.detailURL)
 				if dErr != nil || details == nil || len(details.Episodes) == 0 {
+					transient := IsTransientSweepError(itemCtx.Err(), dErr) || IsTransientSweepError(ctx.Err(), nil)
 					cancel()
+					if transient {
+						_, _ = s.Pool.Exec(ctx, `UPDATE media_items SET last_checked_at = NOW() WHERE id = $1`, t.id)
+						continue
+					}
 					hidden.Add(1)
 					_, _ = s.Pool.Exec(ctx, `
 						UPDATE media_items
@@ -174,13 +246,23 @@ func (s *Server) SweepCatalogHealth(ctx context.Context, limit int) CatalogSweep
 							WHERE id = $1
 						`, t.id)
 						s.recordEpisodeOnline(ctx, t.id, seasonNum, epNum)
+						time.Sleep(350 * time.Millisecond)
 						continue
 					}
 				}
+				transient := IsTransientSweepError(itemCtx.Err(), sErr) || IsTransientSweepError(ctx.Err(), nil)
 				cancel()
+				if transient {
+					_, _ = s.Pool.Exec(ctx, `UPDATE media_items SET last_checked_at = NOW() WHERE id = $1`, t.id)
+					time.Sleep(350 * time.Millisecond)
+					continue
+				}
 
-				hidden.Add(1)
-				_, _, _ = s.recordEpisodeFailure(ctx, t.id, seasonNum, epNum, ep.Title, ep.Target, "", "catalog_sweep_unplayable")
+				// Require 2 consecutive non-timeout failures before hiding or emailing admin
+				if t.failCount+1 >= 2 {
+					hidden.Add(1)
+					_, _, _ = s.recordEpisodeFailure(ctx, t.id, seasonNum, epNum, ep.Title, ep.Target, "", "catalog_sweep_unplayable")
+				}
 				_, _ = s.Pool.Exec(ctx, `
 					UPDATE media_items
 					SET fail_count = fail_count + 1,
@@ -190,6 +272,7 @@ func (s *Server) SweepCatalogHealth(ctx context.Context, limit int) CatalogSweep
 					    last_checked_at = NOW()
 					WHERE id = $1
 				`, t.id)
+				time.Sleep(350 * time.Millisecond)
 			}
 		}()
 	}

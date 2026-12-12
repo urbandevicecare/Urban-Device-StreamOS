@@ -47,6 +47,7 @@ func main() {
 		SportsEngine: sportsEng,
 	}
 	srv.LoadRuntimeSettings(ctx)
+	srv.RecoverFalsePositiveCatalogSweeps(ctx)
 
 	// Load all local .m3u / .m3u8 files from PLAYLISTS_DIR on startup
 	if report, err := iptv.LoadLocalPlaylists(ctx, cfg.PlaylistsDir, pool); err != nil {
@@ -161,7 +162,6 @@ func main() {
 				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)
 				if err == nil {
 					srv.AuditAndRepairCatalogItems(syncCtx)
-					srv.SweepCatalogHealth(syncCtx, 25)
 					_, _ = metadata.SyncTrendingCatalog(syncCtx, pool, store, nil, srv.EffectiveConfig())
 					store.DeletePrefix(syncCtx, "catalog:")
 					log.Printf("[freshness-monitor] hourly anime sync total=%d ah=%d ld=%d new_eps=%d sources=%d",
@@ -170,6 +170,9 @@ func main() {
 					log.Printf("[freshness-monitor] hourly anime sync error: %v", err)
 				}
 				cancel()
+				sweepCtx, sweepCancel := context.WithTimeout(monitorCtx, 4*time.Minute)
+				srv.SweepCatalogHealth(sweepCtx, 10)
+				sweepCancel()
 			case <-epgTicker.C:
 				epgCtx, cancel := context.WithTimeout(monitorCtx, 60*time.Second)
 				rep, err := iptv.SyncXMLTVEPG(epgCtx, pool)

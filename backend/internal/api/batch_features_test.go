@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -159,5 +161,20 @@ func TestInviteExpiryAndEmailBinding(t *testing.T) {
 	}
 	if u := BuildInviteURL("https://streamos.urbandevicecare.co.uk/", "tok123"); u != "https://streamos.urbandevicecare.co.uk/account?invite=tok123" {
 		t.Fatalf("unexpected BuildInviteURL: %q", u)
+	}
+}
+
+func TestIsTransientSweepErrorSkipsTimeouts(t *testing.T) {
+	if !IsTransientSweepError(context.DeadlineExceeded, nil) {
+		t.Fatalf("expected context.DeadlineExceeded to be treated as transient")
+	}
+	if !IsTransientSweepError(nil, context.Canceled) {
+		t.Fatalf("expected context.Canceled to be treated as transient")
+	}
+	if !IsTransientSweepError(nil, errors.New("upstream returned HTTP 429 Too Many Requests")) {
+		t.Fatalf("expected HTTP 429 rate limit to be treated as transient")
+	}
+	if IsTransientSweepError(nil, errors.New("no playable stream found for episode")) {
+		t.Fatalf("expected explicit unplayable error not to be treated as transient timeout")
 	}
 }
