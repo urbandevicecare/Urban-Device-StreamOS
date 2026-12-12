@@ -26,12 +26,27 @@ export function isAllowedAnimeHeavenVideoUrl(rawUrl: string): boolean {
 
 /**
  * Detects AnimeHeaven's 3-second anti-bot/honeypot redirect clip whose query hash does not
- * match the requested episode key, uses the known decoy suffix, or repeats a 16-char hex token.
+ * match the requested episode key or uses a doubled 16+16 hex decoy token.
+ * Non-AnimeHeaven URLs (e.g. AnimeGG /api/v1/sports/proxy or MegaPlay embeds) always return false.
  */
 export function isAnimeHeavenDecoyUrl(rawUrl: string, expectedKey?: string): boolean {
-  const qIdx = rawUrl.indexOf('?')
-  if (qIdx < 0 || qIdx + 1 >= rawUrl.length) return false
-  const parts = rawUrl.slice(qIdx + 1).split('&')
+  let candidate = rawUrl.trim()
+  if (!candidate) return false
+  if (candidate.startsWith('/api/v1/stream/proxy?')) {
+    const uIdx = candidate.indexOf('url=')
+    if (uIdx >= 0) {
+      const rest = candidate.slice(uIdx + 4).split('&')[0] ?? ''
+      try {
+        candidate = decodeURIComponent(rest)
+      } catch {
+        return false
+      }
+    }
+  }
+  if (!isAllowedAnimeHeavenVideoUrl(candidate)) return false
+  const qIdx = candidate.indexOf('?')
+  if (qIdx < 0 || qIdx + 1 >= candidate.length) return false
+  const parts = candidate.slice(qIdx + 1).split('&')
   const first = (parts[0] ?? '').trim().toLowerCase()
   if (first.endsWith(AH_DECOY_SUFFIX)) return true
   const want = (expectedKey ?? '').trim().toLowerCase()

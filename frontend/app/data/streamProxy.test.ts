@@ -69,9 +69,21 @@ describe('isAnimeHeavenDecoyUrl & parseAnimeHeavenGateStreams', () => {
       'https://ct.animeheaven.me/video.mp4?9edda4613ab62d8826c69dea923e7009&b2ae1dfa3dec7d8825285b24857c148e&error'
 
     assert.equal(isAnimeHeavenDecoyUrl(decoyVps, key), true)
+    assert.equal(isAnimeHeavenDecoyUrl(`/api/v1/stream/proxy?url=${encodeURIComponent(decoyVps)}`, key), true)
     assert.equal(isAnimeHeavenDecoyUrl(decoyComment, key), true)
     assert.equal(isAnimeHeavenDecoyUrl(decoyVps), true)
     assert.equal(isAnimeHeavenDecoyUrl(real1, key), false)
+    assert.equal(
+      isAnimeHeavenDecoyUrl(
+        '/api/v1/sports/proxy?exp=1797077516&ref=https%3A%2F%2Fwww.animegg.org%2Fembed%2F102009&sig=deadbeef&url=https%3A%2F%2Fwww.animegg.org%2Fplay%2F283491%2Fvideo.mp4%3Ffor%3D123',
+        key,
+      ),
+      false,
+    )
+    assert.equal(
+      isAnimeHeavenDecoyUrl('https://megaplay.buzz/stream/mal/42249/1/sub?autostart=true&asi=0', key),
+      false,
+    )
 
     const decoyOnlyHtml = `<video><source src='${decoyVps}' type='video/mp4'></video>`
     assert.deepEqual(parseAnimeHeavenGateStreams(decoyOnlyHtml, key), [])

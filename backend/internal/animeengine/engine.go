@@ -214,6 +214,7 @@ func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResp
 	ahCombined := DedupeByID(InterleaveTwo(ahPopularList, ahRecentList))
 
 	haSeries, haMovies := ParseHiAnimeHomeCatalog(haHomeJSON)
+	e.indexHiAnimeHomeAndPages(ctx, haHomeJSON)
 	if len(haSeries) > 0 {
 		ahCombined = DedupeByID(InterleaveTwo(ahCombined, haSeries))
 	}
@@ -402,7 +403,7 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 					if jpTitle == "" {
 						_, _, jpTitle = e.hydrateAnimeHeavenEpisodeMeta(ctx, episodeTarget, safeRef)
 					}
-					res = e.resolveHiAnimeFallback(ctx, titleQuery, jpTitle, seasonNum, resolvedEp)
+					res = e.resolveHiAnimeFallback(ctx, titleQuery, jpTitle, seasonNum, resolvedEp, proxySecret)
 				}
 				if res == nil || len(res.URLs) == 0 {
 					res = e.resolveLuciferCrossSearch(ctx, titleQuery, resolvedEp, proxySecret)
@@ -784,6 +785,7 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 		return out
 	}
 	haHomeSeries, haHomeMovies := ParseHiAnimeHomeCatalog(haHomeJSON)
+	e.indexHiAnimeHomeAndPages(ctx, haHomeJSON, haPage1JSON, haPage2JSON)
 	haP1 := ParseHiAnimePageCatalog(haPage1JSON)
 	haP2 := ParseHiAnimePageCatalog(haPage2JSON)
 	mergeSlice(filterUniqueHA(haHomeSeries), "new_series", 15, 10, "popular_today")

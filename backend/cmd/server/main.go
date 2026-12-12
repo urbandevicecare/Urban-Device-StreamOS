@@ -62,8 +62,12 @@ func main() {
 		if res, err := animeEng.SyncCatalogDeep(warmCtx, pool, false); err != nil {
 			log.Printf("[server] animeengine warmup skipped: %v", err)
 		} else {
-			log.Printf("[server] animeengine synced %d items (ah=%d ld=%d new_eps=%d sources=%d)",
-				res.TotalSynced, res.AHCount, res.LDCount, res.NewEpisodesDetected, res.SourcesUpdated)
+			log.Printf("[server] animeengine synced %d items (ah=%d ld=%d ha=%d new_eps=%d sources=%d)",
+				res.TotalSynced, res.AHCount, res.LDCount, res.HACount, res.NewEpisodesDetected, res.SourcesUpdated)
+		}
+		checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(warmCtx)
+		if checkedEps > 0 || restoredShows > 0 {
+			log.Printf("[health-recovery] checked=%d restored_episodes=%d restored_shows=%d", checkedEps, restoredEps, restoredShows)
 		}
 		if rep, err := metadata.SyncTrendingCatalog(warmCtx, pool, store, nil, srv.EffectiveConfig()); err == nil {
 			log.Printf("[server] trending APIs boosted %d playable titles", rep.MatchedCount)

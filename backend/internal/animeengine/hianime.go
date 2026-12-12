@@ -715,15 +715,46 @@ func (e *Engine) resolveHiAnimeEpisodeURLs(ctx context.Context, episodeTarget, s
 	return nil
 }
 
-// resolveHiAnimeFallback searches HiAnime (animehot.cc API) for a matching series/season
-// and resolves a verified ad-free MegaPlay embed URL when AnimeHeaven & AnimeGG lack a working stream.
-func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle string, wantSeason, wantEp int) *StreamResolution {
+// resolveHiAnimeFallback searches HiAnime (animehot.cc API + cached JP->English index)
+// for a matching series/season and resolves AnimeGG direct MP4s or a verified MegaPlay embed URL.
+func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle string, wantSeason, wantEp int, proxySecret string) *StreamResolution {
 	title := strings.TrimSpace(showTitle)
-	if title == "" {
+	if title == "" && strings.TrimSpace(jpTitle) == "" {
 		return nil
 	}
 	if wantEp <= 0 {
 		wantEp = 1
+	}
+
+	type haCandidate struct {
+		Item  hiAnimeItemJSON
+		Score int
+	}
+	seenID := make(map[string]bool)
+	var candidates []haCandidate
+	addCandidate := func(item hiAnimeItemJSON, bonus int) {
+		key := firstNonEmpty(firstNonEmpty(item.ID, item.AltID), item.Slug)
+		if key == "" || seenID[key] {
+			return
+		}
+		seenID[key] = true
+		candTitle := firstNonEmpty(item.English, item.Title)
+		altText := strings.TrimSpace(item.AlternateTitle + " " + item.Japanese)
+		epCount := max(int(item.TotalSubbed), int(item.TotalEpisodes))
+		score := scoreAnimeCandidateMatch(title, jpTitle, candTitle, altText, epCount, wantSeason, wantEp) + bonus
+		if item.MalID > 0 {
+			score += 10
+		}
+		candidates = append(candidates, haCandidate{Item: item, Score: score})
+	}
+
+	if normJP := NormalizeTitle(jpTitle); normJP != "" {
+		if raw, ok := e.cache.Get(ctx, "animeengine:ha:jp:"+normJP); ok {
+			var cached hiAnimeItemJSON
+			if json.Unmarshal([]byte(raw), &cached) == nil {
+				addCandidate(cached, 60)
+			}
+		}
 	}
 
 	queries := cleanAnimeGGSearchQueries(title)
@@ -734,29 +765,9 @@ func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle 
 		}
 	}
 
-	type haCandidate struct {
-		Item  hiAnimeItemJSON
-		Score int
-	}
-	seenID := make(map[string]bool)
-	var candidates []haCandidate
-
 	for _, q := range queries {
-		rawItems := e.hiAnimePostSearchRaw(ctx, q)
-		for _, item := range rawItems {
-			key := firstNonEmpty(firstNonEmpty(item.ID, item.AltID), item.Slug)
-			if key == "" || seenID[key] {
-				continue
-			}
-			seenID[key] = true
-			candTitle := firstNonEmpty(item.English, item.Title)
-			altText := strings.TrimSpace(item.AlternateTitle + " " + item.Japanese)
-			epCount := max(int(item.TotalSubbed), int(item.TotalEpisodes))
-			score := scoreAnimeCandidateMatch(title, jpTitle, candTitle, altText, epCount, wantSeason, wantEp)
-			if item.MalID > 0 {
-				score += 10
-			}
-			candidates = append(candidates, haCandidate{Item: item, Score: score})
+		for _, item := range e.hiAnimePostSearchRaw(ctx, q) {
+			addCandidate(item, 0)
 		}
 		if len(candidates) > 0 {
 			sort.SliceStable(candidates, func(i, j int) bool {
@@ -778,6 +789,12 @@ func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle 
 
 	limit := min(2, len(candidates))
 	for _, cand := range candidates[:limit] {
+		candTitle := cleanText(firstNonEmpty(cand.Item.English, cand.Item.Title))
+		if candTitle != "" && NormalizeTitle(candTitle) != NormalizeTitle(title) {
+			if ggRes := e.resolveAnimeGGFallback(ctx, candTitle, wantSeason, wantEp, proxySecret); ggRes != nil && len(ggRes.URLs) > 0 {
+				return ggRes
+			}
+		}
 		malID := int(cand.Item.MalID)
 		if malID <= 0 {
 			continue
@@ -800,4 +817,51 @@ func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle 
 		}
 	}
 	return nil
+}
+
+func (e *Engine) indexHiAnimeItems(ctx context.Context, rawItems []hiAnimeItemJSON) {
+	const jpIndexTTL = 12 * time.Hour
+	for _, item := range rawItems {
+		normJP := NormalizeTitle(item.Japanese)
+		if normJP == "" {
+			continue
+		}
+		if b, err := json.Marshal(item); err == nil {
+			e.cache.Set(ctx, "animeengine:ha:jp:"+normJP, string(b), jpIndexTTL)
+		}
+	}
+}
+
+func (e *Engine) indexHiAnimeHomeAndPages(ctx context.Context, homeJSON string, pageJSONs ...string) {
+	if strings.TrimSpace(homeJSON) != "" {
+		var home hiAnimeHomeResponse
+		if json.Unmarshal([]byte(homeJSON), &home) == nil {
+			var batch []hiAnimeItemJSON
+			for _, f := range home.Featured {
+				if f.Anime != nil {
+					batch = append(batch, *f.Anime)
+				}
+			}
+			batch = append(batch, home.Trending.Animes...)
+			batch = append(batch, home.Popular.Animes...)
+			batch = append(batch, home.CurrentlyAiring.Animes...)
+			batch = append(batch, home.FinishedAiring.Animes...)
+			batch = append(batch, home.LatestAnime.Animes...)
+			for _, ep := range home.LatestEpisodes.Episodes {
+				if ep.AnimeInfo != nil {
+					batch = append(batch, *ep.AnimeInfo)
+				}
+			}
+			e.indexHiAnimeItems(ctx, batch)
+		}
+	}
+	for _, pageRaw := range pageJSONs {
+		if strings.TrimSpace(pageRaw) == "" {
+			continue
+		}
+		var page hiAnimePageResponse
+		if json.Unmarshal([]byte(pageRaw), &page) == nil {
+			e.indexHiAnimeItems(ctx, page.Animes)
+		}
+	}
 }

@@ -507,3 +507,36 @@ func TestEngineAnimeHeavenFallsBackToHiAnimeWhenAnimeGGMisses(t *testing.T) {
 		t.Fatalf("unexpected fallback stream: %+v", stream)
 	}
 }
+
+func TestEngineHiAnimeJPIndexResolvesDifferentlyTranslatedTitleToAnimeGG(t *testing.T) {
+	decoyGate := `<video id='vid'><source src='https://na4.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animehot.cc/api/home"):
+			return `{"trending":{"animes":[{"_id":"bros1","title":"Please Excuse My Younger Brothers","English":"Please Excuse My Younger Brothers","Japanese":"Uchi no Otouto-domo ga Sumimasen","mal_id":63061,"Type":"TV","totalEpisodes":24,"totalSubbed":24,"slug":"please-excuse-my-younger-brothers-c9chjx"}]}}`, nil
+		case strings.Contains(targetURL, "animeheaven.me/anime.php?ldpso"):
+			return `<div class='infotitle'>Sorry About My Little Brothers</div><div class='infotitlejp'>Uchi no Otouto-domo ga Sumimasen</div><a id='a1b2c3d4e5f60718' href='gate.php'><div class='watch2'>23</div></a>`, nil
+		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
+			return decoyGate, nil
+		case strings.Contains(targetURL, "animegg.org/search/?q=Please+Excuse+My+Younger+Brothers"):
+			return `<div class="mse"><a href="/series/please-excuse-my-younger-brothers"><div><span class="first">Please Excuse My Younger Brothers</span><span>24 Episodes</span></div></a></div>`, nil
+		case strings.Contains(targetURL, "animegg.org/series/please-excuse-my-younger-brothers"):
+			return `<a href="/please-excuse-my-younger-brothers-episode-23">23</a>`, nil
+		case strings.Contains(targetURL, "animegg.org/please-excuse-my-younger-brothers-episode-23"):
+			return `<iframe src="/embed/146282"></iframe>`, nil
+		case strings.Contains(targetURL, "animegg.org/embed/146282"):
+			return `var videoSources = [{"file":"/play/999001/video.mp4","label":"1080p"}];`, nil
+		default:
+			return "", nil
+		}
+	})
+
+	_ = eng.LoadCatalog(context.Background(), true)
+	stream, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderAH, "a1b2c3d4e5f60718", "https://animeheaven.me/anime.php?ldpso", "Sorry About My Little Brothers", 1, 23, "", "test-secret")
+	if err != nil {
+		t.Fatalf("expected JP cross-title resolution to succeed, got err=%v", err)
+	}
+	if stream.StreamType != "direct_url" || len(stream.URLs) == 0 || !strings.Contains(stream.URLs[0], "999001") {
+		t.Fatalf("expected proxied AnimeGG 1080p MP4 via HiAnime JP index, got %+v", stream)
+	}
+}

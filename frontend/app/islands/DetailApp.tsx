@@ -186,7 +186,7 @@ export default function DetailApp({
 
   const loadSeasonGroupEpisodes = async (group: SeasonAccordionGroup) => {
     if (group.episodes.length > 0) return
-    if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld')) return
+    if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld' && group.provider !== 'ha')) return
     setLoadingSeasonKey(group.key)
     try {
       const res = await ApiClient.getAnimeDetails(group.provider, group.detailUrl)
