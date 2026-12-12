@@ -892,13 +892,17 @@ func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Reques
 	seenID := make(map[string]bool)
 	secret := s.sportsProxySecret()
 
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
 	appendItem := func(item PrivateIPTVItemDTO) {
 		if seenID[item.ID] {
 			return
 		}
 		seenID[item.ID] = true
 		if !strings.HasPrefix(item.StreamURL, "/api/v1/user/viu/play") && !strings.HasPrefix(item.StreamURL, "/api/v1/user/xtream/series/play") {
-			item.StreamURL = signUserIPTVProxyURL(secret, item.StreamURL)
+			isDirectHTTPSVod := item.Kind == "vod" && item.SourceType == "direct_url" && strings.HasPrefix(strings.ToLower(item.StreamURL), "https://")
+			if !allowNativeDirect && !isDirectHTTPSVod {
+				item.StreamURL = signUserIPTVProxyURL(secret, item.StreamURL)
+			}
 		}
 		if item.Kind == "vod" {
 			if len(allVod) < 500 {
@@ -1154,14 +1158,19 @@ func (s *Server) HandleXtreamSeriesPlayResolve(w http.ResponseWriter, r *http.Re
 	if ext == "m3u8" {
 		sourceType = "hls"
 	}
-	signedURL := signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+	isDirectHTTPSVod := sourceType == "direct_url" && strings.HasPrefix(strings.ToLower(streamURL), "https://")
+	outURL := streamURL
+	if !allowNativeDirect && !isDirectHTTPSVod {
+		outURL = signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
+	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":         true,
-			"streamUrl":  signedURL,
+			"streamUrl":  outURL,
 			"sourceType": sourceType,
 		})
 		return
 	}
-	http.Redirect(w, r, signedURL, http.StatusFound)
+	http.Redirect(w, r, outURL, http.StatusFound)
 }

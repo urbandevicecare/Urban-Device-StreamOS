@@ -1326,6 +1326,10 @@ func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 	if channelID := strings.TrimSpace(r.URL.Query().Get("channelId")); channelID != "" {
+		if strings.HasPrefix(channelID, "iptv_ch_") || strings.HasPrefix(channelID, "viu_ch_") {
+			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "row": nil})
+			return
+		}
 		row, err := iptv.BuildChannelEPG(r.Context(), s.Pool, channelID)
 		if err != nil {
 			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "channel_not_found"})

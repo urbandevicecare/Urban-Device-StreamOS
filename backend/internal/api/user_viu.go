@@ -432,16 +432,20 @@ func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	signedURL := signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
+	// Direct HTTPS VOD links play natively in <video> without CORS or VPS bandwidth.
+	outURL := streamURL
+	if !(sourceType == "direct_url" && strings.HasPrefix(strings.ToLower(streamURL), "https://")) {
+		outURL = signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
+	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{
 			"ok":         true,
-			"streamUrl":  signedURL,
+			"streamUrl":  outURL,
 			"sourceType": sourceType,
 		})
 		return
 	}
-	http.Redirect(w, r, signedURL, http.StatusFound)
+	http.Redirect(w, r, outURL, http.StatusFound)
 }
 
 func (s *Server) HandleViuSeriesSeasons(w http.ResponseWriter, r *http.Request) {
