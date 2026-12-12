@@ -61,6 +61,7 @@ type UserDTO struct {
 	Status         string `json:"status"`
 	TraktUsername  string `json:"traktUsername"`
 	TraktConnected bool   `json:"traktConnected"`
+	InvitedByEmail string `json:"invitedByEmail,omitempty"`
 	CreatedAt      string `json:"createdAt"`
 }
 
@@ -166,6 +167,7 @@ func (s *Server) HandleOTPVerify(w http.ResponseWriter, r *http.Request) {
 		Email       string `json:"email"`
 		Code        string `json:"code"`
 		DisplayName string `json:"displayName"`
+		InviteToken string `json:"inviteToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
@@ -180,9 +182,13 @@ func (s *Server) HandleOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}
-	user, err := s.upsertUserAndIssueCookie(r.Context(), w, email, name, "", "otp", "")
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, email, name, "", "otp", "", body.InviteToken)
 	if err != nil {
-		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		statusCode := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "invite") {
+			statusCode = http.StatusForbidden
+		}
+		auth.WriteJSON(w, statusCode, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
@@ -191,6 +197,7 @@ func (s *Server) HandleOTPVerify(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleSupabaseAuth(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AccessToken string `json:"accessToken"`
+		InviteToken string `json:"inviteToken"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
@@ -201,17 +208,30 @@ func (s *Server) HandleSupabaseAuth(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	user, err := s.upsertUserAndIssueCookie(r.Context(), w, ident.Email, ident.DisplayName, ident.AvatarURL, ident.Provider, ident.Sub)
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, ident.Email, ident.DisplayName, ident.AvatarURL, ident.Provider, ident.Sub, body.InviteToken)
 	if err != nil {
-		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		statusCode := http.StatusInternalServerError
+		if strings.Contains(err.Error(), "invite") {
+			statusCode = http.StatusForbidden
+		}
+		auth.WriteJSON(w, statusCode, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
 }
 
-func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWriter, email, displayName, avatarURL, provider, sub string) (*UserDTO, error) {
+func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWriter, email, displayName, avatarURL, provider, sub, inviteToken string) (*UserDTO, error) {
 	role := "user"
 	status := "pending"
+	var inviterParam any = nil
+	matchedInviteID, matchedInviterID, invErr := s.resolvePendingInviteForLogin(ctx, email, inviteToken)
+	if invErr != nil {
+		return nil, invErr
+	}
+	if matchedInviterID != "" {
+		inviterParam = matchedInviterID
+		status = "approved"
+	}
 	if s.Cfg.MasterAdminEmail != "" && strings.EqualFold(email, s.Cfg.MasterAdminEmail) {
 		role = "admin"
 		status = "approved"
@@ -220,22 +240,26 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 	var u UserDTO
 	var created time.Time
 	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO users (email, display_name, avatar_url, auth_provider, external_sub, role, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO users (email, display_name, avatar_url, auth_provider, external_sub, role, status, invited_by_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid)
 		ON CONFLICT (email) DO UPDATE SET
 			display_name = CASE WHEN users.display_name = '' THEN EXCLUDED.display_name ELSE users.display_name END,
 			avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE users.avatar_url END,
 			auth_provider = EXCLUDED.auth_provider,
 			external_sub = CASE WHEN EXCLUDED.external_sub <> '' THEN EXCLUDED.external_sub ELSE users.external_sub END,
+			invited_by_user_id = COALESCE(users.invited_by_user_id, EXCLUDED.invited_by_user_id),
 			role = CASE WHEN EXCLUDED.role = 'admin' THEN 'admin' ELSE users.role END,
-			status = CASE WHEN EXCLUDED.role = 'admin' THEN 'approved' ELSE users.status END,
+			status = CASE WHEN EXCLUDED.role = 'admin' OR EXCLUDED.status = 'approved' THEN 'approved' ELSE users.status END,
 			updated_at = NOW()
 		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
-	`, email, displayName, avatarURL, provider, sub, role, status).Scan(
+	`, email, displayName, avatarURL, provider, sub, role, status, inviterParam).Scan(
 		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
 	)
 	if err != nil {
 		return nil, err
+	}
+	if matchedInviteID != "" {
+		s.markInviteAccepted(ctx, matchedInviteID, u.ID)
 	}
 	u.CreatedAt = created.UTC().Format(time.RFC3339)
 
@@ -1318,9 +1342,11 @@ func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) HandleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
-		FROM users
-		ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, created_at DESC
+		SELECT u.id::text, u.email, u.display_name, u.avatar_url, u.auth_provider, u.role, u.status,
+		       u.trakt_username, (u.trakt_access_token <> ''), COALESCE(inv.email, ''), u.created_at
+		FROM users u
+		LEFT JOIN users inv ON inv.id = u.invited_by_user_id
+		ORDER BY CASE u.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, u.created_at DESC
 	`)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
@@ -1331,7 +1357,7 @@ func (s *Server) HandleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var u UserDTO
 		var created time.Time
-		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created); err == nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &u.InvitedByEmail, &created); err == nil {
 			u.CreatedAt = created.UTC().Format(time.RFC3339)
 			users = append(users, u)
 		}

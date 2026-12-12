@@ -15,3 +15,17 @@ func TestMasterAdminEmailDefaultAndLegacyUpgrade(t *testing.T) {
 		t.Fatalf("expected legacy placeholder upgraded to urbandevice.care@gmail.com, got %q", cfgLegacy.MasterAdminEmail)
 	}
 }
+
+func TestNormalizeSupabaseURLStripsRestV1(t *testing.T) {
+	cases := map[string]string{
+		"https://fjsrjwvcnuwffsnkhhks.supabase.co/rest/v1":  "https://fjsrjwvcnuwffsnkhhks.supabase.co",
+		"https://fjsrjwvcnuwffsnkhhks.supabase.co/rest/v1/": "https://fjsrjwvcnuwffsnkhhks.supabase.co",
+		"https://fjsrjwvcnuwffsnkhhks.supabase.co/auth/v1":  "https://fjsrjwvcnuwffsnkhhks.supabase.co",
+		"https://fjsrjwvcnuwffsnkhhks.supabase.co/":         "https://fjsrjwvcnuwffsnkhhks.supabase.co",
+	}
+	for in, want := range cases {
+		if got := NormalizeSupabaseURL(in); got != want {
+			t.Fatalf("NormalizeSupabaseURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

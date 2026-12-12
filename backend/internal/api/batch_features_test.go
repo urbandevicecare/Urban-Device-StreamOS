@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"streamflix-api/internal/iptv"
 )
@@ -137,5 +138,26 @@ func TestPickXtreamSeriesEpisode(t *testing.T) {
 	id2, ext2, ok2 := PickXtreamSeriesEpisode(episodes, 3, 1)
 	if !ok2 || id2 != 2260636 || ext2 != "mkv" {
 		t.Fatalf("unexpected fallback pick: id=%d ext=%q ok=%v", id2, ext2, ok2)
+	}
+}
+
+func TestInviteExpiryAndEmailBinding(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	validExp := now.Add(7 * 24 * time.Hour)
+	if err := ValidateInviteMatch("friend@example.com", "Friend@Example.com", "pending", validExp, now); err != nil {
+		t.Fatalf("expected valid case-insensitive invite match, got %v", err)
+	}
+	if err := ValidateInviteMatch("friend@example.com", "other@example.com", "pending", validExp, now); err == nil {
+		t.Fatalf("expected different email to fail email-bound invite check")
+	}
+	expiredAt := now.Add(-time.Minute)
+	if st := ComputeInviteEffectiveStatus("pending", expiredAt, now); st != "expired" {
+		t.Fatalf("expected pending past deadline to be expired, got %q", st)
+	}
+	if err := ValidateInviteMatch("friend@example.com", "friend@example.com", "pending", expiredAt, now); err == nil {
+		t.Fatalf("expected expired invite to fail validation")
+	}
+	if u := BuildInviteURL("https://streamos.urbandevicecare.co.uk/", "tok123"); u != "https://streamos.urbandevicecare.co.uk/account?invite=tok123" {
+		t.Fatalf("unexpected BuildInviteURL: %q", u)
 	}
 }

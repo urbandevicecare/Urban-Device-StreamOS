@@ -32,7 +32,31 @@ export interface AuthUser {
   status: 'pending' | 'approved' | 'rejected'
   traktUsername: string
   traktConnected?: boolean
+  invitedByEmail?: string
   createdAt: string
+}
+
+export interface UserInviteDTO {
+  id: string
+  inviterUserId: string
+  inviterEmail?: string
+  inviterName?: string
+  invitedEmail: string
+  token: string
+  inviteUrl: string
+  status: 'pending' | 'accepted' | 'revoked' | 'expired' | string
+  expiresAt: string
+  acceptedAt?: string
+  createdAt: string
+}
+
+export interface InviteValidationResponse {
+  ok: boolean
+  valid: boolean
+  reason?: string
+  invitedEmail?: string
+  inviterName?: string
+  expiresAt?: string
 }
 
 export interface AuthMeResponse {
@@ -588,16 +612,27 @@ export const ApiClient = {
       method: 'POST',
       body: JSON.stringify({ email }),
     }),
-  verifyOTP: (email: string, code: string, displayName?: string) =>
+  verifyOTP: (email: string, code: string, displayName?: string, inviteToken?: string) =>
     apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/auth/otp/verify', {
       method: 'POST',
-      body: JSON.stringify({ email, code, displayName }),
+      body: JSON.stringify({ email, code, displayName, inviteToken }),
     }),
-  verifySupabase: (accessToken: string) =>
+  verifySupabase: (accessToken: string, inviteToken?: string) =>
     apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/auth/supabase', {
       method: 'POST',
-      body: JSON.stringify({ accessToken }),
+      body: JSON.stringify({ accessToken, inviteToken }),
     }),
+  listInvites: (all = false) =>
+    apiFetch<{ ok: boolean; invites: UserInviteDTO[] }>(`/api/v1/invites${all ? '?all=1' : ''}`),
+  createInvite: (email: string) =>
+    apiFetch<{ ok: boolean; invite: UserInviteDTO }>('/api/v1/invites', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  deleteInvite: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/v1/invites/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  validateInvite: (token: string) =>
+    apiFetch<InviteValidationResponse>(`/api/v1/invites/validate?token=${encodeURIComponent(token)}`),
   logout: () => apiFetch<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
   updateProfile: (displayName: string, traktUsername: string) =>
     apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/profile', {

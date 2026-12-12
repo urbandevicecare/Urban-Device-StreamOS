@@ -173,6 +173,7 @@ export default function BrowseApp({
   const [replayLeagues, setReplayLeagues] = useState<string[]>(initialReplayLeagues)
   const [replaysRefreshing, setReplaysRefreshing] = useState<boolean>(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
+  const [authResolved, setAuthResolved] = useState<boolean>(Boolean(initialUser))
   const [supabaseEnabled, setSupabaseEnabled] = useState(initialSupabaseEnabled)
   const [supabaseUrl, setSupabaseUrl] = useState<string | undefined>(initialSupabaseUrl)
   const [traktEnabled, setTraktEnabled] = useState(false)
@@ -489,22 +490,24 @@ export default function BrowseApp({
     window.addEventListener('pageshow', onPageShow)
 
     const init = async () => {
-      // Handle Supabase OAuth callback fragment (#access_token=...) if present
-      if (typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
-        const hashParams = new URLSearchParams(window.location.hash.slice(1))
-        const accessToken = hashParams.get('access_token')
-        if (accessToken) {
-          try {
-            const authRes = await ApiClient.verifySupabase(accessToken)
-            window.history.replaceState(null, '', window.location.pathname)
-            await syncUserState(authRes.user)
-          } catch {
-            // Ignore failed token
+      try {
+        // Handle Supabase OAuth callback fragment (#access_token=...) if present
+        if (typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
+          const hashParams = new URLSearchParams(window.location.hash.slice(1))
+          const accessToken = hashParams.get('access_token')
+          if (accessToken) {
+            try {
+              const pendingInvite = window.sessionStorage.getItem('streamos_pending_invite') || undefined
+              const authRes = await ApiClient.verifySupabase(accessToken, pendingInvite)
+              window.sessionStorage.removeItem('streamos_pending_invite')
+              window.history.replaceState(null, '', window.location.pathname)
+              await syncUserState(authRes.user)
+            } catch {
+              // Ignore failed token
+            }
           }
         }
-      }
 
-      try {
         const me = await ApiClient.getMe()
         setSupabaseEnabled(Boolean(me.supabaseEnabled))
         setSupabaseUrl(me.supabaseUrl)
@@ -512,11 +515,13 @@ export default function BrowseApp({
         setTraktOAuthEnabled(Boolean(me.traktOAuthEnabled))
         if (me.authenticated && me.user) {
           await syncUserState(me.user)
+          await refreshBackendCatalog()
         }
       } catch {
         // Go API optional offline fallback
+      } finally {
+        setAuthResolved(true)
       }
-      await refreshBackendCatalog()
     }
     void init()
     const liveFixturePoll = window.setInterval(() => {
@@ -1050,6 +1055,39 @@ export default function BrowseApp({
     }
     return heroItem?.backdrop || ''
   })()
+
+  if (!isLoggedIn) {
+    return (
+      <main class="view-container login-gate-main">
+        {!authResolved ? (
+          <div class="auth-shell">
+            <section class="account-panel auth-card">
+              <div class="eyebrow-tag">STREAMOS</div>
+              <p class="auth-subtitle">Verifying session…</p>
+            </section>
+          </div>
+        ) : (
+          <AccountView
+            user={null}
+            supabaseEnabled={supabaseEnabled}
+            supabaseUrl={supabaseUrl}
+            traktEnabled={traktEnabled}
+            traktOAuthEnabled={traktOAuthEnabled}
+            catalog={effectiveCatalog}
+            topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
+            loginPrompt={loginPrompt}
+            onAuthChange={(u) => {
+              void syncUserState(u).then(() => {
+                if (u) void refreshBackendCatalog()
+              })
+            }}
+            onTraktConfigChange={() => void refreshAuthConfig()}
+            onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
+          />
+        )}
+      </main>
+    )
+  }
 
   return (
     <>
@@ -1608,37 +1646,6 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Trending Anime & Donghua */}
-        {nav === 'all' && !q && (
-          <section class="content-section">
-            <div class="section-header">
-              <h2 class="section-title">Trending Anime &amp; Donghua</h2>
-              <FilterSelect
-                label="Filter Trending Anime"
-                value={trendingFilter}
-                options={[
-                  { value: 'all', label: 'All' },
-                  { value: 'series', label: 'Series' },
-                  { value: 'movie', label: 'Movies' },
-                ]}
-                onChange={(val) => setTrendingFilter(val as 'all' | 'series' | 'movie')}
-              />
-            </div>
-            <ScrollableRow label="Trending Anime and Donghua">
-              {trendingItems.map((item, idx) => {
-                const isActive = trendingItems.some((t) => t.id === activeTrendingId)
-                  ? item.id === activeTrendingId
-                  : idx === 0
-                return renderPosterCard(item, {
-                  frameClass: 'poster-frame',
-                  isSpotlight: isActive,
-                  onHighlight: () => setActiveTrendingId(item.id),
-                })
-              })}
-              </ScrollableRow>
-            </section>
-          )}
-
         {/* Series (Wide 16:9 Cards) */}
         {nav === 'all' && !q && (
           <section class="content-section">
@@ -1679,6 +1686,37 @@ export default function BrowseApp({
             </div>
             <ScrollableRow label="Movies">
               {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              </ScrollableRow>
+            </section>
+          )}
+
+        {/* Trending Anime & Donghua */}
+        {nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <h2 class="section-title">Trending Anime &amp; Donghua</h2>
+              <FilterSelect
+                label="Filter Trending Anime"
+                value={trendingFilter}
+                options={[
+                  { value: 'all', label: 'All' },
+                  { value: 'series', label: 'Series' },
+                  { value: 'movie', label: 'Movies' },
+                ]}
+                onChange={(val) => setTrendingFilter(val as 'all' | 'series' | 'movie')}
+              />
+            </div>
+            <ScrollableRow label="Trending Anime and Donghua">
+              {trendingItems.map((item, idx) => {
+                const isActive = trendingItems.some((t) => t.id === activeTrendingId)
+                  ? item.id === activeTrendingId
+                  : idx === 0
+                return renderPosterCard(item, {
+                  frameClass: 'poster-frame',
+                  isSpotlight: isActive,
+                  onHighlight: () => setActiveTrendingId(item.id),
+                })
+              })}
               </ScrollableRow>
             </section>
           )}

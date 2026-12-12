@@ -46,6 +46,22 @@ func (c Config) SMTPEnabled() bool {
 	return c.SMTPHost != "" && c.SMTPFrom != ""
 }
 
+// NormalizeSupabaseURL strips accidental REST/Auth path suffixes so OAuth uses the base project URL.
+func NormalizeSupabaseURL(raw string) string {
+	u := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if u == "" {
+		return ""
+	}
+	lower := strings.ToLower(u)
+	for _, suffix := range []string{"/rest/v1", "/auth/v1", "/storage/v1"} {
+		if strings.HasSuffix(lower, suffix) {
+			u = strings.TrimRight(u[:len(u)-len(suffix)], "/")
+			break
+		}
+	}
+	return u
+}
+
 func Load() Config {
 	loadDotEnv(".env")
 
@@ -70,7 +86,7 @@ func Load() Config {
 		RedisURL:          strings.TrimSpace(os.Getenv("REDIS_URL")),
 		JWTSecret:         envOr("JWT_SECRET", "dev-streamos-local-secret-change-in-prod"),
 		MasterAdminEmail:  masterAdmin,
-		SupabaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
+		SupabaseURL:       NormalizeSupabaseURL(os.Getenv("SUPABASE_URL")),
 		SupabaseAnonKey:   strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		SupabaseJWTSecret: strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
 		TMDBAPIKey:             strings.TrimSpace(os.Getenv("TMDB_API_KEY")),

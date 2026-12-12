@@ -246,3 +246,24 @@ CREATE TABLE IF NOT EXISTS user_iptv_sources (
 
 CREATE INDEX IF NOT EXISTS idx_user_iptv_sources_user
   ON user_iptv_sources (user_id, created_at DESC);
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS invited_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS user_invites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  inviter_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invited_email TEXT NOT NULL,
+  token TEXT NOT NULL UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked')),
+  accepted_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  accepted_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_invites_inviter
+  ON user_invites (inviter_user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_user_invites_email
+  ON user_invites (LOWER(invited_email), created_at DESC);

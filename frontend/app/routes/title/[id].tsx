@@ -16,6 +16,19 @@ export default createRoute(async (c) => {
       ? envRecord.GO_API_URL.replace(/\/+$/, '')
       : 'http://127.0.0.1:8080'
 
+  const cookieHeader = c.req.header('cookie') || ''
+  try {
+    const meRes = await fetch(`${goUrl}/api/v1/auth/me`, {
+      headers: cookieHeader ? { cookie: cookieHeader } : undefined,
+    })
+    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean }) : null
+    if (!meData?.authenticated) {
+      return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
+    }
+  } catch {
+    return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
+  }
+
   let item: ApiMediaItem | undefined = getTitleById(id)
   let suggestions: ApiMediaItem[] = []
   let traktRelated: ApiMediaItem[] = []

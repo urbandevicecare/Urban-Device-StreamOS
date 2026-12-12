@@ -4842,3 +4842,52 @@ html.tv-mode .match-poster-card:focus * {
 .health-switcher {
   align-self: flex-start;
 }
+
+.login-gate-main {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.privacy-warning-card {
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.privacy-warning-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.privacy-warning-copy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(254, 243, 199, 0.85);
+}
+
+.invite-status-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.invite-status-banner.valid {
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: #bbf7d0;
+}
+
+.invite-status-banner.invalid {
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  color: #fecaca;
+}

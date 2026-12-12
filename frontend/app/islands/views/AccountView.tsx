@@ -12,6 +12,7 @@ import {
   type TraktDeviceCodeResponse,
   type TraktProfileResponse,
   type UserIPTVSourceDTO,
+  type UserInviteDTO,
 } from '../../data/apiClient'
 
 interface AccountViewProps {
@@ -95,10 +96,18 @@ export default function AccountView({
   const [iptvPass, setIptvPass] = useState('')
   const [iptvMsg, setIptvMsg] = useState('')
 
-  // Categorized navigation tabs for Account, Connections, and Admin Console
-  const [activeSection, setActiveSection] = useState<'profile' | 'connections' | 'admin'>('profile')
+  // Categorized navigation tabs for Account, Connections, Invites, and Admin Console
+  const [activeSection, setActiveSection] = useState<'profile' | 'connections' | 'invites' | 'admin'>('profile')
   const [adminTab, setAdminTab] = useState<'users' | 'catalog' | 'health'>('users')
   const [healthTab, setHealthTab] = useState<'channels' | 'videos' | 'episodes'>('channels')
+
+  // Private email-tied invite system (7-day expiry)
+  const [inviteToken, setInviteToken] = useState('')
+  const [inviteInfo, setInviteInfo] = useState<{ valid: boolean; invitedEmail?: string; inviterName?: string; expiresAt?: string; reason?: string } | null>(null)
+  const [invitesList, setInvitesList] = useState<UserInviteDTO[]>([])
+  const [inviteEmailInput, setInviteEmailInput] = useState('')
+  const [inviteMsg, setInviteMsg] = useState('')
+  const [copiedInviteId, setCopiedInviteId] = useState('')
 
   useEffect(() => {
     setProfName(user?.displayName ?? '')
@@ -179,10 +188,37 @@ export default function AccountView({
           if (res.ok && Array.isArray(res.sources)) setIptvSources(res.sources)
         })
         .catch(() => {})
+      void ApiClient.listInvites(isAdmin)
+        .then((res) => {
+          if (res.ok && Array.isArray(res.invites)) setInvitesList(res.invites)
+        })
+        .catch(() => {})
     } else {
       setIptvSources([])
+      setInvitesList([])
     }
-  }, [user?.id, user?.status, user?.traktConnected, traktEnabled, traktOAuthEnabled])
+  }, [user?.id, user?.status, user?.traktConnected, traktEnabled, traktOAuthEnabled, isAdmin])
+
+  useEffect(() => {
+    if (user || typeof window === 'undefined') return
+    const params = new URLSearchParams(window.location.search)
+    const tok = (params.get('invite') || '').trim()
+    if (!tok) return
+    setInviteToken(tok)
+    try {
+      window.sessionStorage.setItem('streamos_pending_invite', tok)
+    } catch {
+      // Ignore storage error
+    }
+    void ApiClient.validateInvite(tok)
+      .then((res) => {
+        setInviteInfo(res)
+        if (res.valid && res.invitedEmail) {
+          setEmail(res.invitedEmail)
+        }
+      })
+      .catch(() => {})
+  }, [user?.id])
 
   useEffect(() => {
     if (user?.status !== 'approved') return
@@ -260,7 +296,12 @@ export default function AccountView({
     setBusy(true)
     setAuthMsg('')
     try {
-      const res = await ApiClient.verifyOTP(email.trim(), code.trim(), displayName.trim())
+      const res = await ApiClient.verifyOTP(email.trim(), code.trim(), displayName.trim(), inviteToken || undefined)
+      try {
+        window.sessionStorage.removeItem('streamos_pending_invite')
+      } catch {
+        // Ignore storage error
+      }
       onAuthChange(res.user)
       setOtpSent(false)
       setCode('')
@@ -300,8 +341,58 @@ export default function AccountView({
 
   const handleSocialLogin = (provider: 'google' | 'github') => {
     if (!supabaseUrl) return
-    const redirectTo = encodeURIComponent(window.location.origin + '/account')
-    window.location.href = `${supabaseUrl}/auth/v1/authorize?provider=${provider}&redirect_to=${redirectTo}`
+    const cleanBase = supabaseUrl.replace(/\/(?:rest|auth|storage)\/v1\/?$/i, '').replace(/\/+$/, '')
+    if (inviteToken) {
+      try {
+        window.sessionStorage.setItem('streamos_pending_invite', inviteToken)
+      } catch {
+        // Ignore storage error
+      }
+    }
+    const redirectTo = encodeURIComponent(`${window.location.origin}/account`)
+    window.location.href = `${cleanBase}/auth/v1/authorize?provider=${provider}&redirect_to=${redirectTo}`
+  }
+
+  const handleCreateInvite = async (e: Event) => {
+    e.preventDefault()
+    const target = inviteEmailInput.trim()
+    if (!target) return
+    setBusy(true)
+    setInviteMsg('')
+    try {
+      const res = await ApiClient.createInvite(target)
+      setInvitesList((prev) => [res.invite, ...prev])
+      setInviteEmailInput('')
+      setInviteMsg(`7-day private invite created for ${res.invite.invitedEmail}.`)
+    } catch (err) {
+      setInviteMsg(err instanceof Error ? err.message : 'Unable to create invite')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleRevokeInvite = async (id: string) => {
+    setBusy(true)
+    setInviteMsg('')
+    try {
+      await ApiClient.deleteInvite(id)
+      setInvitesList((prev) => prev.filter((x) => x.id !== id))
+      setInviteMsg('Invite removed.')
+    } catch (err) {
+      setInviteMsg(err instanceof Error ? err.message : 'Failed to revoke invite')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleCopyInviteLink = async (inv: UserInviteDTO) => {
+    try {
+      await navigator.clipboard.writeText(inv.inviteUrl)
+      setCopiedInviteId(inv.id)
+      window.setTimeout(() => setCopiedInviteId(''), 2000)
+    } catch {
+      setInviteMsg(`Invite Link: ${inv.inviteUrl}`)
+    }
   }
 
   const handleApproveUser = async (id: string, status: 'approved' | 'rejected') => {
@@ -752,6 +843,14 @@ export default function AccountView({
 
             {loginPrompt && <div class="account-feedback">{loginPrompt}</div>}
 
+            {inviteInfo && (
+              <div class={inviteInfo.valid ? 'invite-status-banner valid' : 'invite-status-banner invalid'}>
+                {inviteInfo.valid
+                  ? `Invited by ${inviteInfo.inviterName || 'a member'} • Locked to ${inviteInfo.invitedEmail} (valid until ${inviteInfo.expiresAt ? new Date(inviteInfo.expiresAt).toLocaleDateString() : '7 days'})`
+                  : `Invite unavailable (${inviteInfo.reason || 'invalid'}). Only valid invites tied to your email address are accepted.`}
+              </div>
+            )}
+
             {!otpSent ? (
               <form class="auth-input-stack" onSubmit={handleRequestOTP}>
                 <label class="auth-field">
@@ -759,6 +858,7 @@ export default function AccountView({
                   <input
                     type="email"
                     required
+                    readOnly={Boolean(inviteInfo?.valid && inviteInfo.invitedEmail)}
                     class="search-input auth-full-input"
                     placeholder="you@example.com"
                     value={email}
@@ -869,6 +969,16 @@ export default function AccountView({
             Connections &amp; IPTV
             {connectionsCount > 0 && <span class="settings-tab-badge">{connectionsCount}</span>}
           </button>
+          <button
+            type="button"
+            class={`settings-tab${activeSection === 'invites' ? ' active' : ''}`}
+            onClick={() => setActiveSection('invites')}
+          >
+            Invites
+            {invitesList.filter((x) => x.status === 'pending').length > 0 && (
+              <span class="settings-tab-badge">{invitesList.filter((x) => x.status === 'pending').length}</span>
+            )}
+          </button>
           {isAdmin && (
             <button
               type="button"
@@ -930,6 +1040,13 @@ export default function AccountView({
               ))}
             </div>
           )}
+
+          <div class="privacy-warning-card" role="note">
+            <div class="privacy-warning-title">Private Access Only — Do Not Share Publicly</div>
+            <p class="privacy-warning-copy">
+              Please do not post the StreamOS website link online, share it on social media, forums, or public group chats, or advertise our services. StreamOS is strictly private and invite-only — invite only trusted contacts directly through your account Invites tab. Public sharing may result in immediate account suspension.
+            </p>
+          </div>
         </section>
       )}
 
@@ -1155,6 +1272,97 @@ export default function AccountView({
         </div>
       )}
 
+      {/* Section 2b: Private Email-Tied Invites (7-day expiry) */}
+      {activeSection === 'invites' && (
+        <section class="account-panel">
+          <div class="settings-section-head">
+            <div class="eyebrow-tag">PRIVATE INVITATIONS • 7-DAY EXPIRY</div>
+            <h2 class="section-title">Invite a Trusted Contact</h2>
+            <div class="admin-user-sub">
+              Each invite link is permanently tied to the recipient&apos;s email address, tracks your account as the inviter, and automatically expires after 7 days.
+            </div>
+          </div>
+
+          <div class="privacy-warning-card" role="note">
+            <div class="privacy-warning-title">Confidentiality Reminder — Keep Links Private</div>
+            <p class="privacy-warning-copy">
+              Never share this website URL publicly, on social media, or in advertisements. Invites must only be sent to people you personally know using their email address below.
+            </p>
+          </div>
+
+          {user.status !== 'approved' ? (
+            <div class="pending-notice">
+              Invites unlock once your account is approved by the Master Admin.
+            </div>
+          ) : (
+            <form class="account-form" onSubmit={(e) => void handleCreateInvite(e)}>
+              <input
+                type="email"
+                required
+                class="search-input account-input"
+                placeholder="friend@example.com"
+                value={inviteEmailInput}
+                onInput={(e) => setInviteEmailInput((e.target as HTMLInputElement).value)}
+              />
+              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                {busy ? 'Creating…' : 'Create 7-Day Invite'}
+              </button>
+            </form>
+          )}
+
+          {inviteMsg && <div class="account-feedback">{inviteMsg}</div>}
+
+          <div class="admin-tracker-list">
+            {invitesList.length === 0 ? (
+              <div class="admin-user-sub">No invitations sent yet.</div>
+            ) : (
+              invitesList.map((inv) => {
+                const badgeClass =
+                  inv.status === 'accepted'
+                    ? 'online'
+                    : inv.status === 'pending'
+                      ? 'pending'
+                      : 'offline'
+                return (
+                  <div key={inv.id} class="admin-tracker-row">
+                    <div class="admin-tracker-info">
+                      <div class="admin-user-email">
+                        <span>{inv.invitedEmail}</span>
+                        <span class={`status-badge ${badgeClass}`}>{inv.status.toUpperCase()}</span>
+                      </div>
+                      <div class="admin-user-sub">
+                        Expires {new Date(inv.expiresAt).toLocaleDateString()}
+                        {isAdmin && inv.inviterEmail ? ` • Invited by ${inv.inviterEmail}` : ''}
+                        {inv.acceptedAt ? ` • Joined ${new Date(inv.acceptedAt).toLocaleDateString()}` : ''}
+                      </div>
+                    </div>
+                    <div class="admin-user-actions">
+                      {inv.status === 'pending' && (
+                        <button
+                          type="button"
+                          class="btn-secondary compact-btn"
+                          onClick={() => void handleCopyInviteLink(inv)}
+                        >
+                          {copiedInviteId === inv.id ? 'Copied!' : 'Copy Link'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        class="saved-remove-pill"
+                        disabled={busy}
+                        onClick={() => void handleRevokeInvite(inv.id)}
+                      >
+                        {inv.status === 'pending' ? 'Revoke' : 'Remove'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </section>
+      )}
+
       {/* Section 3: Master Admin Console — strictly gated & categorized */}
       {isAdmin && activeSection === 'admin' && (
         <section class="account-panel admin-panel">
@@ -1273,6 +1481,7 @@ export default function AccountView({
                         </div>
                         <div class="admin-user-sub">
                           {u.displayName || 'User'} • {u.role} • {u.authProvider}
+                          {u.invitedByEmail ? ` • Invited by ${u.invitedByEmail}` : ''}
                         </div>
                       </div>
                       <div class="admin-user-actions">
