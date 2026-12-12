@@ -110,19 +110,21 @@ func (s *Server) HandleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.Pool.Ping(r.Context()); err != nil {
 		pgStatus = "error: " + err.Error()
 	}
-	var channelCount, mediaCount int
+	var channelCount, mediaCount, hiddenEpisodesCount int
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM live_channels WHERE is_alive = TRUE AND admin_disabled = FALSE`).Scan(&channelCount)
 	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM media_items WHERE is_active = TRUE AND admin_disabled = FALSE`).Scan(&mediaCount)
+	_ = s.Pool.QueryRow(r.Context(), `SELECT COUNT(*) FROM episode_health WHERE admin_disabled = FALSE AND (is_hidden = TRUE OR health_status IN ('offline', 'deleted') OR deleted_at IS NOT NULL)`).Scan(&hiddenEpisodesCount)
 
 	traktID, _, _ := s.GetTraktCreds()
 
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":                 pgStatus == "ok",
-		"postgres":           pgStatus,
-		"cache":              s.Cache.BackendName(),
-		"liveChannelsLoaded": channelCount,
-		"mediaItemsCount":    mediaCount,
-		"supabaseEnabled":    s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
+		"ok":                  pgStatus == "ok",
+		"postgres":            pgStatus,
+		"cache":               s.Cache.BackendName(),
+		"liveChannelsLoaded":  channelCount,
+		"mediaItemsCount":     mediaCount,
+		"hiddenEpisodesCount": hiddenEpisodesCount,
+		"supabaseEnabled":     s.Cfg.SupabaseURL != "" || s.Cfg.SupabaseJWTSecret != "",
 		"tmdbEnabled":        s.Cfg.TMDBAPIKey != "",
 		"traktEnabled":       traktID != "",
 		"traktOAuthEnabled":  traktID != "",
@@ -238,6 +240,7 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 
 	var u UserDTO
 	var created time.Time
+	var isNew bool
 	err := s.Pool.QueryRow(ctx, `
 		INSERT INTO users (email, display_name, avatar_url, auth_provider, external_sub, role, status, invited_by_user_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid)
@@ -250,15 +253,18 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 			role = CASE WHEN EXCLUDED.role = 'admin' THEN 'admin' ELSE users.role END,
 			status = CASE WHEN EXCLUDED.role = 'admin' OR EXCLUDED.status = 'approved' THEN 'approved' ELSE users.status END,
 			updated_at = NOW()
-		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at, (xmax = 0)
 	`, email, displayName, avatarURL, provider, sub, role, status, inviterParam).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created, &isNew,
 	)
 	if err != nil {
 		return nil, err
 	}
 	if matchedInviteID != "" {
 		s.markInviteAccepted(ctx, matchedInviteID, u.ID)
+	}
+	if isNew && u.Status == "pending" {
+		s.notifyNewPendingAccount(ctx, u.ID, u.Email, u.DisplayName, provider)
 	}
 	u.CreatedAt = created.UTC().Format(time.RFC3339)
 
@@ -268,6 +274,33 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 	}
 	auth.SetSessionCookies(w, tok, s.Cfg.IsProd())
 	return &u, nil
+}
+
+func buildPendingAccountApprovalEmail(email, displayName, provider string) (subject, body string) {
+	namePart := strings.TrimSpace(displayName)
+	if namePart == "" {
+		namePart = "(no display name)"
+	}
+	provPart := strings.TrimSpace(provider)
+	if provPart == "" {
+		provPart = "email"
+	}
+	subject = fmt.Sprintf("New account awaiting approval: %s", email)
+	body = fmt.Sprintf(
+		"A new StreamOS account signed up and is waiting for admin approval.\n\nEmail: %s\nName: %s\nProvider: %s\n\nSign in to StreamOS -> Account -> Admin -> Users to approve or reject this account.",
+		email,
+		namePart,
+		provPart,
+	)
+	return subject, body
+}
+
+func (s *Server) notifyNewPendingAccount(ctx context.Context, userID, email, displayName, provider string) {
+	if s.Pool == nil || s.Cache == nil || email == "" {
+		return
+	}
+	title, message := buildPendingAccountApprovalEmail(email, displayName, provider)
+	s.notifyAdmin(ctx, "pending_user_approval", "info", title, message, userID, 0, 0)
 }
 
 func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {

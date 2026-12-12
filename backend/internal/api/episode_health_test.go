@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestAssembleSeasonGroupsOrdersAndLinksSiblingSeasons(t *testing.T) {
 	cur := MediaItemDTO{
@@ -103,5 +106,15 @@ func TestShouldTreatReasonAsMissing(t *testing.T) {
 		if shouldTreatReasonAsMissing(negative) {
 			t.Fatalf("expected %q NOT to trigger missing episode strike", negative)
 		}
+	}
+}
+
+func TestBuildPendingAccountApprovalEmail(t *testing.T) {
+	subj, body := buildPendingAccountApprovalEmail("newuser@example.com", "Alex", "google")
+	if !strings.Contains(subj, "newuser@example.com") {
+		t.Fatalf("expected subject to include user email, got %q", subj)
+	}
+	if !strings.Contains(body, "Alex") || !strings.Contains(body, "google") || !strings.Contains(body, "Admin -> Users") {
+		t.Fatalf("expected body to include user details and approval instructions, got %q", body)
 	}
 }

@@ -3861,20 +3861,67 @@ input:focus-visible,
   outline-offset: 2px;
 }
 
-.yt-tv-server-chips {
+.yt-tv-server-dropup {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+}
+
+.yt-tv-server-dropup-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 72px;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(12, 14, 20, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+}
+
+.yt-tv-server-dropup-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.yt-tv-server-dropup-item.active {
+  background: rgba(229, 9, 20, 0.28);
+  color: #ffffff;
+}
+
+.yt-tv-server-dropup-item:hover,
+.yt-tv-server-dropup-item:focus-visible,
+.yt-tv-server-dropup-item:focus {
+  background: #ffffff;
+  color: #0f0f0f;
+  outline: none;
 }
 
 .yt-tv-server-chip {
-  min-width: 34px;
+  min-width: 38px;
   height: 34px;
   padding: 0 9px;
   border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 4px;
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -3882,6 +3929,12 @@ input:focus-visible,
   background: rgba(255, 255, 255, 0.14);
   border: 1.5px solid rgba(255, 255, 255, 0.24);
   cursor: pointer;
+}
+
+.yt-tv-server-caret {
+  font-size: 9px;
+  opacity: 0.82;
+  line-height: 1;
 }
 
 .yt-tv-server-chip.active {
@@ -4413,6 +4466,8 @@ html.tv-mode .yt-tv-pill-btn:focus-visible,
 html.tv-mode .yt-tv-pill-btn:focus,
 html.tv-mode .yt-tv-server-chip:focus-visible,
 html.tv-mode .yt-tv-server-chip:focus,
+html.tv-mode .yt-tv-server-dropup-item:focus-visible,
+html.tv-mode .yt-tv-server-dropup-item:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
 html.tv-mode .filter-btn:focus-visible,

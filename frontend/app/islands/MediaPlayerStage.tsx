@@ -162,7 +162,9 @@ export default function MediaPlayerStage({
   const [passthroughMode, setPassthroughMode] = useState<boolean>(false)
   const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
   const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
+  const [serverDropupOpen, setServerDropupOpen] = useState<boolean>(false)
   const abrAttemptedRef = useRef<string>('')
+  const serverDropupRef = useRef<HTMLDivElement | null>(null)
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
@@ -239,6 +241,7 @@ export default function MediaPlayerStage({
 
   const updateHudVisible = (visible: boolean) => {
     setHudVisible(visible)
+    if (!visible) setServerDropupOpen(false)
     onTvHudVisibilityChange?.(visible)
   }
 
@@ -1150,27 +1153,72 @@ export default function MediaPlayerStage({
                 inTvApp && mirrors.length > 1 && onSelectMirror
                   ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
                   : []
+              const activeChip = compactChips[activeMirrorIdx] ?? compactChips[0] ?? 'S1'
               const showFullscreenBtn = Boolean(onToggleFullscreen && !inTvApp)
               if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0) return null
               return (
                 <div class="yt-controls-right">
                   {compactChips.length > 0 && (
-                    <div class="yt-tv-server-chips" role="group" aria-label="Stream server">
-                      {compactChips.map((chip, idx) => (
-                        <button
-                          key={`${chip}-${idx}`}
-                          type="button"
-                          class={`yt-tv-server-chip${idx === activeMirrorIdx ? ' active' : ''}`}
-                          aria-pressed={idx === activeMirrorIdx}
-                          aria-label={`Server ${idx + 1} (${chip})`}
-                          onClick={() => {
-                            bumpTvHud(true)
-                            onSelectMirror?.(idx)
-                          }}
-                        >
-                          {chip}
-                        </button>
-                      ))}
+                    <div
+                      ref={serverDropupRef}
+                      class="yt-tv-server-dropup"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setServerDropupOpen(false)
+                          bumpTvHud(true)
+                        }
+                      }}
+                    >
+                      {serverDropupOpen && (
+                        <div class="yt-tv-server-dropup-menu" role="menu" aria-label="Select stream server">
+                          {compactChips.map((chip, idx) => (
+                            <button
+                              key={`${chip}-${idx}`}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={idx === activeMirrorIdx}
+                              class={`yt-tv-server-dropup-item${idx === activeMirrorIdx ? ' active' : ''}`}
+                              onClick={() => {
+                                setServerDropupOpen(false)
+                                bumpTvHud(true)
+                                onSelectMirror?.(idx)
+                              }}
+                            >
+                              <span>{chip}</span>
+                              {idx === activeMirrorIdx && <span aria-hidden="true">✓</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        class={`yt-tv-server-chip active${serverDropupOpen ? ' is-open' : ''}`}
+                        aria-haspopup="menu"
+                        aria-expanded={serverDropupOpen}
+                        aria-label={`Stream server: ${activeChip}`}
+                        onClick={() => {
+                          setServerDropupOpen((prev) => {
+                            const next = !prev
+                            bumpTvHud(!next)
+                            if (next && typeof window !== 'undefined') {
+                              window.requestAnimationFrame(() => {
+                                const target = serverDropupRef.current?.querySelector<HTMLButtonElement>(
+                                  '.yt-tv-server-dropup-item.active, .yt-tv-server-dropup-item',
+                                )
+                                target?.focus()
+                              })
+                            }
+                            return next
+                          })
+                        }}
+                      >
+                        <span>{activeChip}</span>
+                        <span class="yt-tv-server-caret" aria-hidden="true">
+                          {serverDropupOpen ? '▾' : '▴'}
+                        </span>
+                      </button>
                     </div>
                   )}
                   {opts.onEnterEmbedUi && (

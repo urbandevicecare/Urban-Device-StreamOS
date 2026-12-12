@@ -76,7 +76,7 @@ func main() {
 			recoverCtx, rCancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer rCancel()
 			checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(recoverCtx)
-			restoredTransient := srv.RecoverHiddenEpisodes(recoverCtx, 150)
+			restoredTransient := srv.RecoverHiddenEpisodes(recoverCtx, 1000)
 			if checkedEps > 0 || restoredShows > 0 || restoredTransient > 0 {
 				log.Printf("[health-recovery] checked=%d restored_episodes=%d restored_transient=%d restored_shows=%d",
 					checkedEps, restoredEps, restoredTransient, restoredShows)

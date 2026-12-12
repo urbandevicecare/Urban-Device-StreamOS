@@ -1090,7 +1090,7 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		  AND eh.admin_disabled = FALSE
 		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted') OR eh.deleted_at IS NOT NULL)
 		ORDER BY eh.last_checked_at DESC
-		LIMIT 200
+		LIMIT 1000
 	`)
 	if err == nil {
 		var list []hiddenRow
@@ -1154,7 +1154,7 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		  AND admin_disabled = FALSE
 		  AND (is_active = FALSE OR health_status IN ('offline', 'deleted'))
 		  AND detail_url <> ''
-		LIMIT 50
+		LIMIT 200
 	`)
 	if sErr == nil {
 		type showRow struct {
