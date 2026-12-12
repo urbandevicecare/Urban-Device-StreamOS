@@ -66,3 +66,55 @@ func TestBuildFFmpegABRArgsContainsMultiBitrateLadder(t *testing.T) {
 		}
 	}
 }
+
+func TestParseXtreamCredentialsFromM3UURL(t *testing.T) {
+	host, user, pass, ok := ParseXtreamCredentialsFromM3UURL("http://cf.business-cloud-8.ru/get.php?username=1e5ac5a7431c&password=025eebaab3&type=m3u_plus&output=ts")
+	if !ok {
+		t.Fatalf("expected SkyCast get.php URL to parse into Xtream credentials")
+	}
+	if host != "http://cf.business-cloud-8.ru" || user != "1e5ac5a7431c" || pass != "025eebaab3" {
+		t.Fatalf("unexpected parsed Xtream values: host=%q user=%q pass=%q", host, user, pass)
+	}
+	if _, _, _, ok := ParseXtreamCredentialsFromM3UURL("http://127.0.0.1/get.php?username=a&password=b"); ok {
+		t.Fatalf("expected loopback get.php URL rejected by SSRF guard")
+	}
+	if _, _, _, ok := ParseXtreamCredentialsFromM3UURL("https://example.com/playlist.m3u"); ok {
+		t.Fatalf("expected plain .m3u URL not mistaken for Xtream get.php")
+	}
+}
+
+func TestSelectCuratedXtreamCategoriesFiltersAdultAndPrioritizesEnglish(t *testing.T) {
+	cats := []xtreamCategory{
+		{CategoryID: "1", CategoryName: "XXX Adult 18+"},
+		{CategoryID: "2", CategoryName: "FR| GENERAL"},
+		{CategoryID: "3", CategoryName: "UK| SPORT 4K"},
+		{CategoryID: "4", CategoryName: "EPL PREMIER LEAGUE"},
+	}
+	selected := SelectCuratedXtreamCategories(cats, false, 6)
+	if len(selected) != 2 {
+		t.Fatalf("expected 2 prioritized English/Sport categories, got %d: %+v", len(selected), selected)
+	}
+	if selected[0].CategoryID != "3" || selected[1].CategoryID != "4" {
+		t.Fatalf("unexpected selected categories: %+v", selected)
+	}
+}
+
+func TestBuildViuEndpointsAndResolveBestLink(t *testing.T) {
+	if got := BuildViuEndpoint("live", 42, 0, 0, "tok123"); got != "https://api.viu.rs/api/4/live-tv/links/42/tok123" {
+		t.Fatalf("unexpected Viu live URL: %q", got)
+	}
+	if got := BuildViuEndpoint("movie", 99, 0, 0, "tok123"); got != "https://api.viu.rs/api/4/movie/links/99/tok123" {
+		t.Fatalf("unexpected Viu movie URL: %q", got)
+	}
+	if got := BuildViuEndpoint("series", 77, 2, 5, "tok123"); got != "https://api.viu.rs/api/4/series/links/77/2/5/tok123" {
+		t.Fatalf("unexpected Viu series URL: %q", got)
+	}
+	u, st := PickBestViuVideoLink("", "https://cdn.viu.rs/v/uhd.m3u8", "https://cdn.viu.rs/v/sd.mp4")
+	if u != "https://cdn.viu.rs/v/uhd.m3u8" || st != "hls" {
+		t.Fatalf("unexpected PickBestViuVideoLink: url=%q type=%q", u, st)
+	}
+	u2, st2 := PickBestViuVideoLink("https://cdn.viu.rs/v/hd.mp4", "", "https://cdn.viu.rs/v/sd.mp4")
+	if u2 != "https://cdn.viu.rs/v/hd.mp4" || st2 != "direct_url" {
+		t.Fatalf("unexpected PickBestViuVideoLink MP4: url=%q type=%q", u2, st2)
+	}
+}

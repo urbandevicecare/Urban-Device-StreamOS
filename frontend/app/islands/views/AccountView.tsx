@@ -87,7 +87,7 @@ export default function AccountView({
 
   // Private per-user BYO IPTV (M3U / Xtream Codes)
   const [iptvSources, setIptvSources] = useState<UserIPTVSourceDTO[]>([])
-  const [iptvKind, setIptvKind] = useState<'xtream' | 'm3u'>('xtream')
+  const [iptvKind, setIptvKind] = useState<'xtream' | 'm3u' | 'viu'>('xtream')
   const [iptvLabel, setIptvLabel] = useState('')
   const [iptvM3uUrl, setIptvM3uUrl] = useState('')
   const [iptvHost, setIptvHost] = useState('')
@@ -583,13 +583,14 @@ export default function AccountView({
     setBusy(true)
     setIptvMsg('')
     try {
+      const defaultLabel = iptvKind === 'viu' ? 'My Viu Account' : iptvKind === 'xtream' ? 'My Xtream IPTV' : 'My M3U IPTV'
       const res = await ApiClient.addUserIPTVSource({
-        label: iptvLabel.trim() || (iptvKind === 'xtream' ? 'My Xtream IPTV' : 'My M3U IPTV'),
+        label: iptvLabel.trim() || defaultLabel,
         sourceKind: iptvKind,
         m3uUrl: iptvKind === 'm3u' ? iptvM3uUrl.trim() : undefined,
         xtreamHost: iptvKind === 'xtream' ? iptvHost.trim() : undefined,
-        xtreamUsername: iptvKind === 'xtream' ? iptvUser.trim() : undefined,
-        xtreamPassword: iptvKind === 'xtream' ? iptvPass.trim() : undefined,
+        xtreamUsername: iptvKind === 'xtream' || iptvKind === 'viu' ? iptvUser.trim() : undefined,
+        xtreamPassword: iptvKind === 'xtream' || iptvKind === 'viu' ? iptvPass.trim() : undefined,
       })
       setIptvSources((prev) => [res.source, ...prev])
       setIptvM3uUrl('')
@@ -920,13 +921,13 @@ export default function AccountView({
               </div>
             )}
 
-            {/* Private Per-User IPTV (BYO M3U / Xtream Codes merged directly into Live TV & VOD) */}
+            {/* Private Per-User IPTV & Viu (SkyCast / Xtream / M3U / Viu merged directly into Live TV & VOD) */}
             <div class="admin-subcard">
               <div class="trakt-connect-head">
                 <div>
-                  <h3 class="admin-card-title">Private IPTV Account (M3U / Xtream)</h3>
+                  <h3 class="admin-card-title">Private IPTV &amp; Viu Accounts (SkyCast / Xtream / M3U / Viu)</h3>
                   <div class="admin-user-sub">
-                    Connect your own M3U link or Xtream login to merge live channels and VOD directly into Live TV, Movies &amp; Series for your account only.
+                    Connect your SkyCast, Xtream, M3U, or Viu account to merge live channels, movies, and series directly into Live TV, Movies &amp; Series for your account only.
                   </div>
                 </div>
                 <div class="admin-sync-actions">
@@ -935,7 +936,7 @@ export default function AccountView({
                     class={iptvKind === 'xtream' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
                     onClick={() => setIptvKind('xtream')}
                   >
-                    Xtream Login
+                    Xtream / SkyCast
                   </button>
                   <button
                     type="button"
@@ -944,6 +945,13 @@ export default function AccountView({
                   >
                     M3U URL
                   </button>
+                  <button
+                    type="button"
+                    class={iptvKind === 'viu' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                    onClick={() => setIptvKind('viu')}
+                  >
+                    Viu Account
+                  </button>
                 </div>
               </div>
 
@@ -951,7 +959,7 @@ export default function AccountView({
                 <input
                   type="text"
                   class="admin-input"
-                  placeholder="Label (e.g. SkyCast)"
+                  placeholder={iptvKind === 'viu' ? 'Label (e.g. My Viu)' : 'Label (e.g. SkyCast)'}
                   value={iptvLabel}
                   onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
                 />
@@ -982,18 +990,37 @@ export default function AccountView({
                       required
                     />
                   </>
+                ) : iptvKind === 'viu' ? (
+                  <>
+                    <input
+                      type="text"
+                      class="admin-input"
+                      placeholder="Viu Username / Email"
+                      value={iptvUser}
+                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                    <input
+                      type="password"
+                      class="admin-input"
+                      placeholder="Viu Password"
+                      value={iptvPass}
+                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </>
                 ) : (
                   <input
                     type="url"
                     class="admin-input"
-                    placeholder="https://.../get.php?...&type=m3u_plus"
+                    placeholder="https://.../get.php?... (SkyCast & M3U URLs auto-detected)"
                     value={iptvM3uUrl}
                     onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
                     required
                   />
                 )}
                 <button type="submit" class="btn-primary compact-btn" disabled={busy}>
-                  {busy ? 'Connecting…' : 'Connect & Merge IPTV'}
+                  {busy ? 'Connecting…' : iptvKind === 'viu' ? 'Connect & Merge Viu' : 'Connect & Merge IPTV'}
                 </button>
               </form>
 
@@ -1002,11 +1029,16 @@ export default function AccountView({
                   {iptvSources.map((src) => (
                     <div key={src.id} class="admin-tracker-row">
                       <div>
-                        <div class="admin-user-email">{src.label}</div>
+                        <div class="admin-user-email">
+                          <span>{src.label}</span>{' '}
+                          <span class="status-badge online">{String(src.sourceKind || 'iptv').toUpperCase()}</span>
+                        </div>
                         <div class="admin-user-sub">
-                          {src.sourceKind === 'xtream'
-                            ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
-                            : `M3U • ${src.m3uUrl}`}
+                          {src.sourceKind === 'viu'
+                            ? `Viu • ${src.xtreamUsername || 'Connected'}`
+                            : src.sourceKind === 'xtream'
+                              ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
+                              : `M3U • ${src.m3uUrl}`}
                         </div>
                       </div>
                       <button

@@ -808,7 +808,10 @@ export default function BrowseApp({
   const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
     const mediaId = item?.id ?? data.mediaItemId
     const apiItemHint = (item ?? (mediaId ? byId(mediaId) : undefined)) as ApiMediaItem | undefined
-    const isPrivateIPTV = apiItemHint?.provider === 'iptv' || Boolean(data.streamUrl?.startsWith('/api/v1/user/iptv/'))
+    const isPrivateIPTV =
+      apiItemHint?.provider === 'iptv' ||
+      Boolean(data.streamUrl?.startsWith('/api/v1/user/iptv/')) ||
+      Boolean(data.streamUrl?.startsWith('/api/v1/user/viu/'))
     if (!data.channelId && !isPrivateIPTV && mediaId && typeof window !== 'undefined') {
       setWatchPrefs((prev) => {
         const next = item ? recordTitleWatch(prev, item) : prev

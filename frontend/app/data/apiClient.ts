@@ -4,7 +4,7 @@ import type { SkipIntervalDTO } from './skipTimes'
 export interface UserIPTVSourceDTO {
   id: string
   label: string
-  sourceKind: 'm3u' | 'xtream' | string
+  sourceKind: 'm3u' | 'xtream' | 'viu' | string
   m3uUrl?: string
   xtreamHost?: string
   xtreamUsername?: string
@@ -907,7 +907,7 @@ export const ApiClient = {
     apiFetch<{ ok: boolean; sources: UserIPTVSourceDTO[] }>('/api/v1/user/iptv/sources'),
   addUserIPTVSource: (payload: {
     label: string
-    sourceKind: 'm3u' | 'xtream'
+    sourceKind: 'm3u' | 'xtream' | 'viu'
     m3uUrl?: string
     xtreamHost?: string
     xtreamUsername?: string
@@ -921,6 +921,10 @@ export const ApiClient = {
     apiFetch<{ ok: boolean }>(`/api/v1/user/iptv/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getUserIPTVPlaylist: () =>
     apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>('/api/v1/user/iptv/playlist'),
+  resolveViuPlay: (playPath: string) => {
+    const sep = playPath.includes('?') ? '&' : '?'
+    return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
+  },
   startABRStream: (url: string, referer?: string) =>
     apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {
       method: 'POST',

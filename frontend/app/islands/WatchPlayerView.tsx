@@ -146,9 +146,14 @@ export default function WatchPlayerView({
       !initial.channelId && initMid && initial.resumeSeconds === undefined
         ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
         : (initial.resumeSeconds ?? 0)
-    const initBasePayload = initResumeSec > 0 ? { ...initial, resumeSeconds: initResumeSec } : initial
+    const isLazyViu = Boolean(initial.streamUrl?.startsWith('/api/v1/user/viu/play'))
+    const initBasePayload = isLazyViu
+      ? { ...initial, resumeSeconds: initResumeSec > 0 ? initResumeSec : initial.resumeSeconds, streamUrl: undefined, mirrors: undefined }
+      : initResumeSec > 0
+        ? { ...initial, resumeSeconds: initResumeSec }
+        : initial
     const initChannelMirrors =
-      initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
+      !isLazyViu && initial.channelId && initial.streamUrl && (!initial.mirrors || initial.mirrors.length <= 1)
         ? buildLiveChannelMirrors(
             liveChannels.find((c) => c.id === initial.channelId) ?? {
               id: initial.channelId,
@@ -158,8 +163,9 @@ export default function WatchPlayerView({
             liveChannels,
           )
         : null
-    const resolvedMirrors =
-      initChannelMirrors && initChannelMirrors.mirrors.length > 0
+    const resolvedMirrors = isLazyViu
+      ? []
+      : initChannelMirrors && initChannelMirrors.mirrors.length > 0
         ? initChannelMirrors.mirrors
         : initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : [])
     setPlayerState(
@@ -178,6 +184,41 @@ export default function WatchPlayerView({
     setWaitingRoom(null)
     retriedAhRef.current = false
     autoSwitchedFromIdxRef.current = null
+
+    // Resolve private Viu channel/VOD/series play URLs lazily on playback start
+    if (initial.streamUrl && initial.streamUrl.startsWith('/api/v1/user/viu/play')) {
+      let cancelled = false
+      const run = async () => {
+        setResolving(true)
+        try {
+          const res = await ApiClient.resolveViuPlay(initial.streamUrl!)
+          if (cancelled) return
+          if (res.ok && res.streamUrl) {
+            const st = res.sourceType === 'hls' ? 'hls' : 'direct_url'
+            setMirrors([res.streamUrl])
+            setMirrorTypes([st])
+            setActiveMirrorIdx(0)
+            setPlayerState((prev) => ({
+              ...prev,
+              streamUrl: res.streamUrl,
+              sourceType: st,
+              mirrors: [res.streamUrl],
+            }))
+            setResolving(false)
+            return
+          }
+        } catch (err) {
+          if (!cancelled) {
+            setErrorMsg(err instanceof Error ? err.message : 'Unable to load Viu stream.')
+          }
+        }
+        if (!cancelled) setResolving(false)
+      }
+      void run()
+      return () => {
+        cancelled = true
+      }
+    }
 
     // Resolve Sports Replays, Live Fixtures, & Multi-Server Highlights in parallel
     // Priority: Direct AD-FREE MP4/HLS (backend or TV residential hub) -> Sandboxed Embed fallback

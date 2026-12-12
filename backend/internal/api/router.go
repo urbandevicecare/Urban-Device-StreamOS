@@ -35,12 +35,14 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("POST /api/v1/stream/abr/start", s.HandleABRStart)
 	mux.HandleFunc("GET /api/v1/stream/abr/{sessionId}/{file...}", s.HandleABRServeFile)
 
-	// Private Per-User IPTV (BYO M3U / Xtream Codes, strictly isolated per account)
+	// Private Per-User IPTV & Viu (BYO M3U / Xtream / SkyCast / Viu, strictly isolated per account)
 	mux.Handle("GET /api/v1/user/iptv/sources", auth.RequireAuth(http.HandlerFunc(s.HandleListUserIPTVSources)))
 	mux.Handle("POST /api/v1/user/iptv/sources", auth.RequireAuth(http.HandlerFunc(s.HandleAddUserIPTVSource)))
 	mux.Handle("DELETE /api/v1/user/iptv/sources/{id}", auth.RequireAuth(http.HandlerFunc(s.HandleDeleteUserIPTVSource)))
 	mux.Handle("GET /api/v1/user/iptv/playlist", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserIPTVPlaylist)))
 	mux.HandleFunc("GET /api/v1/user/iptv/stream", s.HandleUserIPTVStream)
+	mux.Handle("GET /api/v1/user/viu/play", auth.RequireAuth(http.HandlerFunc(s.HandleViuPlayResolve)))
+	mux.Handle("GET /api/v1/user/viu/seasons/{code}", auth.RequireAuth(http.HandlerFunc(s.HandleViuSeriesSeasons)))
 
 	// Watch History, Lists & Recommendations
 	mux.Handle("POST /api/v1/history/progress", auth.RequireApproved(http.HandlerFunc(s.HandleHistoryProgress)))
