@@ -11,7 +11,11 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
-import { buildHlsPlayerConfig, decideHlsFatalRecovery } from '../data/hlsConfig'
+import {
+  buildHlsPlayerConfig,
+  decideHlsFatalRecovery,
+  shouldIgnoreSpuriousMediaElementError,
+} from '../data/hlsConfig'
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
@@ -190,6 +194,8 @@ export default function MediaPlayerStage({
   serverLockedRef.current = Boolean(serverLocked)
   const canAutoSwitchRef = useRef<boolean>(Boolean(canAutoSwitch))
   canAutoSwitchRef.current = Boolean(canAutoSwitch)
+  const tearingDownRef = useRef<boolean>(false)
+  const hlsManagedRef = useRef<boolean>(false)
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
 
@@ -742,6 +748,8 @@ export default function MediaPlayerStage({
     userPausedRef.current = false
     userMutedRef.current = false
     endedTriggeredRef.current = false
+    tearingDownRef.current = false
+    hlsManagedRef.current = false
     clearWatchdog()
     const video = videoRef.current
     const url = abrFallbackUrl || playerData?.streamUrl
@@ -810,6 +818,7 @@ export default function MediaPlayerStage({
             const hls = new Hls(buildHlsPlayerConfig({ isLive: isLiveChannel, isTV: tvMode }))
             let networkRecoveries = 0
             let mediaRecoveries = 0
+            hlsManagedRef.current = true
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -889,6 +898,12 @@ export default function MediaPlayerStage({
                     })
                   return
                 }
+                if (canAutoSwitchRef.current && !serverLockedRef.current) {
+                  clearWatchdog()
+                  setStreamErr('')
+                  reportFailedOnce(detail, url)
+                  return
+                }
                 setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
                 reportFailedOnce(detail, url)
               },
@@ -914,6 +929,8 @@ export default function MediaPlayerStage({
     return () => {
       flushVideoOnLeave()
       cancelled = true
+      tearingDownRef.current = true
+      hlsManagedRef.current = false
       clearWatchdog()
       if (retryTimer !== null) {
         window.clearTimeout(retryTimer)
@@ -1453,7 +1470,20 @@ export default function MediaPlayerStage({
           onProgress={syncVideoState}
           onVolumeChange={syncVideoState}
           onError={() => {
-            const codeStr = mapMediaErrorCode(videoRef.current?.error?.code)
+            const vEl = videoRef.current
+            const errCode = vEl?.error?.code
+            const hasSrc = Boolean(vEl?.getAttribute('src') || vEl?.currentSrc)
+            if (
+              shouldIgnoreSpuriousMediaElementError({
+                tearingDown: tearingDownRef.current,
+                hasSrc,
+                isHlsManaged: hlsManagedRef.current,
+                mediaErrorCode: errCode,
+              })
+            ) {
+              return
+            }
+            const codeStr = mapMediaErrorCode(errCode)
             const rawUrl = playerData?.streamUrl ?? ''
             if (
               codeStr === 'MEDIA_ERR_SRC_NOT_SUPPORTED' &&
@@ -1479,6 +1509,12 @@ export default function MediaPlayerStage({
                   setStreamErr(`Unable to load video stream (${codeStr}).`)
                   reportFailedOnce(codeStr, activeUrl)
                 })
+              return
+            }
+            if (canAutoSwitchRef.current && !serverLockedRef.current) {
+              clearWatchdog()
+              setStreamErr('')
+              reportFailedOnce(codeStr, activeUrl)
               return
             }
             setStreamErr(`Unable to load video stream (${codeStr}).`)

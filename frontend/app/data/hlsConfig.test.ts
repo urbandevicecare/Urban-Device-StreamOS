@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildHlsPlayerConfig, decideHlsFatalRecovery } from './hlsConfig.ts'
+import {
+  buildHlsPlayerConfig,
+  decideHlsFatalRecovery,
+  shouldIgnoreSpuriousMediaElementError,
+} from './hlsConfig.ts'
 
 test('buildHlsPlayerConfig configures 20-25s live-delay buffer, TV headroom, and retry limits', () => {
   const desktopLive = buildHlsPlayerConfig({ isLive: true, isTV: false })
@@ -55,5 +59,24 @@ test('decideHlsFatalRecovery bounds network retries, aborts on HTTP 403/404, and
   assert.deepEqual(
     decideHlsFatalRecovery({ errorType: 'mediaError', networkRecoveries: 0, mediaRecoveries: 2 }),
     { action: 'fail', delayMs: 0 },
+  )
+})
+
+test('shouldIgnoreSpuriousMediaElementError ignores teardown, empty-src, and untyped MSE errors', () => {
+  assert.equal(
+    shouldIgnoreSpuriousMediaElementError({ tearingDown: true, hasSrc: true, isHlsManaged: false, mediaErrorCode: 4 }),
+    true,
+  )
+  assert.equal(
+    shouldIgnoreSpuriousMediaElementError({ tearingDown: false, hasSrc: false, isHlsManaged: false, mediaErrorCode: 4 }),
+    true,
+  )
+  assert.equal(
+    shouldIgnoreSpuriousMediaElementError({ tearingDown: false, hasSrc: true, isHlsManaged: true, mediaErrorCode: 0 }),
+    true,
+  )
+  assert.equal(
+    shouldIgnoreSpuriousMediaElementError({ tearingDown: false, hasSrc: true, isHlsManaged: false, mediaErrorCode: 4 }),
+    false,
   )
 })

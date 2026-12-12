@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1793,6 +1794,54 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 	return item, seasons, true
 }
 
+func selectUpstreamIPTVUserAgent(upstreamURL string) string {
+	lower := strings.ToLower(upstreamURL)
+	if strings.Contains(lower, "viu.") || strings.Contains(lower, "/viu-") || strings.Contains(lower, "rougecdn") {
+		return viuUserAgent
+	}
+	return "VLC/3.0.18 LibVLC/3.0.18"
+}
+
+func doProxyIPTVUpstream(ctx context.Context, client *http.Client, method, upstreamURL, rangeHdr, ifRangeHdr string) (*http.Response, error) {
+	maxAttempts := 1
+	if method == http.MethodGet || method == http.MethodHead {
+		maxAttempts = 2
+	}
+	ua := selectUpstreamIPTVUserAgent(upstreamURL)
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		req, err := http.NewRequestWithContext(ctx, method, upstreamURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", ua)
+		req.Header.Set("Accept", "*/*")
+		if rangeHdr != "" {
+			req.Header.Set("Range", rangeHdr)
+		}
+		if ifRangeHdr != "" {
+			req.Header.Set("If-Range", ifRangeHdr)
+		}
+		if attempt > 0 {
+			req.Close = true
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			if attempt+1 < maxAttempts && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				resp.Body.Close()
+				continue
+			}
+			return resp, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
+}
+
 func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 	upstreamURL := strings.TrimSpace(r.URL.Query().Get("url"))
 	referer := strings.TrimSpace(r.URL.Query().Get("ref"))
@@ -1804,26 +1853,13 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL, nil)
+	resp, err := doProxyIPTVUpstream(r.Context(), streamProxyClient, r.Method, upstreamURL, r.Header.Get("Range"), r.Header.Get("If-Range"))
 	if err != nil {
-		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_stream_url"})
-		return
-	}
-	if strings.Contains(strings.ToLower(upstreamURL), "viu.") {
-		req.Header.Set("User-Agent", viuUserAgent)
-	} else {
-		req.Header.Set("User-Agent", "VLC/3.0.18 LibVLC/3.0.18")
-	}
-	req.Header.Set("Accept", "*/*")
-	if rng := r.Header.Get("Range"); rng != "" {
-		req.Header.Set("Range", rng)
-	}
-	if ifRng := r.Header.Get("If-Range"); ifRng != "" {
-		req.Header.Set("If-Range", ifRng)
-	}
-
-	resp, err := streamProxyClient.Do(req)
-	if err != nil {
+		var uErr *url.Error
+		if errors.As(err, &uErr) && uErr.Timeout() {
+			auth.WriteJSON(w, http.StatusGatewayTimeout, map[string]any{"ok": false, "error": "upstream_iptv_timeout"})
+			return
+		}
 		auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "upstream_iptv_error"})
 		return
 	}

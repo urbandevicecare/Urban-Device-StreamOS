@@ -89,3 +89,19 @@ export function decideHlsFatalRecovery(opts: HlsRecoveryInput): HlsRecoveryDecis
 
   return { action: 'fail', delayMs: 0 }
 }
+
+/**
+ * Filters out spurious HTMLVideoElement error events emitted during HLS teardown,
+ * empty-src resets, or MSE blob attachment when hls.js already manages retries/errors.
+ */
+export function shouldIgnoreSpuriousMediaElementError(opts: {
+  tearingDown: boolean
+  hasSrc: boolean
+  isHlsManaged: boolean
+  mediaErrorCode?: number
+}): boolean {
+  if (opts.tearingDown) return true
+  if (!opts.hasSrc) return true
+  if (opts.isHlsManaged && !opts.mediaErrorCode) return true
+  return false
+}

@@ -224,3 +224,12 @@ func TestConsolidateAndPrioritizePrivateItemsDeduplicates(t *testing.T) {
 		t.Fatalf("expected Viu popular sports channel first with 2 mirrors, got %+v", live)
 	}
 }
+
+func TestSelectUpstreamIPTVUserAgent(t *testing.T) {
+	if ua := selectUpstreamIPTVUserAgent("https://eu4-l.rougecdn.com/live/viu-56340/tok/8798.m3u8"); ua != viuUserAgent {
+		t.Fatalf("expected Viu user-agent for rougecdn/viu CDN, got %q", ua)
+	}
+	if ua := selectUpstreamIPTVUserAgent("http://cf.business-cloud-8.ru/live/u/p/123.m3u8"); !strings.Contains(ua, "VLC/") {
+		t.Fatalf("expected VLC user-agent for generic Xtream host, got %q", ua)
+	}
+}
