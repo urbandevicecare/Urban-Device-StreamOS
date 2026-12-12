@@ -16,8 +16,8 @@ export function isPrivateAccountItem(item: TitleItem): boolean {
   return prov === 'iptv' || item.id.startsWith('iptv_') || item.id.startsWith('viu_')
 }
 
-export function normalizeCatalogTitle(title: string): string {
-  let s = title.toLowerCase().trim()
+export function normalizeCatalogTitle(title = ''): string {
+  let s = (title || '').toLowerCase().trim()
   let prev = ''
   while (s !== prev) {
     prev = s
@@ -33,13 +33,14 @@ export function normalizeCatalogTitle(title: string): string {
   return s
 }
 
-export function cleanDisplayTitle(title: string): string {
-  const cleaned = title
+export function cleanDisplayTitle(title = ''): string {
+  const safe = title || ''
+  const cleaned = safe
     .replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top)\s*[-|:]\s*/i, '')
     .replace(/[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|eng|us|uk|en)[^\]\)]*[\])]/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-  return cleaned || title.trim()
+  return cleaned || safe.trim()
 }
 
 export function deduplicateCatalogItems<T extends ApiMediaItem>(items: readonly T[]): T[] {
@@ -236,6 +237,7 @@ export function interleaveAllSources<T extends TitleItem>(items: T[]): T[] {
 }
 
 export function matchesGenreKeywords(item: TitleItem, keywords: string[]): boolean {
-  const haystack = `${item.genres.join(' ')} ${item.badge} ${item.desc}`.toLowerCase()
+  const genresText = Array.isArray(item.genres) ? item.genres.join(' ') : ''
+  const haystack = `${genresText} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
   return keywords.some((kw) => haystack.includes(kw.toLowerCase()))
 }

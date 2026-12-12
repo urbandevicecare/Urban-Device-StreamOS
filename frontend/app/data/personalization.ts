@@ -58,7 +58,7 @@ export function recordTitleWatch(prefs: WatchPrefs, item: TitleItem): WatchPrefs
     leagueCounts: { ...prefs.leagueCounts },
     originCounts: { ...prefs.originCounts },
   }
-  for (const g of item.genres) {
+  for (const g of item.genres ?? []) {
     next.genreCounts[g] = (next.genreCounts[g] ?? 0) + 1
   }
   next.originCounts[item.origin] = (next.originCounts[item.origin] ?? 0) + 1
@@ -100,7 +100,7 @@ export function computeTasteProfile(
     const item = catalog.find((t) => t.id === id)
     if (!item) continue
     const weight = continueWatching.some((c) => c.id === id) ? 2 : 1
-    for (const g of item.genres) {
+    for (const g of item.genres ?? []) {
       genreScores[g] = (genreScores[g] ?? 0) + weight
     }
     originScores[item.origin] = (originScores[item.origin] ?? 0) + weight
@@ -183,7 +183,7 @@ export function balanceAnimeProviders<T extends { provider?: string; studio?: st
 export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile): number {
   let score = 0
   for (let i = 0; i < profile.topGenres.length; i++) {
-    if (item.genres.includes(profile.topGenres[i])) {
+    if ((item.genres ?? []).includes(profile.topGenres[i])) {
       score += 3 - i
     }
   }

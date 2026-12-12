@@ -53,7 +53,7 @@ export default function AnimeView({
   const filtered = balanceAnimeProviders(
     animeAll.filter((item) => {
       if (format !== 'all' && item.format !== format) return false
-      if (mood !== 'All' && !item.genres.includes(mood)) return false
+      if (mood !== 'All' && !(item.genres ?? []).includes(mood)) return false
       return true
     }),
   )
@@ -77,7 +77,7 @@ export default function AnimeView({
           <div class="anime-split-info">
             <div class="hero-badge-row">
               <span class="badge-tag">{spotlightBadge}</span>
-              <span class="badge-genre">{spotlight.genres.join(' • ').toUpperCase()}</span>
+              <span class="badge-genre">{(spotlight.genres ?? []).join(' • ').toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{spotlight.title}</h1>
             <div class="hero-meta">

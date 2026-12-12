@@ -81,7 +81,7 @@ export default function SeriesView({
           <div class="series-showcase-content">
             <div class="hero-badge-row">
               <span class="badge-tag">BINGE PICK FOR YOU</span>
-              <span class="badge-genre">{featured.genres.join(' • ').toUpperCase()}</span>
+              <span class="badge-genre">{(featured.genres ?? []).join(' • ').toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{featured.title}</h1>
             <div class="hero-meta">

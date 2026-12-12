@@ -713,12 +713,14 @@ func SearchViuCatalog(ctx context.Context, token, query string) []PrivateIPTVIte
 	if q == "" || tok == "" {
 		return nil
 	}
-	raw, err := doViuRequest(ctx, http.MethodPost, fmt.Sprintf("%s/api/4/search/%s", viuAPIBase, url.PathEscape(tok)), map[string]string{
+	searchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	raw, err := doViuRequest(searchCtx, http.MethodPost, fmt.Sprintf("%s/api/4/search/%s", viuAPIBase, url.PathEscape(tok)), map[string]string{
 		"keyword": q,
 		"search":  q,
 	})
 	if err != nil {
-		raw, err = doViuRequest(ctx, http.MethodGet, fmt.Sprintf("%s/api/4/search/%s/%s", viuAPIBase, url.PathEscape(q), url.PathEscape(tok)), nil)
+		raw, err = doViuRequest(searchCtx, http.MethodGet, fmt.Sprintf("%s/api/4/search/%s/%s", viuAPIBase, url.PathEscape(q), url.PathEscape(tok)), nil)
 		if err != nil {
 			return nil
 		}

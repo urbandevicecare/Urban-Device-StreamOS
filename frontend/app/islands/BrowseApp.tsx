@@ -319,8 +319,8 @@ export default function BrowseApp({
             episodeTitle: v.name,
             sourceType: m.sourceType,
             url: m.streamUrl,
-            label: m.label,
-            quality: m.label.toLowerCase().includes('4k') ? '4K' : 'HD',
+            label: m.label || 'Server',
+            quality: (m.label ?? '').toLowerCase().includes('4k') ? '4K' : 'HD',
           }))
         : [
             {
@@ -328,11 +328,11 @@ export default function BrowseApp({
               mediaItemId: v.id,
               season: 1,
               episode: 1,
-              episodeTitle: v.name,
+              episodeTitle: v.name || 'Stream',
               sourceType: v.sourceType,
               url: v.streamUrl,
               label: v.provider === 'viu' ? 'Viu' : v.provider === 'xtream' ? 'SkyCast' : 'Private IPTV',
-              quality: v.name.toLowerCase().includes('4k') ? '4K' : 'HD',
+              quality: (v.name ?? '').toLowerCase().includes('4k') ? '4K' : 'HD',
             },
           ]
     const has4kMirror = mirrorSources.some((s) => s.quality === '4K' || s.label.toLowerCase().includes('4k'))
@@ -362,10 +362,12 @@ export default function BrowseApp({
     }
   }
 
-  const mapPrivateChannelToLive = (ch: PrivateIPTVItemDTO, idx: number): LiveChannelDTO => ({
-    id: ch.id,
-    name: ch.name,
-    logoText: ch.name.slice(0, 3).toUpperCase(),
+  const mapPrivateChannelToLive = (ch: PrivateIPTVItemDTO, idx: number): LiveChannelDTO => {
+    const chName = ch.name || 'Live Channel'
+    return {
+      id: ch.id,
+      name: chName,
+      logoText: chName.slice(0, 3).toUpperCase(),
     logoClass: 'c-blue',
     category: mapIptvGroupToChannelCategory(ch.groupTitle || ''),
     dot: (ch.groupTitle || '').toLowerCase() === 'news' ? 'red' : 'green',
@@ -381,7 +383,8 @@ export default function BrowseApp({
     nowEnd: ch.nowEnd,
     nowProgressPct: ch.nowProgressPct,
     mirrors: ch.mirrors,
-  })
+    }
+  }
 
   const mapPrivateIPTVToState = (live: PrivateIPTVItemDTO[], vod: PrivateIPTVItemDTO[], epgRows?: EpgRowDTO[]) => {
     setPrivateIptvLive(live.map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
@@ -430,7 +433,7 @@ export default function BrowseApp({
     }
   }
 
-  const refreshBackendCatalog = async () => {
+  const refreshBackendCatalog = async (hasApprovedUser = false) => {
     try {
       const [catRes, chRes, epgRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
@@ -465,7 +468,7 @@ export default function BrowseApp({
         if (Array.isArray(replaysRes.fixtures)) setMatchFixtures(replaysRes.fixtures)
         if (Array.isArray(replaysRes.leagues)) setReplayLeagues(replaysRes.leagues)
       }
-      if (currentUser && currentUser.status !== 'rejected') {
+      if (hasApprovedUser || (currentUser && currentUser.status !== 'rejected')) {
         await refreshPrivateIPTV()
       }
     } catch {
@@ -508,6 +511,9 @@ export default function BrowseApp({
     }
     const onPopState = () => {
       const next = navFromPath(window.location.pathname)
+      setActiveWatch(null)
+      setSearchOpen(false)
+      setSearchQuery('')
       setNav(next)
       if (next === 'mylist') {
         void refreshUserLists()
@@ -548,7 +554,7 @@ export default function BrowseApp({
         if (me.authenticated && me.user) {
           await syncUserState(me.user)
           if (me.user.status === 'approved') {
-            await refreshBackendCatalog()
+            await refreshBackendCatalog(true)
           }
         }
       } catch {
@@ -559,15 +565,8 @@ export default function BrowseApp({
     }
     void init()
     const liveFixturePoll = window.setInterval(() => {
-      if (nav === 'all' || nav === 'sports' || nav === 'channels') {
-        void refreshSportsReplays(false)
-      }
+      void refreshSportsReplays(false)
     }, 60000)
-    return () => {
-      window.removeEventListener('popstate', onPopState)
-      window.removeEventListener('pageshow', onPageShow)
-      window.clearInterval(liveFixturePoll)
-    }
 
     // Auto-refresh Live TV & "ON NOW" EPG every 90s so program rollovers stay current
     const epgRefreshTimer = window.setInterval(() => {
@@ -587,6 +586,7 @@ export default function BrowseApp({
     return () => {
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
+      window.clearInterval(liveFixturePoll)
       window.clearInterval(epgRefreshTimer)
       window.clearInterval(sportsRefreshTimer)
     }
@@ -832,16 +832,14 @@ export default function BrowseApp({
 
   const q = searchQuery.trim().toLowerCase()
   const normQ = normalizeCatalogTitle(searchQuery)
-  const searchableCatalogPool = hasPrivateVodAccount
-    ? [...privateIptvVod, ...effectiveCatalog.filter((it) => it.origin === 'anime')]
-    : effectiveCatalog
+  const searchableCatalogPool = effectiveCatalog
   const localSearchResults = q
     ? searchableCatalogPool.filter(
         (item) =>
-          item.title.toLowerCase().includes(q) ||
-          (normQ.length >= 2 && normalizeCatalogTitle(item.title).includes(normQ)) ||
-          item.genres.some((g) => g.toLowerCase().includes(q)) ||
-          item.type.toLowerCase().includes(q),
+          (item.title ?? '').toLowerCase().includes(q) ||
+          (normQ.length >= 2 && normalizeCatalogTitle(item.title ?? '').includes(normQ)) ||
+          (Array.isArray(item.genres) && item.genres.some((g) => (g ?? '').toLowerCase().includes(q))) ||
+          (item.type ?? '').toLowerCase().includes(q),
       )
     : []
   const searchResults = q
@@ -855,24 +853,25 @@ export default function BrowseApp({
   const liveSearchChannels = q
     ? (() => {
         const fixtureLiveMatch = activeHomeFixtures.some(
-          (fx) => fx.title.toLowerCase().includes(q) || fx.competition.toLowerCase().includes(q),
+          (fx) => (fx.title ?? '').toLowerCase().includes(q) || (fx.competition ?? '').toLowerCase().includes(q),
         )
         const epgTextByChannelId = new Map<string, string>()
         for (const row of effectiveEpgRows) {
-          const text = row.slots.map((s) => `${s.title} ${s.description ?? ''}`).join(' ').toLowerCase()
+          if (!row?.channel?.id) continue
+          const text = (row.slots ?? []).map((s) => `${s?.title ?? ''} ${s?.description ?? ''}`).join(' ').toLowerCase()
           epgTextByChannelId.set(row.channel.id, text)
         }
         const combinedChannels = [...mergedLiveChannels]
         const seenCh = new Set(combinedChannels.map((c) => c.id))
         for (const ch of remoteIptvLive) {
-          if (!seenCh.has(ch.id)) {
+          if (ch?.id && !seenCh.has(ch.id)) {
             seenCh.add(ch.id)
             combinedChannels.push(ch)
           }
         }
         return combinedChannels
           .filter((ch) => {
-            const nameMatch = ch.name.toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
+            const nameMatch = (ch.name ?? '').toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
             const nowMatch = (ch.nowPlaying ?? '').toLowerCase().includes(q)
             const epgMatch = (epgTextByChannelId.get(ch.id) ?? '').includes(q)
             const sportsBroadcastFallback =
@@ -1060,6 +1059,8 @@ export default function BrowseApp({
 
   const switchNav = (nextNav: NavTab) => {
     setActiveWatch(null)
+    setSearchOpen(false)
+    setSearchQuery('')
     if (nextNav === 'mylist' && !isLoggedIn) {
       setPostLoginPath('/my-list')
       setLoginPrompt('Sign in to view and manage My List.')
@@ -1142,7 +1143,7 @@ export default function BrowseApp({
             <div class="series-wide-overlay">
               <div class="series-wide-title">{item.title}</div>
               <div class="series-wide-meta">
-                {item.genres[0]} • {item.seasonsCount} Season{(item.seasonsCount ?? 1) > 1 ? 's' : ''} • {item.episodesCount} Episodes
+                {(item.genres ?? [])[0] ?? item.type} • {item.seasonsCount} Season{(item.seasonsCount ?? 1) > 1 ? 's' : ''} • {item.episodesCount} Episodes
               </div>
             </div>
           ) : (
@@ -1151,7 +1152,7 @@ export default function BrowseApp({
                 {item.year} • {item.rating}
               </div>
               <div class="hover-overlay-sub">
-                {item.genres.join(' • ')} • {detailText}
+                {(item.genres ?? []).join(' • ')} • {detailText}
               </div>
             </div>
           )}
@@ -1429,7 +1430,7 @@ export default function BrowseApp({
             <div class="hero-content">
               <div class="hero-badge-row">
                 <span class="badge-tag">{heroBadgeLabel}</span>
-                <span class="badge-genre">{heroItem.genres.join(' • ').toUpperCase()}</span>
+                <span class="badge-genre">{(heroItem.genres ?? []).join(' • ').toUpperCase()}</span>
               </div>
               <h1 class="hero-title">{heroItem.title}</h1>
               <div class="hero-meta">
@@ -1527,6 +1528,11 @@ export default function BrowseApp({
             <div class="poster-grid">
               {searchResults.slice(0, searchLimit).map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </div>
+            {searchResults.length === 0 && liveSearchChannels.length === 0 && (
+              <p class="auth-subtitle" style="margin-top: 12px">
+                No matches found for “{searchQuery.trim()}”.
+              </p>
+            )}
             {searchResults.length > searchLimit && (
               <div class="grid-load-more-wrap">
                 <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 30)}>
