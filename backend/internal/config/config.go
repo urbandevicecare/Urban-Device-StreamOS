@@ -57,6 +57,11 @@ func Load() Config {
 		}
 	}
 
+	masterAdmin := strings.ToLower(strings.TrimSpace(envOr("MASTER_ADMIN_EMAIL", "urbandevice.care@gmail.com")))
+	if masterAdmin == "" || masterAdmin == "admin@streamos.local" {
+		masterAdmin = "urbandevice.care@gmail.com"
+	}
+
 	return Config{
 		Host:              envOr("HOST", "127.0.0.1"),
 		Port:              envOr("PORT", "8080"),
@@ -64,7 +69,7 @@ func Load() Config {
 		DatabaseURL:       envOr("DATABASE_URL", "postgres://slyb.@127.0.0.1:5432/streamflix?sslmode=disable"),
 		RedisURL:          strings.TrimSpace(os.Getenv("REDIS_URL")),
 		JWTSecret:         envOr("JWT_SECRET", "dev-streamos-local-secret-change-in-prod"),
-		MasterAdminEmail:  strings.ToLower(envOr("MASTER_ADMIN_EMAIL", "admin@streamos.local")),
+		MasterAdminEmail:  masterAdmin,
 		SupabaseURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("SUPABASE_URL")), "/"),
 		SupabaseAnonKey:   strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
 		SupabaseJWTSecret: strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),

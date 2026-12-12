@@ -195,12 +195,19 @@ var initialCatalog = []seedTitle{
 
 func SeedInitialData(ctx context.Context, pool *pgxpool.Pool, masterAdminEmail string) error {
 	if masterAdminEmail != "" {
+		normalizedAdmin := strings.ToLower(strings.TrimSpace(masterAdminEmail))
 		_, err := pool.Exec(ctx, `
 			INSERT INTO users (email, display_name, auth_provider, role, status)
 			VALUES ($1, 'Master Admin', 'otp', 'admin', 'approved')
 			ON CONFLICT (email) DO UPDATE SET role = 'admin', status = 'approved'
-		`, strings.ToLower(masterAdminEmail))
+		`, normalizedAdmin)
 		if err != nil {
+			return err
+		}
+		if _, err := pool.Exec(ctx, `
+			UPDATE users SET role = 'user'
+			WHERE email = 'admin@streamos.local' AND email <> $1
+		`, normalizedAdmin); err != nil {
 			return err
 		}
 	}

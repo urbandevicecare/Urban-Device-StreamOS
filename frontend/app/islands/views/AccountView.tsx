@@ -95,6 +95,11 @@ export default function AccountView({
   const [iptvPass, setIptvPass] = useState('')
   const [iptvMsg, setIptvMsg] = useState('')
 
+  // Categorized navigation tabs for Account, Connections, and Admin Console
+  const [activeSection, setActiveSection] = useState<'profile' | 'connections' | 'admin'>('profile')
+  const [adminTab, setAdminTab] = useState<'users' | 'catalog' | 'health'>('users')
+  const [healthTab, setHealthTab] = useState<'channels' | 'videos' | 'episodes'>('channels')
+
   useEffect(() => {
     setProfName(user?.displayName ?? '')
     setProfTrakt(user?.traktUsername ?? '')
@@ -729,835 +734,972 @@ export default function AccountView({
     epFilter === 'offline' ? ep.isHidden || ep.adminDisabled || ep.healthStatus !== 'online' : true,
   )
 
-  return (
-    <div class="page-stack">
-      <section class="account-panel">
-        <div class="eyebrow-tag">ACCOUNT &amp; SESSION</div>
-        {!user ? (
-          <>
-            <h1 class="page-heading">Sign In to StreamOS</h1>
+  const avatarInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U'
+  const connectionsCount = iptvSources.length + (user?.traktConnected ? 1 : 0)
+
+  if (!user) {
+    return (
+      <div class="page-stack">
+        <div class="auth-shell">
+          <section class="account-panel auth-card">
+            <div class="auth-card-head">
+              <div class="eyebrow-tag">STREAMOS ACCOUNT</div>
+              <h1 class="auth-title">Welcome Back</h1>
+              <p class="auth-subtitle">
+                Sign in to sync watch history, lists, Trakt progress, and private Viu or SkyCast feeds across TV &amp; web.
+              </p>
+            </div>
+
             {loginPrompt && <div class="account-feedback">{loginPrompt}</div>}
-            <p class="account-sub">
-              Passwordless email sign-in or social login. Your watch history, recommendations, and lists stay synced across TV &amp; web.
-            </p>
 
             {!otpSent ? (
-              <form class="account-form" onSubmit={handleRequestOTP}>
-                <input
-                  type="email"
-                  required
-                  class="search-input account-input"
-                  placeholder="Email address (e.g. admin@streamos.local)"
-                  value={email}
-                  onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
-                />
-                <input
-                  type="text"
-                  class="search-input account-input"
-                  placeholder="Display name (optional)"
-                  value={displayName}
-                  onInput={(e) => setDisplayName((e.target as HTMLInputElement).value)}
-                />
-                <button type="submit" class="btn-primary" disabled={busy}>
-                  {busy ? 'Sending…' : 'Send Login Code'}
+              <form class="auth-input-stack" onSubmit={handleRequestOTP}>
+                <label class="auth-field">
+                  <span class="auth-field-label">Email address</span>
+                  <input
+                    type="email"
+                    required
+                    class="search-input auth-full-input"
+                    placeholder="you@example.com"
+                    value={email}
+                    onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
+                  />
+                </label>
+                <label class="auth-field">
+                  <span class="auth-field-label">Display name (optional)</span>
+                  <input
+                    type="text"
+                    class="search-input auth-full-input"
+                    placeholder="How should we greet you?"
+                    value={displayName}
+                    onInput={(e) => setDisplayName((e.target as HTMLInputElement).value)}
+                  />
+                </label>
+                <button type="submit" class="btn-primary auth-submit-btn" disabled={busy}>
+                  {busy ? 'Sending Code…' : 'Continue with Email Code'}
                 </button>
               </form>
             ) : (
-              <form class="account-form" onSubmit={handleVerifyOTP}>
-                <input
-                  type="text"
-                  required
-                  class="search-input account-input"
-                  placeholder="6-digit code"
-                  value={code}
-                  onInput={(e) => setCode((e.target as HTMLInputElement).value)}
-                />
-                <button type="submit" class="btn-primary" disabled={busy}>
+              <form class="auth-input-stack" onSubmit={handleVerifyOTP}>
+                <label class="auth-field">
+                  <span class="auth-field-label">Enter the 6-digit code sent to {email}</span>
+                  <input
+                    type="text"
+                    required
+                    class="search-input auth-full-input"
+                    placeholder="000000"
+                    value={code}
+                    onInput={(e) => setCode((e.target as HTMLInputElement).value)}
+                  />
+                </label>
+                <button type="submit" class="btn-primary auth-submit-btn" disabled={busy}>
                   {busy ? 'Verifying…' : 'Verify & Sign In'}
                 </button>
-                <button type="button" class="btn-ghost" onClick={() => setOtpSent(false)}>
-                  Change Email
+                <button type="button" class="btn-ghost auth-submit-btn" onClick={() => setOtpSent(false)}>
+                  Use a Different Email
                 </button>
               </form>
             )}
 
-            {devCode && <div class="dev-code-hint">Dev OTP Code: <strong>{devCode}</strong></div>}
+            {devCode && (
+              <div class="dev-code-hint">
+                Dev OTP Code: <strong>{devCode}</strong>
+              </div>
+            )}
 
             {supabaseEnabled && supabaseUrl && (
-              <div class="social-auth-row">
-                <button type="button" class="btn-secondary" onClick={() => handleSocialLogin('google')}>
-                  Continue with Google
-                </button>
-                <button type="button" class="btn-secondary" onClick={() => handleSocialLogin('github')}>
-                  Continue with GitHub
-                </button>
-              </div>
+              <>
+                <div class="auth-divider">
+                  <span>or continue with</span>
+                </div>
+                <div class="auth-social-grid">
+                  <button type="button" class="btn-secondary auth-social-btn" onClick={() => handleSocialLogin('google')}>
+                    Google
+                  </button>
+                  <button type="button" class="btn-secondary auth-social-btn" onClick={() => handleSocialLogin('github')}>
+                    GitHub
+                  </button>
+                </div>
+              </>
             )}
 
             {authMsg && <div class="account-feedback">{authMsg}</div>}
-          </>
-        ) : (
-          <>
-            <div class="account-profile-header">
-              <div>
-                <h1 class="page-heading">{user.displayName || user.email}</h1>
-                <div class="account-meta-row">
-                  <span>{user.email}</span>
-                  <span class={`status-badge ${user.status}`}>{user.status.toUpperCase()}</span>
-                  {isAdmin && <span class="status-badge admin">MASTER ADMIN</span>}
-                </div>
-              </div>
-              <button type="button" class="btn-secondary" onClick={handleLogout} disabled={busy}>
-                Sign Out
-              </button>
-            </div>
+          </section>
+        </div>
+      </div>
+    )
+  }
 
-            {user.status !== 'approved' ? (
-              <div class="pending-notice">
-                Your account is currently <strong>{user.status}</strong>. Once approved by the Master Admin, your personalized recommendations, history, and lists will unlock.
+  return (
+    <div class="page-stack">
+      {/* Minimal Account Header + Category Switcher */}
+      <section class="account-panel">
+        <div class="account-profile-header">
+          <div class="account-identity">
+            <div class="account-avatar" aria-hidden="true">
+              {avatarInitial}
+            </div>
+            <div>
+              <h1 class="account-heading">{user.displayName || user.email}</h1>
+              <div class="account-meta-row">
+                <span class="account-email-text">{user.email}</span>
+                <span class={`status-badge ${user.status}`}>{user.status.toUpperCase()}</span>
+                {isAdmin && <span class="status-badge admin">MASTER ADMIN</span>}
               </div>
-            ) : (
-              <form class="account-form" onSubmit={handleSaveProfile}>
+            </div>
+          </div>
+          <button type="button" class="btn-secondary compact-btn" onClick={handleLogout} disabled={busy}>
+            Sign Out
+          </button>
+        </div>
+
+        <nav class="settings-tabs" aria-label="Account and Settings Sections">
+          <button
+            type="button"
+            class={`settings-tab${activeSection === 'profile' ? ' active' : ''}`}
+            onClick={() => setActiveSection('profile')}
+          >
+            Profile &amp; Preferences
+          </button>
+          <button
+            type="button"
+            class={`settings-tab${activeSection === 'connections' ? ' active' : ''}`}
+            onClick={() => setActiveSection('connections')}
+          >
+            Connections &amp; IPTV
+            {connectionsCount > 0 && <span class="settings-tab-badge">{connectionsCount}</span>}
+          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              class={`settings-tab${activeSection === 'admin' ? ' active' : ''}`}
+              onClick={() => setActiveSection('admin')}
+            >
+              Admin Console
+              {unreadNotifCount > 0 && <span class="settings-tab-badge alert">{unreadNotifCount}</span>}
+            </button>
+          )}
+        </nav>
+
+        {authMsg && <div class="account-feedback">{authMsg}</div>}
+      </section>
+
+      {/* Section 1: Profile & Taste Preferences */}
+      {activeSection === 'profile' && (
+        <section class="account-panel">
+          <div class="settings-section-head">
+            <div class="eyebrow-tag">PROFILE &amp; IDENTITY</div>
+            <h2 class="section-title">Personal Details</h2>
+          </div>
+
+          {user.status !== 'approved' ? (
+            <div class="pending-notice">
+              Your account is currently <strong>{user.status}</strong>. Once approved by the Master Admin, your personalized recommendations, history, and lists will unlock.
+            </div>
+          ) : (
+            <form class="account-form" onSubmit={handleSaveProfile}>
+              <input
+                type="text"
+                class="search-input account-input"
+                placeholder="Display Name"
+                value={profName}
+                onInput={(e) => setProfName((e.target as HTMLInputElement).value)}
+              />
+              {(traktEnabled || traktOAuthEnabled) && (
                 <input
                   type="text"
                   class="search-input account-input"
-                  placeholder="Display Name"
-                  value={profName}
-                  onInput={(e) => setProfName((e.target as HTMLInputElement).value)}
+                  placeholder="Public Trakt Username (optional)"
+                  value={profTrakt}
+                  onInput={(e) => setProfTrakt((e.target as HTMLInputElement).value)}
                 />
-                {(traktEnabled || traktOAuthEnabled) && (
-                  <input
-                    type="text"
-                    class="search-input account-input"
-                    placeholder="Public Trakt Username (optional)"
-                    value={profTrakt}
-                    onInput={(e) => setProfTrakt((e.target as HTMLInputElement).value)}
-                  />
-                )}
-                <button type="submit" class="btn-primary" disabled={busy}>
-                  Save Profile
+              )}
+              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                Save Profile
+              </button>
+            </form>
+          )}
+
+          {topGenres.length > 0 && (
+            <div class="taste-dna-row">
+              <span class="taste-dna-label">Your Taste Profile:</span>
+              {topGenres.map((g) => (
+                <span key={g} class="taste-dna-pill">
+                  {g}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Section 2: External Connections (SkyCast / Xtream / M3U / Viu & Trakt.tv) */}
+      {activeSection === 'connections' && (
+        <div class="settings-section-grid">
+          <section class="account-panel">
+            <div class="trakt-connect-head">
+              <div>
+                <div class="eyebrow-tag">MOVIES, SERIES &amp; LIVE CHANNELS</div>
+                <h2 class="section-title">Private IPTV &amp; Viu Accounts</h2>
+                <div class="admin-user-sub">
+                  Connect your personal SkyCast, Xtream, M3U, or Viu account to stream real movies, series, and live TV for your account only.
+                </div>
+              </div>
+              <div class="admin-sync-actions">
+                <button
+                  type="button"
+                  class={iptvKind === 'xtream' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                  onClick={() => setIptvKind('xtream')}
+                >
+                  Xtream / SkyCast
                 </button>
-              </form>
-            )}
-
-            {user.status === 'approved' && (traktEnabled || traktOAuthEnabled) && (
-              <div class="admin-card">
-                <div class="admin-tracker-header">
-                  <div>
-                    <h3 class="admin-card-title">Trakt.tv Sync &amp; Scrobbling</h3>
-                    <div class="admin-user-sub">
-                      {user.traktConnected
-                        ? `Connected via OAuth as @${user.traktUsername || traktProfile?.traktUsername || 'trakt'}`
-                        : traktOAuthEnabled
-                          ? 'Link your Trakt account via TV/Web code to sync Watchlist, Favorites, Continue Watching & Scrobbling.'
-                          : 'Public Trakt Watchlist username mode is active.'}
-                    </div>
-                  </div>
-                  <div class="admin-sync-actions">
-                    {traktOAuthEnabled && !user.traktConnected && !traktDevice && (
-                      <button type="button" class="btn-primary compact-btn" disabled={busy} onClick={() => void handleStartTraktConnect()}>
-                        Connect Trakt.tv
-                      </button>
-                    )}
-                    {user.traktConnected && (
-                      <>
-                        <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleSyncTraktNow()}>
-                          Sync Watchlist &amp; Progress
-                        </button>
-                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDisconnectTrakt()}>
-                          Disconnect
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {traktDevice && (
-                  <div class="dev-code-hint">
-                    Open{' '}
-                    <a href={traktDevice.verification_url} target="_blank" rel="noreferrer">
-                      {traktDevice.verification_url}
-                    </a>{' '}
-                    and enter code <strong>{traktDevice.user_code}</strong>. Waiting for approval…{' '}
-                    <button type="button" class="btn-ghost compact-btn" onClick={() => setTraktDevice(null)}>
-                      Cancel
-                    </button>
-                  </div>
-                )}
-
-                {user.traktConnected && traktProfile?.stats && (
-                  <div class="taste-dna-row">
-                    <span class="taste-dna-label">Trakt Stats:</span>
-                    <span class="taste-dna-pill">{traktProfile.stats.moviesWatched} Movies</span>
-                    <span class="taste-dna-pill">{traktProfile.stats.episodesWatched} Episodes</span>
-                    <span class="taste-dna-pill">
-                      {Math.round((traktProfile.stats.moviesMinutes + traktProfile.stats.episodesMinutes) / 60)}h Watched
-                    </span>
-                  </div>
-                )}
-
-                {user.traktConnected && traktProfile?.upcoming && traktProfile.upcoming.length > 0 && (
-                  <div class="admin-tracker-list">
-                    <div class="admin-user-sub">Airing This Week From Your Trakt Shows:</div>
-                    {traktProfile.upcoming.slice(0, 6).map((up, idx) => (
-                      <div key={`${up.showTraktId}-${up.season}-${up.episode}-${idx}`} class="admin-tracker-row">
-                        <div>
-                          <div class="admin-user-email">
-                            {up.showTitle} • S{up.season}E{up.episode}
-                          </div>
-                          <div class="admin-user-sub">
-                            {up.episodeTitle || 'Episode'} • {up.firstAired?.slice(0, 10)}
-                          </div>
-                        </div>
-                        {up.mediaItemId && (
-                          <a href={`/title/${up.mediaItemId}`} class="btn-secondary compact-btn">
-                            Watch
-                          </a>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  class={iptvKind === 'm3u' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                  onClick={() => setIptvKind('m3u')}
+                >
+                  M3U URL
+                </button>
+                <button
+                  type="button"
+                  class={iptvKind === 'viu' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
+                  onClick={() => setIptvKind('viu')}
+                >
+                  Viu Account
+                </button>
               </div>
-            )}
+            </div>
 
-            {/* Private Per-User IPTV & Viu (SkyCast / Xtream / M3U / Viu merged directly into Live TV & VOD) */}
-            <div class="admin-subcard">
-              <div class="trakt-connect-head">
-                <div>
-                  <h3 class="admin-card-title">Private IPTV &amp; Viu Accounts (SkyCast / Xtream / M3U / Viu)</h3>
-                  <div class="admin-user-sub">
-                    Connect your SkyCast, Xtream, M3U, or Viu account to merge live channels, movies, and series directly into Live TV, Movies &amp; Series for your account only.
-                  </div>
-                </div>
-                <div class="admin-sync-actions">
-                  <button
-                    type="button"
-                    class={iptvKind === 'xtream' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
-                    onClick={() => setIptvKind('xtream')}
-                  >
-                    Xtream / SkyCast
-                  </button>
-                  <button
-                    type="button"
-                    class={iptvKind === 'm3u' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
-                    onClick={() => setIptvKind('m3u')}
-                  >
-                    M3U URL
-                  </button>
-                  <button
-                    type="button"
-                    class={iptvKind === 'viu' ? 'btn-primary compact-btn' : 'btn-secondary compact-btn'}
-                    onClick={() => setIptvKind('viu')}
-                  >
-                    Viu Account
-                  </button>
-                </div>
-              </div>
-
-              <form class="admin-form-grid" onSubmit={(e) => void handleAddUserIPTV(e)}>
-                <input
-                  type="text"
-                  class="admin-input"
-                  placeholder={iptvKind === 'viu' ? 'Label (e.g. My Viu)' : 'Label (e.g. SkyCast)'}
-                  value={iptvLabel}
-                  onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
-                />
-                {iptvKind === 'xtream' ? (
-                  <>
-                    <input
-                      type="url"
-                      class="admin-input"
-                      placeholder="Server URL (e.g. http://cf.business-cloud-8.ru)"
-                      value={iptvHost}
-                      onInput={(e) => setIptvHost((e.target as HTMLInputElement).value)}
-                      required
-                    />
-                    <input
-                      type="text"
-                      class="admin-input"
-                      placeholder="Username"
-                      value={iptvUser}
-                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
-                      required
-                    />
-                    <input
-                      type="password"
-                      class="admin-input"
-                      placeholder="Password"
-                      value={iptvPass}
-                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
-                      required
-                    />
-                  </>
-                ) : iptvKind === 'viu' ? (
-                  <>
-                    <input
-                      type="text"
-                      class="admin-input"
-                      placeholder="Viu Username / Email"
-                      value={iptvUser}
-                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
-                      required
-                    />
-                    <input
-                      type="password"
-                      class="admin-input"
-                      placeholder="Viu Password"
-                      value={iptvPass}
-                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
-                      required
-                    />
-                  </>
-                ) : (
+            <form class="admin-form-grid" onSubmit={(e) => void handleAddUserIPTV(e)}>
+              <input
+                type="text"
+                class="admin-input"
+                placeholder={iptvKind === 'viu' ? 'Label (e.g. My Viu)' : 'Label (e.g. SkyCast)'}
+                value={iptvLabel}
+                onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
+              />
+              {iptvKind === 'xtream' ? (
+                <>
                   <input
                     type="url"
                     class="admin-input"
-                    placeholder="https://.../get.php?... (SkyCast & M3U URLs auto-detected)"
-                    value={iptvM3uUrl}
-                    onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
+                    placeholder="Server URL (e.g. http://cf.business-cloud-8.ru)"
+                    value={iptvHost}
+                    onInput={(e) => setIptvHost((e.target as HTMLInputElement).value)}
                     required
                   />
-                )}
-                <button type="submit" class="btn-primary compact-btn" disabled={busy}>
-                  {busy ? 'Connecting…' : iptvKind === 'viu' ? 'Connect & Merge Viu' : 'Connect & Merge IPTV'}
-                </button>
-              </form>
+                  <input
+                    type="text"
+                    class="admin-input"
+                    placeholder="Username"
+                    value={iptvUser}
+                    onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                  <input
+                    type="password"
+                    class="admin-input"
+                    placeholder="Password"
+                    value={iptvPass}
+                    onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                </>
+              ) : iptvKind === 'viu' ? (
+                <>
+                  <input
+                    type="text"
+                    class="admin-input"
+                    placeholder="Viu Username / Email"
+                    value={iptvUser}
+                    onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                  <input
+                    type="password"
+                    class="admin-input"
+                    placeholder="Viu Password"
+                    value={iptvPass}
+                    onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                </>
+              ) : (
+                <input
+                  type="url"
+                  class="admin-input"
+                  placeholder="https://.../get.php?... (SkyCast & M3U URLs auto-detected)"
+                  value={iptvM3uUrl}
+                  onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
+                  required
+                />
+              )}
+              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                {busy ? 'Connecting…' : iptvKind === 'viu' ? 'Connect & Merge Viu' : 'Connect & Merge IPTV'}
+              </button>
+            </form>
 
-              {iptvSources.length > 0 && (
-                <div class="admin-tracker-list">
-                  {iptvSources.map((src) => (
-                    <div key={src.id} class="admin-tracker-row">
-                      <div>
-                        <div class="admin-user-email">
-                          <span>{src.label}</span>{' '}
-                          <span class="status-badge online">{String(src.sourceKind || 'iptv').toUpperCase()}</span>
-                        </div>
-                        <div class="admin-user-sub">
-                          {src.sourceKind === 'viu'
-                            ? `Viu • ${src.xtreamUsername || 'Connected'}`
-                            : src.sourceKind === 'xtream'
-                              ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
-                              : `M3U • ${src.m3uUrl}`}
-                        </div>
+            {iptvSources.length > 0 && (
+              <div class="admin-tracker-list">
+                {iptvSources.map((src) => (
+                  <div key={src.id} class="admin-tracker-row">
+                    <div>
+                      <div class="admin-user-email">
+                        <span>{src.label}</span>{' '}
+                        <span class="status-badge online">{String(src.sourceKind || 'iptv').toUpperCase()}</span>
                       </div>
-                      <button
-                        type="button"
-                        class="saved-remove-pill"
-                        disabled={busy}
-                        onClick={() => void handleDeleteUserIPTV(src.id)}
-                      >
+                      <div class="admin-user-sub">
+                        {src.sourceKind === 'viu'
+                          ? `Viu • ${src.xtreamUsername || 'Connected'}`
+                          : src.sourceKind === 'xtream'
+                            ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
+                            : `M3U • ${src.m3uUrl}`}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="saved-remove-pill"
+                      disabled={busy}
+                      onClick={() => void handleDeleteUserIPTV(src.id)}
+                    >
+                      Disconnect
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            {iptvMsg && <div class="account-feedback">{iptvMsg}</div>}
+          </section>
+
+          {user.status === 'approved' && (traktEnabled || traktOAuthEnabled) && (
+            <section class="account-panel">
+              <div class="admin-tracker-header">
+                <div>
+                  <div class="eyebrow-tag">WATCHLIST &amp; SCROBBLING</div>
+                  <h2 class="section-title">Trakt.tv Sync</h2>
+                  <div class="admin-user-sub">
+                    {user.traktConnected
+                      ? `Connected via OAuth as @${user.traktUsername || traktProfile?.traktUsername || 'trakt'}`
+                      : traktOAuthEnabled
+                        ? 'Link your Trakt account via TV/Web code to sync Watchlist, Favorites, Continue Watching & Scrobbling.'
+                        : 'Public Trakt Watchlist username mode is active.'}
+                  </div>
+                </div>
+                <div class="admin-sync-actions">
+                  {traktOAuthEnabled && !user.traktConnected && !traktDevice && (
+                    <button type="button" class="btn-primary compact-btn" disabled={busy} onClick={() => void handleStartTraktConnect()}>
+                      Connect Trakt.tv
+                    </button>
+                  )}
+                  {user.traktConnected && (
+                    <>
+                      <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleSyncTraktNow()}>
+                        Sync Now
+                      </button>
+                      <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDisconnectTrakt()}>
                         Disconnect
                       </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {traktDevice && (
+                <div class="dev-code-hint">
+                  Open{' '}
+                  <a href={traktDevice.verification_url} target="_blank" rel="noreferrer">
+                    {traktDevice.verification_url}
+                  </a>{' '}
+                  and enter code <strong>{traktDevice.user_code}</strong>. Waiting for approval…{' '}
+                  <button type="button" class="btn-ghost compact-btn" onClick={() => setTraktDevice(null)}>
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {user.traktConnected && traktProfile?.stats && (
+                <div class="taste-dna-row">
+                  <span class="taste-dna-label">Trakt Stats:</span>
+                  <span class="taste-dna-pill">{traktProfile.stats.moviesWatched} Movies</span>
+                  <span class="taste-dna-pill">{traktProfile.stats.episodesWatched} Episodes</span>
+                  <span class="taste-dna-pill">
+                    {Math.round((traktProfile.stats.moviesMinutes + traktProfile.stats.episodesMinutes) / 60)}h Watched
+                  </span>
+                </div>
+              )}
+
+              {user.traktConnected && traktProfile?.upcoming && traktProfile.upcoming.length > 0 && (
+                <div class="admin-tracker-list">
+                  <div class="admin-user-sub">Airing This Week From Your Trakt Shows:</div>
+                  {traktProfile.upcoming.slice(0, 6).map((up, idx) => (
+                    <div key={`${up.showTraktId}-${up.season}-${up.episode}-${idx}`} class="admin-tracker-row">
+                      <div>
+                        <div class="admin-user-email">
+                          {up.showTitle} • S{up.season}E{up.episode}
+                        </div>
+                        <div class="admin-user-sub">
+                          {up.episodeTitle || 'Episode'} • {up.firstAired?.slice(0, 10)}
+                        </div>
+                      </div>
+                      {up.mediaItemId && (
+                        <a href={`/title/${up.mediaItemId}`} class="btn-secondary compact-btn">
+                          Watch
+                        </a>
+                      )}
                     </div>
                   ))}
                 </div>
               )}
-              {iptvMsg && <div class="account-feedback">{iptvMsg}</div>}
-            </div>
+            </section>
+          )}
+        </div>
+      )}
 
-            {topGenres.length > 0 && (
-              <div class="taste-dna-row">
-                <span class="taste-dna-label">Your Taste Profile:</span>
-                {topGenres.map((g) => (
-                  <span key={g} class="taste-dna-pill">
-                    {g}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {authMsg && <div class="account-feedback">{authMsg}</div>}
-          </>
-        )}
-      </section>
-
-      {/* Master Admin Console — strictly hidden from non-admin users */}
-      {isAdmin && (
+      {/* Section 3: Master Admin Console — strictly gated & categorized */}
+      {isAdmin && activeSection === 'admin' && (
         <section class="account-panel admin-panel">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">MASTER ADMIN CONTROLS</div>
-              <h2 class="section-title">Onboarding, Sources &amp; Live Sync</h2>
+              <div class="eyebrow-tag">MASTER ADMIN CONSOLE</div>
+              <h2 class="section-title">Platform Administration</h2>
             </div>
             <div class="admin-sync-actions">
               <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('trending')}>
-                Sync Trending APIs
+                Sync Trending
               </button>
               <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('anime')}>
-                Sync AnimeEngine
+                Sync Anime
               </button>
               <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('iptv')}>
-                Verify Live IPTV
+                Verify IPTV
               </button>
               <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => runSync('epg')}>
-                Sync Live EPG
+                Sync EPG
               </button>
             </div>
+          </div>
+
+          <div class="admin-subtabs" role="tablist" aria-label="Admin Categories">
+            <button
+              type="button"
+              class={`filter-btn${adminTab === 'users' ? ' active' : ''}`}
+              onClick={() => setAdminTab('users')}
+            >
+              Users &amp; Alerts{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
+            </button>
+            <button
+              type="button"
+              class={`filter-btn${adminTab === 'catalog' ? ' active' : ''}`}
+              onClick={() => setAdminTab('catalog')}
+            >
+              Catalog &amp; Trakt Keys
+            </button>
+            <button
+              type="button"
+              class={`filter-btn${adminTab === 'health' ? ' active' : ''}`}
+              onClick={() => setAdminTab('health')}
+            >
+              Health Monitors
+            </button>
           </div>
 
           {adminStatusMsg && <div class="account-feedback">{adminStatusMsg}</div>}
 
-          {/* Backend Health Notifications (Missing Episodes + Live TV Alerts) */}
-          <div class="admin-card admin-tracker-card admin-notif-card">
-            <div class="admin-tracker-header">
-              <div>
-                <h3 class="admin-card-title">
-                  Backend Alerts &amp; Notifications ({unreadNotifCount} unread)
-                </h3>
-                <div class="admin-user-sub">
-                  Automatic alerts when missing/broken episodes or Live TV channels are auto-hidden or removed.
+          {adminTab === 'users' && (
+            <div class="admin-grid">
+              {/* Backend Health Notifications */}
+              <div class="admin-card">
+                <div class="admin-tracker-header">
+                  <div>
+                    <h3 class="admin-card-title">System Alerts ({unreadNotifCount} unread)</h3>
+                    <div class="admin-user-sub">
+                      Automatic alerts when broken episodes or channels are quarantined.
+                    </div>
+                  </div>
+                  {unreadNotifCount > 0 && (
+                    <button
+                      type="button"
+                      class="btn-secondary compact-btn"
+                      disabled={busy}
+                      onClick={() => void handleMarkNotificationsRead()}
+                    >
+                      Mark All Read
+                    </button>
+                  )}
+                </div>
+                <div class="admin-user-list">
+                  {adminNotifications.length === 0 ? (
+                    <div class="admin-user-sub">No backend alerts yet.</div>
+                  ) : (
+                    adminNotifications.slice(0, 20).map((n) => (
+                      <div key={n.id} class={`admin-tracker-row${n.isRead ? '' : ' is-unread'}`}>
+                        <div class="admin-tracker-info">
+                          <div class="admin-user-email">
+                            <span>{n.title}</span>
+                            <span class={`status-badge ${n.severity === 'critical' ? 'offline' : n.severity === 'warning' ? 'pending' : 'online'}`}>
+                              {n.kind}
+                            </span>
+                          </div>
+                          <div class="admin-user-sub">
+                            {n.message} • {new Date(n.createdAt).toLocaleString()}
+                          </div>
+                        </div>
+                        {!n.isRead && (
+                          <div class="admin-user-actions">
+                            <button
+                              type="button"
+                              class="btn-secondary compact-btn"
+                              onClick={() => void handleMarkNotificationsRead(n.id)}
+                            >
+                              Mark Read
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
                 </div>
               </div>
-              {unreadNotifCount > 0 && (
+
+              {/* Users Approval & Management */}
+              <div class="admin-card">
+                <h3 class="admin-card-title">Users &amp; Approvals ({adminUsers.length})</h3>
+                <div class="admin-user-list">
+                  {adminUsers.map((u) => (
+                    <div key={u.id} class="admin-user-row">
+                      <div>
+                        <div class="admin-user-email">
+                          {u.email} <span class={`status-badge ${u.status}`}>{u.status}</span>
+                        </div>
+                        <div class="admin-user-sub">
+                          {u.displayName || 'User'} • {u.role} • {u.authProvider}
+                        </div>
+                      </div>
+                      <div class="admin-user-actions">
+                        {u.status !== 'approved' && (
+                          <button type="button" class="btn-primary compact-btn" onClick={() => handleApproveUser(u.id, 'approved')}>
+                            Approve
+                          </button>
+                        )}
+                        {u.status === 'pending' && (
+                          <button type="button" class="btn-secondary compact-btn" onClick={() => handleApproveUser(u.id, 'rejected')}>
+                            Reject
+                          </button>
+                        )}
+                        {u.id !== user?.id && (
+                          <button type="button" class="saved-remove-pill" onClick={() => handleDeleteUser(u.id)}>
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {adminTab === 'catalog' && (
+            <div class="admin-grid">
+              {/* Catalog & Player Link / Iframe Manager */}
+              <div class="admin-card">
+                <h3 class="admin-card-title">Add Title &amp; Attach Stream Source</h3>
+                <form class="admin-stack-form" onSubmit={handleCreateTitle}>
+                  <div class="admin-inline-row">
+                    <input
+                      type="text"
+                      class="search-input"
+                      placeholder="New Title Name"
+                      value={newMediaTitle}
+                      onInput={(e) => setNewMediaTitle((e.target as HTMLInputElement).value)}
+                    />
+                    <select
+                      class="search-input admin-select"
+                      value={newMediaCategory}
+                      onChange={(e) => setNewMediaCategory((e.target as HTMLSelectElement).value as 'movies' | 'series' | 'anime')}
+                    >
+                      <option value="movies">Movies</option>
+                      <option value="series">Series</option>
+                      <option value="anime">Anime</option>
+                    </select>
+                    <button type="submit" class="btn-secondary compact-btn" disabled={busy}>
+                      Create Title
+                    </button>
+                  </div>
+                </form>
+
+                <form class="admin-stack-form" onSubmit={handleAddSource}>
+                  <select
+                    class="search-input"
+                    value={selectedMediaId}
+                    onChange={(e) => setSelectedMediaId((e.target as HTMLSelectElement).value)}
+                  >
+                    {catalog.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.title} ({item.category})
+                      </option>
+                    ))}
+                  </select>
+                  <div class="admin-inline-row">
+                    <select
+                      class="search-input admin-select"
+                      value={sourceType}
+                      onChange={(e) => setSourceType((e.target as HTMLSelectElement).value as 'iframe' | 'hls' | 'direct_url')}
+                    >
+                      <option value="iframe">Iframe Embed</option>
+                      <option value="hls">HLS (.m3u8)</option>
+                      <option value="direct_url">Direct Video URL</option>
+                    </select>
+                    <input
+                      type="text"
+                      class="search-input"
+                      placeholder="Label (e.g. Server 1)"
+                      value={sourceLabel}
+                      onInput={(e) => setSourceLabel((e.target as HTMLInputElement).value)}
+                    />
+                  </div>
+                  <input
+                    type="url"
+                    required
+                    class="search-input"
+                    placeholder="https://... (player iframe URL, .m3u8, or MP4)"
+                    value={sourceUrl}
+                    onInput={(e) => setSourceUrl((e.target as HTMLInputElement).value)}
+                  />
+                  <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                    Attach Source Link
+                  </button>
+                </form>
+              </div>
+
+              {/* Optional Trakt.tv Credentials Settings Card */}
+              <div class="admin-card">
+                <div class="admin-tracker-header">
+                  <div>
+                    <h3 class="admin-card-title">Trakt.tv API Credentials</h3>
+                    <div class="admin-user-sub">
+                      Status:{' '}
+                      <strong>
+                        {traktSettings?.oauthEnabled
+                          ? 'Full OAuth Enabled'
+                          : traktSettings?.configured
+                            ? 'Public API Only'
+                            : 'Not Configured'}
+                      </strong>{' '}
+                      • Source: {traktSettings?.source || 'none'}
+                      {traktSettings?.clientIdMasked ? ` • ID: ${traktSettings.clientIdMasked}` : ''}
+                    </div>
+                  </div>
+                  {traktSettings?.configured && (
+                    <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleClearTraktSettings()}>
+                      Clear Keys
+                    </button>
+                  )}
+                </div>
+
+                <form class="admin-stack-form" onSubmit={handleSaveTraktSettings}>
+                  <input
+                    type="text"
+                    class="search-input"
+                    placeholder={traktSettings?.clientIdMasked ? `Trakt Client ID (current: ${traktSettings.clientIdMasked})` : 'Trakt Client ID'}
+                    value={traktCidInput}
+                    onInput={(e) => setTraktCidInput((e.target as HTMLInputElement).value)}
+                  />
+                  <input
+                    type="password"
+                    class="search-input"
+                    placeholder={traktSettings?.clientSecretSet ? 'Trakt Client Secret (stored — leave blank to keep)' : 'Trakt Client Secret (optional for OAuth)'}
+                    value={traktSecInput}
+                    onInput={(e) => setTraktSecInput((e.target as HTMLInputElement).value)}
+                  />
+                  <input
+                    type="text"
+                    class="search-input"
+                    placeholder="Pinned Curated Trakt List (e.g. popular or username/list-slug)"
+                    value={traktCuratedInput}
+                    onInput={(e) => setTraktCuratedInput((e.target as HTMLInputElement).value)}
+                  />
+                  <label class="admin-user-sub">
+                    <input
+                      type="checkbox"
+                      checked={traktTestConn}
+                      onChange={(e) => setTraktTestConn((e.target as HTMLInputElement).checked)}
+                    />{' '}
+                    Test connection with Trakt before saving
+                  </label>
+                  <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                    Save Trakt Credentials
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {adminTab === 'health' && (
+            <div class="page-stack">
+              <div class="filter-pill health-switcher">
                 <button
                   type="button"
-                  class="btn-secondary compact-btn"
-                  disabled={busy}
-                  onClick={() => void handleMarkNotificationsRead()}
+                  class={`filter-btn${healthTab === 'channels' ? ' active' : ''}`}
+                  onClick={() => setHealthTab('channels')}
                 >
-                  Mark All Read
+                  Live TV ({channelSummary.total})
                 </button>
-              )}
-            </div>
-            <div class="admin-tracker-list">
-              {adminNotifications.length === 0 ? (
-                <div class="admin-user-sub">No backend alerts yet.</div>
-              ) : (
-                adminNotifications.slice(0, 20).map((n) => (
-                  <div key={n.id} class={`admin-tracker-row${n.isRead ? '' : ' is-unread'}`}>
-                    <div class="admin-tracker-info">
-                      <div class="admin-user-email">
-                        <span>{n.title}</span>
-                        <span class={`status-badge ${n.severity === 'critical' ? 'offline' : n.severity === 'warning' ? 'pending' : 'online'}`}>
-                          {n.kind}
-                        </span>
-                      </div>
-                      <div class="admin-user-sub">
-                        {n.message} • {new Date(n.createdAt).toLocaleString()}
+                <button
+                  type="button"
+                  class={`filter-btn${healthTab === 'videos' ? ' active' : ''}`}
+                  onClick={() => setHealthTab('videos')}
+                >
+                  Videos ({visibleMediaHealth.length})
+                </button>
+                <button
+                  type="button"
+                  class={`filter-btn${healthTab === 'episodes' ? ' active' : ''}`}
+                  onClick={() => setHealthTab('episodes')}
+                >
+                  Episodes ({visibleEpisodeHealth.length})
+                </button>
+              </div>
+
+              {healthTab === 'channels' && (
+                <div class="admin-card admin-tracker-card">
+                  <div class="admin-tracker-header">
+                    <div>
+                      <h3 class="admin-card-title">Live TV Channel Health ({channelSummary.total})</h3>
+                      <div class="admin-tracker-summary">
+                        <span class="status-badge online">ONLINE: {channelSummary.online}</span>
+                        <span class="status-badge offline">OFFLINE: {channelSummary.offline}</span>
+                        <span class="status-badge disabled">DISABLED: {channelSummary.disabled}</span>
                       </div>
                     </div>
-                    {!n.isRead && (
-                      <div class="admin-user-actions">
+                    <div class="admin-sync-actions">
+                      <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={handleVerifyAllChannels}>
+                        Re-verify All
+                      </button>
+                      <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineChannels}>
+                        Purge Offline
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="admin-tracker-toolbar">
+                    <div class="filter-pill">
+                      {(['all', 'online', 'offline'] as const).map((f) => (
                         <button
+                          key={f}
                           type="button"
-                          class="btn-secondary compact-btn"
-                          onClick={() => void handleMarkNotificationsRead(n.id)}
+                          class={`filter-btn${channelFilter === f ? ' active' : ''}`}
+                          onClick={() => setChannelFilter(f)}
                         >
-                          Mark Read
+                          {f === 'all' ? 'All' : f === 'online' ? 'Online' : 'Offline / Disabled'}
                         </button>
-                      </div>
+                      ))}
+                    </div>
+                    <input
+                      type="search"
+                      class="search-input admin-tracker-search"
+                      placeholder="Filter channels by name or category…"
+                      value={channelSearch}
+                      onInput={(e) => setChannelSearch((e.target as HTMLInputElement).value)}
+                    />
+                  </div>
+
+                  <div class="admin-tracker-list">
+                    {visibleChannels.length === 0 ? (
+                      <div class="admin-user-sub">No channels match this filter.</div>
+                    ) : (
+                      visibleChannels.map((ch) => {
+                        const statusClass = ch.adminDisabled ? 'disabled' : ch.isAlive ? 'online' : 'offline'
+                        const statusLabel = ch.adminDisabled ? 'DISABLED' : ch.isAlive ? 'ONLINE' : 'OFFLINE'
+                        return (
+                          <div key={ch.id} class="admin-tracker-row">
+                            <div class="admin-tracker-info">
+                              <div class="admin-user-email">
+                                <span>{ch.name}</span>
+                                <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                                {ch.latencyMs > 0 && <span class="admin-latency-pill">{ch.latencyMs}ms</span>}
+                              </div>
+                              <div class="admin-user-sub">
+                                {ch.category} • {ch.playlistFile || 'manual'}
+                                {ch.failCount > 0 ? ` • fails=${ch.failCount}` : ''}
+                                {ch.lastError && <span class="admin-err-text"> • {ch.lastError}</span>}
+                              </div>
+                            </div>
+                            <div class="admin-user-actions">
+                              <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleProbeChannel(ch)}>
+                                Test
+                              </button>
+                              <button
+                                type="button"
+                                class="btn-secondary compact-btn"
+                                disabled={busy}
+                                onClick={() => void handleToggleChannel(ch)}
+                              >
+                                {ch.adminDisabled || !ch.isAlive ? 'Activate' : 'Deactivate'}
+                              </button>
+                              <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteChannel(ch)}>
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })
                     )}
                   </div>
-                ))
+                </div>
               )}
-            </div>
-          </div>
 
-          <div class="admin-grid">
-            {/* Users Approval & Management */}
-            <div class="admin-card">
-              <h3 class="admin-card-title">Users &amp; Account Approval ({adminUsers.length})</h3>
-              <div class="admin-user-list">
-                {adminUsers.map((u) => (
-                  <div key={u.id} class="admin-user-row">
+              {healthTab === 'videos' && (
+                <div class="admin-card admin-tracker-card">
+                  <div class="admin-tracker-header">
                     <div>
-                      <div class="admin-user-email">
-                        {u.email} <span class={`status-badge ${u.status}`}>{u.status}</span>
-                      </div>
+                      <h3 class="admin-card-title">Video &amp; VOD Playback Health ({visibleMediaHealth.length})</h3>
                       <div class="admin-user-sub">
-                        {u.displayName || 'User'} • {u.role} • {u.authProvider}
+                        Repeatedly failing videos are automatically quarantined and removed after 3 strikes.
                       </div>
                     </div>
-                    <div class="admin-user-actions">
-                      {u.status !== 'approved' && (
-                        <button type="button" class="btn-primary compact-btn" onClick={() => handleApproveUser(u.id, 'approved')}>
-                          Approve
-                        </button>
-                      )}
-                      {u.status === 'pending' && (
-                        <button type="button" class="btn-secondary compact-btn" onClick={() => handleApproveUser(u.id, 'rejected')}>
-                          Reject
-                        </button>
-                      )}
-                      {u.id !== user?.id && (
-                        <button type="button" class="saved-remove-pill" onClick={() => handleDeleteUser(u.id)}>
-                          Delete
-                        </button>
-                      )}
+                    <div class="admin-sync-actions">
+                      <div class="filter-pill">
+                        {(['offline', 'all'] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            class={`filter-btn${mediaFilter === f ? ' active' : ''}`}
+                            onClick={() => setMediaFilter(f)}
+                          >
+                            {f === 'offline' ? 'Offline / Disabled' : 'All Videos'}
+                          </button>
+                        ))}
+                      </div>
+                      <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineMedia}>
+                        Purge Offline
+                      </button>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
 
-            {/* Catalog & Player Link / Iframe Manager */}
-            <div class="admin-card">
-              <h3 class="admin-card-title">Add Title &amp; Attach Player Link / Iframe</h3>
-              <form class="admin-stack-form" onSubmit={handleCreateTitle}>
-                <div class="admin-inline-row">
-                  <input
-                    type="text"
-                    class="search-input"
-                    placeholder="New Title Name"
-                    value={newMediaTitle}
-                    onInput={(e) => setNewMediaTitle((e.target as HTMLInputElement).value)}
-                  />
-                  <select
-                    class="search-input admin-select"
-                    value={newMediaCategory}
-                    onChange={(e) => setNewMediaCategory((e.target as HTMLSelectElement).value as 'movies' | 'series' | 'anime')}
-                  >
-                    <option value="movies">Movies</option>
-                    <option value="series">Series</option>
-                    <option value="anime">Anime</option>
-                  </select>
-                  <button type="submit" class="btn-secondary compact-btn" disabled={busy}>
-                    Create Title
-                  </button>
+                  <div class="admin-tracker-list">
+                    {visibleMediaHealth.length === 0 ? (
+                      <div class="admin-user-sub">All tracked videos are healthy and playable.</div>
+                    ) : (
+                      visibleMediaHealth.map((m) => {
+                        const statusClass = m.adminDisabled ? 'disabled' : m.isActive ? 'online' : 'offline'
+                        const statusLabel = m.adminDisabled ? 'DISABLED' : m.isActive ? 'ONLINE' : 'OFFLINE'
+                        return (
+                          <div key={m.id} class="admin-tracker-row">
+                            <div class="admin-tracker-info">
+                              <div class="admin-user-email">
+                                <span>{m.title}</span>
+                                <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                              </div>
+                              <div class="admin-user-sub">
+                                {m.category} • {m.provider} • sources={m.activeSourceCount}
+                                {m.failCount > 0 ? ` • fails=${m.failCount}` : ''}
+                                {m.lastError && <span class="admin-err-text"> • {m.lastError}</span>}
+                              </div>
+                            </div>
+                            <div class="admin-user-actions">
+                              <button
+                                type="button"
+                                class="btn-secondary compact-btn"
+                                disabled={busy}
+                                onClick={() => void handleToggleMedia(m)}
+                              >
+                                {m.adminDisabled || !m.isActive ? 'Activate' : 'Deactivate'}
+                              </button>
+                              <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteMedia(m)}>
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
                 </div>
-              </form>
+              )}
 
-              <form class="admin-stack-form" onSubmit={handleAddSource}>
-                <select
-                  class="search-input"
-                  value={selectedMediaId}
-                  onChange={(e) => setSelectedMediaId((e.target as HTMLSelectElement).value)}
-                >
-                  {catalog.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title} ({item.category})
-                    </option>
-                  ))}
-                </select>
-                <div class="admin-inline-row">
-                  <select
-                    class="search-input admin-select"
-                    value={sourceType}
-                    onChange={(e) => setSourceType((e.target as HTMLSelectElement).value as 'iframe' | 'hls' | 'direct_url')}
-                  >
-                    <option value="iframe">Iframe Embed</option>
-                    <option value="hls">HLS (.m3u8)</option>
-                    <option value="direct_url">Direct Video URL</option>
-                  </select>
-                  <input
-                    type="text"
-                    class="search-input"
-                    placeholder="Label (e.g. Server 1)"
-                    value={sourceLabel}
-                    onInput={(e) => setSourceLabel((e.target as HTMLInputElement).value)}
-                  />
-                </div>
-                <input
-                  type="url"
-                  required
-                  class="search-input"
-                  placeholder="https://... (player iframe URL, .m3u8, or MP4)"
-                  value={sourceUrl}
-                  onInput={(e) => setSourceUrl((e.target as HTMLInputElement).value)}
-                />
-                <button type="submit" class="btn-primary compact-btn" disabled={busy}>
-                  Attach Source Link
-                </button>
-              </form>
-            </div>
-          </div>
-
-          {/* Live TV Channel Health Tracker */}
-          <div class="admin-card admin-tracker-card">
-            <div class="admin-tracker-header">
-              <div>
-                <h3 class="admin-card-title">Live TV Channel Health Tracker ({channelSummary.total})</h3>
-                <div class="admin-tracker-summary">
-                  <span class="status-badge online">ONLINE: {channelSummary.online}</span>
-                  <span class="status-badge offline">OFFLINE: {channelSummary.offline}</span>
-                  <span class="status-badge disabled">DISABLED: {channelSummary.disabled}</span>
-                </div>
-              </div>
-              <div class="admin-sync-actions">
-                <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={handleVerifyAllChannels}>
-                  Re-verify All Channels
-                </button>
-                <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineChannels}>
-                  Purge Offline
-                </button>
-              </div>
-            </div>
-
-            <div class="admin-tracker-toolbar">
-              <div class="filter-pill">
-                {(['all', 'online', 'offline'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    class={`filter-btn${channelFilter === f ? ' active' : ''}`}
-                    onClick={() => setChannelFilter(f)}
-                  >
-                    {f === 'all' ? 'All' : f === 'online' ? 'Online' : 'Offline / Disabled'}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="search"
-                class="search-input admin-tracker-search"
-                placeholder="Filter channels by name or category…"
-                value={channelSearch}
-                onInput={(e) => setChannelSearch((e.target as HTMLInputElement).value)}
-              />
-            </div>
-
-            <div class="admin-tracker-list">
-              {visibleChannels.length === 0 ? (
-                <div class="admin-user-sub">No channels match this filter.</div>
-              ) : (
-                visibleChannels.map((ch) => {
-                  const statusClass = ch.adminDisabled ? 'disabled' : ch.isAlive ? 'online' : 'offline'
-                  const statusLabel = ch.adminDisabled ? 'DISABLED' : ch.isAlive ? 'ONLINE' : 'OFFLINE'
-                  return (
-                    <div key={ch.id} class="admin-tracker-row">
-                      <div class="admin-tracker-info">
-                        <div class="admin-user-email">
-                          <span>{ch.name}</span>
-                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
-                          {ch.latencyMs > 0 && <span class="admin-latency-pill">{ch.latencyMs}ms</span>}
-                        </div>
-                        <div class="admin-user-sub">
-                          {ch.category} • {ch.playlistFile || 'manual'}
-                          {ch.failCount > 0 ? ` • fails=${ch.failCount}` : ''}
-                          {ch.lastError && <span class="admin-err-text"> • {ch.lastError}</span>}
-                        </div>
-                      </div>
-                      <div class="admin-user-actions">
-                        <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleProbeChannel(ch)}>
-                          Test
-                        </button>
-                        <button
-                          type="button"
-                          class="btn-secondary compact-btn"
-                          disabled={busy}
-                          onClick={() => void handleToggleChannel(ch)}
-                        >
-                          {ch.adminDisabled || !ch.isAlive ? 'Activate' : 'Deactivate'}
-                        </button>
-                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteChannel(ch)}>
-                          Delete
-                        </button>
+              {healthTab === 'episodes' && (
+                <div class="admin-card admin-tracker-card">
+                  <div class="admin-tracker-header">
+                    <div>
+                      <h3 class="admin-card-title">Episode Playback Health ({visibleEpisodeHealth.length})</h3>
+                      <div class="admin-user-sub">
+                        Broken episodes are automatically hidden on failure and logged to System Alerts.
                       </div>
                     </div>
-                  )
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Video / VOD Playback Health Tracker */}
-          <div class="admin-card admin-tracker-card">
-            <div class="admin-tracker-header">
-              <div>
-                <h3 class="admin-card-title">Video &amp; VOD Playback Health Tracker ({visibleMediaHealth.length})</h3>
-                <div class="admin-user-sub">
-                  Videos failing in the player are automatically hidden after repeated playback failures and removed after 3 strikes.
-                </div>
-              </div>
-              <div class="admin-sync-actions">
-                <div class="filter-pill">
-                  {(['offline', 'all'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      class={`filter-btn${mediaFilter === f ? ' active' : ''}`}
-                      onClick={() => setMediaFilter(f)}
-                    >
-                      {f === 'offline' ? 'Offline / Disabled' : 'All Videos'}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" class="saved-remove-pill" disabled={busy} onClick={handlePurgeOfflineMedia}>
-                  Purge Offline Videos
-                </button>
-              </div>
-            </div>
-
-            <div class="admin-tracker-list">
-              {visibleMediaHealth.length === 0 ? (
-                <div class="admin-user-sub">All tracked videos are healthy and playable.</div>
-              ) : (
-                visibleMediaHealth.map((m) => {
-                  const statusClass = m.adminDisabled ? 'disabled' : m.isActive ? 'online' : 'offline'
-                  const statusLabel = m.adminDisabled ? 'DISABLED' : m.isActive ? 'ONLINE' : 'OFFLINE'
-                  return (
-                    <div key={m.id} class="admin-tracker-row">
-                      <div class="admin-tracker-info">
-                        <div class="admin-user-email">
-                          <span>{m.title}</span>
-                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
-                        </div>
-                        <div class="admin-user-sub">
-                          {m.category} • {m.provider} • sources={m.activeSourceCount}
-                          {m.failCount > 0 ? ` • fails=${m.failCount}` : ''}
-                          {m.lastError && <span class="admin-err-text"> • {m.lastError}</span>}
-                        </div>
+                    <div class="admin-sync-actions">
+                      <div class="filter-pill">
+                        {(['offline', 'all'] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            class={`filter-btn${epFilter === f ? ' active' : ''}`}
+                            onClick={() => setEpFilter(f)}
+                          >
+                            {f === 'offline' ? 'Hidden / Missing' : 'All Episodes'}
+                          </button>
+                        ))}
                       </div>
-                      <div class="admin-user-actions">
-                        <button
-                          type="button"
-                          class="btn-secondary compact-btn"
-                          disabled={busy}
-                          onClick={() => void handleToggleMedia(m)}
-                        >
-                          {m.adminDisabled || !m.isActive ? 'Activate' : 'Deactivate'}
-                        </button>
-                        <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleDeleteMedia(m)}>
-                          Delete
-                        </button>
-                      </div>
+                      <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleVerifyEpisodes()}>
+                        Verify Episodes
+                      </button>
+                      <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handlePurgeOfflineEpisodes()}>
+                        Purge Offline
+                      </button>
                     </div>
-                  )
-                })
+                  </div>
+
+                  <div class="admin-tracker-list">
+                    {visibleEpisodeHealth.length === 0 ? (
+                      <div class="admin-user-sub">No hidden or missing episodes detected right now.</div>
+                    ) : (
+                      visibleEpisodeHealth.map((ep) => {
+                        const statusClass =
+                          ep.adminDisabled ? 'disabled' : ep.healthStatus === 'online' ? 'online' : 'offline'
+                        const statusLabel = ep.healthStatus.toUpperCase()
+                        return (
+                          <div key={ep.id} class="admin-tracker-row">
+                            <div class="admin-tracker-info">
+                              <div class="admin-user-email">
+                                <span>
+                                  {ep.mediaTitle} • S{ep.season} E{ep.episode}
+                                </span>
+                                <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
+                              </div>
+                              <div class="admin-user-sub">
+                                {ep.provider || 'local'}
+                                {ep.episodeTitle ? ` • ${ep.episodeTitle}` : ''}
+                                {ep.failCount > 0 ? ` • fails=${ep.failCount}` : ''}
+                                {ep.lastError && <span class="admin-err-text"> • {ep.lastError}</span>}
+                              </div>
+                            </div>
+                            <div class="admin-user-actions">
+                              <button
+                                type="button"
+                                class="btn-secondary compact-btn"
+                                disabled={busy}
+                                onClick={() => void handleToggleEpisode(ep)}
+                              >
+                                {ep.isHidden || ep.adminDisabled ? 'Restore' : 'Hide'}
+                              </button>
+                              <button
+                                type="button"
+                                class="saved-remove-pill"
+                                disabled={busy}
+                                onClick={() => void handleDeleteEpisodeHealth(ep)}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                        )
+                      })
+                    )}
+                  </div>
+                </div>
               )}
             </div>
-          </div>
-
-          {/* Missing & Broken Episodes Health Tracker (Like Live TV Channel Tracker) */}
-          <div class="admin-card admin-tracker-card">
-            <div class="admin-tracker-header">
-              <div>
-                <h3 class="admin-card-title">Episode Playback Health Tracker ({visibleEpisodeHealth.length})</h3>
-                <div class="admin-user-sub">
-                  Missing or broken episodes are automatically hidden on failure, purged at 3 strikes, and logged to Admin Alerts.
-                </div>
-              </div>
-              <div class="admin-sync-actions">
-                <div class="filter-pill">
-                  {(['offline', 'all'] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      class={`filter-btn${epFilter === f ? ' active' : ''}`}
-                      onClick={() => setEpFilter(f)}
-                    >
-                      {f === 'offline' ? 'Hidden / Missing' : 'All Episodes'}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" class="btn-secondary compact-btn" disabled={busy} onClick={() => void handleVerifyEpisodes()}>
-                  Verify Episodes
-                </button>
-                <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handlePurgeOfflineEpisodes()}>
-                  Purge Offline Episodes
-                </button>
-              </div>
-            </div>
-
-            <div class="admin-tracker-list">
-              {visibleEpisodeHealth.length === 0 ? (
-                <div class="admin-user-sub">No hidden or missing episodes detected right now.</div>
-              ) : (
-                visibleEpisodeHealth.map((ep) => {
-                  const statusClass =
-                    ep.adminDisabled ? 'disabled' : ep.healthStatus === 'online' ? 'online' : 'offline'
-                  const statusLabel = ep.healthStatus.toUpperCase()
-                  return (
-                    <div key={ep.id} class="admin-tracker-row">
-                      <div class="admin-tracker-info">
-                        <div class="admin-user-email">
-                          <span>
-                            {ep.mediaTitle} • S{ep.season} E{ep.episode}
-                          </span>
-                          <span class={`status-badge ${statusClass}`}>{statusLabel}</span>
-                        </div>
-                        <div class="admin-user-sub">
-                          {ep.provider || 'local'}
-                          {ep.episodeTitle ? ` • ${ep.episodeTitle}` : ''}
-                          {ep.failCount > 0 ? ` • fails=${ep.failCount}` : ''}
-                          {ep.lastError && <span class="admin-err-text"> • {ep.lastError}</span>}
-                        </div>
-                      </div>
-                      <div class="admin-user-actions">
-                        <button
-                          type="button"
-                          class="btn-secondary compact-btn"
-                          disabled={busy}
-                          onClick={() => void handleToggleEpisode(ep)}
-                        >
-                          {ep.isHidden || ep.adminDisabled ? 'Restore' : 'Hide'}
-                        </button>
-                        <button
-                          type="button"
-                          class="saved-remove-pill"
-                          disabled={busy}
-                          onClick={() => void handleDeleteEpisodeHealth(ep)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })
-              )}
-            </div>
-          </div>
-
-          {/* Optional Trakt.tv Credentials Settings Card */}
-          <div class="admin-card admin-tracker-card">
-            <div class="admin-tracker-header">
-              <div>
-                <h3 class="admin-card-title">Trakt.tv Integration (Optional Runtime Keys)</h3>
-                <div class="admin-user-sub">
-                  Status:{' '}
-                  <strong>
-                    {traktSettings?.oauthEnabled
-                      ? 'Full OAuth Enabled'
-                      : traktSettings?.configured
-                        ? 'Public API Only'
-                        : 'Not Configured (Site runs independently)'}
-                  </strong>{' '}
-                  • Source: {traktSettings?.source || 'none'}
-                  {traktSettings?.clientIdMasked ? ` • ID: ${traktSettings.clientIdMasked}` : ''}
-                </div>
-              </div>
-              {traktSettings?.configured && (
-                <button type="button" class="saved-remove-pill" disabled={busy} onClick={() => void handleClearTraktSettings()}>
-                  Clear / Disable Trakt
-                </button>
-              )}
-            </div>
-
-            <form class="account-form" onSubmit={handleSaveTraktSettings}>
-              <input
-                type="text"
-                class="search-input account-input"
-                placeholder={traktSettings?.clientIdMasked ? `Trakt Client ID (current: ${traktSettings.clientIdMasked})` : 'Trakt Client ID'}
-                value={traktCidInput}
-                onInput={(e) => setTraktCidInput((e.target as HTMLInputElement).value)}
-              />
-              <input
-                type="password"
-                class="search-input account-input"
-                placeholder={traktSettings?.clientSecretSet ? 'Trakt Client Secret (stored — leave blank to keep)' : 'Trakt Client Secret (optional for OAuth)'}
-                value={traktSecInput}
-                onInput={(e) => setTraktSecInput((e.target as HTMLInputElement).value)}
-              />
-              <input
-                type="text"
-                class="search-input account-input"
-                placeholder="Pinned Curated Trakt List (e.g. popular or username/list-slug)"
-                value={traktCuratedInput}
-                onInput={(e) => setTraktCuratedInput((e.target as HTMLInputElement).value)}
-              />
-              <label class="admin-user-sub">
-                <input
-                  type="checkbox"
-                  checked={traktTestConn}
-                  onChange={(e) => setTraktTestConn((e.target as HTMLInputElement).checked)}
-                />{' '}
-                Test connection with Trakt before saving
-              </label>
-              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
-                Save Trakt Credentials
-              </button>
-            </form>
-          </div>
+          )}
         </section>
       )}
     </div>

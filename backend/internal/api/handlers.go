@@ -227,6 +227,8 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 			avatar_url = CASE WHEN EXCLUDED.avatar_url <> '' THEN EXCLUDED.avatar_url ELSE users.avatar_url END,
 			auth_provider = EXCLUDED.auth_provider,
 			external_sub = CASE WHEN EXCLUDED.external_sub <> '' THEN EXCLUDED.external_sub ELSE users.external_sub END,
+			role = CASE WHEN EXCLUDED.role = 'admin' THEN 'admin' ELSE users.role END,
+			status = CASE WHEN EXCLUDED.role = 'admin' THEN 'approved' ELSE users.status END,
 			updated_at = NOW()
 		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
 	`, email, displayName, avatarURL, provider, sub, role, status).Scan(
