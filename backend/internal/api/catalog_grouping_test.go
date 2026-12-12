@@ -144,12 +144,12 @@ func TestConsolidateCatalogSeriesAndFranchiseRelations(t *testing.T) {
 		t.Fatalf("expected Soul Land movie repaired to format=movie, got %+v", slMovie)
 	}
 
-	blMovs, blSisters := BuildFranchiseRelations(bl, map[string]bool{"ah_mv1ee": true, "ha_blue-lock-season-2-jkfxhs": true}, items)
+	blMovs, blSisters := BuildFranchiseRelations(bl, map[string]bool{"ah_mv1ee": true, "ah_adead": true}, items)
 	if len(blMovs) != 1 || blMovs[0].ID != "ah_97wef" {
 		t.Fatalf("expected Blue Lock related movie ah_97wef, got %+v", blMovs)
 	}
 	if len(blSisters) != 1 || blSisters[0].ID != "ah_97wef" {
-		t.Fatalf("expected Blue Lock sister titles to include movie ah_97wef, got %+v", blSisters)
+		t.Fatalf("expected merged alternate Season 2 ha_blue-lock-season-2-jkfxhs excluded and only ah_97wef returned, got %+v", blSisters)
 	}
 
 	btthMovs, btthSisters := BuildFranchiseRelations(btth, map[string]bool{"ld_battle-through-the-heavens-season-1": true, "ld_battle-through-the-heavens-season-5-new": true}, items)

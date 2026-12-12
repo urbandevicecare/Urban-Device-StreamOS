@@ -155,6 +155,9 @@ export function mapAnimeDetailsToEpisodes(
     } else if (isCombinedS23 && season === 2 && epNum <= 26) {
       season = 2
       seasonLabel = 'Season 2'
+    } else if (!isCombinedS23 && opts.fallbackSeason && opts.fallbackSeason > 1 && season <= 1 && inferSeasonFromText(details.title || '', e.title || '', 1).seasonNumber <= 1) {
+      season = opts.fallbackSeason
+      seasonLabel = `Season ${opts.fallbackSeason}`
     }
 
     if (opts.minEp && epNum < opts.minEp) continue

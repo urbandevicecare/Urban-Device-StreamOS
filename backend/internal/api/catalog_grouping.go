@@ -410,6 +410,13 @@ func BuildFranchiseRelations(current MediaItemDTO, seasonMemberIDs map[string]bo
 		curMovieKey = animeengine.MovieMatchKey(current.Title)
 	}
 
+	titles := make([]string, 0, len(allActive)+1)
+	titles = append(titles, current.Title)
+	for _, c := range allActive {
+		titles = append(titles, c.Title)
+	}
+	knownBaseCompacts := BuildKnownBaseCompacts(titles)
+
 	var rawMovies, rawSeries []MediaItemDTO
 	for _, cand := range allActive {
 		if cand.ID == current.ID || seasonMemberIDs[cand.ID] {
@@ -425,6 +432,11 @@ func BuildFranchiseRelations(current MediaItemDTO, seasonMemberIDs map[string]bo
 			}
 			rawMovies = append(rawMovies, normalizeMovieItem(cand))
 		} else {
+			if !curIsMovie {
+				if sameSeries, _ := SeriesGroupingMatch(current.Title, cand.Title, knownBaseCompacts); sameSeries {
+					continue
+				}
+			}
 			rawSeries = append(rawSeries, cand)
 		}
 	}

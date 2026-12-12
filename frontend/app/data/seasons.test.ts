@@ -203,4 +203,29 @@ test('buildSeasonAccordionGroups preserves exact season showTitle for playback r
   assert.equal(groups.length, 2)
   assert.equal(groups[1].showTitle, 'Blue Lock Season 2')
   assert.equal(groups[1].subtitle, 'U-20 Japan')
+
+  const mappedArc = mapAnimeDetailsToEpisodes(
+    {
+      id: 'ah_adead',
+      provider: 'ah',
+      detailUrl: 'https://animeheaven.me/anime.php?adead',
+      title: 'Blue Lock vs. U-20 Japan',
+      desc: '',
+      genre: 'Anime',
+      rating: 'HD',
+      year: '2024',
+      poster: '',
+      banner: '',
+      totalEps: 1,
+      episodes: [
+        { season: 1, number: '1', numericNum: 1, title: 'Blue Lock vs. U-20 Japan - Episode 1', target: 'hash1', timeAgo: '' },
+      ],
+    },
+    {
+      mediaItemId: 'ah_adead',
+      fallbackSeason: 2,
+    },
+  )
+  assert.equal(mappedArc[0].season, 2)
+  assert.equal(mappedArc[0].seasonLabel, 'Season 2')
 })
