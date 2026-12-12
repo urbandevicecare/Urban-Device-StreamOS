@@ -2,7 +2,6 @@ package animeengine
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"regexp"
 	"sort"
