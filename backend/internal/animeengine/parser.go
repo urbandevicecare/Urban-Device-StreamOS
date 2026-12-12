@@ -66,18 +66,25 @@ var (
 	leadingDigitsRe = regexp.MustCompile(`(\d+)`)
 	wpResizeRe      = regexp.MustCompile(`([?&])resize=[^&]+&?`)
 	titleNormRe     = regexp.MustCompile(`[^a-z0-9]+`)
-	bracketRe       = regexp.MustCompile(`\[.*?\]`)
-	yearParenRe     = regexp.MustCompile(`\((\d{4})\)`)
-	ldReleasesHdrRe = regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*releases[^"']*["'][^>]*>([\s\S]*?)</div>`)
-	ldEpisodeNumRe  = regexp.MustCompile(`(?i)(?:episode|ep)\s*(\d+)`)
-	ldEpSlugNumRe   = regexp.MustCompile(`(?i)-episode-(\d+)`)
-	ldStripEpTailRe   = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*english\s*(?:sub|dub)[\s\S]*$`)
-	seasonExplicitRe  = regexp.MustCompile(`(?i)(?:\bseason\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season\b|\b(first|second|third|fourth|fifth|sixth)\s+season\b|\bs(\d{1,2})(?:e\d+|\b))`)
+	bracketRe             = regexp.MustCompile(`\[.*?\]`)
+	parenAliasRe          = regexp.MustCompile(`\s*\([^)]*\)\s*`)
+	yearParenRe           = regexp.MustCompile(`\((\d{4})\)`)
+	ldReleasesHdrRe       = regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*releases[^"']*["'][^>]*>([\s\S]*?)</div>`)
+	ldEpisodeNumRe        = regexp.MustCompile(`(?i)(?:episode|ep)\s*(\d+)`)
+	ldEpSlugNumRe         = regexp.MustCompile(`(?i)-episode-(\d+)`)
+	ldStripEpTailRe       = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*english\s*(?:sub|dub)[\s\S]*$`)
+	seasonExplicitRe      = regexp.MustCompile(`(?i)(?:\bseason\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season\b|\b(first|second|third|fourth|fifth|sixth)\s+season\b|\bs(\d{1,2})(?:e\d+|\b))`)
 	seasonFinalRe         = regexp.MustCompile(`(?i)\b(?:the\s+)?final\s+season\b`)
 	seasonPartRe          = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(iv|iii|ii|i|\d+)\b`)
 	seasonTrailingRomanRe = regexp.MustCompile(`(?i)\s+(II|III|IV)(?:\s*[:\-–].*)?$`)
+	trailingSeasonNumRe   = regexp.MustCompile(`(?i)(?:^|[\s!?:]+)(?:part|episode|ep|vol|volume|no\.?|#)\s*\d+$`)
+	trailingDigitRe       = regexp.MustCompile(`\s+([2-9])$`)
+	movieTitleRe          = regexp.MustCompile(`(?i)\b(?:movie|film|theatrical)\b`)
+	specialTitleRe        = regexp.MustCompile(`(?i)\b(?:specials?|extras?|ova|ona)\b`)
+	movieNoiseRe          = regexp.MustCompile(`(?i)\b(?:the\s+movie|movie|film|ova)\b`)
+	franchiseDelimRe      = regexp.MustCompile(`(?i)(?::|\s+[-–—]\s+|\s+vs\.?\s+|\s+(?:the\s+)?(?:movie|film|specials?|extras?|ova|ona)\b)`)
 	seasonSubtitleRe      = regexp.MustCompile(`(?i)(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+season)(?:\s*[-–:]\s*part\s*(?:iv|iii|ii|i|\d+))?\s*[:\-–]\s*(.+)$`)
-	seriesBaseStripRe = regexp.MustCompile(`(?i)(?:[:\-–\s]+(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season|(?:the\s+)?final\s+season|part\s*(?:iv|iii|ii|i|\d+)|cour\s*\d+|s\d+\b)[\s\S]*$|\s+(?:(?:the\s+)?final\s+season|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season)\b[\s\S]*$)`)
+	seriesBaseStripRe     = regexp.MustCompile(`(?i)(?:[:\-–—\s]+(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season|(?:the\s+)?final\s+season|part\s*(?:iv|iii|ii|i|\d+)|cour\s*\d+|s\d+\b)[\s\S]*$|\s+(?:(?:the\s+)?final\s+season|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season)\b[\s\S]*$)`)
 )
 
 func IsValidDetailURL(provider, rawURL string) bool {
@@ -171,6 +178,21 @@ func NormalizeTitle(title string) string {
 	return strings.TrimSpace(titleNormRe.ReplaceAllString(strings.ToLower(title), " "))
 }
 
+// CompactKey returns a lowercase alphanumeric-only key for space- and punctuation-insensitive title matching.
+func CompactKey(title string) string {
+	return strings.ReplaceAll(NormalizeTitle(title), " ", "")
+}
+
+func cleanTitleForGrouping(title string) string {
+	clean := strings.ReplaceAll(title, "’", "'")
+	clean = strings.ReplaceAll(clean, "‘", "'")
+	clean = strings.ReplaceAll(clean, "“", "\"")
+	clean = strings.ReplaceAll(clean, "”", "\"")
+	clean = bracketRe.ReplaceAllString(clean, " ")
+	clean = parenAliasRe.ReplaceAllString(clean, " ")
+	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(clean, " "))
+}
+
 type SeasonInfo struct {
 	Season   int
 	Part     int
@@ -244,11 +266,17 @@ func InferSeasonInfo(showTitle, epTitle string, fallbackSeason int) SeasonInfo {
 			break
 		}
 	}
-	if season <= 0 && !seasonPartRe.MatchString(showTitle) {
-		cleanRomanTarget := strings.TrimSpace(yearParenRe.ReplaceAllString(showTitle, ""))
+	if season <= 0 && !seasonPartRe.MatchString(showTitle) && !LooksLikeMovieTitle(showTitle) && !IsSpecialTitle(showTitle) {
+		cleanRomanTarget := cleanTitleForGrouping(showTitle)
 		if rm := seasonTrailingRomanRe.FindStringSubmatch(cleanRomanTarget); len(rm) >= 2 {
 			if parsed := parseRomanOrInt(rm[1]); parsed >= 2 {
 				season = parsed
+			}
+		} else if !strings.Contains(cleanRomanTarget, ":") && !trailingSeasonNumRe.MatchString(cleanRomanTarget) {
+			if dm := trailingDigitRe.FindStringSubmatch(cleanRomanTarget); len(dm) >= 2 {
+				if parsed := parseFirstInt(dm[1], 0); parsed >= 2 {
+					season = parsed
+				}
 			}
 		}
 	}
@@ -262,7 +290,7 @@ func InferSeasonInfo(showTitle, epTitle string, fallbackSeason int) SeasonInfo {
 	}
 
 	subtitle := ""
-	if !looksLikeMovieTitle(showTitle) {
+	if !LooksLikeMovieTitle(showTitle) {
 		cleanTitle := strings.TrimSpace(yearParenRe.ReplaceAllString(showTitle, ""))
 		if sm := seasonSubtitleRe.FindStringSubmatch(cleanTitle); len(sm) >= 2 {
 			cand := strings.TrimSpace(bracketRe.ReplaceAllString(sm[1], ""))
@@ -287,18 +315,86 @@ func InferSeasonInfo(showTitle, epTitle string, fallbackSeason int) SeasonInfo {
 	}
 }
 
+func stripSeriesSeasonSuffixes(clean string, stripTrailingNum bool) string {
+	out := strings.TrimSpace(seriesBaseStripRe.ReplaceAllString(clean, ""))
+	out = strings.TrimRight(strings.TrimSpace(out), ":-–—")
+	out = strings.TrimSpace(out)
+	if stripTrailingNum && !seasonPartRe.MatchString(out) && !LooksLikeMovieTitle(out) && !IsSpecialTitle(out) {
+		out = strings.TrimSpace(seasonTrailingRomanRe.ReplaceAllString(out, ""))
+		if !strings.Contains(out, ":") && !trailingSeasonNumRe.MatchString(out) {
+			out = strings.TrimSpace(trailingDigitRe.ReplaceAllString(out, ""))
+		}
+	}
+	return strings.TrimRight(strings.TrimSpace(multiSpaceRe.ReplaceAllString(out, " ")), ":-–—")
+}
+
 // BaseSeriesKey extracts a canonical series key across multi-season titles so separate season entries can be grouped together.
 func BaseSeriesKey(title string) string {
-	clean := strings.TrimSpace(yearParenRe.ReplaceAllString(title, ""))
-	clean = strings.TrimSpace(bracketRe.ReplaceAllString(clean, ""))
-	clean = strings.ReplaceAll(clean, "’", "'")
-	clean = strings.TrimSpace(seriesBaseStripRe.ReplaceAllString(clean, ""))
+	clean := cleanTitleForGrouping(title)
+	clean = stripSeriesSeasonSuffixes(clean, true)
+	clean = strings.ReplaceAll(clean, "'", "")
 	return NormalizeTitle(clean)
 }
 
-func looksLikeMovieTitle(title string) bool {
-	lower := strings.ToLower(title)
-	return strings.Contains(lower, "movie") || strings.Contains(lower, " film") || strings.HasSuffix(lower, "film")
+// CanonicalSeriesTitle returns a normalized human-readable series title stripped of season suffixes, bracket aliases, and release years.
+func CanonicalSeriesTitle(title string) string {
+	clean := cleanTitleForGrouping(title)
+	if clean == "" {
+		return strings.TrimSpace(title)
+	}
+	canonical := stripSeriesSeasonSuffixes(clean, !LooksLikeMovieTitle(clean) && !IsSpecialTitle(clean))
+	if canonical == "" {
+		return strings.TrimSpace(title)
+	}
+	return canonical
+}
+
+var genericFranchiseStopwords = map[string]bool{
+	"the": true, "my": true, "one": true, "new": true, "super": true,
+	"world": true, "story": true, "magic": true, "hero": true, "king": true,
+	"love": true, "star": true, "blade": true, "dragon": true, "demon": true,
+	"sword": true,
+}
+
+// FranchiseKey extracts a compact franchise identifier connecting sister series, sequels, specials, and movies.
+func FranchiseKey(title string) string {
+	clean := cleanTitleForGrouping(title)
+	for _, loc := range franchiseDelimRe.FindAllStringIndex(clean, -1) {
+		prefix := strings.TrimSpace(clean[:loc[0]])
+		if len(CompactKey(strings.ReplaceAll(prefix, "'", ""))) >= 5 {
+			clean = prefix
+			break
+		}
+	}
+	clean = strings.TrimSpace(seriesBaseStripRe.ReplaceAllString(clean, ""))
+	clean = strings.TrimSpace(seasonTrailingRomanRe.ReplaceAllString(clean, ""))
+	if !trailingSeasonNumRe.MatchString(clean) {
+		clean = strings.TrimSpace(trailingDigitRe.ReplaceAllString(clean, ""))
+	}
+	clean = strings.ReplaceAll(clean, "'", "")
+	key := CompactKey(clean)
+	if len(key) < 5 || genericFranchiseStopwords[key] {
+		return ""
+	}
+	return key
+}
+
+// MovieMatchKey returns a canonical compact key for deduplicating movie entries across providers.
+func MovieMatchKey(title string) string {
+	clean := cleanTitleForGrouping(title)
+	clean = strings.ReplaceAll(clean, "'", "")
+	clean = movieNoiseRe.ReplaceAllString(clean, " ")
+	return CompactKey(clean)
+}
+
+// LooksLikeMovieTitle reports whether a title denotes a theatrical movie/film entry.
+func LooksLikeMovieTitle(title string) bool {
+	return movieTitleRe.MatchString(title)
+}
+
+// IsSpecialTitle reports whether a title denotes an OVA/ONA/special/extra entry.
+func IsSpecialTitle(title string) bool {
+	return specialTitleRe.MatchString(title)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -475,7 +571,7 @@ func ParseAnimeHeavenGrid(htmlBody, itemType string) []CatalogItem {
 
 		resolvedType := itemType
 		if resolvedType == "" {
-			if looksLikeMovieTitle(title) {
+			if LooksLikeMovieTitle(title) {
 				resolvedType = "movie"
 			} else {
 				resolvedType = "series"

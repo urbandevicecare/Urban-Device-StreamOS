@@ -258,7 +258,7 @@ func hiAnimeToCatalogItem(raw hiAnimeItemJSON, defaultBadge string) (CatalogItem
 	}
 
 	mediaType := "series"
-	if strings.EqualFold(strings.TrimSpace(raw.Type), "movie") {
+	if strings.EqualFold(strings.TrimSpace(raw.Type), "movie") || LooksLikeMovieTitle(title) {
 		mediaType = "movie"
 	}
 
@@ -269,6 +269,11 @@ func hiAnimeToCatalogItem(raw hiAnimeItemJSON, defaultBadge string) (CatalogItem
 	totalEps := max(epCount, int(raw.TotalEpisodes))
 	if epCount == 0 {
 		epCount = totalEps
+	}
+
+	lowerStatus := strings.ToLower(strings.TrimSpace(raw.Status))
+	if epCount == 0 && (strings.Contains(lowerStatus, "not yet aired") || strings.Contains(lowerStatus, "upcoming")) {
+		return CatalogItem{}, false
 	}
 
 	poster := strings.TrimSpace(raw.Image)

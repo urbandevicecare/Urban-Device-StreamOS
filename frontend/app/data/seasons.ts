@@ -20,6 +20,7 @@ export interface SeasonAccordionGroup {
   partNumber: number
   label: string
   subtitle?: string
+  showTitle?: string
   mediaItemId: string
   provider: string
   detailUrl?: string
@@ -249,6 +250,7 @@ export function buildSeasonAccordionGroups(opts: {
         partNumber: s.partNumber ?? 0,
         label: s.label,
         subtitle: s.subtitle,
+        showTitle: s.showTitle,
         mediaItemId: s.mediaItemId,
         provider: s.provider,
         detailUrl: s.detailUrl,

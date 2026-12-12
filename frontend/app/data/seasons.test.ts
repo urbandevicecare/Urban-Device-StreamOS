@@ -145,3 +145,62 @@ test('buildSeasonAccordionGroups orders sibling seasons chronologically and filt
   assert.equal(filterSeasonEpisodes(groups[1].episodes, '12').length, 1)
   assert.equal(filterSeasonEpisodes(groups[1].episodes, 'arise').length, 1)
 })
+
+test('buildSeasonAccordionGroups preserves exact season showTitle for playback resolution', () => {
+  const baseItem: ApiMediaItem = {
+    id: 'ah_mv1ee',
+    title: 'Blue Lock',
+    type: 'Anime',
+    category: 'anime',
+    format: 'series',
+    origin: 'anime',
+    provider: 'ah',
+    detailUrl: 'https://animeheaven.me/anime.php?mv1ee',
+    genres: ['Action'],
+    rating: 'HD',
+    year: 2024,
+    seasonsCount: 2,
+    episodesCount: 38,
+    studio: 'AnimeHeaven',
+    quality: 'HD',
+    desc: '',
+    poster: '',
+    backdrop: '',
+    ambient: '',
+    suggestions: [],
+  }
+
+  const groups = buildSeasonAccordionGroups({
+    item: baseItem,
+    baseEpisodes: [],
+    apiSeasons: [
+      {
+        seasonKey: 's1',
+        seasonNumber: 1,
+        label: 'Season 1',
+        showTitle: 'Blue Lock',
+        mediaItemId: 'ah_mv1ee',
+        provider: 'ah',
+        detailUrl: 'https://animeheaven.me/anime.php?mv1ee',
+        episodesCount: 24,
+        isCurrent: true,
+      },
+      {
+        seasonKey: 's2',
+        seasonNumber: 2,
+        label: 'Season 2',
+        subtitle: 'U-20 Japan',
+        showTitle: 'Blue Lock Season 2',
+        mediaItemId: 'ha_blue-lock-season-2-jkfxhs',
+        provider: 'ha',
+        detailUrl: 'https://hianimes.se/anime/blue-lock-season-2-jkfxhs',
+        episodesCount: 14,
+        isCurrent: false,
+      },
+    ],
+  })
+
+  assert.equal(groups.length, 2)
+  assert.equal(groups[1].showTitle, 'Blue Lock Season 2')
+  assert.equal(groups[1].subtitle, 'U-20 Japan')
+})

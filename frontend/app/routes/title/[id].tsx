@@ -19,6 +19,7 @@ export default createRoute(async (c) => {
   let item: ApiMediaItem | undefined = getTitleById(id)
   let suggestions: ApiMediaItem[] = []
   let traktRelated: ApiMediaItem[] = []
+  let relatedMovies: ApiMediaItem[] = []
   let nextEpisode: TraktNextEpisodeDTO | undefined
   let initialSeasons: SeasonGroupDTO[] = []
   let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
@@ -33,6 +34,7 @@ export default createRoute(async (c) => {
         ok?: boolean
         item?: ApiMediaItem
         relatedItems?: ApiMediaItem[]
+        relatedMovies?: ApiMediaItem[]
         nextEpisode?: TraktNextEpisodeDTO
         seasons?: SeasonGroupDTO[]
         hiddenEpisodes?: HiddenEpisodeKeyDTO[]
@@ -48,6 +50,9 @@ export default createRoute(async (c) => {
       if (Array.isArray(data.relatedItems)) {
         traktRelated = data.relatedItems
       }
+      if (Array.isArray(data.relatedMovies)) {
+        relatedMovies = data.relatedMovies
+      }
       if (data.nextEpisode) {
         nextEpisode = data.nextEpisode
       }
@@ -61,8 +66,13 @@ export default createRoute(async (c) => {
     if (catRes.ok) {
       const catData = (await catRes.json()) as { ok?: boolean; items?: ApiMediaItem[] }
       if (catData.ok && catData.items) {
-        const seen = new Set([id, ...traktRelated.map((r) => r.id)])
-        suggestions = [...traktRelated, ...catData.items.filter((s) => !seen.has(s.id))].slice(0, 8)
+        const seen = new Set([
+          id,
+          ...(item?.id ? [item.id] : []),
+          ...initialSeasons.map((s) => s.mediaItemId),
+          ...traktRelated.map((r) => r.id),
+        ])
+        suggestions = [...traktRelated, ...catData.items.filter((s) => !seen.has(s.id))].slice(0, 10)
       }
     }
   } catch {
@@ -74,16 +84,21 @@ export default createRoute(async (c) => {
   }
 
   if (suggestions.length === 0) {
-    const suggestionIds = item.suggestions ?? CATALOG.slice(0, 5).map((s) => s.id)
-    suggestions = suggestionIds
-      .map((sugId) => getTitleById(sugId))
-      .filter((sug): sug is NonNullable<typeof sug> => Boolean(sug))
+    if (traktRelated.length > 0) {
+      suggestions = traktRelated.slice(0, 10)
+    } else {
+      const suggestionIds = item.suggestions ?? CATALOG.slice(0, 5).map((s) => s.id)
+      suggestions = suggestionIds
+        .map((sugId) => getTitleById(sugId))
+        .filter((sug): sug is NonNullable<typeof sug> => Boolean(sug))
+    }
   }
 
   return c.render(
     <DetailApp
       item={item}
       suggestions={suggestions}
+      relatedMovies={relatedMovies}
       nextEpisode={nextEpisode}
       initialSeasons={initialSeasons}
       initialHiddenEpisodes={initialHiddenEpisodes}

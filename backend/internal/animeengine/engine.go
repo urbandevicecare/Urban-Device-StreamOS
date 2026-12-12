@@ -964,7 +964,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		if strings.Contains(strings.ToLower(item.Genre), "donghua") || item.Provider == ProviderLD {
 			itemType = "Donghua"
 		}
-		if item.Type == "movie" {
+		if item.Type == "movie" || LooksLikeMovieTitle(item.Title) {
 			category = "movies"
 			format = "movie"
 		}
@@ -1207,6 +1207,39 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 		`, r.mediaID, r.epNum)
 	}
 	return updated
+}
+
+// DetailURLFromMediaID reconstructs provider and upstream detail URL from a canonical ah_/ha_/ld_ media ID.
+func DetailURLFromMediaID(id string) (string, string, bool) {
+	trimmed := strings.TrimSpace(id)
+	switch {
+	case strings.HasPrefix(trimmed, "ah_"):
+		code := strings.TrimPrefix(trimmed, "ah_")
+		if len(code) < 2 || strings.ContainsAny(code, " /?#") {
+			return "", "", false
+		}
+		for i := 0; i < len(code); i++ {
+			c := code[i]
+			if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
+				return "", "", false
+			}
+		}
+		return ProviderAH, AHBase + "anime.php?" + code, true
+	case strings.HasPrefix(trimmed, "ha_"):
+		slug := strings.TrimPrefix(trimmed, "ha_")
+		if slug == "" || strings.ContainsAny(slug, " \t\r\n/?#") {
+			return "", "", false
+		}
+		return ProviderHA, HiAnimeBase + "anime/" + slug, true
+	case strings.HasPrefix(trimmed, "ld_"):
+		slug := strings.Trim(strings.TrimPrefix(trimmed, "ld_"), "/")
+		if slug == "" || strings.ContainsAny(slug, " \t\r\n?#") {
+			return "", "", false
+		}
+		return ProviderLD, LDBase + "anime/" + slug + "/", true
+	default:
+		return "", "", false
+	}
 }
 
 // SyncToDB loads deep AnimeHeaven + LuciferDonghua catalog items and upserts them into Postgres media_items.

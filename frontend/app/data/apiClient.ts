@@ -356,6 +356,7 @@ export interface SeasonGroupDTO {
   partNumber?: number
   label: string
   subtitle?: string
+  showTitle?: string
   mediaItemId: string
   provider: string
   detailUrl?: string

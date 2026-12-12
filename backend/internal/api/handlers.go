@@ -351,7 +351,7 @@ func (s *Server) HandleCatalog(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	playableOnly := r.URL.Query().Get("playableOnly") != "false"
 
-	cacheKey := "catalog:v2:" + cat + ":" + origin + ":" + q + ":" + strconv.FormatBool(playableOnly)
+	cacheKey := "catalog:v3:" + cat + ":" + origin + ":" + q + ":" + strconv.FormatBool(playableOnly)
 	if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
@@ -385,7 +385,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		  AND ($3 = '' OR m.title ILIKE '%' || $3 || '%' OR array_to_string(m.genres, ',') ILIKE '%' || $3 || '%')
 		  AND ($4 = FALSE OR m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
 		ORDER BY m.trending_score DESC, m.latest_release_at DESC NULLS LAST, m.updated_at DESC, m.title ASC
-		LIMIT 300
+		LIMIT 600
 	`, cat, origin, q, playableOnly)
 	if err != nil {
 		return nil, err
@@ -432,6 +432,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 			}
 		}
 	}
+	items = ConsolidateCatalogSeries(items)
 	if q == "" {
 		items = BalanceAnimeProviders(items)
 	}
@@ -526,11 +527,52 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		&it.PriorityTags, &it.LatestEpisode, &relAt, &traktID,
 	)
 	if err != nil {
-		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
-		return
+		var resolved bool
+		if !isAdmin && s.AnimeEngine != nil {
+			if prov, detailURL, validID := animeengine.DetailURLFromMediaID(id); validID {
+				detCtx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+				details, dErr := s.AnimeEngine.LoadShowDetails(detCtx, prov, detailURL)
+				cancel()
+				if dErr == nil && details != nil && len(details.Episodes) > 0 {
+					isMov := strings.EqualFold(details.Type, "movie") || animeengine.LooksLikeMovieTitle(details.Title)
+					if isMov {
+						if mk := animeengine.MovieMatchKey(details.Title); mk != "" {
+							if canonical, dup := s.loadActiveMoviesMap(r.Context())[mk]; dup && canonical.ID != "" {
+								it = canonical
+								resolved = true
+							}
+						}
+					}
+					if !resolved {
+						upserted, uErr := s.upsertVerifiedAnimeShow(r.Context(), animeengine.CatalogItem{
+							ID:        id,
+							Provider:  prov,
+							Type:      details.Type,
+							Title:     details.Title,
+							Rating:    details.Rating,
+							Desc:      details.Desc,
+							Poster:    details.Poster,
+							Banner:    details.Banner,
+							DetailURL: detailURL,
+						}, details)
+						if uErr == nil {
+							it = upserted
+							resolved = true
+						}
+					}
+				}
+			}
+		}
+		if !resolved {
+			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
+			return
+		}
 	}
 	if relAt != nil {
 		it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
+	}
+	if it.Format != "movie" && animeengine.LooksLikeMovieTitle(it.Title) {
+		it = normalizeMovieItem(it)
 	}
 	it.Sources = []MediaSourceDTO{}
 	srcRows, err := s.Pool.Query(r.Context(), `
@@ -538,7 +580,7 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		FROM media_sources
 		WHERE media_item_id = $1 AND is_active = TRUE
 		ORDER BY season ASC, episode ASC
-	`, id)
+	`, it.ID)
 	if err == nil {
 		defer srcRows.Close()
 		for srcRows.Next() {
@@ -548,37 +590,82 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+
+	s.ensureFranchiseSiblingsIndexed(r.Context(), it)
+
 	resp := map[string]any{"ok": true, "item": it}
-	if seasons, hiddenEps := s.buildSeasonGroupsAndHidden(r.Context(), it); len(seasons) > 0 || len(hiddenEps) > 0 {
-		if len(seasons) > 0 {
-			resp["seasons"] = seasons
-		}
-		if len(hiddenEps) > 0 {
-			resp["hiddenEpisodes"] = hiddenEps
-			filteredSources := make([]MediaSourceDTO, 0, len(it.Sources))
-			hiddenSet := make(map[string]bool, len(hiddenEps))
-			for _, h := range hiddenEps {
-				if h.MediaItemID == it.ID {
-					hiddenSet[fmt.Sprintf("%d:%d", h.Season, h.Episode)] = true
-				}
-			}
-			for _, src := range it.Sources {
-				if !hiddenSet[fmt.Sprintf("%d:%d", max(1, src.Season), src.Episode)] {
-					filteredSources = append(filteredSources, src)
-				}
-			}
-			it.Sources = filteredSources
-			resp["item"] = it
+	seasonMemberIDs := map[string]bool{it.ID: true}
+	seasons, hiddenEps := s.buildSeasonGroupsAndHidden(r.Context(), it)
+	for _, sg := range seasons {
+		if sg.MediaItemID != "" {
+			seasonMemberIDs[sg.MediaItemID] = true
 		}
 	}
-	if related, nextEp := s.fetchCachedDetailTraktExtras(r.Context(), it.ID, it.Format, traktID); len(related) > 0 || nextEp != nil {
-		if len(related) > 0 {
-			resp["relatedItems"] = related
+	if len(seasons) > 0 {
+		resp["seasons"] = seasons
+	}
+	if len(hiddenEps) > 0 {
+		resp["hiddenEpisodes"] = hiddenEps
+		filteredSources := make([]MediaSourceDTO, 0, len(it.Sources))
+		hiddenSet := make(map[string]bool, len(hiddenEps))
+		for _, h := range hiddenEps {
+			if h.MediaItemID == it.ID {
+				hiddenSet[fmt.Sprintf("%d:%d", h.Season, h.Episode)] = true
+			}
 		}
-		if nextEp != nil {
-			resp["nextEpisode"] = nextEp
+		for _, src := range it.Sources {
+			if !hiddenSet[fmt.Sprintf("%d:%d", max(1, src.Season), src.Episode)] {
+				filteredSources = append(filteredSources, src)
+			}
+		}
+		it.Sources = filteredSources
+	}
+
+	allActive := s.loadActiveCatalogItemsForFranchise(r.Context())
+	relatedMovies, sisterTitles := BuildFranchiseRelations(it, seasonMemberIDs, allActive)
+	if len(relatedMovies) > 0 {
+		resp["relatedMovies"] = relatedMovies
+	}
+
+	traktRelated, nextEp := s.fetchCachedDetailTraktExtras(r.Context(), it.ID, it.Format, traktID)
+	var mergedRelated []MediaItemDTO
+	seenRelated := map[string]bool{it.ID: true}
+	for _, st := range sisterTitles {
+		if !seenRelated[st.ID] && !seasonMemberIDs[st.ID] {
+			seenRelated[st.ID] = true
+			mergedRelated = append(mergedRelated, st)
+			if len(mergedRelated) >= 12 {
+				break
+			}
 		}
 	}
+	for _, tr := range traktRelated {
+		if len(mergedRelated) >= 12 {
+			break
+		}
+		if !seenRelated[tr.ID] && !seasonMemberIDs[tr.ID] {
+			seenRelated[tr.ID] = true
+			mergedRelated = append(mergedRelated, tr)
+		}
+	}
+	if len(mergedRelated) > 0 {
+		resp["relatedItems"] = mergedRelated
+	}
+	if nextEp != nil {
+		resp["nextEpisode"] = nextEp
+	}
+
+	if it.Format != "movie" && !animeengine.IsSpecialTitle(it.Title) {
+		if len(seasons) > 1 || animeengine.InferSeasonInfo(it.Title, "", 1).Season > 1 {
+			if cleanName := animeengine.CanonicalSeriesTitle(it.Title); cleanName != "" {
+				it.Title = cleanName
+			}
+		}
+		if len(seasons) > it.SeasonsCount {
+			it.SeasonsCount = len(seasons)
+		}
+	}
+	resp["item"] = it
 	auth.WriteJSON(w, http.StatusOK, resp)
 }
 
@@ -595,6 +682,9 @@ func (s *Server) HandleAnimeCatalog(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleAnimeSearch(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query().Get("q")
 	res := s.AnimeEngine.SearchCatalog(r.Context(), q)
+	if res.Ok && len(res.Items) > 0 {
+		res.Items = s.VerifyAndCleanAnimeSearch(r.Context(), res.Items)
+	}
 	auth.WriteJSON(w, http.StatusOK, res)
 }
 
@@ -620,7 +710,7 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 	epTitle := strings.TrimSpace(r.URL.Query().Get("episodeTitle"))
 	showTitle := strings.TrimSpace(r.URL.Query().Get("showTitle"))
 
-	if (mediaID == "" || showTitle == "") && (mediaID != "" || referer != "") && s.Pool != nil {
+	if (mediaID == "" || showTitle == "" || s.Pool != nil) && (mediaID != "" || referer != "") && s.Pool != nil {
 		var dbID, dbTitle string
 		_ = s.Pool.QueryRow(r.Context(), `
 			SELECT id, title FROM media_items
@@ -630,8 +720,10 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 		if mediaID == "" {
 			mediaID = dbID
 		}
-		if showTitle == "" {
-			showTitle = dbTitle
+		if dbTitle != "" {
+			if showTitle == "" || (animeengine.BaseSeriesKey(showTitle) == animeengine.BaseSeriesKey(dbTitle) && len(dbTitle) > len(showTitle)) {
+				showTitle = dbTitle
+			}
 		}
 	}
 	if epNum > 0 && seasonNum <= 0 {

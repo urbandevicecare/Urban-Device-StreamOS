@@ -34,6 +34,7 @@ import ServerControlMenu from './ServerControlMenu'
 interface DetailAppProps {
   item: ApiMediaItem
   suggestions: ApiMediaItem[]
+  relatedMovies?: ApiMediaItem[]
   nextEpisode?: TraktNextEpisodeDTO
   initialSeasons?: SeasonGroupDTO[]
   initialHiddenEpisodes?: HiddenEpisodeKeyDTO[]
@@ -49,6 +50,7 @@ function setAmbient(color: string) {
 export default function DetailApp({
   item,
   suggestions,
+  relatedMovies = [],
   nextEpisode,
   initialSeasons = [],
   initialHiddenEpisodes = [],
@@ -311,6 +313,7 @@ export default function DetailApp({
     ep?: SeasonEpisode,
   ) => {
     const activeGroup =
+      (ep ? seasonGroups.find((g) => g.mediaItemId === ep.mediaItemId && g.seasonNumber === ep.season) : undefined) ??
       seasonGroups.find((g) => g.key === activeSeasonKey) ??
       seasonGroups.find((g) => g.isCurrent) ??
       seasonGroups[0]
@@ -318,6 +321,7 @@ export default function DetailApp({
     const epMediaId = ep?.mediaItemId ?? activeGroup?.mediaItemId ?? item.id
     const epProvider = ep?.provider ?? activeGroup?.provider ?? item.provider
     const epDetailUrl = ep?.detailUrl ?? activeGroup?.detailUrl ?? item.detailUrl
+    const epShowTitle = activeGroup?.showTitle || item.title
 
     if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha') && epDetailUrl) {
       setResolving(true)
@@ -326,7 +330,7 @@ export default function DetailApp({
         ...data,
         backdrop: item.backdrop || item.poster,
         mediaItemId: epMediaId,
-        mediaItem: { ...item, id: epMediaId, provider: epProvider, detailUrl: epDetailUrl },
+        mediaItem: { ...item, id: epMediaId, title: epShowTitle, provider: epProvider, detailUrl: epDetailUrl },
         episodes: [],
         activeEpNum: 1,
       })
@@ -369,6 +373,7 @@ export default function DetailApp({
     const playbackItem: ApiMediaItem = {
       ...item,
       id: epMediaId,
+      title: epShowTitle,
       provider: epProvider,
       detailUrl: epDetailUrl,
     }
@@ -1077,6 +1082,41 @@ export default function DetailApp({
         )
       })()}
 
+      {/* Related Movies Section */}
+      {relatedMovies.length > 0 && (
+        <section class="detail-section related-movies-section" aria-label="Related movies">
+          <div class="section-header">
+            <h2 class="section-title">Related Movies</h2>
+          </div>
+          <div class="suggestions-grid related-movies-grid">
+            {relatedMovies.map((mov) => (
+              <a
+                key={mov.id}
+                href={`/title/${mov.id}`}
+                tabIndex={0}
+                class="poster-card interactive-card"
+                onMouseEnter={() => setAmbient(mov.ambient)}
+                onMouseLeave={() => setAmbient(item.ambient)}
+              >
+                <div class="card-frame movie-tall-frame">
+                  <img src={mov.poster} alt={mov.title} loading="lazy" decoding="async" />
+                  <span class="card-kind-pill">MOVIE</span>
+                  <div class="hover-overlay">
+                    <div class="hover-overlay-meta">
+                      {mov.year} • {mov.rating}
+                    </div>
+                    <div class="hover-overlay-sub">
+                      {mov.genres.join(' • ')} • {mov.duration || 'Movie'}
+                    </div>
+                  </div>
+                </div>
+                <div class="poster-name">{mov.title}</div>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Suggestions Section */}
       <section class="detail-section">
         <div class="section-header">
@@ -1096,6 +1136,7 @@ export default function DetailApp({
               >
                 <div class="card-frame movie-tall-frame">
                   <img src={sug.poster} alt={sug.title} loading="lazy" decoding="async" />
+                  {sug.format === 'movie' && <span class="card-kind-pill">MOVIE</span>}
                   <div class="hover-overlay">
                     <div class="hover-overlay-meta">
                       {sug.year} • {sug.rating}

@@ -703,6 +703,23 @@ input:focus-visible,
   font-size: 13px;
 }
 
+.card-kind-pill {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(10, 12, 18, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
 /* Shared Interactive Card + Hover Animation & Info Overlay */
 .poster-card {
   display: flex;

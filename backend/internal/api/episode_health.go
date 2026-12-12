@@ -20,6 +20,7 @@ type SeasonGroupDTO struct {
 	PartNumber    int              `json:"partNumber,omitempty"`
 	Label         string           `json:"label"`
 	Subtitle      string           `json:"subtitle,omitempty"`
+	ShowTitle     string           `json:"showTitle,omitempty"`
 	MediaItemID   string           `json:"mediaItemId"`
 	Provider      string           `json:"provider"`
 	DetailURL     string           `json:"detailUrl,omitempty"`
@@ -79,6 +80,7 @@ type EpisodeVerifySummary struct {
 type rawMediaCandidate struct {
 	ID            string
 	Title         string
+	Format        string
 	Provider      string
 	DetailURL     string
 	SeasonsCount  int
@@ -86,18 +88,69 @@ type rawMediaCandidate struct {
 	ActiveSources int
 }
 
+func isBetterSeasonGroupCandidate(a, b SeasonGroupDTO) bool {
+	if a.IsCurrent != b.IsCurrent {
+		if a.IsCurrent && b.EpisodesCount > a.EpisodesCount+2 && a.EpisodesCount <= 1 {
+			return false
+		}
+		if b.IsCurrent && a.EpisodesCount > b.EpisodesCount+2 && b.EpisodesCount <= 1 {
+			return true
+		}
+		return a.IsCurrent
+	}
+	if a.EpisodesCount != b.EpisodesCount {
+		return a.EpisodesCount > b.EpisodesCount
+	}
+	aColon := strings.Contains(a.MediaItemID, ":")
+	bColon := strings.Contains(b.MediaItemID, ":")
+	if aColon != bColon {
+		return !aColon
+	}
+	aPref := providerPreferenceRank(a.Provider)
+	bPref := providerPreferenceRank(b.Provider)
+	if aPref != bPref {
+		return aPref > bPref
+	}
+	return a.DetailURL != "" && b.DetailURL == ""
+}
+
+func absInt(x int) int {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
 // AssembleSeasonGroups groups sibling multi-season series items sharing a base series key
-// into chronologically ordered SeasonGroupDTO entries.
+// into chronologically ordered, deduplicated SeasonGroupDTO entries.
 func AssembleSeasonGroups(current MediaItemDTO, candidates []rawMediaCandidate, hiddenCounts map[string]int) []SeasonGroupDTO {
-	if current.Format == "movie" {
+	if current.Format == "movie" || animeengine.LooksLikeMovieTitle(current.Title) {
 		return nil
 	}
-	baseKey := animeengine.BaseSeriesKey(current.Title)
-	seen := make(map[string]bool)
-	var groups []SeasonGroupDTO
 
-	addItemAsGroup := func(cand rawMediaCandidate, isCurrent bool) {
+	titles := make([]string, 0, len(candidates)+1)
+	titles = append(titles, current.Title)
+	for _, c := range candidates {
+		if c.Format == "movie" || animeengine.LooksLikeMovieTitle(c.Title) {
+			continue
+		}
+		titles = append(titles, c.Title)
+	}
+	knownBaseCompacts := BuildKnownBaseCompacts(titles)
+
+	type rawEntry struct {
+		group      SeasonGroupDTO
+		isSplit    bool
+		isExplicit bool
+	}
+	seenIDs := make(map[string]bool)
+	var rawGroups []rawEntry
+
+	addItemAsGroup := func(cand rawMediaCandidate, isCurrent bool, arcSubtitle string) {
 		if !isCurrent && cand.DetailURL == "" && cand.ActiveSources == 0 {
+			return
+		}
+		if !isCurrent && (cand.Format == "movie" || animeengine.LooksLikeMovieTitle(cand.Title)) {
 			return
 		}
 		info := animeengine.InferSeasonInfo(cand.Title, "", 1)
@@ -108,84 +161,281 @@ func AssembleSeasonGroups(current MediaItemDTO, candidates []rawMediaCandidate, 
 		if (strings.Contains(lower, "season 2 & 3") || strings.Contains(lower, "season 2&3")) && cand.EpisodesCount > 26 {
 			s2Key := cand.ID + ":s2"
 			s3Key := cand.ID + ":s3"
-			if !seen[s2Key] {
-				seen[s2Key] = true
-				groups = append(groups, SeasonGroupDTO{
-					SeasonKey:     s2Key,
-					SeasonNumber:  2,
-					Label:         "Season 2",
-					MediaItemID:   cand.ID,
-					Provider:      cand.Provider,
-					DetailURL:     cand.DetailURL,
-					EpisodesCount: 26,
-					MinEp:         1,
-					MaxEp:         26,
-					IsCurrent:     isCurrent,
+			if !seenIDs[s2Key] {
+				seenIDs[s2Key] = true
+				rawGroups = append(rawGroups, rawEntry{
+					isSplit:    true,
+					isExplicit: true,
+					group: SeasonGroupDTO{
+						SeasonKey:     s2Key,
+						SeasonNumber:  2,
+						Label:         "Season 2",
+						ShowTitle:     cand.Title,
+						MediaItemID:   cand.ID,
+						Provider:      cand.Provider,
+						DetailURL:     cand.DetailURL,
+						EpisodesCount: 26,
+						MinEp:         1,
+						MaxEp:         26,
+						IsCurrent:     isCurrent,
+					},
 				})
 			}
-			if !seen[s3Key] {
-				seen[s3Key] = true
-				groups = append(groups, SeasonGroupDTO{
-					SeasonKey:     s3Key,
-					SeasonNumber:  3,
-					Label:         "Season 3",
-					MediaItemID:   cand.ID,
-					Provider:      cand.Provider,
-					DetailURL:     cand.DetailURL,
-					EpisodesCount: max(1, adjustedEps-26),
-					MinEp:         27,
-					IsCurrent:     false,
+			if !seenIDs[s3Key] {
+				seenIDs[s3Key] = true
+				rawGroups = append(rawGroups, rawEntry{
+					isSplit:    true,
+					isExplicit: true,
+					group: SeasonGroupDTO{
+						SeasonKey:     s3Key,
+						SeasonNumber:  3,
+						Label:         "Season 3",
+						ShowTitle:     cand.Title,
+						MediaItemID:   cand.ID,
+						Provider:      cand.Provider,
+						DetailURL:     cand.DetailURL,
+						EpisodesCount: max(1, adjustedEps-26),
+						MinEp:         27,
+						IsCurrent:     false,
+					},
 				})
 			}
 			return
 		}
 
-		key := fmt.Sprintf("s%d-p%d-%s", info.Season, info.Part, cand.ID)
-		if seen[key] {
+		if seenIDs[cand.ID] {
 			return
 		}
-		seen[key] = true
+		seenIDs[cand.ID] = true
 
+		subtitle := info.Subtitle
+		if subtitle == "" && arcSubtitle != "" {
+			subtitle = arcSubtitle
+		}
 		sources := []MediaSourceDTO(nil)
 		if isCurrent && len(current.Sources) > 0 {
 			sources = current.Sources
 		}
 
-		groups = append(groups, SeasonGroupDTO{
-			SeasonKey:     key,
-			SeasonNumber:  info.Season,
-			PartNumber:    info.Part,
-			Label:         info.Label,
-			Subtitle:      info.Subtitle,
-			MediaItemID:   cand.ID,
-			Provider:      cand.Provider,
-			DetailURL:     cand.DetailURL,
-			EpisodesCount: max(1, adjustedEps),
-			IsCurrent:     isCurrent,
-			Sources:       sources,
+		explicitSeason := info.Season > 1 || animeengine.BaseSeriesKey(cand.Title) == ""
+		key := fmt.Sprintf("s%d-p%d-%s", info.Season, info.Part, cand.ID)
+		rawGroups = append(rawGroups, rawEntry{
+			isSplit:    false,
+			isExplicit: explicitSeason,
+			group: SeasonGroupDTO{
+				SeasonKey:     key,
+				SeasonNumber:  info.Season,
+				PartNumber:    info.Part,
+				Label:         info.Label,
+				Subtitle:      subtitle,
+				ShowTitle:     cand.Title,
+				MediaItemID:   cand.ID,
+				Provider:      cand.Provider,
+				DetailURL:     cand.DetailURL,
+				EpisodesCount: max(1, adjustedEps),
+				IsCurrent:     isCurrent,
+				Sources:       sources,
+			},
 		})
 	}
 
-	curCand := rawMediaCandidate{
+	_, curArc, curHasArc := ExtractArcMatch(current.Title)
+	curSub := ""
+	if curHasArc {
+		curSub = curArc
+	}
+	addItemAsGroup(rawMediaCandidate{
 		ID:            current.ID,
 		Title:         current.Title,
+		Format:        current.Format,
 		Provider:      current.Provider,
 		DetailURL:     current.DetailURL,
 		SeasonsCount:  current.SeasonsCount,
 		EpisodesCount: current.EpisodesCount,
-	}
-	addItemAsGroup(curCand, true)
+	}, true, curSub)
 
-	if baseKey != "" {
+	if animeengine.BaseSeriesKey(current.Title) != "" {
 		for _, cand := range candidates {
 			if cand.ID == current.ID {
 				continue
 			}
-			if animeengine.BaseSeriesKey(cand.Title) != baseKey {
+			if cand.Format == "movie" || animeengine.LooksLikeMovieTitle(cand.Title) {
 				continue
 			}
-			addItemAsGroup(cand, false)
+			matched, arcSub := SeriesGroupingMatch(current.Title, cand.Title, knownBaseCompacts)
+			if !matched {
+				continue
+			}
+			addItemAsGroup(cand, false, arcSub)
 		}
+	}
+
+	// Pass 1: Deduplicate cross-provider entries for the same explicit (SeasonNumber, PartNumber)
+	// or base Season 1 (Subtitle == "").
+	var afterPass1 []rawEntry
+	slotIndex := make(map[string]int)
+	for _, entry := range rawGroups {
+		if entry.isSplit || (!entry.isExplicit && entry.group.Subtitle != "") {
+			afterPass1 = append(afterPass1, entry)
+			continue
+		}
+		slotKey := fmt.Sprintf("s%d-p%d-%s", entry.group.SeasonNumber, entry.group.PartNumber, strings.ToLower(strings.TrimSpace(entry.group.Subtitle)))
+		if existingIdx, ok := slotIndex[slotKey]; ok {
+			prev := afterPass1[existingIdx]
+			if isBetterSeasonGroupCandidate(entry.group, prev.group) {
+				winner := entry
+				winner.group.IsCurrent = prev.group.IsCurrent || entry.group.IsCurrent
+				if len(winner.group.Sources) == 0 {
+					winner.group.Sources = prev.group.Sources
+				}
+				afterPass1[existingIdx] = winner
+			} else {
+				prev.group.IsCurrent = prev.group.IsCurrent || entry.group.IsCurrent
+				if len(prev.group.Sources) == 0 {
+					prev.group.Sources = entry.group.Sources
+				}
+				afterPass1[existingIdx] = prev
+			}
+			continue
+		}
+		slotIndex[slotKey] = len(afterPass1)
+		afterPass1 = append(afterPass1, entry)
+	}
+
+	// Pass 2: Merge an unnumbered arc entry (e.g. "Blue Lock vs. U-20 Japan", 14 eps) into
+	// a matching explicit Season >= 2 entry ("Blue Lock Season 2", 14 eps).
+	consumedArc := make(map[int]bool)
+	for i, arcEntry := range afterPass1 {
+		if arcEntry.isSplit || arcEntry.isExplicit || arcEntry.group.Subtitle == "" {
+			continue
+		}
+		for j := range afterPass1 {
+			if i == j {
+				continue
+			}
+			exp := afterPass1[j]
+			if exp.group.SeasonNumber < 2 || exp.isSplit {
+				continue
+			}
+			epDiff := absInt(arcEntry.group.EpisodesCount - exp.group.EpisodesCount)
+			sameSeasonSpan := (arcEntry.group.EpisodesCount >= 6 && exp.group.EpisodesCount >= 6 && epDiff <= 1) ||
+				(arcEntry.group.EpisodesCount <= 1 && exp.group.EpisodesCount >= 6) ||
+				(exp.group.EpisodesCount <= 1 && arcEntry.group.EpisodesCount >= 6)
+			if !sameSeasonSpan {
+				continue
+			}
+			merged := exp
+			if isBetterSeasonGroupCandidate(arcEntry.group, exp.group) && arcEntry.group.EpisodesCount >= exp.group.EpisodesCount {
+				merged.group = arcEntry.group
+				merged.group.SeasonNumber = exp.group.SeasonNumber
+				merged.group.PartNumber = exp.group.PartNumber
+				merged.group.Label = exp.group.Label
+				merged.isExplicit = true
+			}
+			if merged.group.Subtitle == "" {
+				merged.group.Subtitle = arcEntry.group.Subtitle
+			}
+			merged.group.IsCurrent = exp.group.IsCurrent || arcEntry.group.IsCurrent
+			if len(merged.group.Sources) == 0 {
+				merged.group.Sources = exp.group.Sources
+			}
+			if len(merged.group.Sources) == 0 {
+				merged.group.Sources = arcEntry.group.Sources
+			}
+			afterPass1[j] = merged
+			consumedArc[i] = true
+			break
+		}
+	}
+
+	var afterPass2 []rawEntry
+	for i, entry := range afterPass1 {
+		if !consumedArc[i] {
+			afterPass2 = append(afterPass2, entry)
+		}
+	}
+
+	// Pass 3: Deduplicate translated unnumbered arcs across different providers when episode counts match (e.g. ah vs ha).
+	var afterPass3 []rawEntry
+	for _, entry := range afterPass2 {
+		if entry.isSplit || entry.isExplicit || entry.group.Subtitle == "" || entry.group.EpisodesCount < 6 {
+			afterPass3 = append(afterPass3, entry)
+			continue
+		}
+		mergedIntoExisting := false
+		for j := range afterPass3 {
+			prev := afterPass3[j]
+			if prev.isSplit || prev.isExplicit || prev.group.Subtitle == "" || prev.group.Provider == entry.group.Provider {
+				continue
+			}
+			if prev.group.EpisodesCount >= 6 && absInt(prev.group.EpisodesCount-entry.group.EpisodesCount) <= 1 {
+				if isBetterSeasonGroupCandidate(entry.group, prev.group) {
+					winner := entry
+					winner.group.IsCurrent = prev.group.IsCurrent || entry.group.IsCurrent
+					if len(winner.group.Sources) == 0 {
+						winner.group.Sources = prev.group.Sources
+					}
+					afterPass3[j] = winner
+				} else {
+					prev.group.IsCurrent = prev.group.IsCurrent || entry.group.IsCurrent
+					if len(prev.group.Sources) == 0 {
+						prev.group.Sources = entry.group.Sources
+					}
+					afterPass3[j] = prev
+				}
+				mergedIntoExisting = true
+				break
+			}
+		}
+		if !mergedIntoExisting {
+			afterPass3 = append(afterPass3, entry)
+		}
+	}
+
+	// Pass 4: Assign sequential SeasonNumber >= 2 to remaining distinct unnumbered arc entries
+	// when a base Season 1 or sibling season exists.
+	usedSeasons := make(map[int]bool)
+	hasBaseS1 := false
+	for _, entry := range afterPass3 {
+		if entry.isExplicit || entry.group.Subtitle == "" {
+			usedSeasons[entry.group.SeasonNumber] = true
+			if entry.group.SeasonNumber == 1 {
+				hasBaseS1 = true
+			}
+		}
+	}
+	nextArcSeason := 2
+	arcCount := 0
+	for _, entry := range afterPass3 {
+		if !entry.isSplit && !entry.isExplicit && entry.group.Subtitle != "" {
+			arcCount++
+		}
+	}
+	if hasBaseS1 || arcCount > 1 {
+		firstArcKept := false
+		for i := range afterPass3 {
+			entry := &afterPass3[i]
+			if entry.isSplit || entry.isExplicit || entry.group.Subtitle == "" {
+				continue
+			}
+			if !hasBaseS1 && !firstArcKept {
+				firstArcKept = true
+				usedSeasons[1] = true
+				continue
+			}
+			for usedSeasons[nextArcSeason] {
+				nextArcSeason++
+			}
+			entry.group.SeasonNumber = nextArcSeason
+			entry.group.Label = fmt.Sprintf("Season %d", nextArcSeason)
+			usedSeasons[nextArcSeason] = true
+			nextArcSeason++
+		}
+	}
+
+	groups := make([]SeasonGroupDTO, 0, len(afterPass3))
+	for _, entry := range afterPass3 {
+		groups = append(groups, entry.group)
 	}
 
 	sort.SliceStable(groups, func(i, j int) bool {
@@ -201,13 +451,13 @@ func AssembleSeasonGroups(current MediaItemDTO, candidates []rawMediaCandidate, 
 }
 
 func (s *Server) buildSeasonGroupsAndHidden(ctx context.Context, current MediaItemDTO) ([]SeasonGroupDTO, []HiddenEpisodeKeyDTO) {
-	if current.Format == "movie" {
+	if current.Format == "movie" || animeengine.LooksLikeMovieTitle(current.Title) {
 		return nil, nil
 	}
 
 	var candidates []rawMediaCandidate
 	rows, err := s.Pool.Query(ctx, `
-		SELECT m.id, m.title, m.provider, m.detail_url, m.seasons_count, m.episodes_count,
+		SELECT m.id, m.title, m.format, m.provider, m.detail_url, m.seasons_count, m.episodes_count,
 		       (SELECT COUNT(*) FROM media_sources ms WHERE ms.media_item_id = m.id AND ms.is_active = TRUE) AS active_sources
 		FROM media_items m
 		WHERE m.is_active = TRUE AND m.admin_disabled = FALSE AND m.format <> 'movie'
@@ -216,18 +466,24 @@ func (s *Server) buildSeasonGroupsAndHidden(ctx context.Context, current MediaIt
 		defer rows.Close()
 		for rows.Next() {
 			var c rawMediaCandidate
-			if rows.Scan(&c.ID, &c.Title, &c.Provider, &c.DetailURL, &c.SeasonsCount, &c.EpisodesCount, &c.ActiveSources) == nil {
+			if rows.Scan(&c.ID, &c.Title, &c.Format, &c.Provider, &c.DetailURL, &c.SeasonsCount, &c.EpisodesCount, &c.ActiveSources) == nil {
 				candidates = append(candidates, c)
 			}
 		}
 	}
 
-	baseKey := animeengine.BaseSeriesKey(current.Title)
+	titles := make([]string, 0, len(candidates)+1)
+	titles = append(titles, current.Title)
+	for _, c := range candidates {
+		titles = append(titles, c.Title)
+	}
+	knownBaseCompacts := BuildKnownBaseCompacts(titles)
+
 	relatedIDs := []string{current.ID}
 	idSet := map[string]bool{current.ID: true}
-	if baseKey != "" {
-		for _, c := range candidates {
-			if !idSet[c.ID] && animeengine.BaseSeriesKey(c.Title) == baseKey {
+	for _, c := range candidates {
+		if !idSet[c.ID] {
+			if matched, _ := SeriesGroupingMatch(current.Title, c.Title, knownBaseCompacts); matched {
 				idSet[c.ID] = true
 				relatedIDs = append(relatedIDs, c.ID)
 			}

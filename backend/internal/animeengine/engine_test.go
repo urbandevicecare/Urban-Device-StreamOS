@@ -613,3 +613,90 @@ func TestEngineAniListFallbackResolvesClickMeAllOverAndDemonsCrest(t *testing.T)
 		t.Fatalf("expected ah_949d8 to resolve via AniList->MegaPlay, got stream=%+v err=%v", stream2, err)
 	}
 }
+
+func TestNormalizationFranchiseAndMovieHelpers(t *testing.T) {
+	if !LooksLikeMovieTitle("Soul Land: Sword Dao [Movie] – Douluo Dalu: Jiandao Chen Xin") {
+		t.Fatalf("expected Soul Land movie title detected")
+	}
+	if !LooksLikeMovieTitle("Demon Slayer: Kimetsu no Yaiba Movie - Infinity Castle") {
+		t.Fatalf("expected Demon Slayer movie title detected")
+	}
+	if LooksLikeMovieTitle("Blue Lock vs. U-20 Japan") {
+		t.Fatalf("expected series arc not detected as movie")
+	}
+
+	if got := CanonicalSeriesTitle("Martial Universe [Wu Dong Qian Kun] Season 7 (2026)"); got != "Martial Universe" {
+		t.Fatalf("CanonicalSeriesTitle = %q, want Martial Universe", got)
+	}
+	if got := CanonicalSeriesTitle("Soul Land (Douluo Dalu) Season 2"); got != "Soul Land" {
+		t.Fatalf("CanonicalSeriesTitle = %q, want Soul Land", got)
+	}
+	if got := CanonicalSeriesTitle("The Daily Life of the Immortal King 5"); got != "The Daily Life of the Immortal King" {
+		t.Fatalf("CanonicalSeriesTitle = %q, want The Daily Life of the Immortal King", got)
+	}
+	if got := CanonicalSeriesTitle("Battle Through The Heavens Season 5"); got != "Battle Through The Heavens" {
+		t.Fatalf("CanonicalSeriesTitle = %q, want Battle Through The Heavens", got)
+	}
+
+	if InferSeasonInfo("The Squid Girl 2", "", 1).Season != 2 {
+		t.Fatalf("expected Season 2 for The Squid Girl 2")
+	}
+	if InferSeasonInfo("A Wild Last Boss Appeared! 2", "", 1).Season != 2 {
+		t.Fatalf("expected Season 2 for A Wild Last Boss Appeared! 2")
+	}
+	if InferSeasonInfo("Soul Land 2: The Peerless Tang Sect (2023)", "", 1).Season != 1 {
+		t.Fatalf("expected sequel colon series Soul Land 2 to stay Season 1")
+	}
+
+	for _, title := range []string{
+		"Blue Lock",
+		"Blue Lock Season 2",
+		"Blue Lock vs. U-20 Japan",
+		"Blue Lock Movie: EPISODE Nagi",
+	} {
+		if fk := FranchiseKey(title); fk != "bluelock" {
+			t.Fatalf("FranchiseKey(%q) = %q, want bluelock", title, fk)
+		}
+	}
+
+	for _, title := range []string{
+		"Soul Land (Douluo Dalu) Season 2",
+		"Soul Land 2: The Peerless Tang Sect (2023)",
+		"Soul Land: Sword Dao [Movie] – Douluo Dalu: Jiandao Chen Xin",
+	} {
+		if fk := FranchiseKey(title); fk != "soulland" {
+			t.Fatalf("FranchiseKey(%q) = %q, want soulland", title, fk)
+		}
+	}
+
+	for _, title := range []string{
+		"Battle Through The Heavens Season 5",
+		"Battle Through the Heavens: The Battle of Two Emperors [Movie]",
+		"Battle Through the Heavens Specials 2: Song of Desert",
+	} {
+		if fk := FranchiseKey(title); fk != "battlethroughtheheavens" {
+			t.Fatalf("FranchiseKey(%q) = %q, want battlethroughtheheavens", title, fk)
+		}
+	}
+
+	if FranchiseKey("Re:Zero - Starting Life in Another World") != "rezero" {
+		t.Fatalf("expected Re:Zero franchise key 'rezero', got %q", FranchiseKey("Re:Zero - Starting Life in Another World"))
+	}
+	if FranchiseKey("My Hero") == "my" {
+		t.Fatalf("expected short prefix not to collapse to stopword")
+	}
+
+	if mk1, mk2 := MovieMatchKey("Blue Lock Movie: EPISODE Nagi"), MovieMatchKey("Blue Lock: Episode Nagi"); mk1 != mk2 || mk1 != "bluelockepisodenagi" {
+		t.Fatalf("MovieMatchKey mismatch: %q vs %q", mk1, mk2)
+	}
+
+	if prov, url, ok := DetailURLFromMediaID("ha_blue-lock-season-2-jkfxhs"); !ok || prov != ProviderHA || url != "https://hianimes.se/anime/blue-lock-season-2-jkfxhs" {
+		t.Fatalf("DetailURLFromMediaID ha failed: %v %s %s", ok, prov, url)
+	}
+	if prov, url, ok := DetailURLFromMediaID("ah_mv1ee"); !ok || prov != ProviderAH || url != "https://animeheaven.me/anime.php?mv1ee" {
+		t.Fatalf("DetailURLFromMediaID ah failed: %v %s %s", ok, prov, url)
+	}
+	if prov, url, ok := DetailURLFromMediaID("ld_battle-through-the-heavens-season-1"); !ok || prov != ProviderLD || url != "https://luciferdonghua.in/anime/battle-through-the-heavens-season-1/" {
+		t.Fatalf("DetailURLFromMediaID ld failed: %v %s %s", ok, prov, url)
+	}
+}

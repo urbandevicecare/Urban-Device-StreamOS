@@ -634,7 +634,14 @@ export default function BrowseApp({
   const searchResults = q
     ? [
         ...localSearchResults,
-        ...remoteSearchItems.filter((r) => !localSearchResults.some((l) => l.id === r.id)),
+        ...remoteSearchItems.filter(
+          (r) =>
+            !localSearchResults.some(
+              (l) =>
+                l.id === r.id ||
+                (l.title.toLowerCase().trim() === r.title.toLowerCase().trim() && l.format === r.format),
+            ),
+        ),
       ]
     : []
 

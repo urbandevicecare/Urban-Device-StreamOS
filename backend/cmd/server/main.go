@@ -65,6 +65,7 @@ func main() {
 			log.Printf("[server] animeengine synced %d items (ah=%d ld=%d ha=%d new_eps=%d sources=%d)",
 				res.TotalSynced, res.AHCount, res.LDCount, res.HACount, res.NewEpisodesDetected, res.SourcesUpdated)
 		}
+		srv.AuditAndRepairCatalogItems(warmCtx)
 		recoverCtx, rCancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(recoverCtx)
 		rCancel()
@@ -159,6 +160,7 @@ func main() {
 				syncCtx, cancel := context.WithTimeout(monitorCtx, 90*time.Second)
 				res, err := animeEng.SyncCatalogDeep(syncCtx, pool, true)
 				if err == nil {
+					srv.AuditAndRepairCatalogItems(syncCtx)
 					_, _ = metadata.SyncTrendingCatalog(syncCtx, pool, store, nil, srv.EffectiveConfig())
 					store.DeletePrefix(syncCtx, "catalog:")
 					log.Printf("[freshness-monitor] hourly anime sync total=%d ah=%d ld=%d new_eps=%d sources=%d",
