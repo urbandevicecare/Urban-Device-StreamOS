@@ -409,27 +409,27 @@ func TestScoreCatalogItemUsesProviderOrSectionRankNotGlobalIndex(t *testing.T) {
 
 func TestParseHiAnimeHomeCatalogAndDetails(t *testing.T) {
 	homeJSON := `{
-		"featured": [{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "slug": "solo-show-xyz"}}],
-		"latestEpisodes": [],
-		"popular": [{"anime": {"_id": "mov1", "title": "Cool Anime Movie", "mal_id": 55002, "Type": "Movie", "totalEpisodes": "1", "slug": "cool-movie-abc"}}]
+		"featured": [{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "episodes": {"sub": 8, "dub": 2}, "slug": "solo-show-xyz"}}],
+		"latestEpisodes": {"episodes": [{"episodeNumber": 9, "anime_info": {"_id": "abc2", "title": "Latest Hit", "mal_id": 55003, "Type": "TV", "slug": "latest-hit-123"}}]},
+		"popular": {"animes": [{"_id": "mov1", "title": "Cool Anime Movie", "mal_id": 55002, "Type": "Movie", "totalEpisodes": "1", "slug": "cool-movie-abc"}]}
 	}`
 	series, movies := ParseHiAnimeHomeCatalog(homeJSON)
-	if len(series) != 1 || series[0].ID != "ha_solo-show-xyz" || series[0].Provider != ProviderHA || series[0].CurrentEp != 8 {
+	if len(series) != 2 || series[0].ID != "ha_latest-hit-123" || series[0].CurrentEp != 9 || series[1].ID != "ha_solo-show-xyz" {
 		t.Fatalf("unexpected HiAnime series parse: %+v", series)
 	}
 	if len(movies) != 1 || movies[0].ID != "ha_cool-movie-abc" || movies[0].Type != "movie" {
 		t.Fatalf("unexpected HiAnime movies parse: %+v", movies)
 	}
-	if !IsValidDetailURL(ProviderHA, series[0].DetailURL) {
-		t.Fatalf("expected valid HiAnime detail URL, got %q", series[0].DetailURL)
+	if !IsValidDetailURL(ProviderHA, series[1].DetailURL) {
+		t.Fatalf("expected valid HiAnime detail URL, got %q", series[1].DetailURL)
 	}
 
-	detailJSON := `{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "slug": "solo-show-xyz"}}`
+	detailJSON := `{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "episodes": [{"_id": "ep1"}], "slug": "solo-show-xyz"}}`
 	epPageJSON := `{"total": 2, "episodes": [
 		{"_id": "ep1", "episodeNumber": 1, "title": "Start", "slugs": ["solo-show-ep-1", null]},
 		{"_id": "ep2", "episodeNumber": 2, "title": "Next", "slug": "solo-show-ep-2"}
 	]}`
-	details, err := ParseHiAnimeDetails(detailJSON, []string{epPageJSON}, series[0].DetailURL)
+	details, err := ParseHiAnimeDetails(detailJSON, []string{epPageJSON}, series[1].DetailURL)
 	if err != nil {
 		t.Fatalf("ParseHiAnimeDetails error: %v", err)
 	}
@@ -447,7 +447,7 @@ func TestEngineHiAnimeSearchDetailsAndStream(t *testing.T) {
 		case strings.Contains(targetURL, "animehot.cc/api/search"):
 			return `[{"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249, "Type": "TV", "totalEpisodes": "24", "totalSubbed": 24, "slug": "tokyo-revengers-ma6xjv"}]`, nil
 		case strings.Contains(targetURL, "animehot.cc/api/anime/tokyo-revengers-ma6xjv"):
-			return `{"anime": {"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249, "Type": "TV", "totalEpisodes": "24", "totalSubbed": 24, "slug": "tokyo-revengers-ma6xjv"}}`, nil
+			return `{"anime": {"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249, "Type": "TV", "totalEpisodes": "24", "totalSubbed": 24, "episodes": [{"_id": "trep1"}], "slug": "tokyo-revengers-ma6xjv"}}`, nil
 		case strings.Contains(targetURL, "animehot.cc/api/episodes/tr1"):
 			return `{"total": 1, "episodes": [{"_id": "trep1", "episodeNumber": 1, "title": "Reborn", "slug": "tokyo-revengers-ep-1"}]}`, nil
 		case strings.Contains(targetURL, "animehot.cc/api/episode/tokyo-revengers-ep-1"):

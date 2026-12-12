@@ -92,29 +92,48 @@ type hiAnimeItemJSON struct {
 	Duration       string     `json:"Duration"`
 	Score          flexString `json:"Score"`
 	Rating         flexString `json:"Rating"`
-	TotalSubbed    flexInt    `json:"totalSubbed"`
-	TotalDubbed    flexInt    `json:"totalDubbed"`
-	TotalSub       flexInt    `json:"totalSub"`
-	Slug           string     `json:"slug"`
-	Slugs          []*string  `json:"slugs"`
-	Episodes       *struct {
+	TotalSubbed    flexInt         `json:"totalSubbed"`
+	TotalDubbed    flexInt         `json:"totalDubbed"`
+	TotalSub       flexInt         `json:"totalSub"`
+	Slug           string          `json:"slug"`
+	Slugs          []*string       `json:"slugs"`
+	Episodes       json.RawMessage `json:"episodes"`
+}
+
+func extractHiAnimeSubCount(raw json.RawMessage) int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return 0
+	}
+	var epObj struct {
 		Sub flexInt `json:"sub"`
 		Dub flexInt `json:"dub"`
-	} `json:"episodes"`
+	}
+	if json.Unmarshal(trimmed, &epObj) == nil {
+		return int(epObj.Sub)
+	}
+	return 0
 }
 
 type hiAnimeWrappedItemJSON struct {
 	Anime *hiAnimeItemJSON `json:"anime"`
 }
 
+type hiAnimeLatestEpEntryJSON struct {
+	EpisodeNumber flexInt          `json:"episodeNumber"`
+	AnimeInfo     *hiAnimeItemJSON `json:"anime_info"`
+}
+
 type hiAnimeHomeResponse struct {
 	Featured        []hiAnimeWrappedItemJSON `json:"featured"`
-	Trending        []hiAnimeWrappedItemJSON `json:"trending"`
-	Popular         []hiAnimeWrappedItemJSON `json:"popular"`
-	CurrentlyAiring []hiAnimeWrappedItemJSON `json:"currentlyAiring"`
-	FinishedAiring  []hiAnimeWrappedItemJSON `json:"finishedAiring"`
-	LatestAnime     []hiAnimeWrappedItemJSON `json:"latestAnime"`
-	LatestEpisodes  []hiAnimeWrappedItemJSON `json:"latestEpisodes"`
+	Trending        hiAnimePageResponse      `json:"trending"`
+	Popular         hiAnimePageResponse      `json:"popular"`
+	CurrentlyAiring hiAnimePageResponse      `json:"currentlyAiring"`
+	FinishedAiring  hiAnimePageResponse      `json:"finishedAiring"`
+	LatestAnime     hiAnimePageResponse      `json:"latestAnime"`
+	LatestEpisodes  struct {
+		Episodes []hiAnimeLatestEpEntryJSON `json:"episodes"`
+	} `json:"latestEpisodes"`
 }
 
 type hiAnimePageResponse struct {
@@ -244,8 +263,8 @@ func hiAnimeToCatalogItem(raw hiAnimeItemJSON, defaultBadge string) (CatalogItem
 	}
 
 	epCount := max(int(raw.TotalSubbed), int(raw.TotalSub))
-	if raw.Episodes != nil && int(raw.Episodes.Sub) > epCount {
-		epCount = int(raw.Episodes.Sub)
+	if subCount := extractHiAnimeSubCount(raw.Episodes); subCount > epCount {
+		epCount = subCount
 	}
 	totalEps := max(epCount, int(raw.TotalEpisodes))
 	if epCount == 0 {
@@ -315,31 +334,44 @@ func ParseHiAnimeHomeCatalog(rawJSON string) ([]CatalogItem, []CatalogItem) {
 
 	var series, movies []CatalogItem
 	seen := make(map[string]bool)
-	ingest := func(list []hiAnimeWrappedItemJSON, badge string) {
+	ingestItem := func(raw hiAnimeItemJSON, epHint int, badge string) {
+		item, ok := hiAnimeToCatalogItem(raw, badge)
+		if !ok || seen[item.ID] {
+			return
+		}
+		if epHint > item.CurrentEp {
+			item.CurrentEp = epHint
+			item.TotalEps = max(item.TotalEps, epHint)
+			item.Badge = fmt.Sprintf("Ep %d • Sub", epHint)
+		}
+		seen[item.ID] = true
+		if item.Type == "movie" {
+			movies = append(movies, item)
+		} else {
+			series = append(series, item)
+		}
+	}
+	ingestList := func(list []hiAnimeItemJSON, badge string) {
 		for _, entry := range list {
-			if entry.Anime == nil {
-				continue
-			}
-			item, ok := hiAnimeToCatalogItem(*entry.Anime, badge)
-			if !ok || seen[item.ID] {
-				continue
-			}
-			seen[item.ID] = true
-			if item.Type == "movie" {
-				movies = append(movies, item)
-			} else {
-				series = append(series, item)
-			}
+			ingestItem(entry, 0, badge)
 		}
 	}
 
-	ingest(payload.LatestEpisodes, "New • Sub")
-	ingest(payload.CurrentlyAiring, "Airing • Sub")
-	ingest(payload.Trending, "Trending • HD")
-	ingest(payload.Popular, "Popular • HD")
-	ingest(payload.Featured, "Featured • HD")
-	ingest(payload.LatestAnime, "Latest • HD")
-	ingest(payload.FinishedAiring, "Complete • Sub")
+	for _, ep := range payload.LatestEpisodes.Episodes {
+		if ep.AnimeInfo != nil {
+			ingestItem(*ep.AnimeInfo, int(ep.EpisodeNumber), "New • Sub")
+		}
+	}
+	ingestList(payload.CurrentlyAiring.Animes, "Airing • Sub")
+	ingestList(payload.Trending.Animes, "Trending • HD")
+	ingestList(payload.Popular.Animes, "Popular • HD")
+	for _, entry := range payload.Featured {
+		if entry.Anime != nil {
+			ingestItem(*entry.Anime, 0, "Featured • HD")
+		}
+	}
+	ingestList(payload.LatestAnime.Animes, "Latest • HD")
+	ingestList(payload.FinishedAiring.Animes, "Complete • Sub")
 	return series, movies
 }
 
