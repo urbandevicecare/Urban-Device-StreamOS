@@ -230,6 +230,55 @@ func TestResolveLuciferUnpacksYurnDropsDeadLplaygoAndMisterDonghua(t *testing.T)
 	}
 }
 
+func TestAnimeHeavenDecoyFallsBackToAnimeGG(t *testing.T) {
+	decoyGate := `<video><source src='https://ax.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	searchHTML := `
+		<a href="/series/kusuriya-no-hitorigoto" class="mse"><h2>Kusuriya no Hitorigoto</h2><div>Episodes: 24</div><div>Alt Titles : The Apothecary Diaries</div></a>
+		<a href="/series/the-apothecary-diaries-season-3" class="mse"><h2>Kusuriya no Hitorigoto 3rd Season</h2><div>Episodes: 10</div><div>Alt Titles : The Apothecary Diaries Season 3</div></a>
+	`
+	seriesHTML := `<li><a href="/the-apothecary-diaries-season-3-episode-11" class="anm_det_pop">Episode 11</a></li>`
+	epHTML := `<iframe src="/embed/148432"></iframe>`
+	embedHTML := `<script>var videoSources = [{file: "/play/558242/video.mp4?for=1", label: "480p"},{file: "/play/558244/video.mp4?for=2", label: "1080p"}];</script>`
+
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
+			return decoyGate, nil
+		case strings.Contains(targetURL, "animegg.org/search/?q=Apothecary+Diaries"):
+			return searchHTML, nil
+		case targetURL == "https://www.animegg.org/series/the-apothecary-diaries-season-3":
+			return seriesHTML, nil
+		case targetURL == "https://www.animegg.org/the-apothecary-diaries-season-3-episode-11":
+			return epHTML, nil
+		case targetURL == "https://www.animegg.org/embed/148432":
+			return embedHTML, nil
+		default:
+			return "", fmt.Errorf("unexpected URL: %s", targetURL)
+		}
+	})
+
+	res, err := eng.ResolveEpisodeStreamDetailed(
+		context.Background(),
+		ProviderAH,
+		"e912af5253d18d3406abb2e615f0a9bd",
+		"https://animeheaven.me/anime.php?abc12",
+		"The Apothecary Diaries 3rd Season",
+		3,
+		11,
+		"Episode 11",
+		"test-secret",
+	)
+	if err != nil {
+		t.Fatalf("expected AnimeGG fallback to resolve stream, got error: %v", err)
+	}
+	if res.StreamType != "direct_url" {
+		t.Fatalf("expected direct_url streamType for proxied AnimeGG MP4, got %q", res.StreamType)
+	}
+	if len(res.URLs) != 2 || !strings.HasPrefix(res.URLs[0], "/api/v1/sports/proxy?") || !strings.Contains(res.URLs[0], "558244") {
+		t.Fatalf("expected 1080p proxied MP4 first, got %+v", res.URLs)
+	}
+}
+
 func TestInferSeasonInfoAndBaseSeriesKey(t *testing.T) {
 	cases := []struct {
 		title     string

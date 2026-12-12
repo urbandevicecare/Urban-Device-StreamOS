@@ -114,6 +114,18 @@ class AnimeCatalogEngineTest {
         assertEquals(3, stream.urls.size)
         assertTrue(stream.urls.none { it.contains("dead.animeheaven.me") })
         assertEquals("https://cv.animeheaven.me/video.mp4?fe4726a7b2701f8318bbfd84e2f6cd39&abc", stream.urls[0])
+
+        val decoyGateHtml = """
+            <video><source src='https://ax.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&amp;6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>
+        """.trimIndent()
+        val decoyOnly = AnimeCatalogEngine.parseAnimeHeavenGateStreamsForKey(decoyGateHtml, "fe4726a7b2701f8318bbfd84e2f6cd39")
+        assertTrue(decoyOnly.urls.isEmpty())
+        val realStream = AnimeCatalogEngine.parseAnimeHeavenGateStreamsForKey(
+            decoyGateHtml + gateHtml,
+            "fe4726a7b2701f8318bbfd84e2f6cd39"
+        )
+        assertEquals(3, realStream.urls.size)
+        assertTrue(realStream.urls.none { it.contains("74073c8cd9cc129bd13fc7407fa81220") })
     }
 
     @Test

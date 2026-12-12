@@ -618,15 +618,27 @@ func (s *Server) HandleAnimeStream(w http.ResponseWriter, r *http.Request) {
 	seasonNum, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("season")))
 	epNum, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("episode")))
 	epTitle := strings.TrimSpace(r.URL.Query().Get("episodeTitle"))
+	showTitle := strings.TrimSpace(r.URL.Query().Get("showTitle"))
 
-	if mediaID == "" && referer != "" {
-		_ = s.Pool.QueryRow(r.Context(), `SELECT id FROM media_items WHERE detail_url = $1 LIMIT 1`, referer).Scan(&mediaID)
+	if (mediaID == "" || showTitle == "") && (mediaID != "" || referer != "") && s.Pool != nil {
+		var dbID, dbTitle string
+		_ = s.Pool.QueryRow(r.Context(), `
+			SELECT id, title FROM media_items
+			WHERE ($1 <> '' AND id = $1) OR ($2 <> '' AND detail_url = $2)
+			LIMIT 1
+		`, mediaID, referer).Scan(&dbID, &dbTitle)
+		if mediaID == "" {
+			mediaID = dbID
+		}
+		if showTitle == "" {
+			showTitle = dbTitle
+		}
 	}
 	if epNum > 0 && seasonNum <= 0 {
-		seasonNum = animeengine.InferSeasonInfo(epTitle, referer, 1).Season
+		seasonNum = animeengine.InferSeasonInfo(showTitle, epTitle, 1).Season
 	}
 
-	stream, err := s.AnimeEngine.ResolveEpisodeStreamWithSecret(r.Context(), provider, target, referer, s.sportsProxySecret())
+	stream, err := s.AnimeEngine.ResolveEpisodeStreamDetailed(r.Context(), provider, target, referer, showTitle, seasonNum, epNum, epTitle, s.sportsProxySecret())
 	if err != nil {
 		if mediaID != "" && epNum > 0 && !errors.Is(err, context.Canceled) && r.Context().Err() == nil && shouldTreatReasonAsMissing(err.Error()) {
 			_, _, _ = s.recordEpisodeFailure(r.Context(), mediaID, seasonNum, epNum, epTitle, target, "", err.Error())

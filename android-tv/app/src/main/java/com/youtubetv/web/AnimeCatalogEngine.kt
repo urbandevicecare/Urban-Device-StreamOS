@@ -231,7 +231,7 @@ class AnimeCatalogEngine(
                         "Referer" to safeReferer
                     )
                 )
-                html?.let { parseAnimeHeavenGateStreams(it) }?.takeIf { it.urls.isNotEmpty() }
+                html?.let { parseAnimeHeavenGateStreamsForKey(it, episodeTarget) }?.takeIf { it.urls.isNotEmpty() }
             }
             PROVIDER_LD -> resolveLuciferStreamWithMirrors(episodeTarget)
             else -> null
@@ -342,11 +342,16 @@ class AnimeCatalogEngine(
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
 
+        private val AH_VIDEO_VID_BLOCK_RE = Regex(
+            """<video\b[^>]*\bid\s*=\s*['"]vid['"][^>]*>([\s\S]*?)</video>""",
+            RegexOption.IGNORE_CASE
+        )
         private val HTML_COMMENT_RE = Regex("""<!--[\s\S]*?-->""")
         private val AH_VIDEO_SOURCE_RE = Regex(
             """<source[^>]+src=['"](https://[^'"]+video\.mp4[^'"]*)['"]""",
             RegexOption.IGNORE_CASE
         )
+        private const val AH_DECOY_SUFFIX = "3c8cd9cc129bd13fc7407fa81220"
 
         private val LD_ARTICLE_RE = Regex(
             """<article\s+class=["']bs["'][^>]*>([\s\S]*?)</article>""",
@@ -600,15 +605,39 @@ class AnimeCatalogEngine(
             )
         }
 
-        fun parseAnimeHeavenGateStreams(html: String): StreamResolution {
-            val withoutComments = HTML_COMMENT_RE.replace(html, "")
-            val urls = LinkedHashSet<String>()
-            for (m in AH_VIDEO_SOURCE_RE.findAll(withoutComments)) {
-                val url = decodeHtmlEntities(m.groupValues[1]).trim()
-                if (url.startsWith("https://")) {
-                    urls.add(url)
+        fun isAnimeHeavenDecoyUrl(rawUrl: String, expectedKey: String = ""): Boolean {
+            val qIdx = rawUrl.indexOf('?')
+            if (qIdx < 0 || qIdx + 1 >= rawUrl.length) return false
+            val parts = rawUrl.substring(qIdx + 1).split('&')
+            val first = parts[0].trim().lowercase()
+            if (first.endsWith(AH_DECOY_SUFFIX)) return true
+            val want = expectedKey.trim().lowercase()
+            if (want.isNotEmpty() && first.isNotEmpty() && first != want) return true
+            if (parts.size >= 2) {
+                val tok = parts[1].trim()
+                if (tok.length == 32 && tok.substring(0, 16) == tok.substring(16)) {
+                    return true
                 }
             }
+            return false
+        }
+
+        fun parseAnimeHeavenGateStreams(html: String): StreamResolution =
+            parseAnimeHeavenGateStreamsForKey(html, "")
+
+        fun parseAnimeHeavenGateStreamsForKey(html: String, expectedKey: String): StreamResolution {
+            val withoutComments = HTML_COMMENT_RE.replace(html, "")
+            val urls = LinkedHashSet<String>()
+            fun collect(chunk: String) {
+                for (m in AH_VIDEO_SOURCE_RE.findAll(chunk)) {
+                    val url = decodeHtmlEntities(m.groupValues[1]).trim()
+                    if (url.startsWith("https://") && !isAnimeHeavenDecoyUrl(url, expectedKey)) {
+                        urls.add(url)
+                    }
+                }
+            }
+            AH_VIDEO_VID_BLOCK_RE.find(withoutComments)?.groupValues?.getOrNull(1)?.let { collect(it) }
+            collect(withoutComments)
             return StreamResolution(
                 streamType = "video",
                 urls = urls.toList(),

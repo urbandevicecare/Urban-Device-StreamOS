@@ -73,22 +73,29 @@ export async function resolveEpisodePlayback(opts: {
 
   if (target && (provider === 'ah' || provider === 'ld')) {
     try {
-      const res = await ApiClient.resolveAnimeStream(provider, target, referer ?? '', {
-        mediaId: mediaItem?.id,
-        season,
-        episode: epNum,
-        episodeTitle: epTitle,
-      }).catch(() => ({ ok: false, stream: undefined as StreamResolutionDTO | undefined }))
-      let rawUrls = res.stream?.urls ?? []
-      let resolvedType = res.stream?.streamType
-      let urls = provider === 'ah' ? rawUrls.filter((u) => !isAnimeHeavenDecoyUrl(u, target)) : rawUrls
-      if (urls.length === 0 && provider === 'ah') {
+      let rawUrls: string[] = []
+      let resolvedType: StreamResolutionDTO['streamType'] | undefined
+      // On Android TV APK, resolve AnimeHeaven natively from residential Wi-Fi IP first to avoid
+      // datacenter IP honeypots, then seamlessly fall back to backend/AnimeGG if empty or on web.
+      if (provider === 'ah' && typeof window !== 'undefined' && typeof window.AndroidHub?.resolveEpisodeStream === 'function') {
         const nativeStream = await resolveEpisodeViaAndroidHub(provider, target, referer ?? '')
         if (nativeStream?.urls?.length) {
-          urls = nativeStream.urls.filter((u) => !isAnimeHeavenDecoyUrl(u, target))
-          resolvedType = nativeStream.streamType ?? resolvedType
+          rawUrls = nativeStream.urls.filter((u) => !isAnimeHeavenDecoyUrl(u, target))
+          resolvedType = nativeStream.streamType
         }
       }
+      if (rawUrls.length === 0) {
+        const res = await ApiClient.resolveAnimeStream(provider, target, referer ?? '', {
+          mediaId: mediaItem?.id,
+          showTitle: mediaItem?.title,
+          season,
+          episode: epNum,
+          episodeTitle: epTitle,
+        }).catch(() => ({ ok: false, stream: undefined as StreamResolutionDTO | undefined }))
+        rawUrls = res.stream?.urls ?? []
+        resolvedType = res.stream?.streamType
+      }
+      const urls = provider === 'ah' ? rawUrls.filter((u) => !isAnimeHeavenDecoyUrl(u, target)) : rawUrls
       if (urls.length === 0) {
         let deactivated = false
         let deleted = false

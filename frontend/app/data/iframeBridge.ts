@@ -53,7 +53,18 @@ export type MediaSourceKind = 'iframe' | 'hls' | 'direct_url' | 'video'
 export function inferMediaSourceType(url: string, fallback: MediaSourceKind = 'iframe'): MediaSourceKind {
   const lower = url.trim().toLowerCase()
   if (!lower) return fallback
-  if (lower.startsWith('/api/v1/sports/proxy') || /\.m3u8(?:$|\?)/.test(lower)) {
+  if (lower.startsWith('/api/v1/sports/proxy')) {
+    try {
+      const innerUrl = (new URL(url, 'https://streamos.local').searchParams.get('url') ?? '').toLowerCase()
+      if ((innerUrl.includes('.mp4') || innerUrl.includes('.webm')) && !innerUrl.includes('.m3u8')) {
+        return 'direct_url'
+      }
+    } catch {
+      // Fallback to hls
+    }
+    return 'hls'
+  }
+  if (/\.m3u8(?:$|\?)/.test(lower)) {
     return 'hls'
   }
   if (lower.startsWith('/api/v1/stream/proxy') || /\.(?:mp4|webm|m4v)(?:$|\?)/.test(lower)) {

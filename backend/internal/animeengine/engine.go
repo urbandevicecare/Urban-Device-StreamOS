@@ -302,12 +302,18 @@ func (e *Engine) ResolveEpisodeStream(ctx context.Context, provider, episodeTarg
 }
 
 func (e *Engine) ResolveEpisodeStreamWithSecret(ctx context.Context, provider, episodeTarget, refererURL, proxySecret string) (*StreamResolution, error) {
+	return e.ResolveEpisodeStreamDetailed(ctx, provider, episodeTarget, refererURL, "", 0, 0, "", proxySecret)
+}
+
+// ResolveEpisodeStreamDetailed resolves an episode stream and automatically falls back across clean providers
+// (AnimeGG / LuciferDonghua) when primary AnimeHeaven gate.php serves a 3-second datacenter decoy clip.
+func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, episodeTarget, refererURL, showTitle string, seasonNum, epNum int, epTitle, proxySecret string) (*StreamResolution, error) {
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cachePrefix := "animeengine:stream:v4:"
+	cachePrefix := "animeengine:stream:v5:"
 	if proxySecret == "" {
-		cachePrefix = "animeengine:stream:v4_raw:"
+		cachePrefix = "animeengine:stream:v5_raw:"
 	}
 	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
@@ -332,6 +338,34 @@ func (e *Engine) ResolveEpisodeStreamWithSecret(ctx context.Context, provider, e
 			parsed := ParseAnimeHeavenGateStreamsForKey(htmlBody, episodeTarget)
 			if len(parsed.URLs) > 0 {
 				res = &parsed
+			}
+		}
+		if res == nil || len(res.URLs) == 0 {
+			titleQuery := strings.TrimSpace(showTitle)
+			resolvedEp := epNum
+			if titleQuery == "" || resolvedEp <= 0 {
+				scrapedTitle, scrapedEp := e.hydrateAnimeHeavenEpisodeMeta(ctx, episodeTarget, safeRef)
+				if titleQuery == "" {
+					titleQuery = scrapedTitle
+				}
+				if resolvedEp <= 0 {
+					resolvedEp = scrapedEp
+				}
+			}
+			if resolvedEp <= 0 && epTitle != "" {
+				resolvedEp = parseFirstInt(epTitle, 1)
+			}
+			if resolvedEp <= 0 {
+				resolvedEp = 1
+			}
+			if seasonNum <= 0 && (titleQuery != "" || epTitle != "") {
+				seasonNum = InferSeasonInfo(titleQuery, epTitle, 1).Season
+			}
+			if titleQuery != "" {
+				res = e.resolveAnimeGGFallback(ctx, titleQuery, seasonNum, resolvedEp, proxySecret)
+				if res == nil || len(res.URLs) == 0 {
+					res = e.resolveLuciferCrossSearch(ctx, titleQuery, resolvedEp, proxySecret)
+				}
 			}
 		}
 	case ProviderLD:

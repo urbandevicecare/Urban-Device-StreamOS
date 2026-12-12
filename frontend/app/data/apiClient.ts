@@ -647,10 +647,11 @@ export const ApiClient = {
     provider: string,
     target: string,
     referer: string,
-    meta?: { mediaId?: string; season?: number; episode?: number; episodeTitle?: string },
+    meta?: { mediaId?: string; showTitle?: string; season?: number; episode?: number; episodeTitle?: string },
   ) => {
     const params = new URLSearchParams({ provider, target, referer })
     if (meta?.mediaId) params.set('mediaId', meta.mediaId)
+    if (meta?.showTitle) params.set('showTitle', meta.showTitle)
     if (meta?.season && meta.season > 0) params.set('season', String(meta.season))
     if (meta?.episode && meta.episode > 0) params.set('episode', String(meta.episode))
     if (meta?.episodeTitle) params.set('episodeTitle', meta.episodeTitle)
