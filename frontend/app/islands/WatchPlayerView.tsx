@@ -806,7 +806,7 @@ export default function WatchPlayerView({
       selectMirror(nextIdx, true)
       return
     }
-    if (serverLocked) {
+    if (serverLocked || reason === 'buffering_stalled') {
       return
     }
     const hasCamelFixture = (initial.sportsReplayMirrors ?? []).some((m) => m.url.startsWith('camel-match://'))

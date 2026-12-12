@@ -1088,6 +1088,17 @@ func (s *Server) AuditAndRepairCatalogItems(ctx context.Context) (fixedMovies in
 		}
 	}
 
+	// Restore live channels previously hidden solely by transient client buffering/timeout reports.
+	if _, rErr := s.Pool.Exec(ctx, `
+		UPDATE live_channels
+		SET is_alive = TRUE, health_status = 'online', fail_count = 0, last_error = ''
+		WHERE admin_disabled = FALSE
+		  AND is_alive = FALSE
+		  AND (last_error LIKE 'buffering_stalled%' OR last_error LIKE 'playback_timeout_12s%')
+	`); rErr == nil {
+		s.Cache.DeletePrefix(ctx, "channels:")
+	}
+
 	if (fixedMovies > 0 || deactivatedBroken > 0) && s.Cache != nil {
 		s.Cache.DeletePrefix(ctx, "catalog:")
 		log.Printf("[catalog-audit] fixed_movies=%d deactivated_broken=%d", fixedMovies, deactivatedBroken)

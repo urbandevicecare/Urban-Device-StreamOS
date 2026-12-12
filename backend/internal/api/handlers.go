@@ -1674,6 +1674,15 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	if reason == "" {
 		reason = "playback_failed"
 	}
+	if strings.EqualFold(reason, "buffering_stalled") {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"deactivated":  false,
+			"deleted":      false,
+			"healthStatus": "buffering",
+		})
+		return
+	}
 
 	if kind == "channel" {
 		var chName, streamURL string

@@ -195,12 +195,12 @@ export default function MediaPlayerStage({
   }
 
   const armStallWatchdog = (activeUrl: string) => {
-    if (serverLockedRef.current || stallWatchdogRef.current !== null) return
+    if (serverLockedRef.current || !canAutoSwitchRef.current || stallWatchdogRef.current !== null) return
     stallWatchdogRef.current = window.setTimeout(() => {
       stallWatchdogRef.current = null
       const v = videoRef.current
-      if (!v || v.paused || v.ended || serverLockedRef.current) return
-      setStreamErr(canAutoSwitchRef.current ? 'Buffering too long — switching server…' : 'Stream stalled while buffering.')
+      if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
+      setStreamErr('Buffering too long — switching server…')
       reportFailedOnce('buffering_stalled', activeUrl)
     }, 11000)
   }
@@ -704,33 +704,29 @@ export default function MediaPlayerStage({
     let hlsInstance: { destroy: () => void } | null = null
     let retryTimer: number | null = null
     let cancelled = false
+    const isLiveChannel = Boolean(playerData?.channelId)
 
     watchdogRef.current = window.setTimeout(() => {
       if (cancelled) return
       const v = videoRef.current
-      if (v && (v.readyState >= 3 || (!v.paused && v.currentTime > 0))) {
+      if (v && (v.readyState >= 2 || v.buffered.length > 0 || (!v.paused && v.currentTime > 0))) {
         return
       }
-      if (serverLockedRef.current && v && v.networkState === 2) {
+      if ((serverLockedRef.current || isLiveChannel) && v && v.networkState === 2) {
         return
       }
       setStreamErr('Stream timed out while loading.')
       reportFailedOnce('playback_timeout_12s', url)
-    }, serverLockedRef.current ? 22000 : 12000)
+    }, serverLockedRef.current || isLiveChannel ? 25000 : 12000)
 
     const setup = async () => {
       const playbackUrl = resolvePlayableVideoUrl(url)
       if (st === 'hls' || playbackUrl.toLowerCase().includes('.m3u8')) {
-        if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = playbackUrl
-          void video.play().catch(() => {})
-          return
-        }
         try {
           const mod = await import('hls.js')
           const Hls = mod.default
           if (!cancelled && Hls.isSupported()) {
-            const hls = new Hls(buildHlsPlayerConfig({ isLive: Boolean(playerData?.channelId), isTV: tvMode }))
+            const hls = new Hls(buildHlsPlayerConfig({ isLive: isLiveChannel, isTV: tvMode }))
             let networkRecoveries = 0
             let mediaRecoveries = 0
             hls.loadSource(playbackUrl)
@@ -787,7 +783,12 @@ export default function MediaPlayerStage({
             return
           }
         } catch {
-          // Fallback to native src
+          // Fall through to native HLS / direct video
+        }
+        if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.src = playbackUrl
+          void video.play().catch(() => {})
+          return
         }
       }
       video.src = playbackUrl
@@ -1201,6 +1202,9 @@ export default function MediaPlayerStage({
           }}
           onTimeUpdate={() => {
             clearStallWatchdog()
+            if (videoRef.current && videoRef.current.currentTime > 0) {
+              clearWatchdog()
+            }
             syncVideoState()
             emitProgress('start', true)
           }}

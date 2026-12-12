@@ -586,7 +586,7 @@ export default function DetailApp({
       selectMirror(nextIdx, true)
       return
     }
-    if (serverLocked) {
+    if (serverLocked || reason === 'buffering_stalled') {
       return
     }
     const targetMediaId = activePlayEpMeta?.mediaItemId ?? item.id
