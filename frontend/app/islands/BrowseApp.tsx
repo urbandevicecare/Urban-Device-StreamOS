@@ -602,6 +602,16 @@ export default function BrowseApp({
   }, [activeWatch, searchOpen, searchQuery, nav])
 
   useEffect(() => {
+    if (!authResolved || !isTvEnvironment()) return
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        focusInitialTvTarget()
+      }
+    })
+  }, [authResolved, isApproved])
+
+  useEffect(() => {
     const trimmed = searchQuery.trim()
     if (trimmed.length < 2) {
       setRemoteSearchItems([])

@@ -4891,3 +4891,66 @@ html.tv-mode .match-poster-card:focus * {
   border: 1px solid rgba(239, 68, 68, 0.3);
   color: #fecaca;
 }
+
+/* 10-Foot TV APK D-Pad & Overscan Enhancements for Auth, Waitlist, Settings & Admin */
+html.tv-mode .login-gate-main {
+  padding: 28px 48px;
+}
+
+html.tv-mode .auth-shell {
+  padding: 24px 0;
+}
+
+html.tv-mode .auth-card {
+  width: min(540px, 100%);
+  padding: 36px 40px;
+}
+
+html.tv-mode .auth-title {
+  font-size: 30px;
+}
+
+html.tv-mode .auth-subtitle {
+  font-size: 15px;
+}
+
+html.tv-mode .auth-full-input,
+html.tv-mode .auth-submit-btn,
+html.tv-mode .auth-social-btn,
+html.tv-mode .settings-tab,
+html.tv-mode .admin-input,
+html.tv-mode .account-input {
+  min-height: 46px;
+  font-size: 14.5px;
+}
+
+html.tv-mode .settings-tab:focus,
+html.tv-mode .settings-tab:focus-visible,
+html.tv-mode .filter-btn:focus,
+html.tv-mode .filter-btn:focus-visible,
+html.tv-mode .saved-remove-pill:focus,
+html.tv-mode .saved-remove-pill:focus-visible,
+html.tv-mode .search-input:focus,
+html.tv-mode .search-input:focus-visible,
+html.tv-mode .admin-input:focus,
+html.tv-mode .admin-input:focus-visible,
+html.tv-mode .admin-select:focus,
+html.tv-mode .admin-select:focus-visible {
+  border: 2px solid #ffffff !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+  color: #ffffff !important;
+}
+
+html.tv-mode .settings-tab.active:focus,
+html.tv-mode .settings-tab.active:focus-visible,
+html.tv-mode .filter-btn.active:focus,
+html.tv-mode .filter-btn.active:focus-visible {
+  background: #ffffff !important;
+  color: #090a0d !important;
+  outline: 3px solid rgba(255, 255, 255, 0.85) !important;
+  outline-offset: 3px !important;
+}
+
+html.tv-mode .account-connect-banner {
+  padding: 22px 26px;
+}
