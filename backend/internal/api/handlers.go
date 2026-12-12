@@ -534,8 +534,10 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 				details, dErr := s.AnimeEngine.LoadShowDetails(detCtx, prov, detailURL)
 				cancel()
 				if dErr == nil && details != nil && len(details.Episodes) > 0 {
-					isMov := strings.EqualFold(details.Type, "movie") || animeengine.LooksLikeMovieTitle(details.Title)
+					isMov := animeengine.LooksLikeMovieTitle(details.Title) || strings.Contains(strings.ToLower(details.Genre), "movie")
+					itemType := "series"
 					if isMov {
+						itemType = "movie"
 						if mk := animeengine.MovieMatchKey(details.Title); mk != "" {
 							if canonical, dup := s.loadActiveMoviesMap(r.Context())[mk]; dup && canonical.ID != "" {
 								it = canonical
@@ -547,8 +549,9 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 						upserted, uErr := s.upsertVerifiedAnimeShow(r.Context(), animeengine.CatalogItem{
 							ID:        id,
 							Provider:  prov,
-							Type:      details.Type,
+							Type:      itemType,
 							Title:     details.Title,
+							Genre:     details.Genre,
 							Rating:    details.Rating,
 							Desc:      details.Desc,
 							Poster:    details.Poster,
