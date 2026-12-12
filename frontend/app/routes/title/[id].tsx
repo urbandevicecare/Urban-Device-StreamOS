@@ -21,8 +21,8 @@ export default createRoute(async (c) => {
     const meRes = await fetch(`${goUrl}/api/v1/auth/me`, {
       headers: cookieHeader ? { cookie: cookieHeader } : undefined,
     })
-    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean }) : null
-    if (!meData?.authenticated) {
+    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean; user?: { status?: string } }) : null
+    if (!meData?.authenticated || meData.user?.status !== 'approved') {
       return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
     }
   } catch {

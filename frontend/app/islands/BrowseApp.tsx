@@ -196,6 +196,7 @@ export default function BrowseApp({
   const [postLoginPath, setPostLoginPath] = useState<string | null>(null)
   const [loginPrompt, setLoginPrompt] = useState<string | undefined>(undefined)
   const isLoggedIn = Boolean(currentUser)
+  const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [clock, setClock] = useState('8:14 PM')
   const [activeTrendingId, setActiveTrendingId] = useState<string>('')
@@ -515,7 +516,9 @@ export default function BrowseApp({
         setTraktOAuthEnabled(Boolean(me.traktOAuthEnabled))
         if (me.authenticated && me.user) {
           await syncUserState(me.user)
-          await refreshBackendCatalog()
+          if (me.user.status === 'approved') {
+            await refreshBackendCatalog()
+          }
         }
       } catch {
         // Go API optional offline fallback
@@ -1056,7 +1059,7 @@ export default function BrowseApp({
     return heroItem?.backdrop || ''
   })()
 
-  if (!isLoggedIn) {
+  if (!isApproved) {
     return (
       <main class="view-container login-gate-main">
         {!authResolved ? (
@@ -1066,7 +1069,7 @@ export default function BrowseApp({
               <p class="auth-subtitle">Verifying session…</p>
             </section>
           </div>
-        ) : (
+        ) : !currentUser ? (
           <AccountView
             user={null}
             supabaseEnabled={supabaseEnabled}
@@ -1078,12 +1081,52 @@ export default function BrowseApp({
             loginPrompt={loginPrompt}
             onAuthChange={(u) => {
               void syncUserState(u).then(() => {
-                if (u) void refreshBackendCatalog()
+                if (u?.status === 'approved') void refreshBackendCatalog()
               })
             }}
             onTraktConfigChange={() => void refreshAuthConfig()}
             onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
           />
+        ) : (
+          <div class="auth-shell">
+            <section class="account-panel auth-card">
+              <div class="auth-card-head">
+                <div class="eyebrow-tag">
+                  {currentUser.status === 'rejected' ? 'ACCESS RESTRICTED' : 'WAITLIST • APPROVAL REQUIRED'}
+                </div>
+                <h1 class="auth-title">
+                  {currentUser.status === 'rejected' ? 'Account Not Approved' : 'You’re on the Waitlist'}
+                </h1>
+                <p class="auth-subtitle">
+                  {currentUser.status === 'rejected'
+                    ? `Your account (${currentUser.email}) does not currently have access to StreamOS. Please check your email or contact the administrator.`
+                    : `Your account (${currentUser.email}) is currently on the waitlist awaiting approval. Please check your email for further instructions once your access is activated.`}
+                </p>
+              </div>
+              <div class="auth-social-grid">
+                <button
+                  type="button"
+                  class="btn-primary auth-social-btn"
+                  onClick={() => void refreshAuthConfig()}
+                >
+                  Refresh Status
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary auth-social-btn"
+                  onClick={() =>
+                    void ApiClient.logout()
+                      .catch(() => {})
+                      .finally(() => {
+                        void syncUserState(null)
+                      })
+                  }
+                >
+                  Sign Out
+                </button>
+              </div>
+            </section>
+          </div>
         )}
       </main>
     )

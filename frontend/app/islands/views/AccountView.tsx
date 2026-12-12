@@ -1004,7 +1004,7 @@ export default function AccountView({
 
           {user.status !== 'approved' ? (
             <div class="pending-notice">
-              Your account is currently <strong>{user.status}</strong>. Once approved by the Master Admin, your personalized recommendations, history, and lists will unlock.
+              You&apos;re on the waitlist! Your account is awaiting approval — please check your email for further instructions.
             </div>
           ) : (
             <form class="account-form" onSubmit={handleSaveProfile}>
