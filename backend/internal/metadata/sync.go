@@ -173,7 +173,7 @@ func EnrichCatalogFromTraktBridge(ctx context.Context, pool *pgxpool.Pool, cfg c
 		FROM media_items
 		WHERE is_active = TRUE AND admin_disabled = FALSE
 		  AND (trakt_id = 0 OR tmdb_id = 0)
-		ORDER BY CASE WHEN provider IN ('ah', 'ld') THEN 0 ELSE 1 END,
+		ORDER BY CASE WHEN provider IN ('ah', 'ld', 'ha') THEN 0 ELSE 1 END,
 		         trending_score DESC, latest_release_at DESC NULLS LAST
 		LIMIT $1
 	`, maxItems)

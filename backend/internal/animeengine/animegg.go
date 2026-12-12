@@ -83,11 +83,59 @@ func resolutionScore(label string) int {
 	}
 }
 
-func parseAnimeGGSearchResults(htmlBody, showTitle string, wantSeason, wantEp int) []aggSearchCandidate {
-	targetInfo := InferSeasonInfo(showTitle, "", max(1, wantSeason))
-	targetNorm := BaseSeriesKey(showTitle)
-	targetTokens := strings.Fields(NormalizeTitle(showTitle))
+func scoreAnimeCandidateMatch(showTitle, altQuery, candTitle, candAltTitles string, epCount, wantSeason, wantEp int) int {
+	combinedText := strings.TrimSpace(candTitle + " " + candAltTitles)
+	combinedNorm := NormalizeTitle(combinedText)
+	candBase := BaseSeriesKey(candTitle)
+	score := 0
 
+	queries := []string{showTitle}
+	if altQuery != "" && NormalizeTitle(altQuery) != NormalizeTitle(showTitle) {
+		queries = append(queries, altQuery)
+	}
+	for _, q := range queries {
+		targetNorm := BaseSeriesKey(q)
+		if targetNorm != "" && (candBase == targetNorm || strings.Contains(combinedNorm, targetNorm)) {
+			score += 60
+		}
+		for _, tok := range strings.Fields(NormalizeTitle(q)) {
+			if len(tok) >= 3 && strings.Contains(combinedNorm, tok) {
+				score += 12
+			}
+		}
+	}
+
+	targetInfo := InferSeasonInfo(showTitle, "", max(1, wantSeason))
+	candInfo := InferSeasonInfo(combinedText, "", 1)
+	if targetInfo.Season > 1 {
+		if candInfo.Season == targetInfo.Season {
+			score += 45
+		} else if candInfo.Season == 1 {
+			score -= 20
+		}
+	} else if candInfo.Season == 1 && !strings.Contains(strings.ToLower(candTitle), "uncensored") {
+		score += 15
+	}
+
+	lowerCombined := strings.ToLower(combinedText)
+	lowerShow := strings.ToLower(showTitle)
+	if strings.Contains(lowerCombined, "special") && !strings.Contains(lowerShow, "special") {
+		score -= 35
+	}
+	if strings.Contains(lowerCombined, "korean dub") && !strings.Contains(lowerShow, "korean") {
+		score -= 35
+	}
+	if wantEp > 0 {
+		if epCount >= wantEp {
+			score += 25
+		} else if epCount > 0 {
+			score -= 10
+		}
+	}
+	return score
+}
+
+func parseAnimeGGSearchResults(htmlBody, showTitle string, wantSeason, wantEp int) []aggSearchCandidate {
 	matches := aggSearchCardRe.FindAllStringSubmatch(htmlBody, -1)
 	out := make([]aggSearchCandidate, 0, len(matches))
 	seenURL := make(map[string]bool, len(matches))
@@ -119,45 +167,7 @@ func parseAnimeGGSearchResults(htmlBody, showTitle string, wantSeason, wantEp in
 			continue
 		}
 
-		combinedText := title + " " + altTitles
-		combinedNorm := NormalizeTitle(combinedText)
-		candBase := BaseSeriesKey(title)
-		score := 0
-
-		if targetNorm != "" && (candBase == targetNorm || strings.Contains(combinedNorm, targetNorm)) {
-			score += 60
-		}
-		for _, tok := range targetTokens {
-			if len(tok) >= 3 && strings.Contains(combinedNorm, tok) {
-				score += 12
-			}
-		}
-
-		candInfo := InferSeasonInfo(combinedText, "", 1)
-		if targetInfo.Season > 1 {
-			if candInfo.Season == targetInfo.Season {
-				score += 45
-			} else if candInfo.Season == 1 {
-				score -= 20
-			}
-		} else if candInfo.Season == 1 && !strings.Contains(strings.ToLower(title), "uncensored") {
-			score += 15
-		}
-
-		lowerCombined := strings.ToLower(combinedText)
-		if strings.Contains(lowerCombined, "special") && !strings.Contains(strings.ToLower(showTitle), "special") {
-			score -= 35
-		}
-		if strings.Contains(lowerCombined, "korean dub") && !strings.Contains(strings.ToLower(showTitle), "korean") {
-			score -= 35
-		}
-		if wantEp > 0 {
-			if epCount >= wantEp {
-				score += 25
-			} else if epCount > 0 {
-				score -= 10
-			}
-		}
+		score := scoreAnimeCandidateMatch(showTitle, "", title, altTitles, epCount, wantSeason, wantEp)
 
 		out = append(out, aggSearchCandidate{
 			URL:           animeGGBase + rel,
@@ -320,29 +330,33 @@ func (e *Engine) resolveAnimeGGFallback(ctx context.Context, showTitle string, w
 	return nil
 }
 
-// hydrateAnimeHeavenEpisodeMeta extracts show title and episode number from anime.php?show
+// hydrateAnimeHeavenEpisodeMeta extracts show title, JP alt title, and episode number from anime.php?show
 // when an API caller omits showTitle/episode query metadata.
-func (e *Engine) hydrateAnimeHeavenEpisodeMeta(ctx context.Context, episodeTarget, refererURL string) (string, int) {
+func (e *Engine) hydrateAnimeHeavenEpisodeMeta(ctx context.Context, episodeTarget, refererURL string) (string, int, string) {
 	if !IsValidDetailURL(ProviderAH, refererURL) {
-		return "", 0
+		return "", 0, ""
 	}
 	htmlBody := e.safeFetch(ctx, refererURL, map[string]string{"Referer": AHBase})
 	if htmlBody == "" {
-		return "", 0
+		return "", 0, ""
 	}
 	title := ""
 	if tm := ahInfoTitleRe.FindStringSubmatch(htmlBody); len(tm) >= 2 {
 		title = cleanText(tm[1])
 	}
+	jpTitle := ""
+	if jm := ahInfoTitleJPRe.FindStringSubmatch(htmlBody); len(jm) >= 2 {
+		jpTitle = cleanText(jm[1])
+	}
 	epNum := 0
-	details := ParseAnimeHeavenDetails(htmlBody, refererURL)
+	details := ParseAnimeHeavenDetails(refererURL, htmlBody)
 	for _, ep := range details.Episodes {
 		if strings.EqualFold(ep.Target, episodeTarget) {
 			epNum = ep.NumericNum
 			break
 		}
 	}
-	return title, epNum
+	return title, epNum, jpTitle
 }
 
 func (e *Engine) resolveLuciferCrossSearch(ctx context.Context, showTitle string, wantEp int, proxySecret string) *StreamResolution {

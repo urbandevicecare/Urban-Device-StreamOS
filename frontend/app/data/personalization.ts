@@ -137,9 +137,10 @@ const ANIME_BALANCE_CADENCE: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ld', 'ah
 
 export function resolveAnimeProviderBucket(item: { provider?: string; studio?: string }): 'ah' | 'ld' | null {
   const p = (item.provider ?? '').trim().toLowerCase()
-  if (p === 'ah' || p === 'ld') return p
+  if (p === 'ah' || p === 'ha') return 'ah'
+  if (p === 'ld') return 'ld'
   const studio = (item.studio ?? '').trim().toLowerCase()
-  if (studio === 'animeheaven') return 'ah'
+  if (studio === 'animeheaven' || studio === 'hianime') return 'ah'
   if (studio === 'luciferdonghua') return 'ld'
   return null
 }

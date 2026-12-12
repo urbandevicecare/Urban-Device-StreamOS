@@ -1,10 +1,14 @@
 package animeengine
 
 const (
-	ProviderAH = "ah"
-	ProviderLD = "ld"
-	AHBase     = "https://animeheaven.me/"
-	LDBase     = "https://luciferdonghua.in/"
+	ProviderAH     = "ah"
+	ProviderLD     = "ld"
+	ProviderHA     = "ha"
+	AHBase         = "https://animeheaven.me/"
+	LDBase         = "https://luciferdonghua.in/"
+	HiAnimeBase    = "https://hianimes.se/"
+	HiAnimeAPIBase = "https://animehot.cc/api"
+	MegaPlayBase   = "https://megaplay.buzz"
 )
 
 type CatalogItem struct {
@@ -32,6 +36,7 @@ type SyncResult struct {
 	TotalSynced         int `json:"totalSynced"`
 	AHCount             int `json:"ahCount"`
 	LDCount             int `json:"ldCount"`
+	HACount             int `json:"haCount,omitempty"`
 	NewEpisodesDetected int `json:"newEpisodesDetected"`
 	SourcesUpdated      int `json:"sourcesUpdated"`
 }

@@ -25,6 +25,7 @@ var (
 
 	ahPosterImgRe     = regexp.MustCompile(`(?i)<img[^>]+class=['"][^'"]*posterimg[^'"]*['"][^>]+src=['"]([^'"]+)['"]`)
 	ahInfoTitleRe     = regexp.MustCompile(`(?is)<div\s+class=['"]infotitle[^'"]*['"][^>]*>(.*?)</div>`)
+	ahInfoTitleJPRe   = regexp.MustCompile(`(?is)<div\s+class=['"]infotitlejp[^'"]*['"][^>]*>(.*?)</div>`)
 	ahInfoDescRe      = regexp.MustCompile(`(?is)<div\s+class=['"]infodes[^'"]*['"][^>]*>(.*?)</div>`)
 	ahInfoTagsBlockRe = regexp.MustCompile(`(?is)<div\s+class=['"]infotags[^'"]*['"][^>]*>(.*?)</div>\s*<div\s+class=['"]infoyear`)
 	ahBoxItemRe       = regexp.MustCompile(`(?i)<div\s+class=['"]boxitem[^'"]*['"][^>]*>([^<]+)</div>`)
@@ -84,6 +85,8 @@ func IsValidDetailURL(provider, rawURL string) bool {
 		return strings.HasPrefix(rawURL, AHBase) && strings.Contains(rawURL, "anime.php?")
 	case ProviderLD:
 		return strings.HasPrefix(rawURL, LDBase+"anime/")
+	case ProviderHA:
+		return ExtractHiAnimeShowSlug(rawURL) != ""
 	default:
 		return false
 	}
@@ -95,6 +98,8 @@ func IsValidEpisodeTarget(provider, target string) bool {
 		return ahHashRe.MatchString(target)
 	case ProviderLD:
 		return strings.HasPrefix(target, LDBase) && !strings.Contains(target, " ")
+	case ProviderHA:
+		return ExtractHiAnimeWatchSlug(target) != ""
 	default:
 		return false
 	}

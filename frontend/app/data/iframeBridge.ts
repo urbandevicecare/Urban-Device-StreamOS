@@ -28,7 +28,7 @@ export interface ParsedIframeMessage {
 }
 
 const SANDBOX_INCOMPATIBLE_HOST_RE =
-  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\./i
+  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\.|megaplay\.buzz/i
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 

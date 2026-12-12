@@ -406,3 +406,104 @@ func TestScoreCatalogItemUsesProviderOrSectionRankNotGlobalIndex(t *testing.T) {
 		t.Fatalf("expected homepage #1 LD release to score >= 150.0 (not clamped 35), got %.1f", score)
 	}
 }
+
+func TestParseHiAnimeHomeCatalogAndDetails(t *testing.T) {
+	homeJSON := `{
+		"featured": [{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "slug": "solo-show-xyz"}}],
+		"latestEpisodes": [],
+		"popular": [{"anime": {"_id": "mov1", "title": "Cool Anime Movie", "mal_id": 55002, "Type": "Movie", "totalEpisodes": "1", "slug": "cool-movie-abc"}}]
+	}`
+	series, movies := ParseHiAnimeHomeCatalog(homeJSON)
+	if len(series) != 1 || series[0].ID != "ha_solo-show-xyz" || series[0].Provider != ProviderHA || series[0].CurrentEp != 8 {
+		t.Fatalf("unexpected HiAnime series parse: %+v", series)
+	}
+	if len(movies) != 1 || movies[0].ID != "ha_cool-movie-abc" || movies[0].Type != "movie" {
+		t.Fatalf("unexpected HiAnime movies parse: %+v", movies)
+	}
+	if !IsValidDetailURL(ProviderHA, series[0].DetailURL) {
+		t.Fatalf("expected valid HiAnime detail URL, got %q", series[0].DetailURL)
+	}
+
+	detailJSON := `{"anime": {"_id": "abc1", "title": "Solo Show", "mal_id": 55001, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 8, "slug": "solo-show-xyz"}}`
+	epPageJSON := `{"total": 2, "episodes": [
+		{"_id": "ep1", "episodeNumber": 1, "title": "Start", "slugs": ["solo-show-ep-1", null]},
+		{"_id": "ep2", "episodeNumber": 2, "title": "Next", "slug": "solo-show-ep-2"}
+	]}`
+	details, err := ParseHiAnimeDetails(detailJSON, []string{epPageJSON}, series[0].DetailURL)
+	if err != nil {
+		t.Fatalf("ParseHiAnimeDetails error: %v", err)
+	}
+	if len(details.Episodes) != 2 || details.Episodes[0].NumericNum != 2 {
+		t.Fatalf("expected 2 sorted episodes, got %+v", details.Episodes)
+	}
+	if !IsValidEpisodeTarget(ProviderHA, details.Episodes[0].Target) {
+		t.Fatalf("expected valid HiAnime episode target, got %q", details.Episodes[0].Target)
+	}
+}
+
+func TestEngineHiAnimeSearchDetailsAndStream(t *testing.T) {
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animehot.cc/api/search"):
+			return `[{"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249, "Type": "TV", "totalEpisodes": "24", "totalSubbed": 24, "slug": "tokyo-revengers-ma6xjv"}]`, nil
+		case strings.Contains(targetURL, "animehot.cc/api/anime/tokyo-revengers-ma6xjv"):
+			return `{"anime": {"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249, "Type": "TV", "totalEpisodes": "24", "totalSubbed": 24, "slug": "tokyo-revengers-ma6xjv"}}`, nil
+		case strings.Contains(targetURL, "animehot.cc/api/episodes/tr1"):
+			return `{"total": 1, "episodes": [{"_id": "trep1", "episodeNumber": 1, "title": "Reborn", "slug": "tokyo-revengers-ep-1"}]}`, nil
+		case strings.Contains(targetURL, "animehot.cc/api/episode/tokyo-revengers-ep-1"):
+			return `{"anime": {"_id": "tr1", "title": "Tokyo Revengers", "mal_id": 42249}, "episode": {"_id": "trep1", "episodeNumber": 1, "link": {"sub": ["https://zokoanime.video/stream/mal/42249/1/sub?color=35d5bf"]}}}`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/mal/42249/1/sub"):
+			return `<div id="megaplay-player" data-id="98765"></div>`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/getSources?id=98765"):
+			return `{"enc":"encryptedPayload","tracks":[{"file":"https://cdn.example/eng.vtt"}]}`, nil
+		default:
+			return "", nil
+		}
+	})
+
+	search := eng.SearchCatalog(context.Background(), "Tokyo Revengers")
+	if !search.Ok || len(search.Items) != 1 || search.Items[0].Provider != ProviderHA {
+		t.Fatalf("expected HiAnime search item, got %+v", search)
+	}
+
+	details, err := eng.LoadShowDetails(context.Background(), ProviderHA, "https://hianimes.se/anime/tokyo-revengers-ma6xjv")
+	if err != nil || len(details.Episodes) != 1 {
+		t.Fatalf("expected 1 HiAnime episode, got details=%+v err=%v", details, err)
+	}
+
+	stream, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderHA, details.Episodes[0].Target, details.DetailURL, "", 1, 1, "", "")
+	if err != nil || stream.StreamType != "iframe" || len(stream.URLs) != 1 {
+		t.Fatalf("expected MegaPlay iframe stream, got stream=%+v err=%v", stream, err)
+	}
+	if !strings.HasPrefix(stream.URLs[0], "https://megaplay.buzz/stream/mal/42249/1/sub") {
+		t.Fatalf("unexpected MegaPlay URL: %s", stream.URLs[0])
+	}
+}
+
+func TestEngineAnimeHeavenFallsBackToHiAnimeWhenAnimeGGMisses(t *testing.T) {
+	decoyGate := `<video id='vid'><source src='https://na4.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
+			return decoyGate, nil
+		case strings.Contains(targetURL, "animegg.org/search"):
+			return `<html><body>No results</body></html>`, nil
+		case strings.Contains(targetURL, "animehot.cc/api/search"):
+			return `[{"_id": "ha99", "title": "Hidden Gem Anime", "mal_id": 60123, "Type": "TV", "totalEpisodes": "12", "totalSubbed": 5, "slug": "hidden-gem-anime"}]`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/mal/60123/3/sub"):
+			return `<div data-id="55443"></div>`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/getSources?id=55443"):
+			return `{"enc":"okStream"}`, nil
+		default:
+			return "", nil
+		}
+	})
+
+	stream, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderAH, "a1b2c3d4e5f60718", "https://animeheaven.me/anime.php?test", "Hidden Gem Anime", 1, 3, "", "")
+	if err != nil {
+		t.Fatalf("expected HiAnime fallback to succeed, got err=%v", err)
+	}
+	if stream.StreamType != "iframe" || len(stream.URLs) == 0 || !strings.Contains(stream.URLs[0], "/stream/mal/60123/3/sub") {
+		t.Fatalf("unexpected fallback stream: %+v", stream)
+	}
+}

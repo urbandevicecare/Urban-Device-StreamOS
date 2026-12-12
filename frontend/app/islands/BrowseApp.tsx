@@ -511,7 +511,7 @@ export default function BrowseApp({
             year: 2025,
             episodesCount: it.totalEps || 1,
             duration: it.duration,
-            studio: it.provider === 'ld' ? 'LuciferDonghua' : 'AnimeHeaven',
+            studio: it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
             quality: 'HD',
             desc: it.desc,
             poster: it.poster,

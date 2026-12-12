@@ -152,7 +152,7 @@ export default function DetailApp({
       })
       .catch(() => {})
 
-    if ((item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
+    if ((item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && item.detailUrl) {
       void ApiClient.getAnimeDetails(item.provider, item.detailUrl)
         .then((res) => {
           if (!res.details) return
@@ -299,7 +299,7 @@ export default function DetailApp({
     const epProvider = ep?.provider ?? activeGroup?.provider ?? item.provider
     const epDetailUrl = ep?.detailUrl ?? activeGroup?.detailUrl ?? item.detailUrl
 
-    if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld') && epDetailUrl) {
+    if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha') && epDetailUrl) {
       setResolving(true)
       setPlayerError('')
       setPlayerState({
@@ -348,7 +348,7 @@ export default function DetailApp({
       provider: epProvider,
       detailUrl: epDetailUrl,
     }
-    setResolving(Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld')))
+    setResolving(Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')))
     setPlayerState({
       ...data,
       subtitle: targetEp ? `S${epSeason} E${targetEp.ep} • ${targetEp.title}` : data.subtitle,
@@ -385,7 +385,7 @@ export default function DetailApp({
     // When clicking general PLAY and Ep 1 has only dead embeds, fall back to latest episode or synced sources
     if (!ep && (!outcome.ok || outcome.urls.length === 0)) {
       const latestEp = activeEps[0]
-      if (latestEp && latestEp.ep !== epNum && latestEp.target && (epProvider === 'ah' || epProvider === 'ld')) {
+      if (latestEp && latestEp.ep !== epNum && latestEp.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')) {
         const latestOutcome = await resolveEpisodePlayback({
           provider: epProvider,
           target: latestEp.target,
@@ -447,7 +447,7 @@ export default function DetailApp({
 
   useEffect(() => {
     if (!autoplayPendingRef.current || playerState) return
-    const needsRemoteEps = (item.provider === 'ah' || item.provider === 'ld') && Boolean(item.detailUrl)
+    const needsRemoteEps = (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && Boolean(item.detailUrl)
     if (needsRemoteEps && episodesState.length === 0) return
 
     autoplayPendingRef.current = false

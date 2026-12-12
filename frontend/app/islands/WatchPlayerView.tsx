@@ -291,7 +291,7 @@ export default function WatchPlayerView({
     }
 
     const item = initial.mediaItem
-    if (!initial.streamUrl && item && (item.provider === 'ah' || item.provider === 'ld') && item.detailUrl) {
+    if (!initial.streamUrl && item && (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && item.detailUrl) {
       let cancelled = false
       const run = async () => {
         setResolving(true)
@@ -368,7 +368,7 @@ export default function WatchPlayerView({
       initial.streamUrl &&
       (!initial.episodes || initial.episodes.length === 0) &&
       item &&
-      (item.provider === 'ah' || item.provider === 'ld') &&
+      (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') &&
       item.detailUrl
     ) {
       let cancelled = false

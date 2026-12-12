@@ -440,13 +440,13 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 
 func animeProviderBucket(it MediaItemDTO) string {
 	switch strings.ToLower(strings.TrimSpace(it.Provider)) {
-	case "ah":
+	case "ah", "ha":
 		return "ah"
 	case "ld":
 		return "ld"
 	}
 	switch strings.ToLower(strings.TrimSpace(it.Studio)) {
-	case "animeheaven":
+	case "animeheaven", "hianime":
 		return "ah"
 	case "luciferdonghua":
 		return "ld"

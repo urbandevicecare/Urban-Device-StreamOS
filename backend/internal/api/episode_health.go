@@ -555,7 +555,7 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		if ctx.Err() != nil {
 			break
 		}
-		if r.target != "" && (r.provider == "ah" || r.provider == "ld") {
+		if r.target != "" && (r.provider == "ah" || r.provider == "ld" || r.provider == "ha") {
 			stream, resolveErr := s.AnimeEngine.ResolveEpisodeStream(ctx, r.provider, r.target, r.detailURL)
 			if resolveErr == nil && stream != nil && len(stream.URLs) > 0 {
 				s.recordEpisodeOnline(ctx, r.mediaItemID, r.season, r.episode)
@@ -604,7 +604,7 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		SELECT id, provider, detail_url
 		FROM media_items
 		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
-		  AND provider IN ('ah', 'ld') AND detail_url <> ''
+		  AND provider IN ('ah', 'ld', 'ha') AND detail_url <> ''
 		ORDER BY trending_score DESC, updated_at DESC
 		LIMIT 6
 	`)
