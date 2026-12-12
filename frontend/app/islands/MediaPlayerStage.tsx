@@ -11,6 +11,7 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
+import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
 
 export interface ActivePlayerPayload {
@@ -19,6 +20,7 @@ export interface ActivePlayerPayload {
   backdrop: string
   progress: number
   timeText: string
+  resumeSeconds?: number
   channelId?: string
   league?: string
   mediaItemId?: string
@@ -139,8 +141,25 @@ export default function MediaPlayerStage({
   const userMutedRef = useRef<boolean>(false)
   const mountTsRef = useRef<number>(Date.now())
   const endedTriggeredRef = useRef<boolean>(false)
+  const pendingResumeRef = useRef<number>(0)
+  const resumeSeekAppliedRef = useRef<boolean>(true)
+  const iframeResumeSentRef = useRef<boolean>(true)
+  const onProgressUpdateRef = useRef(onProgressUpdate)
+  onProgressUpdateRef.current = onProgressUpdate
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
+
+  const flashResumeBadge = (targetSec: number) => {
+    if (targetSec <= 0) return
+    setSeekBadge(`Resumed ${formatTimestampShort(targetSec)} (-10s)`)
+    if (seekTimerRef.current !== null) {
+      window.clearTimeout(seekTimerRef.current)
+    }
+    seekTimerRef.current = window.setTimeout(() => {
+      setSeekBadge('')
+      seekTimerRef.current = null
+    }, 2400)
+  }
 
   const triggerEndedOnce = () => {
     if (endedTriggeredRef.current) return
@@ -256,14 +275,22 @@ export default function MediaPlayerStage({
   }
 
   const emitProgress = (action: 'start' | 'pause' | 'stop', throttle = false) => {
-    if (!onProgressUpdate) return
+    const cb = onProgressUpdateRef.current
+    if (!cb) return
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
+    if (action === 'start' && pendingResumeRef.current > 0 && !resumeSeekAppliedRef.current && v.currentTime < 3) {
+      return
+    }
+    if (v.currentTime >= 3) {
+      resumeSeekAppliedRef.current = true
+      pendingResumeRef.current = 0
+    }
     const now = Date.now()
-    if (throttle && now - lastProgressPingRef.current < 30000) return
+    if (throttle && now - lastProgressPingRef.current < 5000) return
     lastProgressPingRef.current = now
     const progressPct = Math.max(0, Math.min(100, (v.currentTime / v.duration) * 100))
-    onProgressUpdate({
+    cb({
       action,
       currentTime: v.currentTime,
       duration: v.duration,
@@ -380,6 +407,18 @@ export default function MediaPlayerStage({
     const st = playerData?.sourceType
     if (!url || st !== 'iframe') return
 
+    const iframeResumeTarget = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
+    pendingResumeRef.current = iframeResumeTarget
+    iframeResumeSentRef.current = iframeResumeTarget <= 0
+
+    const flushIframeProgress = () => {
+      const cb = onProgressUpdateRef.current
+      const tel = telemetryRef.current
+      if (!cb || !tel || tel.duration <= 0 || tel.currentTime <= 0) return
+      const pct = Math.max(0, Math.min(100, (tel.currentTime / tel.duration) * 100))
+      cb({ action: 'pause', currentTime: tel.currentTime, duration: tel.duration, progressPct: pct })
+    }
+
     const onMessage = (ev: MessageEvent) => {
       const parsed = parseIframeMessage(ev.data)
       if (!parsed) return
@@ -413,6 +452,16 @@ export default function MediaPlayerStage({
         setIframeTelemetry(next)
         reportOkOnce(url)
 
+        if (next.ready && pendingResumeRef.current > 0 && !iframeResumeSentRef.current) {
+          iframeResumeSentRef.current = true
+          const resumeTo = pendingResumeRef.current
+          sendIframeCommand('seekTo', resumeTo)
+          flashResumeBadge(resumeTo)
+          window.setTimeout(() => {
+            pendingResumeRef.current = 0
+          }, 1500)
+        }
+
         // Ensure initial autoplay starts unmuted and auto-hides HUD cleanly once playing
         if (next.muted && !userMutedRef.current && Date.now() - mountTsRef.current < 10000) {
           sendIframeCommand('unmute')
@@ -425,8 +474,12 @@ export default function MediaPlayerStage({
           triggerEndedOnce()
         }
 
-        // Feed real iframe telemetry into Postgres Watch History & Trakt scrobbling
-        if (onProgressUpdate && next.duration > 0) {
+        // Feed real iframe telemetry into Watch History & Trakt scrobbling
+        const progCb = onProgressUpdateRef.current
+        if (progCb && next.duration > 0) {
+          if (pendingResumeRef.current > 0 && !iframeResumeSentRef.current && next.currentTime < 3) {
+            return
+          }
           const pct = Math.max(0, Math.min(100, (next.currentTime / next.duration) * 100))
           const scrob = lastIframeScrobbleRef.current
           const now = Date.now()
@@ -434,25 +487,30 @@ export default function MediaPlayerStage({
             scrob.stopped = true
             scrob.paused = true
             scrob.ts = now
-            onProgressUpdate({ action: 'stop', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
+            progCb({ action: 'stop', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
           } else if (scrob.paused !== next.paused) {
             scrob.paused = next.paused
             scrob.ts = now
-            onProgressUpdate({
+            progCb({
               action: next.paused ? 'pause' : 'start',
               currentTime: next.currentTime,
               duration: next.duration,
               progressPct: pct,
             })
-          } else if (!next.paused && now - scrob.ts >= 30000) {
+          } else if (!next.paused && now - scrob.ts >= 5000) {
             scrob.ts = now
-            onProgressUpdate({ action: 'start', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
+            progCb({ action: 'start', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
           }
         }
       }
     }
 
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushIframeProgress()
+    }
     window.addEventListener('message', onMessage)
+    window.addEventListener('pagehide', flushIframeProgress)
+    document.addEventListener('visibilitychange', onVisibility)
     const pingTimer = window.setInterval(() => {
       const tel = telemetryRef.current
       if (!tel?.ready) {
@@ -465,7 +523,10 @@ export default function MediaPlayerStage({
     }, 800)
 
     return () => {
+      flushIframeProgress()
       window.removeEventListener('message', onMessage)
+      window.removeEventListener('pagehide', flushIframeProgress)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.clearInterval(pingTimer)
       if (hudTimerRef.current !== null) {
         window.clearTimeout(hudTimerRef.current)
@@ -596,6 +657,39 @@ export default function MediaPlayerStage({
     const st = playerData?.sourceType
     if (!video || !url || st === 'iframe') return
 
+    const targetResume = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
+    pendingResumeRef.current = targetResume
+    resumeSeekAppliedRef.current = targetResume <= 0
+
+    const tryApplyResumeSeek = () => {
+      if (cancelled || resumeSeekAppliedRef.current || targetResume <= 0) return
+      const dur = video.duration
+      if (!Number.isFinite(dur) || dur <= 12) return
+      resumeSeekAppliedRef.current = true
+      pendingResumeRef.current = 0
+      if (targetResume < dur - 5) {
+        try {
+          video.currentTime = targetResume
+          syncVideoState()
+          flashResumeBadge(targetResume)
+        } catch {
+          resumeSeekAppliedRef.current = false
+          pendingResumeRef.current = targetResume
+        }
+      }
+    }
+
+    const flushVideoOnLeave = () => {
+      emitProgress('pause', false)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushVideoOnLeave()
+    }
+    video.addEventListener('loadedmetadata', tryApplyResumeSeek)
+    video.addEventListener('canplay', tryApplyResumeSeek)
+    window.addEventListener('pagehide', flushVideoOnLeave)
+    document.addEventListener('visibilitychange', onVisibility)
+
     reportedRef.current = null
     let hlsInstance: { destroy: () => void } | null = null
     let cancelled = false
@@ -626,6 +720,7 @@ export default function MediaPlayerStage({
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              tryApplyResumeSeek()
               void video.play().catch(() => {})
             })
             hls.on(Hls.Events.ERROR, (_ev: unknown, data: { fatal?: boolean; details?: string }) => {
@@ -649,8 +744,13 @@ export default function MediaPlayerStage({
     void setup()
 
     return () => {
+      flushVideoOnLeave()
       cancelled = true
       clearWatchdog()
+      video.removeEventListener('loadedmetadata', tryApplyResumeSeek)
+      video.removeEventListener('canplay', tryApplyResumeSeek)
+      window.removeEventListener('pagehide', flushVideoOnLeave)
+      document.removeEventListener('visibilitychange', onVisibility)
       hlsInstance?.destroy()
       if (video) {
         video.pause()
@@ -931,6 +1031,12 @@ export default function MediaPlayerStage({
           onError={() => reportFailedOnce('iframe_load_error', rawIframeUrl)}
         />
 
+        {!tvMode && seekBadge && (
+          <div class="yt-tv-seek-toast" aria-live="polite">
+            {seekBadge}
+          </div>
+        )}
+
         {tvMode && !passthroughMode &&
           renderYoutubeMinimalHud({
             ready: bridgeReady,
@@ -1049,6 +1155,11 @@ export default function MediaPlayerStage({
             reportFailedOnce(codeStr, activeUrl)
           }}
         />
+        {!tvMode && seekBadge && (
+          <div class="yt-tv-seek-toast" aria-live="polite">
+            {seekBadge}
+          </div>
+        )}
         {tvMode && !combinedErr &&
           renderYoutubeMinimalHud({
             ready: videoState.ready,

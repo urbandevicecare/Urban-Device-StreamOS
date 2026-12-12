@@ -5,6 +5,12 @@ import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import {
+  getLocalShowRecord,
+  getSavedEpisodeResumeSeconds,
+  mergeShowProgressMaps,
+  persistPlaybackProgress,
+} from '../data/watchHistory'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
 export function isTVDevice(): boolean {
@@ -95,18 +101,26 @@ export default function WatchPlayerView({
     setMirrorTypes(outcome.urls.map((u) => inferMediaSourceType(u, outcome.sourceType ?? 'iframe')))
     setActiveMirrorIdx(0)
     setActiveEpNum(epNum)
+    const resumeSeconds = baseItem?.id ? getSavedEpisodeResumeSeconds(baseItem.id, 1, epNum) : 0
     setPlayerState((prev) => ({
       ...prev,
       subtitle: `Episode ${epNum} • ${epTitle}`,
       streamUrl: outcome.urls[0],
       sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
       mirrors: outcome.urls,
+      resumeSeconds,
     }))
   }
 
   // Sync whenever initial payload changes (user clicked another item/channel)
   useEffect(() => {
-    setPlayerState(initial)
+    const initMid = initial.mediaItem?.id ?? initial.mediaItemId
+    const initEp = initial.activeEpNum ?? 1
+    const initResumeSec =
+      !initial.channelId && initMid && initial.resumeSeconds === undefined
+        ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
+        : (initial.resumeSeconds ?? 0)
+    setPlayerState(initResumeSec > 0 ? { ...initial, resumeSeconds: initResumeSec } : initial)
     setEpisodes(initial.episodes ?? [])
     setActiveEpNum(initial.activeEpNum ?? 1)
     setMirrors(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
@@ -558,6 +572,7 @@ export default function WatchPlayerView({
         streamUrl: matchedSources[0].url,
         sourceType: matchedSources[0].sourceType,
         mirrors: urls,
+        resumeSeconds: mediaItem?.id ? getSavedEpisodeResumeSeconds(mediaItem.id, targetEp.season || 1, targetEp.ep) : 0,
       }))
     }
   }
@@ -582,14 +597,34 @@ export default function WatchPlayerView({
     setWatchedEpKeys([])
     setNextUnwatchedEp(null)
     const mid = playerState.mediaItem?.id
-    if (!isLoggedIn || isLive || !mid) return
+    if (isLive || !mid) return
+    const localRec = getLocalShowRecord(mid)
+    if (localRec) {
+      const localMap = mergeShowProgressMaps(localRec)
+      setWatchedEpKeys(
+        Object.entries(localMap)
+          .filter(([, v]) => v.completed)
+          .map(([k]) => k),
+      )
+      const lastKey = `${localRec.lastSeason || 1}-${localRec.lastEpisode || 1}`
+      const lastEp = localRec.episodes?.[lastKey]
+      if (lastEp && !lastEp.completed) {
+        setNextUnwatchedEp({ season: lastEp.season, episode: lastEp.episode })
+      }
+    }
+    if (!isLoggedIn) return
     let cancelled = false
     void ApiClient.getShowProgress(mid)
       .then((res) => {
         if (cancelled) return
-        const keys = (res.episodes ?? []).filter((e) => e.completed).map((e) => `${e.season}-${e.episode}`)
+        const merged = mergeShowProgressMaps(getLocalShowRecord(mid), res.episodes ?? [])
+        const keys = Object.entries(merged)
+          .filter(([, v]) => v.completed)
+          .map(([k]) => k)
         setWatchedEpKeys(keys)
-        setNextUnwatchedEp(res.nextUnwatched ? { season: res.nextUnwatched.season, episode: res.nextUnwatched.episode } : null)
+        setNextUnwatchedEp((prev) =>
+          res.nextUnwatched ? { season: res.nextUnwatched.season, episode: res.nextUnwatched.episode } : prev,
+        )
       })
       .catch(() => {})
     return () => {
@@ -881,17 +916,27 @@ export default function WatchPlayerView({
               onPlaybackOk={handlePlaybackOk}
               onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
               onProgressUpdate={
-                isLoggedIn && !isLive && mediaItem?.id
+                !isLive && mediaItem?.id
                   ? (info) => {
-                      void ApiClient.recordProgress({
+                      persistPlaybackProgress({
                         mediaItemId: mediaItem.id,
+                        title: mediaItem.title,
                         season: 1,
                         episode: activeEpNum,
-                        progressSeconds: Math.floor(info.currentTime),
-                        durationSeconds: Math.floor(info.duration),
-                        progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
+                        currentTime: info.currentTime,
+                        duration: info.duration,
+                        progressPct: info.progressPct,
                         action: info.action,
-                      }).catch(() => {})
+                        syncRemote: isLoggedIn
+                          ? (payload) => {
+                              void ApiClient.recordProgress(payload).catch(() => {})
+                            }
+                          : undefined,
+                      })
+                      if (info.progressPct >= 95 || info.action === 'stop') {
+                        const k = `1-${activeEpNum}`
+                        setWatchedEpKeys((prev) => (prev.includes(k) ? prev : [...prev, k]))
+                      }
                     }
                   : undefined
               }

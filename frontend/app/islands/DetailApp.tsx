@@ -17,6 +17,15 @@ import {
   type SeasonEpisode,
 } from '../data/seasons'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import {
+  formatTimestampShort,
+  getLocalShowRecord,
+  getSavedEpisodeResumeSeconds,
+  mergeShowProgressMaps,
+  persistPlaybackProgress,
+  saveLocalEpisodeProgress,
+  type ShowProgressEntry,
+} from '../data/watchHistory'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
 
@@ -74,7 +83,7 @@ export default function DetailApp({
   const [inMyList, setInMyList] = useState<boolean>(false)
   const [isFavorite, setIsFavorite] = useState<boolean>(false)
   const [userRating, setUserRating] = useState<number>(0)
-  const [showProgressMap, setShowProgressMap] = useState<Record<string, { progressPct: number; completed: boolean }>>({})
+  const [showProgressMap, setShowProgressMap] = useState<Record<string, ShowProgressEntry>>({})
   const [nextUnwatched, setNextUnwatched] = useState<{ season: number; episode: number; title?: string } | null>(null)
 
   const [playerState, setPlayerState] = useState<ActivePlayerPayload | null>(null)
@@ -124,6 +133,15 @@ export default function DetailApp({
       }
     }
     setAmbient(item.ambient || 'rgba(88, 108, 148, 0.28)')
+    const localRec = getLocalShowRecord(item.id)
+    if (localRec) {
+      setShowProgressMap(mergeShowProgressMaps(localRec))
+      const lastKey = `${localRec.lastSeason || 1}-${localRec.lastEpisode || 1}`
+      const lastEp = localRec.episodes?.[lastKey]
+      if (lastEp && !lastEp.completed && lastEp.progressPct > 0 && lastEp.progressPct < 95) {
+        setNextUnwatched({ season: lastEp.season, episode: lastEp.episode })
+      }
+    }
     void ApiClient.getMe()
       .then(async (me) => {
         const loggedIn = Boolean(me.authenticated && me.user)
@@ -139,12 +157,9 @@ export default function DetailApp({
           if (listsRes.value.favorites) setIsFavorite(listsRes.value.favorites.includes(item.id))
         }
         if (progRes.status === 'fulfilled' && progRes.value) {
-          const map: Record<string, { progressPct: number; completed: boolean }> = {}
-          for (const ep of progRes.value.episodes ?? []) {
-            map[`${ep.season}-${ep.episode}`] = { progressPct: ep.progressPct, completed: ep.completed }
-          }
-          setShowProgressMap(map)
-          setNextUnwatched(progRes.value.nextUnwatched ?? null)
+          const mergedMap = mergeShowProgressMaps(getLocalShowRecord(item.id), progRes.value.episodes ?? [])
+          setShowProgressMap(mergedMap)
+          setNextUnwatched((prev) => prev ?? progRes.value.nextUnwatched ?? null)
         }
         if (ratRes.status === 'fulfilled' && ratRes.value) {
           setUserRating(ratRes.value.rating || 0)
@@ -336,6 +351,7 @@ export default function DetailApp({
     const targetEp = ep ?? orderedAsc[0] ?? activeEps[0]
     const epNum = targetEp?.ep ?? 1
     const epSeason = targetEp?.season ?? activeSeason
+    const initialResumeSec = getSavedEpisodeResumeSeconds(item.id, epSeason, epNum, showProgressMap)
 
     retriedAhRef.current = false
     setActiveEpNum(epNum)
@@ -357,6 +373,7 @@ export default function DetailApp({
       mediaItem: playbackItem,
       episodes: activeEps,
       activeEpNum: epNum,
+      resumeSeconds: initialResumeSec,
       streamUrl: undefined,
       sourceType: undefined,
       mirrors: undefined,
@@ -431,6 +448,8 @@ export default function DetailApp({
     setMirrors(outcome.urls)
     setActiveMirrorIdx(0)
     const activeNum = resolvedEp?.ep ?? epNum
+    const finalSeason = resolvedEp?.season ?? epSeason
+    const resolvedResumeSec = getSavedEpisodeResumeSeconds(item.id, finalSeason, activeNum, showProgressMap)
     setPlayerState((prev) =>
       prev
         ? {
@@ -440,6 +459,7 @@ export default function DetailApp({
             sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
             mirrors: outcome.urls,
             activeEpNum: activeNum,
+            resumeSeconds: resolvedResumeSec,
           }
         : prev,
     )
@@ -451,9 +471,15 @@ export default function DetailApp({
     if (needsRemoteEps && episodesState.length === 0) return
 
     autoplayPendingRef.current = false
+    const localRec = getLocalShowRecord(item.id)
+    const resumeHint =
+      nextUnwatched ??
+      (localRec && !localRec.episodes?.[`${localRec.lastSeason}-${localRec.lastEpisode}`]?.completed
+        ? { season: localRec.lastSeason, episode: localRec.lastEpisode }
+        : null)
     const orderedAsc = sortEpisodesAscending(episodesState)
-    const targetEp = nextUnwatched
-      ? episodesState.find((ep) => ep.season === nextUnwatched.season && ep.ep === nextUnwatched.episode) ?? orderedAsc[0]
+    const targetEp = resumeHint
+      ? episodesState.find((ep) => ep.season === resumeHint.season && ep.ep === resumeHint.episode) ?? orderedAsc[0]
       : orderedAsc[0]
 
     void startEpisodePlayback(
@@ -635,10 +661,17 @@ export default function DetailApp({
                     ? episodesState.find((ep) => ep.season === nextUnwatched.season && ep.ep === nextUnwatched.episode) ??
                       orderedAsc[0]
                     : orderedAsc[0]
+                  const heroSeason = defaultEp?.season ?? nextUnwatched?.season ?? activeSeason
+                  const heroEpNum = defaultEp?.ep ?? nextUnwatched?.episode ?? 1
+                  const heroResumeSec = getSavedEpisodeResumeSeconds(item.id, heroSeason, heroEpNum, showProgressMap)
                   const playLabel =
-                    nextUnwatched && episodesState.length > 0
-                      ? `Play Next: S${nextUnwatched.season} E${nextUnwatched.episode}`
-                      : 'PLAY'
+                    heroResumeSec > 0
+                      ? item.format === 'movie'
+                        ? `Resume (${formatTimestampShort(heroResumeSec)})`
+                        : `Resume S${heroSeason} E${heroEpNum} (${formatTimestampShort(heroResumeSec)})`
+                      : nextUnwatched && episodesState.length > 0
+                        ? `Play Next: S${nextUnwatched.season} E${nextUnwatched.episode}`
+                        : 'PLAY'
                   return (
                     <button
                       type="button"
@@ -789,21 +822,42 @@ export default function DetailApp({
                     }).catch(() => {})
                   }}
                   onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
-                  onProgressUpdate={
-                    isLoggedIn
-                      ? (info) => {
-                          void ApiClient.recordProgress({
-                            mediaItemId: item.id,
-                            season: activeEpSeason,
-                            episode: activeEpNum,
-                            progressSeconds: Math.floor(info.currentTime),
-                            durationSeconds: Math.floor(info.duration),
-                            progressPct: Math.max(1, Math.min(100, Math.round(info.progressPct))),
-                            action: info.action,
-                          }).catch(() => {})
-                        }
-                      : undefined
-                  }
+                  onProgressUpdate={(info) => {
+                    const pct = Math.max(1, Math.min(100, Math.round(info.progressPct)))
+                    const done = pct >= 95 || info.action === 'stop'
+                    persistPlaybackProgress({
+                      mediaItemId: item.id,
+                      title: item.title,
+                      season: activeEpSeason,
+                      episode: activeEpNum,
+                      currentTime: info.currentTime,
+                      duration: info.duration,
+                      progressPct: pct,
+                      action: info.action,
+                      syncRemote: isLoggedIn
+                        ? (payload) => {
+                            void ApiClient.recordProgress(payload).catch(() => {})
+                          }
+                        : undefined,
+                    })
+                    setShowProgressMap((prev) => {
+                      const k = `${activeEpSeason}-${activeEpNum}`
+                      const existing = prev[k]
+                      const curSec = Math.floor(info.currentTime)
+                      if (info.action === 'start' && curSec < 3 && existing && !existing.completed && (existing.progressSeconds ?? 0) >= 12) {
+                        return prev
+                      }
+                      return {
+                        ...prev,
+                        [k]: {
+                          progressPct: done ? 100 : pct,
+                          completed: done,
+                          progressSeconds: done ? 0 : curSec,
+                          durationSeconds: Math.floor(info.duration),
+                        },
+                      }
+                    })
+                  }}
                 />
               </div>
             </div>
@@ -836,6 +890,15 @@ export default function DetailApp({
                 : ep,
             ),
           )
+          saveLocalEpisodeProgress({
+            mediaItemId: item.id,
+            title: item.title,
+            season,
+            episode: epNum,
+            progressSeconds: 0,
+            progressPct: nextWatched ? 100 : 0,
+            completed: nextWatched,
+          })
           if (isLoggedIn) {
             void ApiClient.setEpisodeWatched(item.id, season, epNum, nextWatched).catch(() => {})
           }

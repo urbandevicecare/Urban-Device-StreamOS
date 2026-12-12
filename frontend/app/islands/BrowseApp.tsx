@@ -28,6 +28,14 @@ import {
   saveWatchPrefs,
   type WatchPrefs,
 } from '../data/personalization'
+import {
+  getLocalShowRecord,
+  getSavedEpisodeResumeSeconds,
+  listLocalContinueWatching,
+  mergeContinueWatchingLists,
+  removeLocalContinueWatching,
+  saveLocalEpisodeProgress,
+} from '../data/watchHistory'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
 import FilterSelect from './FilterSelect'
 import WatchPlayerView from './WatchPlayerView'
@@ -222,8 +230,11 @@ export default function BrowseApp({
         ApiClient.getLists(),
         ApiClient.getRecommendations(),
       ])
+      const localCw = listLocalContinueWatching()
       if (cwRes.status === 'fulfilled' && cwRes.value?.items) {
-        setContinueWatching(cwRes.value.items)
+        setContinueWatching(mergeContinueWatchingLists(cwRes.value.items, localCw))
+      } else {
+        setContinueWatching(localCw)
       }
       if (listsRes.status === 'fulfilled' && listsRes.value) {
         if (Array.isArray(listsRes.value.myList)) setMyList(listsRes.value.myList)
@@ -252,7 +263,7 @@ export default function BrowseApp({
         window.history.replaceState(null, '', target)
       }
     } else if (!user || user.status === 'rejected') {
-      setContinueWatching([])
+      setContinueWatching(listLocalContinueWatching())
       setMyList([])
       setFavorites([])
       setRecTopGenres([])
@@ -329,6 +340,7 @@ export default function BrowseApp({
 
   useEffect(() => {
     setWatchPrefs(loadWatchPrefs())
+    setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
     if (typeof window !== 'undefined' && window.AndroidHub) {
       setInAndroidHub(true)
     }
@@ -698,12 +710,21 @@ export default function BrowseApp({
       window.location.href = `/title/${mediaId}?autoplay=1`
       return
     }
+    const targetId = item?.id ?? data.mediaItemId
     const apiItem = (item ?? (data.mediaItemId ? byId(data.mediaItemId) : undefined)) as ApiMediaItem | undefined
     const primarySource = apiItem?.sources?.[0]
+    const localRec = targetId ? getLocalShowRecord(targetId) : null
+    const resumeEpNum = localRec?.lastEpisode ?? primarySource?.episode ?? 1
+    const resumeSeconds =
+      !data.channelId && targetId
+        ? getSavedEpisodeResumeSeconds(targetId, localRec?.lastSeason ?? 1, resumeEpNum)
+        : 0
     const enriched: ActivePlayerPayload = {
       ...data,
-      mediaItemId: item?.id ?? data.mediaItemId,
+      mediaItemId: targetId,
       mediaItem: apiItem,
+      activeEpNum: resumeEpNum,
+      resumeSeconds,
       streamUrl: data.streamUrl ?? primarySource?.url,
       sourceType: data.sourceType ?? primarySource?.sourceType,
     }
@@ -715,6 +736,17 @@ export default function BrowseApp({
       saveWatchPrefs(next)
       return next
     })
+    if (!enriched.channelId && enriched.mediaItemId) {
+      saveLocalEpisodeProgress({
+        mediaItemId: enriched.mediaItemId,
+        title: enriched.title,
+        season: localRec?.lastSeason ?? 1,
+        episode: resumeEpNum,
+        progressSeconds: 0,
+        progressPct: Math.max(5, enriched.progress || 5),
+        action: 'start',
+      })
+    }
     if (currentUser && currentUser.status !== 'rejected') {
       void ApiClient.recordProgress({
         mediaItemId: enriched.mediaItemId,
@@ -982,7 +1014,10 @@ export default function BrowseApp({
                 setContinueWatching((prev) => prev.filter((cw) => cw.id !== id))
               }
             }}
-            onClose={() => setActiveWatch(null)}
+            onClose={() => {
+              setActiveWatch(null)
+              setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
+            }}
           />
         ) : (
         <div key={q ? 'search' : nav} class="page-transition-stage">
@@ -1063,8 +1098,8 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Continue Watching — hidden automatically if empty or logged out */}
-        {isLoggedIn && activeCW.length > 0 && nav === 'all' && !q && (
+        {/* Continue Watching — persists automatically via local history and syncs with account when logged in */}
+        {activeCW.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Continue Watching</h2>
@@ -1081,7 +1116,7 @@ export default function BrowseApp({
                     onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
                   >
                     <a
-                      href={`/title/${item.id}`}
+                      href={`/title/${item.id}?autoplay=1`}
                       tabIndex={0}
                       class="cw-thumb interactive-card"
                       aria-label={`Resume ${cw.label}`}
@@ -1104,7 +1139,13 @@ export default function BrowseApp({
                       class="cw-remove-btn"
                       title="Remove from Continue Watching"
                       aria-label={`Remove ${item.title} from Continue Watching`}
-                      onClick={() => setContinueWatching((prev) => prev.filter((x) => x.id !== cw.id))}
+                      onClick={() => {
+                        removeLocalContinueWatching(cw.id)
+                        setContinueWatching((prev) => prev.filter((x) => x.id !== cw.id))
+                        if (currentUser && currentUser.status !== 'rejected') {
+                          void ApiClient.deleteHistory(cw.id).catch(() => {})
+                        }
+                      }}
                     >
                       ×
                     </button>
@@ -1586,6 +1627,7 @@ export default function BrowseApp({
               dismissedIds={dismissedIds}
               profile={tasteProfile}
               onRemoveContinueWatching={(id) => {
+                removeLocalContinueWatching(id)
                 setContinueWatching((prev) => prev.filter((x) => x.id !== id))
                 if (currentUser && currentUser.status !== 'rejected') {
                   void ApiClient.deleteHistory(id).catch(() => {})

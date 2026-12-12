@@ -45,6 +45,8 @@ export interface TraktAdminSettings {
 export interface EpisodeProgressDTO {
   season: number
   episode: number
+  progressSeconds?: number
+  durationSeconds?: number
   progressPct: number
   completed: boolean
 }

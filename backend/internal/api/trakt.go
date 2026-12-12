@@ -937,22 +937,24 @@ func (s *Server) HandleShowProgress(w http.ResponseWriter, r *http.Request) {
 	}
 
 	type epProg struct {
-		Season      int  `json:"season"`
-		Episode     int  `json:"episode"`
-		ProgressPct int  `json:"progressPct"`
-		Completed   bool `json:"completed"`
+		Season          int  `json:"season"`
+		Episode         int  `json:"episode"`
+		ProgressSeconds int  `json:"progressSeconds"`
+		DurationSeconds int  `json:"durationSeconds"`
+		ProgressPct     int  `json:"progressPct"`
+		Completed       bool `json:"completed"`
 	}
 	epMap := make(map[string]epProg)
 
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT season, episode, progress_pct, completed
+		SELECT season, episode, COALESCE(progress_seconds, 0), COALESCE(duration_seconds, 0), progress_pct, completed
 		FROM watch_history
 		WHERE user_id::text = $1 AND media_item_id = $2
 	`, claims.UserID, mediaID)
 	if err == nil {
 		for rows.Next() {
 			var p epProg
-			if rows.Scan(&p.Season, &p.Episode, &p.ProgressPct, &p.Completed) == nil {
+			if rows.Scan(&p.Season, &p.Episode, &p.ProgressSeconds, &p.DurationSeconds, &p.ProgressPct, &p.Completed) == nil {
 				epMap[fmt.Sprintf("%d-%d", p.Season, p.Episode)] = p
 			}
 		}
