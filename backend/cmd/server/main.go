@@ -65,7 +65,9 @@ func main() {
 			log.Printf("[server] animeengine synced %d items (ah=%d ld=%d ha=%d new_eps=%d sources=%d)",
 				res.TotalSynced, res.AHCount, res.LDCount, res.HACount, res.NewEpisodesDetected, res.SourcesUpdated)
 		}
-		checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(warmCtx)
+		recoverCtx, rCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		checkedEps, restoredEps, restoredShows := srv.RecoverHiddenAnimeEpisodes(recoverCtx)
+		rCancel()
 		if checkedEps > 0 || restoredShows > 0 {
 			log.Printf("[health-recovery] checked=%d restored_episodes=%d restored_shows=%d", checkedEps, restoredEps, restoredShows)
 		}
@@ -137,7 +139,7 @@ func main() {
 					log.Printf("[sports-monitor] refresh error: %s", sportsRes.Error)
 				}
 			case <-chTicker.C:
-				checkCtx, cancel := context.WithTimeout(monitorCtx, 45*time.Second)
+				checkCtx, cancel := context.WithTimeout(monitorCtx, 90*time.Second)
 				summary, err := iptv.ReverifyExistingChannels(checkCtx, pool, cfg.PlaylistsDir, iptv.DefaultBrowserOrigin, 3)
 				if err != nil {
 					log.Printf("[health-monitor] channel reverify error: %v", err)

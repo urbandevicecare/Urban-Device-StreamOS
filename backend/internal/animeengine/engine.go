@@ -343,9 +343,9 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cachePrefix := "animeengine:stream:v5:"
+	cachePrefix := "animeengine:stream:v6:"
 	if proxySecret == "" {
-		cachePrefix = "animeengine:stream:v5_raw:"
+		cachePrefix = "animeengine:stream:v6_raw:"
 	}
 	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
@@ -404,6 +404,9 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 						_, _, jpTitle = e.hydrateAnimeHeavenEpisodeMeta(ctx, episodeTarget, safeRef)
 					}
 					res = e.resolveHiAnimeFallback(ctx, titleQuery, jpTitle, seasonNum, resolvedEp, proxySecret)
+				}
+				if res == nil || len(res.URLs) == 0 {
+					res = e.resolveAniListFallback(ctx, titleQuery, jpTitle, seasonNum, resolvedEp, proxySecret)
 				}
 				if res == nil || len(res.URLs) == 0 {
 					res = e.resolveLuciferCrossSearch(ctx, titleQuery, resolvedEp, proxySecret)

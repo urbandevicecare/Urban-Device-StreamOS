@@ -540,3 +540,76 @@ func TestEngineHiAnimeJPIndexResolvesDifferentlyTranslatedTitleToAnimeGG(t *test
 		t.Fatalf("expected proxied AnimeGG 1080p MP4 via HiAnime JP index, got %+v", stream)
 	}
 }
+
+func TestInferSeasonInfoTrailingRomanNumeral(t *testing.T) {
+	s2 := InferSeasonInfo("The Iceblade Sorcerer Shall Rule the World II", "", 1)
+	if s2.Season != 2 {
+		t.Fatalf("expected Season=2 for trailing II, got %+v", s2)
+	}
+	part2 := InferSeasonInfo("Attack on Titan Season 3 Part II", "", 1)
+	if part2.Season != 3 || part2.Part != 2 {
+		t.Fatalf("expected Season=3 Part=2 without trailing Roman override, got %+v", part2)
+	}
+}
+
+func TestEngineHiAnimeSearchDropsNullIDFixed(t *testing.T) {
+	decoyGate := `<video id='vid'><source src='https://na4.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
+			return decoyGate, nil
+		case strings.Contains(targetURL, "animehot.cc/api/search"):
+			return `[{"title":"The Iceblade Sorcerer Shall Rule the World II","mal_id":64254,"totalSubbed":10,"slugs":["the-iceblade-sorcerer-shall-rule-the-world-ii"]}]`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/mal/64254/10/sub"):
+			return `<div data-id="190387"></div>`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/getSources?id=190387"):
+			return `{"enc":"okIceblade"}`, nil
+		default:
+			return "", nil
+		}
+	})
+
+	stream, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderAH, "b1b2c3d4e5f60718", "https://animeheaven.me/anime.php?pnz3r", "The Iceblade Sorcerer Shall Rule the World II", 2, 10, "", "")
+	if err != nil {
+		t.Fatalf("expected HiAnime candidate with null _id to resolve via mal_id/slugs, got err=%v", err)
+	}
+	if stream.StreamType != "iframe" || len(stream.URLs) == 0 || !strings.Contains(stream.URLs[0], "/stream/mal/64254/10/sub") {
+		t.Fatalf("unexpected stream: %+v", stream)
+	}
+}
+
+func TestEngineAniListFallbackResolvesClickMeAllOverAndDemonsCrest(t *testing.T) {
+	decoyGate := `<video id='vid'><source src='https://na4.animeheaven.me/video.mp4?74073c8cd9cc129bd13fc7407fa81220&6162a8cdcd9b9c5d6162a8cdcd9b9c5d' type='video/mp4'></video>`
+	eng := NewEngine(cache.NewMemoryStore(), func(ctx context.Context, targetURL string, headers map[string]string) (string, error) {
+		switch {
+		case strings.Contains(targetURL, "animeheaven.me/gate.php"):
+			return decoyGate, nil
+		case strings.Contains(targetURL, "animeheaven.me/anime.php?seeqp"):
+			return `<div class='infotitle'>Click Me All Over</div><div class='infotitlejp'>Mouse Cursor de Genjitsu wo Sousa Dekiru you ni Natta node, Onnanoko wo Ippai Click Shimasu</div><a id='c4bb34eb4dd63038a4bc02a51c61598b' href='gate.php'><div class='watch2'>1</div></a>`, nil
+		case strings.Contains(targetURL, "graphql.anilist.co") && strings.Contains(targetURL, "Mouse"):
+			return `{"data":{"Page":{"media":[{"id":199999,"idMal":63381,"title":{"romaji":"Mouse Cursor de Genjitsu wo Sousa Dekiru You ni Natta node, Onnanoko wo Ippai Click Shimasu","english":"Now That I Can Control Reality With A Mouse Cursor, I'm Gonna Click Away On The Girls!"},"synonyms":["Click Me All Over"],"episodes":8}]}}}`, nil
+		case strings.Contains(targetURL, "graphql.anilist.co") && strings.Contains(targetURL, "Demons"):
+			return `{"data":{"Page":{"media":[{"id":188888,"idMal":63045,"title":{"romaji":"Demons' Crest","english":"Devils' Crest"},"synonyms":[],"episodes":12}]}}}`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/mal/63381/1/sub"):
+			return `<div data-id="180169"></div>`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/getSources?id=180169"):
+			return `{"enc":"okSeeqp"}`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/mal/63045/7/sub"):
+			return `<div data-id="183388"></div>`, nil
+		case strings.Contains(targetURL, "megaplay.buzz/stream/getSources?id=183388"):
+			return `{"enc":"okDemonsCrest"}`, nil
+		default:
+			return "", nil
+		}
+	})
+
+	stream1, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderAH, "c4bb34eb4dd63038a4bc02a51c61598b", "https://animeheaven.me/anime.php?seeqp", "Click Me All Over", 1, 1, "", "")
+	if err != nil || stream1.StreamType != "iframe" || !strings.Contains(stream1.URLs[0], "/stream/mal/63381/1/sub") {
+		t.Fatalf("expected ah_seeqp to resolve via AniList->MegaPlay, got stream=%+v err=%v", stream1, err)
+	}
+
+	stream2, err := eng.ResolveEpisodeStreamDetailed(context.Background(), ProviderAH, "d4bb34eb4dd63038a4bc02a51c61598b", "https://animeheaven.me/anime.php?949d8", "Demons' Crest", 1, 7, "", "")
+	if err != nil || stream2.StreamType != "iframe" || !strings.Contains(stream2.URLs[0], "/stream/mal/63045/7/sub") {
+		t.Fatalf("expected ah_949d8 to resolve via AniList->MegaPlay, got stream=%+v err=%v", stream2, err)
+	}
+}

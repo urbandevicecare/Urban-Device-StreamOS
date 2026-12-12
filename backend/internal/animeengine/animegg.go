@@ -19,8 +19,9 @@ var (
 	aggAltTitleRe    = regexp.MustCompile(`(?is)<div>\s*Alt Titles\s*:\s*([\s\S]*?)</div>`)
 	aggEpsCountRe    = regexp.MustCompile(`(?is)<div>\s*Episodes\s*:\s*(\d+)`)
 	aggEpisodeLinkRe = regexp.MustCompile(`(?is)<a\s+href=["'](/[^"']*-episode-(\d+)(?:[^"']*)?)["']`)
-	aggEmbedSrcRe    = regexp.MustCompile(`(?i)<iframe[^>]+src=["'](/embed/\d+[^"']*)["']`)
-	aggVideoSourceRe = regexp.MustCompile(`(?is)\{\s*file\s*:\s*["']([^"']+)["']\s*,\s*label\s*:\s*["']([^"']+)["']`)
+	aggEmbedSrcRe         = regexp.MustCompile(`(?i)<iframe[^>]+src=["'](/embed/\d+[^"']*)["']`)
+	aggVideoSourceRe      = regexp.MustCompile(`(?is)\{\s*file\s*:\s*["']([^"']+)["']\s*,\s*label\s*:\s*["']([^"']+)["']`)
+	trailingRomanSeasonRe = regexp.MustCompile(`(?i)\s+(?:II|III|IV|V)\s*$`)
 )
 
 type aggSearchCandidate struct {
@@ -64,6 +65,19 @@ func cleanAnimeGGSearchQueries(showTitle string) []string {
 	add(baseNoThe)
 	add(base)
 	add(clean)
+
+	noRoman := strings.TrimSpace(trailingRomanSeasonRe.ReplaceAllString(base, ""))
+	if noRoman != "" && noRoman != base {
+		add(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(noRoman, "The "), "the ")))
+		add(noRoman)
+	}
+	noApostrophe := strings.TrimSpace(strings.NewReplacer("'", "", "’", "").Replace(base))
+	if noApostrophe != "" && noApostrophe != base {
+		add(noApostrophe)
+	}
+	if words := strings.Fields(base); len(words) >= 5 {
+		add(strings.Join(words[:4], " "))
+	}
 	return out
 }
 

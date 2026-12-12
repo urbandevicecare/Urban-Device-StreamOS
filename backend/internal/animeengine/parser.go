@@ -73,9 +73,10 @@ var (
 	ldEpSlugNumRe   = regexp.MustCompile(`(?i)-episode-(\d+)`)
 	ldStripEpTailRe   = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*english\s*(?:sub|dub)[\s\S]*$`)
 	seasonExplicitRe  = regexp.MustCompile(`(?i)(?:\bseason\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+season\b|\b(first|second|third|fourth|fifth|sixth)\s+season\b|\bs(\d{1,2})(?:e\d+|\b))`)
-	seasonFinalRe     = regexp.MustCompile(`(?i)\b(?:the\s+)?final\s+season\b`)
-	seasonPartRe      = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(iv|iii|ii|i|\d+)\b`)
-	seasonSubtitleRe  = regexp.MustCompile(`(?i)(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+season)(?:\s*[-–:]\s*part\s*(?:iv|iii|ii|i|\d+))?\s*[:\-–]\s*(.+)$`)
+	seasonFinalRe         = regexp.MustCompile(`(?i)\b(?:the\s+)?final\s+season\b`)
+	seasonPartRe          = regexp.MustCompile(`(?i)\b(?:part|cour)\s*(iv|iii|ii|i|\d+)\b`)
+	seasonTrailingRomanRe = regexp.MustCompile(`(?i)\s+(II|III|IV)(?:\s*[:\-–].*)?$`)
+	seasonSubtitleRe      = regexp.MustCompile(`(?i)(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth|final)\s+season)(?:\s*[-–:]\s*part\s*(?:iv|iii|ii|i|\d+))?\s*[:\-–]\s*(.+)$`)
 	seriesBaseStripRe = regexp.MustCompile(`(?i)(?:[:\-–\s]+(?:season\s*\d+(?:\s*&\s*\d+)?|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season|(?:the\s+)?final\s+season|part\s*(?:iv|iii|ii|i|\d+)|cour\s*\d+|s\d+\b)[\s\S]*$|\s+(?:(?:the\s+)?final\s+season|(?:\d+(?:st|nd|rd|th)|first|second|third|fourth|fifth|sixth)\s+season)\b[\s\S]*$)`)
 )
 
@@ -241,6 +242,14 @@ func InferSeasonInfo(showTitle, epTitle string, fallbackSeason int) SeasonInfo {
 			isFinal = true
 			season = 4
 			break
+		}
+	}
+	if season <= 0 && !seasonPartRe.MatchString(showTitle) {
+		cleanRomanTarget := strings.TrimSpace(yearParenRe.ReplaceAllString(showTitle, ""))
+		if rm := seasonTrailingRomanRe.FindStringSubmatch(cleanRomanTarget); len(rm) >= 2 {
+			if parsed := parseRomanOrInt(rm[1]); parsed >= 2 {
+				season = parsed
+			}
 		}
 	}
 	if season <= 0 {

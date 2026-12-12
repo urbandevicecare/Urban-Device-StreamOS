@@ -712,6 +712,14 @@ func (e *Engine) resolveHiAnimeEpisodeURLs(ctx context.Context, episodeTarget, s
 			}
 		}
 	}
+	if title != "" {
+		if aniRes := e.resolveAniListFallback(ctx, title, "", max(1, seasonNum), epNum, proxySecret); aniRes != nil && len(aniRes.URLs) > 0 {
+			return aniRes
+		}
+		if ldRes := e.resolveLuciferCrossSearch(ctx, title, epNum, proxySecret); ldRes != nil && len(ldRes.URLs) > 0 {
+			return ldRes
+		}
+	}
 	return nil
 }
 
@@ -733,7 +741,13 @@ func (e *Engine) resolveHiAnimeFallback(ctx context.Context, showTitle, jpTitle 
 	seenID := make(map[string]bool)
 	var candidates []haCandidate
 	addCandidate := func(item hiAnimeItemJSON, bonus int) {
-		key := firstNonEmpty(firstNonEmpty(item.ID, item.AltID), item.Slug)
+		key := firstNonEmpty(firstNonEmpty(item.ID, item.AltID), firstNonEmptySlug(item.Slug, item.Slugs))
+		if key == "" && item.MalID > 0 {
+			key = fmt.Sprintf("mal:%d", int(item.MalID))
+		}
+		if key == "" {
+			key = NormalizeTitle(firstNonEmpty(item.English, item.Title))
+		}
 		if key == "" || seenID[key] {
 			return
 		}
