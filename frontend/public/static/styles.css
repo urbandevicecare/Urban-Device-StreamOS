@@ -3036,12 +3036,22 @@ input:focus-visible,
   border-bottom: none;
 }
 
-.cinema-topbar-left,
-.cinema-topbar-right {
+.cinema-topbar-left {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.cinema-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .cinema-topbar-titles {
@@ -4372,6 +4382,7 @@ html.tv-mode .match-poster-card:focus * {
   right: 0;
   z-index: 60;
   width: 260px;
+  max-width: calc(100vw - 24px);
   padding: 10px;
   border-radius: 12px;
   background: rgba(14, 17, 24, 0.96);
@@ -4381,6 +4392,11 @@ html.tv-mode .match-poster-card:focus * {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cinema-server-popover.is-align-left {
+  left: 0;
+  right: auto;
 }
 
 .cinema-server-popover-hdr {

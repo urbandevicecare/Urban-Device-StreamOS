@@ -22,7 +22,19 @@ export default function ServerControlMenu({
   onReloadCurrent,
 }: ServerControlMenuProps) {
   const [open, setOpen] = useState(false)
+  const [alignLeft, setAlignLeft] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+
+  const togglePopover = () => {
+    setOpen((prev) => {
+      const next = !prev
+      if (next && rootRef.current && typeof window !== 'undefined') {
+        const rect = rootRef.current.getBoundingClientRect()
+        setAlignLeft(rect.left < 240)
+      }
+      return next
+    })
+  }
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -64,7 +76,7 @@ export default function ServerControlMenu({
             ? `Locked on ${mirrors.length > 1 ? `Server ${activeIdx + 1}` : 'current feed'} — click to change or unlock`
             : `Source: ${mirrors.length > 1 ? `Server ${activeIdx + 1}` : 'Live'} (Auto-switch on) — click to change or lock`
         }
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={togglePopover}
       >
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <rect x="2" y="3" width="20" height="7" rx="2" />
@@ -82,7 +94,11 @@ export default function ServerControlMenu({
       </button>
 
       {open && (
-        <div class="cinema-server-popover" role="menu" aria-label="Playback server and buffering controls">
+        <div
+          class={`cinema-server-popover${alignLeft ? ' is-align-left' : ''}`}
+          role="menu"
+          aria-label="Playback server and buffering controls"
+        >
           <div class="cinema-server-popover-hdr">
             <span>{mirrors.length > 1 ? `Servers (${mirrors.length})` : 'Stream Source'}</span>
             <span class={`cinema-server-mode-tag${serverLocked ? ' is-locked' : ''}`}>
