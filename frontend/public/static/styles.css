@@ -4954,3 +4954,25 @@ html.tv-mode .filter-btn.active:focus-visible {
 html.tv-mode .account-connect-banner {
   padding: 22px 26px;
 }
+
+.iptv-connect-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.iptv-field-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 640px) {
+  .iptv-field-wide {
+    grid-column: span 1;
+  }
+}
+
+.iptv-submit-wrap {
+  display: flex;
+  align-items: flex-end;
+}

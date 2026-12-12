@@ -228,6 +228,7 @@ export default function AccountView({
     if (!oauthCode || !oauthState) return
 
     window.history.replaceState({}, '', window.location.pathname)
+    setActiveSection('connections')
     setBusy(true)
     setAuthMsg('Completing Trakt.tv authorization…')
     void ApiClient.traktExchangeOAuth(oauthCode, oauthState)
@@ -1087,73 +1088,114 @@ export default function AccountView({
               </div>
             </div>
 
-            <form class="admin-form-grid" onSubmit={(e) => void handleAddUserIPTV(e)}>
-              <input
-                type="text"
-                class="admin-input"
-                placeholder={iptvKind === 'viu' ? 'Label (e.g. My Viu)' : 'Label (e.g. SkyCast)'}
-                value={iptvLabel}
-                onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
-              />
+            <form class="iptv-connect-grid" onSubmit={(e) => void handleAddUserIPTV(e)}>
+              <label class="auth-field">
+                <span class="auth-field-label">Account Label</span>
+                <input
+                  type="text"
+                  class="search-input auth-full-input"
+                  placeholder={iptvKind === 'viu' ? 'My Viu' : 'SkyCast'}
+                  value={iptvLabel}
+                  onInput={(e) => setIptvLabel((e.target as HTMLInputElement).value)}
+                />
+              </label>
               {iptvKind === 'xtream' ? (
                 <>
-                  <input
-                    type="url"
-                    class="admin-input"
-                    placeholder="Server URL (e.g. http://cf.business-cloud-8.ru)"
-                    value={iptvHost}
-                    onInput={(e) => setIptvHost((e.target as HTMLInputElement).value)}
-                    required
-                  />
-                  <input
-                    type="text"
-                    class="admin-input"
-                    placeholder="Username"
-                    value={iptvUser}
-                    onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
-                    required
-                  />
-                  <input
-                    type="password"
-                    class="admin-input"
-                    placeholder="Password"
-                    value={iptvPass}
-                    onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
-                    required
-                  />
+                  <label class="auth-field">
+                    <span class="auth-field-label">Server URL (or paste full get.php link)</span>
+                    <input
+                      type="url"
+                      class="search-input auth-full-input"
+                      placeholder="http://cf.business-cloud-8.ru"
+                      value={iptvHost}
+                      onInput={(e) => {
+                        const raw = (e.target as HTMLInputElement).value
+                        try {
+                          if (raw.toLowerCase().includes('/get.php') && raw.includes('username=')) {
+                            const parsed = new URL(raw.trim())
+                            const u = parsed.searchParams.get('username') || ''
+                            const p = parsed.searchParams.get('password') || ''
+                            if (u && p) {
+                              setIptvHost(`${parsed.protocol}//${parsed.host}`)
+                              setIptvUser(u)
+                              setIptvPass(p)
+                              return
+                            }
+                          }
+                        } catch {
+                          // Treat as partial URL while typing
+                        }
+                        setIptvHost(raw)
+                      }}
+                      required
+                    />
+                  </label>
+                  <label class="auth-field">
+                    <span class="auth-field-label">Username</span>
+                    <input
+                      type="text"
+                      class="search-input auth-full-input"
+                      placeholder="Username"
+                      value={iptvUser}
+                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </label>
+                  <label class="auth-field">
+                    <span class="auth-field-label">Password</span>
+                    <input
+                      type="password"
+                      class="search-input auth-full-input"
+                      placeholder="Password"
+                      value={iptvPass}
+                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </label>
                 </>
               ) : iptvKind === 'viu' ? (
                 <>
-                  <input
-                    type="text"
-                    class="admin-input"
-                    placeholder="Viu Username / Email"
-                    value={iptvUser}
-                    onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
-                    required
-                  />
-                  <input
-                    type="password"
-                    class="admin-input"
-                    placeholder="Viu Password"
-                    value={iptvPass}
-                    onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
-                    required
-                  />
+                  <label class="auth-field">
+                    <span class="auth-field-label">Viu Username / Email</span>
+                    <input
+                      type="text"
+                      class="search-input auth-full-input"
+                      placeholder="Viu username or email"
+                      value={iptvUser}
+                      onInput={(e) => setIptvUser((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </label>
+                  <label class="auth-field">
+                    <span class="auth-field-label">Viu Password</span>
+                    <input
+                      type="password"
+                      class="search-input auth-full-input"
+                      placeholder="Password"
+                      value={iptvPass}
+                      onInput={(e) => setIptvPass((e.target as HTMLInputElement).value)}
+                      required
+                    />
+                  </label>
                 </>
               ) : (
-                <input
-                  type="url"
-                  class="admin-input"
-                  placeholder="https://.../get.php?... (SkyCast & M3U URLs auto-detected)"
-                  value={iptvM3uUrl}
-                  onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
-                  required
-                />
+                <label class="auth-field iptv-field-wide">
+                  <span class="auth-field-label">M3U / SkyCast Playlist URL</span>
+                  <input
+                    type="url"
+                    class="search-input auth-full-input"
+                    placeholder="http://.../get.php?username=...&password=..."
+                    value={iptvM3uUrl}
+                    onInput={(e) => setIptvM3uUrl((e.target as HTMLInputElement).value)}
+                    required
+                  />
+                </label>
               )}
-              <button type="submit" class="btn-primary compact-btn" disabled={busy}>
-                {busy ? 'Connecting…' : iptvKind === 'viu' ? 'Connect & Merge Viu' : 'Connect & Merge IPTV'}
-              </button>
+              <div class="iptv-submit-wrap">
+                <button type="submit" class="btn-primary compact-btn auth-submit-btn" disabled={busy}>
+                  {busy ? 'Connecting…' : iptvKind === 'viu' ? 'Connect Viu' : 'Connect IPTV'}
+                </button>
+              </div>
             </form>
 
             {iptvSources.length > 0 && (
