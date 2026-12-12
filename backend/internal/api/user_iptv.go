@@ -816,7 +816,7 @@ func fetchAndParsePrivateIPTVURL(ctx context.Context, targetURL string) ([]iptv.
 	if err != nil {
 		return nil, err
 	}
-	if strings.Contains(strings.ToLower(upstreamURL), "viu.") {
+	if strings.Contains(strings.ToLower(targetURL), "viu.") {
 		req.Header.Set("User-Agent", viuUserAgent)
 	} else {
 		req.Header.Set("User-Agent", "VLC/3.0.18 LibVLC/3.0.18")
