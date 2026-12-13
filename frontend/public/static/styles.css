@@ -148,6 +148,10 @@ input:focus-visible,
   padding-right: 10px;
 }
 
+.search-morph.is-open:focus-within {
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
 .search-morph-btn {
   width: 34px;
   height: 34px;
@@ -189,6 +193,14 @@ input:focus-visible,
   color: rgba(255, 255, 255, 0.45);
 }
 
+.search-morph-input:focus,
+.search-morph-input:focus-visible,
+.search-morph-btn:focus,
+.search-morph-btn:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
+
 .search-input {
   width: 240px;
   padding: 8px 14px;
@@ -198,6 +210,12 @@ input:focus-visible,
   color: #ffffff;
   font-size: 13.5px;
   backdrop-filter: blur(12px);
+}
+
+.search-input:focus,
+.search-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .search-input::placeholder {
