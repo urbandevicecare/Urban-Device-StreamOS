@@ -227,6 +227,8 @@ export default function BrowseApp({
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [clock, setClock] = useState('8:14 PM')
+  const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
+  const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
   const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
@@ -1193,7 +1195,7 @@ export default function BrowseApp({
     { label: 'Romance & Drama', match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
     { label: 'All Sources Featured', match: () => true },
   ]
-  const currentGenre = genreBuckets[0]
+  const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
   const genreItems = rotateWindowSlice(
     interleaveAllSources(effectiveCatalog.filter(currentGenre.match)),
     rotationEpoch,
@@ -2541,13 +2543,56 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Explore by Genre Row */}
+        {/* Explore by Genre Row (with Genre Pills + Cycle Controls) */}
         {nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Explore by Genre</h2>
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Previous genre"
+                onClick={() => {
+                  setGenreDir('prev')
+                  setActiveGenreIdx((i) => (i - 1 + genreBuckets.length) % genreBuckets.length)
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <div class="filter-pill" role="tablist" aria-label="Genre filter">
+                {genreBuckets.map((g, idx) => (
+                  <button
+                    key={g.label}
+                    type="button"
+                    role="tab"
+                    aria-selected={idx === activeGenreIdx}
+                    class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
+                    onClick={() => {
+                      setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
+                      setActiveGenreIdx(idx)
+                    }}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Next genre"
+                onClick={() => {
+                  setGenreDir('next')
+                  setActiveGenreIdx((i) => (i + 1) % genreBuckets.length)
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
             </div>
-            <div key={currentGenre.label} class="genre-stage-next">
+            <div key={currentGenre.label} class={genreDir === 'next' ? 'genre-stage-next' : 'genre-stage-prev'}>
               <ScrollableRow label={currentGenre.label}>
                 {genreItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
               </ScrollableRow>
