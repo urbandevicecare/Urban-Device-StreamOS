@@ -770,6 +770,12 @@ input:focus-visible,
   display: none;
 }
 
+.channel-tile-wrap {
+  position: relative;
+  width: 106px;
+  flex-shrink: 0;
+}
+
 .channel-tile {
   width: 106px;
   display: flex;
@@ -777,6 +783,35 @@ input:focus-visible,
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.channel-remove-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(9, 10, 13, 0.84);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 14px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  z-index: 4;
+  transition: opacity 0.2s ease, background 0.2s ease;
+}
+
+.channel-tile-wrap:hover .channel-remove-btn,
+.channel-tile-wrap:focus-within .channel-remove-btn {
+  opacity: 1;
+}
+
+.channel-remove-btn:hover {
+  background: rgba(239, 68, 68, 0.9);
+  color: #fff;
 }
 
 .channel-box {
@@ -4599,7 +4634,8 @@ html.tv-mode .hover-overlay,
 html.tv-mode .channel-expand-drawer,
 html.tv-mode .section-header .tv-filter-select,
 html.tv-mode .tv-filter-controls,
-html.tv-mode .cw-remove-btn {
+html.tv-mode .cw-remove-btn,
+html.tv-mode .channel-remove-btn {
   display: none !important;
 }
 

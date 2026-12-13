@@ -2182,46 +2182,60 @@ export default function BrowseApp({
                 <div class="ch-name">Add Channel</div>
               </button>
               {homeChannels.map((ch) => (
-                <button
-                  key={ch.id}
-                  type="button"
-                  tabIndex={0}
-                  class="channel-tile"
-                  onClick={() =>
-                    openPlayer({
-                      title: ch.name,
-                      subtitle: ch.nowPlaying || 'Live Broadcast',
-                      backdrop: ch.nowIcon || ch.logoUrl || '',
-                      progress: ch.nowProgressPct ?? 100,
-                      timeText: 'LIVE',
-                      channelId: ch.id,
-                      streamUrl: ch.streamUrl,
-                      sourceType: ch.sourceType ?? (ch.streamUrl ? 'hls' : undefined),
-                      mirrors: ch.mirrors?.map((m) => m.streamUrl),
-                      mirrorLabels: ch.mirrors?.map((m) => m.label),
-                    })
-                  }
-                >
-                  <div class="channel-box">
-                    <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
-                    {ch.logoUrl ? (
-                      <img
-                        src={sanitizeImageUrl(ch.logoUrl)}
-                        alt={ch.name}
-                        class="ch-logo-img"
-                        loading="lazy"
-                        decoding="async"
-                        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                        onError={(e: Event) => {
-                          ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                        }}
-                      />
-                    ) : (
-                      <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
-                    )}
-                  </div>
-                  <div class="ch-name">{ch.name}</div>
-                </button>
+                <div key={ch.id} class="channel-tile-wrap">
+                  <button
+                    type="button"
+                    tabIndex={0}
+                    class="channel-tile"
+                    onClick={() =>
+                      openPlayer({
+                        title: ch.name,
+                        subtitle: ch.nowPlaying || 'Live Broadcast',
+                        backdrop: ch.nowIcon || ch.logoUrl || '',
+                        progress: ch.nowProgressPct ?? 100,
+                        timeText: 'LIVE',
+                        channelId: ch.id,
+                        streamUrl: ch.streamUrl,
+                        sourceType: ch.sourceType ?? (ch.streamUrl ? 'hls' : undefined),
+                        mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                        mirrorLabels: ch.mirrors?.map((m) => m.label),
+                      })
+                    }
+                  >
+                    <div class="channel-box">
+                      <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                      {ch.logoUrl ? (
+                        <img
+                          src={sanitizeImageUrl(ch.logoUrl)}
+                          alt={ch.name}
+                          class="ch-logo-img"
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      ) : (
+                        <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                      )}
+                    </div>
+                    <div class="ch-name">{ch.name}</div>
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={inAndroidHub || isTvUi ? -1 : undefined}
+                    class="channel-remove-btn"
+                    title={`Remove ${ch.name} from My Channels`}
+                    aria-label={`Remove ${ch.name} from My Channels`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      togglePinChannel(ch.id)
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
               ))}
             </ScrollableRow>
             <div class="home-guide-strip">

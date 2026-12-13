@@ -296,7 +296,7 @@ function getContainerTag(el: HTMLElement, selector: string, prefix: string, map:
 
 function isElementFocusableVisible(el: HTMLElement): boolean {
   if (el.getAttribute('tabindex') === '-1') return false
-  if (el.classList.contains('cw-remove-btn')) return false
+  if (el.classList.contains('cw-remove-btn') || el.classList.contains('channel-remove-btn')) return false
   if (el.closest('[aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
     return false
   }
