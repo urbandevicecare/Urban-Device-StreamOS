@@ -106,11 +106,12 @@ type HighlightFeedSource struct {
 }
 
 type ReplaysResponse struct {
-	Ok         bool             `json:"ok"`
-	Replays    []MatchReplay    `json:"replays"`
-	Highlights []MatchHighlight `json:"highlights"`
-	Fixtures   []MatchFixture   `json:"fixtures,omitempty"`
-	Leagues    []string         `json:"leagues"`
+	Ok               bool             `json:"ok"`
+	Replays          []MatchReplay    `json:"replays"`
+	Highlights       []MatchHighlight `json:"highlights"`
+	Fixtures         []MatchFixture   `json:"fixtures,omitempty"`
+	UpcomingFixtures []MatchFixture   `json:"upcomingFixtures,omitempty"`
+	Leagues          []string         `json:"leagues"`
 	Source     string           `json:"source"`
 	UpdatedAt  string           `json:"updatedAt,omitempty"`
 	Error      string           `json:"error,omitempty"`

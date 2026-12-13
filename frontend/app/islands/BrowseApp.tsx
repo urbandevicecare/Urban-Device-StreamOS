@@ -8,6 +8,7 @@ import {
   type AuthUser,
   type EpgRowDTO,
   type LiveChannelDTO,
+  type LivePopularUpcomingItemDTO,
   type MatchFixtureDTO,
   type MatchHighlightDTO,
   type MatchReplayDTO,
@@ -196,6 +197,7 @@ export default function BrowseApp({
   const [providerAlerts, setProviderAlerts] = useState<UserIPTVSourceHealthDTO[]>([])
   const [providerAlertDismissed, setProviderAlertDismissed] = useState<boolean>(false)
   const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
+  const [livePopularUpcoming, setLivePopularUpcoming] = useState<LivePopularUpcomingItemDTO[]>([])
   const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
   const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
   const [matchFixtures, setMatchFixtures] = useState<MatchFixtureDTO[]>(initialMatchFixtures)
@@ -398,6 +400,7 @@ export default function BrowseApp({
 
   const mapIptvGroupToChannelCategory = (groupTitle: string): LiveChannelDTO['category'] => {
     const g = groupTitle.toLowerCase()
+    if (g.includes('music')) return 'Music'
     if (g.includes('sport') || g.includes('epl') || g.includes('football') || g.includes('soccer')) return 'Sports'
     if (g.includes('news')) return 'News'
     if (g.includes('anime')) return 'Anime'
@@ -477,7 +480,10 @@ export default function BrowseApp({
     number: 101 + idx,
     logoUrl: ch.logoUrl,
     streamUrl: ch.streamUrl,
-    sourceType: ch.sourceType === 'direct_url' || ch.sourceType === 'hls' ? ch.sourceType : 'hls',
+    sourceType:
+      ch.sourceType === 'direct_url' || ch.sourceType === 'hls' || ch.sourceType === 'iframe'
+        ? ch.sourceType
+        : 'hls',
       popularityScore: ch.popularityScore ?? 50,
       hasLiveEpg: Boolean(ch.nowPlaying),
       nowPlaying: ch.nowPlaying,
@@ -531,6 +537,11 @@ export default function BrowseApp({
       ApiClient.getLiveEPG()
         .then((epgRes) => {
           if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
+        })
+        .catch(() => {}),
+      ApiClient.getLivePopularUpcoming()
+        .then((popRes) => {
+          if (popRes.ok && Array.isArray(popRes.items)) setLivePopularUpcoming(popRes.items)
         })
         .catch(() => {}),
     ]
@@ -603,10 +614,11 @@ export default function BrowseApp({
     lastCatalogRefreshRef.current = Date.now()
     setRotationEpoch(getRotationEpoch())
     try {
-      const [catRes, chRes, epgRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
+      const [catRes, chRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
         ApiClient.getLiveChannels('', 120, 0),
         ApiClient.getLiveEPG(),
+        ApiClient.getLivePopularUpcoming().catch(() => null),
         ApiClient.getCuratedCatalog().catch(() => null),
         ApiClient.getSportsReplays({ limit: 120 }).catch(() => null),
         ApiClient.getTraktTrending().catch(() => null),
@@ -623,6 +635,9 @@ export default function BrowseApp({
       }
       if (epgRes.ok && Array.isArray(epgRes.rows)) {
         setLiveEpgRows(epgRes.rows)
+      }
+      if (popUpRes && popUpRes.ok && Array.isArray(popUpRes.items)) {
+        setLivePopularUpcoming(popUpRes.items)
       }
       if (curRes && curRes.ok) {
         setCuratedSpotlight({ enabled: curRes.enabled, title: curRes.title, items: curRes.items ?? [] })
@@ -2888,6 +2903,7 @@ export default function BrowseApp({
             allChannels={allLiveChannels}
             liveChannels={mergedLiveChannels}
             liveEpgRows={effectiveEpgRows}
+            popularUpcomingItems={livePopularUpcoming}
             pinnedChannelIds={pinnedChannelIds}
             matchFixtures={matchFixtures}
             guidePrograms={[]}

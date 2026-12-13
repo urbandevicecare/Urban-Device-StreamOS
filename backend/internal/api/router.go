@@ -82,6 +82,7 @@ func NewRouter(s *Server) http.Handler {
 	// Live TV, Sports Replays/Highlights & Playback Health Detector
 	mux.HandleFunc("GET /api/v1/livetv/channels", s.HandleLiveTVChannels)
 	mux.HandleFunc("GET /api/v1/livetv/epg", s.HandleLiveTVEPG)
+	mux.HandleFunc("GET /api/v1/livetv/popular-upcoming", s.HandleLiveTVPopularUpcoming)
 	mux.HandleFunc("GET /api/v1/sports/replays", s.HandleSportsReplays)
 	mux.HandleFunc("GET /api/v1/sports/replays/stream", s.HandleSportsReplayStream)
 	mux.HandleFunc("GET /api/v1/sports/highlights", s.HandleSportsHighlights)
@@ -113,6 +114,9 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("DELETE /api/v1/admin/channels/{id}", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminDeleteChannel)))
 	mux.Handle("POST /api/v1/admin/channels/verify-all", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminVerifyAllChannels)))
 	mux.Handle("POST /api/v1/admin/channels/purge-offline", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminPurgeOfflineChannels)))
+	mux.Handle("GET /api/v1/admin/tracked-channels", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminListTrackedChannels)))
+	mux.Handle("POST /api/v1/admin/tracked-channels", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminUpsertTrackedChannel)))
+	mux.Handle("DELETE /api/v1/admin/tracked-channels/{id}", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminDeleteTrackedChannel)))
 	mux.Handle("POST /api/v1/admin/sync/trending", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncTrending)))
 	mux.Handle("POST /api/v1/admin/sync/anime", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncAnime)))
 	mux.Handle("POST /api/v1/admin/sync/iptv", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncIPTV)))

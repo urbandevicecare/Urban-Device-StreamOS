@@ -65,6 +65,11 @@ type LiveChannelDTO struct {
 	StreamURL       string `json:"streamUrl"`
 	SourceType      string `json:"sourceType"`
 	PopularityScore int    `json:"popularityScore"`
+	Tracked         bool   `json:"tracked,omitempty"`
+	TrackGroup      string `json:"trackGroup,omitempty"`
+	SportCategory   string `json:"sportCategory,omitempty"`
+	Region          string `json:"region,omitempty"`
+	Description     string `json:"description,omitempty"`
 }
 
 type EPGSlotDTO struct {

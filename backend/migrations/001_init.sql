@@ -277,3 +277,23 @@ CREATE INDEX IF NOT EXISTS idx_user_invites_inviter
 
 CREATE INDEX IF NOT EXISTS idx_user_invites_email
   ON user_invites (LOWER(invited_email), created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tracked_channels (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  canonical_key TEXT NOT NULL,
+  part_group TEXT NOT NULL,
+  channel_type TEXT NOT NULL DEFAULT 'linear',
+  region TEXT NOT NULL DEFAULT '',
+  language TEXT NOT NULL DEFAULT '',
+  sport_category TEXT NOT NULL DEFAULT '',
+  epg_id_hint TEXT NOT NULL DEFAULT '',
+  logo_url TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  priority_rank INT NOT NULL DEFAULT 100,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tracked_channels_group ON tracked_channels (is_active, priority_rank ASC, part_group);

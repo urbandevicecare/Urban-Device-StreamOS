@@ -94,8 +94,9 @@ func main() {
 	}()
 
 	go func() {
-		// Always warm XMLTV + web guide schedules (tvguide.com, tvguide.co.uk, radiotimes, tvmaze, KE1/ZA1)
-		// on startup so both Postgres and the in-memory popularEPGByNormKey index stay populated.
+		// Seed tracked channel database and warm XMLTV + web guide schedules on startup
+		// so both Postgres and the in-memory popularEPGByNormKey index stay populated.
+		_ = iptv.EnsureTrackedChannelsSeeded(context.Background(), pool)
 		epgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if rep, err := iptv.SyncXMLTVEPG(epgCtx, pool); err != nil {
@@ -103,6 +104,7 @@ func main() {
 		} else {
 			log.Printf("[epg/xmltv] warmed %d feeds, %d matched channels, %d programs", rep.FeedsFetched, rep.MatchedChannels, rep.ProgramsStored)
 		}
+		_, _ = iptv.GetChartsAndSportsSnapshot(context.Background()), 0
 	}()
 
 	httpServer := &http.Server{

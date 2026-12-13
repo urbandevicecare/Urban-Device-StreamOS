@@ -1,0 +1,249 @@
+{
+  "Kenya_Local_And_PayTV": [
+    {
+      "name": "Citizen TV",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "English/Swahili",
+      "category": "Local Drama, News & Entertainment",
+      "epg_id_hint": "CitizenTV.ke",
+      "logo_url": "https://www.google.com/s2/favicons?domain=citizen.digital&sz=128"
+    },
+    {
+      "name": "Maisha Magic East",
+      "type": "linear",
+      "region": "Kenya & East Africa",
+      "language": "Swahili/English",
+      "category": "Kenyan Original Series & Reality",
+      "epg_id_hint": "MaishaMagicEast.ke",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/maisha-magic-east-za.png"
+    },
+    {
+      "name": "Maisha Magic Plus",
+      "type": "linear",
+      "region": "Kenya & East Africa",
+      "language": "Swahili/English",
+      "category": "Premium Kenyan Drama & Telenovelas",
+      "epg_id_hint": "MaishaMagicPlus.ke",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/maisha-magic-plus-za.png"
+    },
+    {
+      "name": "NTV Kenya",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "English/Swahili",
+      "category": "General Entertainment & News",
+      "epg_id_hint": "NTV.ke",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/ntv-hd-de.png"
+    },
+    {
+      "name": "KTN Home",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "English/Swahili",
+      "category": "Local Series, Movies & Entertainment",
+      "epg_id_hint": "KTNHome.ke",
+      "logo_url": "https://upload.wikimedia.org/wikipedia/en/e/ec/KTN.2014-present_logo.jpg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled"
+    },
+    {
+      "name": "K24 TV",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "English/Swahili",
+      "category": "General Entertainment & News",
+      "epg_id_hint": "K24.ke",
+      "logo_url": "https://www.google.com/s2/favicons?domain=k24tv.co.ke&sz=128"
+    },
+    {
+      "name": "TV47",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "Swahili/English",
+      "category": "General Entertainment & News",
+      "epg_id_hint": "TV47.ke",
+      "logo_url": "https://upload.wikimedia.org/wikipedia/en/3/38/TV47_Kenya_Logo.jpeg?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled"
+    },
+    {
+      "name": "KBC Channel 1",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "English/Swahili",
+      "category": "National Broadcaster & Drama",
+      "epg_id_hint": "KBCChannel1.ke",
+      "logo_url": "https://upload.wikimedia.org/wikipedia/en/8/86/KBC_Kenya.PNG?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled"
+    },
+    {
+      "name": "Inooro TV",
+      "type": "linear",
+      "region": "Kenya",
+      "language": "Kikuyu",
+      "category": "Vernacular Drama & Entertainment",
+      "epg_id_hint": "InooroTV.ke",
+      "logo_url": "https://www.google.com/s2/favicons?domain=citizen.digital&sz=128"
+    },
+    {
+      "name": "Rembo TV",
+      "type": "linear",
+      "region": "Kenya & East Africa",
+      "language": "Swahili/English",
+      "category": "Telenovelas & Lifestyle",
+      "epg_id_hint": "RemboTV.ke",
+      "logo_url": "https://www.google.com/s2/favicons?domain=maishamagiceast.dstv.com&sz=128"
+    }
+  ],
+  "South_Africa_And_PanAfrican_DStv": [
+    {
+      "name": "M-Net (DStv 101)",
+      "type": "linear",
+      "region": "South Africa & Sub-Saharan Africa",
+      "language": "English",
+      "category": "First-Run US Series, Blockbusters & Local Drama",
+      "epg_id_hint": "MNet.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/m-net-hd-za.png"
+    },
+    {
+      "name": "M-Net Movies 1 / 2 / 3 / 4",
+      "type": "linear",
+      "region": "South Africa & Sub-Saharan Africa",
+      "language": "English",
+      "category": "Premiere, Action, Family & Classic Movies",
+      "epg_id_hint": "MNetMovies1.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/m-net-movies-1-za.png"
+    },
+    {
+      "name": "M Movies+ / Stars / Legends",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "category": "Blockbusters & Classic Movies",
+      "epg_id_hint": "MMoviesPlus.za",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/M1D.png"
+    },
+    {
+      "name": "Mzansi Magic (DStv 161)",
+      "type": "linear",
+      "region": "South Africa & Southern Africa",
+      "language": "Zulu/Xhosa/English",
+      "category": "Flagship South African Telenovelas & Dramas",
+      "epg_id_hint": "MzansiMagic.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/mzansi-magic-za.png"
+    },
+    {
+      "name": "Mzansi Wethu",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "Zulu/Xhosa/English",
+      "category": "Local Series & Reality",
+      "epg_id_hint": "MzansiWethu.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/mzansi-wethu-za.png"
+    },
+    {
+      "name": "Mzansi Bioskop",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "Local Languages",
+      "category": "South African Local Movies",
+      "epg_id_hint": "MzansiBioskop.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/mzansi-bioskop-za.png"
+    },
+    {
+      "name": "kykNET (DStv 144)",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "Afrikaans",
+      "category": "Afrikaans Soaps, Drama & Movies",
+      "epg_id_hint": "kykNET.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/kyknet-za.png"
+    },
+    {
+      "name": "e.tv",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "English",
+      "category": "Free-to-Air Soaps, Movies & US Series",
+      "epg_id_hint": "etv.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/e-tv-za.png"
+    },
+    {
+      "name": "eMovies / eMovies Extra",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "English",
+      "category": "Hollywood & Action Movies",
+      "epg_id_hint": "eMovies.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/e-movies-za.png"
+    },
+    {
+      "name": "eSeries / eExtra",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "English",
+      "category": "International Series & Telenovelas",
+      "epg_id_hint": "eSeries.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/etv-za.png"
+    },
+    {
+      "name": "SABC 1 / 2 / 3",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "Multi-language",
+      "category": "Flagship Local Soaps & International Series",
+      "epg_id_hint": "SABC1.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/sabc-1-za.png"
+    },
+    {
+      "name": "1Magic",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "English/Local",
+      "category": "Local Drama & Reality",
+      "epg_id_hint": "1Magic.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/1magic-za.png"
+    },
+    {
+      "name": "Moja Love",
+      "type": "linear",
+      "region": "South Africa",
+      "language": "Local Languages",
+      "category": "South African Reality & Drama",
+      "epg_id_hint": "MojaLove.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/moja-love-za.png"
+    },
+    {
+      "name": "Studio Universal (Africa)",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "category": "Universal Blockbuster Movies",
+      "epg_id_hint": "StudioUniversal.za",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/SUH.png"
+    },
+    {
+      "name": "Universal TV (Africa)",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "category": "Crime, Procedural & Drama Series",
+      "epg_id_hint": "UniversalTV.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/universal-tv-au.png"
+    },
+    {
+      "name": "BBC Brit (Africa)",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "category": "British Drama, Comedy & Entertainment",
+      "epg_id_hint": "BBCBrit.za",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/B26.png"
+    },
+    {
+      "name": "Africa Magic Showcase / Epic",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English/Pidgin",
+      "category": "Nollywood Movies & Pan-African Series",
+      "epg_id_hint": "AfricaMagicShowcase.ng",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/AME.png"
+    }
+  ]
+}

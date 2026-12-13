@@ -697,3 +697,39 @@ func TestSearchedViuItemCachingAndSyntheticTitleGuard(t *testing.T) {
 		t.Fatalf("expected nil for unrelated title, got %+v", noHit)
 	}
 }
+
+func TestTrackedChannelCurationAndFreeLocalFallbacks(t *testing.T) {
+	raw := []PrivateIPTVItemDTO{
+		{ID: "viu_epl", Name: "UK: Sky Sports Premier League HD", GroupTitle: "Live Sports", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=1"},
+		{ID: "viu_rand1", Name: "Random Sports Feed 99", GroupTitle: "Sports", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=99"},
+		{ID: "viu_rand2", Name: "Unknown Shopping 12", GroupTitle: "General", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=100"},
+		{ID: "viu_k24", Name: "KE: K24 TV", GroupTitle: "Kenya", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=7"},
+	}
+	curated := FilterPopularChannelVariants(raw)
+	if len(curated) != 2 {
+		t.Fatalf("expected random unmatched Viu channels removed and 2 tracked channels retained, got %d: %+v", len(curated), curated)
+	}
+	if !curated[0].Tracked || curated[0].LogoURL == "" || curated[0].Description == "" {
+		t.Fatalf("expected tracked metadata, logo & description attached, got %+v", curated[0])
+	}
+
+	merged, changed := InjectFreeLocalFallbackChannels(curated)
+	if !changed || len(merged) <= len(curated) {
+		t.Fatalf("expected missing free local channels (NTV, KTN Home, TV47, KBC, Inooro, SABC) injected, got %d", len(merged))
+	}
+	var hasNTV, hasInooro bool
+	for _, ch := range merged {
+		if ch.Name == "NTV Kenya" && ch.SourceType == "iframe" {
+			hasNTV = true
+		}
+		if ch.Name == "Inooro TV" && ch.SourceType == "hls" {
+			hasInooro = true
+		}
+		if ch.Name == "Citizen TV" {
+			t.Fatalf("Citizen TV YouTube paid stream must not be injected as free fallback")
+		}
+	}
+	if !hasNTV || !hasInooro {
+		t.Fatalf("expected NTV YouTube Live and Inooro direct HLS fallback channels injected cleanly")
+	}
+}

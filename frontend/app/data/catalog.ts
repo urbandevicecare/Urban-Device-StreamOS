@@ -55,7 +55,7 @@ export interface ChannelItem {
   logoClass: string
   dot: 'green' | 'red'
   active: boolean
-  category?: 'Sports' | 'News' | 'Anime' | 'Movies' | 'Entertainment' | 'Documentary' | 'Kids'
+  category?: 'Sports' | 'News' | 'Anime' | 'Movies' | 'Entertainment' | 'Documentary' | 'Kids' | 'Music'
   popular?: boolean
   nowPlaying?: string
   nextUp?: string

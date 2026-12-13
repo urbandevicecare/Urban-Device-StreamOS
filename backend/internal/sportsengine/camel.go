@@ -110,8 +110,13 @@ type TeamCrests struct {
 	CompetitionLogo string
 }
 
-// ParseCamelHomeMatchJSON parses camel1.tv's home_match JSON into ranked MatchFixture items and a team crest index.
+// ParseCamelHomeMatchJSON parses camel1.tv's home_match JSON into ranked MatchFixture items (<= 15m live/starting soon) and a team crest index.
 func ParseCamelHomeMatchJSON(rawJSON string, now time.Time) ([]MatchFixture, map[string]TeamCrests) {
+	return ParseCamelHomeMatchJSONWithWindow(rawJSON, now, 900)
+}
+
+// ParseCamelHomeMatchJSONWithWindow parses camel1.tv's home_match JSON with a configurable upcoming lookahead window in seconds.
+func ParseCamelHomeMatchJSONWithWindow(rawJSON string, now time.Time, maxAheadSec int64) ([]MatchFixture, map[string]TeamCrests) {
 	var resp camelHomeMatchResp
 	if err := json.Unmarshal([]byte(rawJSON), &resp); err != nil {
 		return nil, nil
@@ -123,7 +128,7 @@ func ParseCamelHomeMatchJSON(rawJSON string, now time.Time) ([]MatchFixture, map
 		for _, g := range groups {
 			comp := g.Competition
 			for _, m := range g.Match {
-				if fx, includeFixture, ok := buildCamelFixture(m, comp, groupWeight, now); ok {
+				if fx, includeFixture, ok := buildCamelFixtureWithWindow(m, comp, groupWeight, now, maxAheadSec); ok {
 					recordTeamCrest(crests, fx.HomeTeam, fx.HomeLogo, fx.CompetitionLogo)
 					recordTeamCrest(crests, fx.AwayTeam, fx.AwayLogo, fx.CompetitionLogo)
 					if includeFixture {
@@ -142,8 +147,13 @@ func ParseCamelHomeMatchJSON(rawJSON string, now time.Time) ([]MatchFixture, map
 	return deduped, crests
 }
 
-// ParseCamelLeagueSSRHTML extracts upcoming and live fixtures embedded in camel1.tv Next.js SSR league pages.
+// ParseCamelLeagueSSRHTML extracts upcoming (<= 15m) and live fixtures embedded in camel1.tv Next.js SSR league pages.
 func ParseCamelLeagueSSRHTML(rawHTML string, defaultComp camelCompetition, now time.Time) ([]MatchFixture, map[string]TeamCrests) {
+	return ParseCamelLeagueSSRHTMLWithWindow(rawHTML, defaultComp, now, 900)
+}
+
+// ParseCamelLeagueSSRHTMLWithWindow extracts live + upcoming fixtures within maxAheadSec seconds from camel1.tv SSR HTML.
+func ParseCamelLeagueSSRHTMLWithWindow(rawHTML string, defaultComp camelCompetition, now time.Time, maxAheadSec int64) ([]MatchFixture, map[string]TeamCrests) {
 	pushes := nextFPushRe.FindAllStringSubmatch(rawHTML, -1)
 	if len(pushes) == 0 {
 		return nil, nil
@@ -175,7 +185,7 @@ func ParseCamelLeagueSSRHTML(rawHTML string, defaultComp camelCompetition, now t
 		if m.Competition != nil && (m.Competition.NameEn != "" || m.Competition.Name != "") {
 			comp = *m.Competition
 		}
-		if fx, includeFixture, ok := buildCamelFixture(m, comp, 30, now); ok {
+		if fx, includeFixture, ok := buildCamelFixtureWithWindow(m, comp, 30, now, maxAheadSec); ok {
 			recordTeamCrest(crests, fx.HomeTeam, fx.HomeLogo, fx.CompetitionLogo)
 			recordTeamCrest(crests, fx.AwayTeam, fx.AwayLogo, fx.CompetitionLogo)
 			if includeFixture {
@@ -281,7 +291,7 @@ func findBalancedJSONObjectEnd(s string, start int, maxLen int) int {
 	return -1
 }
 
-func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, now time.Time) (MatchFixture, bool, bool) {
+func buildCamelFixtureWithWindow(m camelMatchRaw, comp camelCompetition, groupWeight int, now time.Time, maxAheadSec int64) (MatchFixture, bool, bool) {
 	if m.IsBlocked == 1 || m.SEOBlocked == 1 {
 		return MatchFixture{}, false, false
 	}
@@ -323,14 +333,17 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 	}
 
 	isLive := m.StatusID >= 2 && m.StatusID <= 7
-	// Only show Major European League football matches that are currently LIVE or kicking off within 15 minutes.
+	if maxAheadSec <= 0 {
+		maxAheadSec = 900
+	}
+	// Only show Major European League football matches that are currently LIVE or kicking off within maxAheadSec.
 	includeFixture := false
 	if isMajorEur {
 		if isLive {
 			includeFixture = true
 		} else if m.StatusID != 8 && m.MatchTime > 0 {
 			diffSec := m.MatchTime - now.Unix()
-			if diffSec >= -900 && diffSec <= 900 {
+			if diffSec >= -900 && diffSec <= maxAheadSec {
 				includeFixture = true
 			}
 		}
@@ -365,8 +378,10 @@ func buildCamelFixture(m camelMatchRaw, comp camelCompetition, groupWeight int, 
 		mins := int((m.MatchTime - now.Unix()) / 60)
 		if mins <= 1 {
 			statusText = "STARTING NOW"
-		} else {
+		} else if mins <= 90 {
 			statusText = fmt.Sprintf("IN %d MIN", mins)
+		} else if now.UTC().Format("2006-01-02") == kickoff.Format("2006-01-02") {
+			statusText = "Today • " + timeLabel
 		}
 	case m.MatchTime > 0 && now.UTC().Format("2006-01-02") == kickoff.Format("2006-01-02"):
 		statusText = "Today • " + timeLabel

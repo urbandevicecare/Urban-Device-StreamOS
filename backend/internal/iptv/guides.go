@@ -144,6 +144,9 @@ func ParseTVGuideUSJSON(raw []byte, windowStart, windowEnd time.Time) ([]guideSc
 		if logo != "" && strings.HasPrefix(logo, "/") {
 			logo = "https://www.tvguide.com/a/img" + logo
 		}
+		if logo != "" {
+			RecordDiscoveredChannelLogo(logo, names...)
+		}
 		xmlChID := fmt.Sprintf("tvguidecom:%d", item.Channel.SourceID)
 		for _, prog := range item.ProgramSchedules {
 			title := strings.TrimSpace(prog.Title)
@@ -289,6 +292,9 @@ func ParseTVGuideUKHTML(rawHTML []byte, windowStart, windowEnd time.Time) ([]gui
 		if ch.Slug == "" {
 			xmlChID = "tvguidecouk:" + normalizeChannelKey(chName)
 		}
+		if chLogo := strings.TrimSpace(ch.LogoURL); chLogo != "" {
+			RecordDiscoveredChannelLogo(chLogo, names...)
+		}
 		for _, prog := range ch.Schedules {
 			title := strings.TrimSpace(prog.Title)
 			if title == "" {
@@ -421,6 +427,9 @@ func ParseRadioTimesScheduleJSON(raw []byte, ch RadioTimesChannelInfo, windowSta
 		return nil, err
 	}
 	var out []guideScheduleEntry
+	if strings.TrimSpace(ch.ImageURL) != "" {
+		RecordDiscoveredChannelLogo(ch.ImageURL, ch.Title)
+	}
 	for _, it := range items {
 		if strings.EqualFold(it.Type, "offAir") || strings.TrimSpace(it.Title) == "" || it.Start == "" {
 			continue

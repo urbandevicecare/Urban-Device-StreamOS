@@ -1,0 +1,1031 @@
+package iptv
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ChartShowEntry represents a popular show scraped from BARB, Nielsen, or TVMaze Networks.
+type ChartShowEntry struct {
+	Title           string `json:"title"`
+	NormalizedTitle string `json:"normalizedTitle"`
+	Source          string `json:"source"`   // "barb" | "nielsen" | "tvmaze"
+	Rank            int    `json:"rank"`
+	Network         string `json:"network"`
+	NetworkKey      string `json:"networkKey"`
+	Category        string `json:"category"`
+	Description     string `json:"description,omitempty"`
+	ImageURL        string `json:"imageUrl,omitempty"`
+	Badge           string `json:"badge"`
+	Score           int    `json:"score"`
+}
+
+// SportsUpcomingEntry represents a live or upcoming European Football, F1, Boxing, MMA/Fight, or Tennis event.
+type SportsUpcomingEntry struct {
+	ID            string   `json:"id"`
+	Title         string   `json:"title"`
+	SportKind     string   `json:"sportKind"` // "Football" | "Formula 1" | "Boxing" | "Fights" | "Tennis" | "Wrestling"
+	Competition   string   `json:"competition"`
+	Badge         string   `json:"badge"`
+	StartTime     string   `json:"startTime"`
+	TimeLabel     string   `json:"timeLabel"`
+	IsLiveNow     bool     `json:"isLiveNow"`
+	Description   string   `json:"description,omitempty"`
+	PosterURL     string   `json:"posterUrl,omitempty"`
+	PreferredKeys []string `json:"preferredKeys,omitempty"`
+	Score         int      `json:"score"`
+}
+
+// LivePopularUpcomingDTO is a live/upcoming show or sporting event verified to air on one of the user's available channels.
+type LivePopularUpcomingDTO struct {
+	ID             string `json:"id"`
+	Title          string `json:"title"`
+	Subtitle       string `json:"subtitle"`
+	Category       string `json:"category"`
+	SourceBadge    string `json:"sourceBadge"`
+	SourceKind     string `json:"sourceKind"` // "barb" | "nielsen" | "tvmaze" | "sports"
+	ChannelID      string `json:"channelId"`
+	ChannelName    string `json:"channelName"`
+	ChannelLogoURL string `json:"channelLogoUrl,omitempty"`
+	StreamURL      string `json:"streamUrl,omitempty"`
+	SourceType     string `json:"sourceType,omitempty"`
+	StartTime      string `json:"startTime,omitempty"`
+	EndTime        string `json:"endTime,omitempty"`
+	TimeLabel      string `json:"timeLabel"`
+	IsLiveNow      bool   `json:"isLiveNow"`
+	Description    string `json:"description,omitempty"`
+	Backdrop       string `json:"backdrop,omitempty"`
+	Ambient        string `json:"ambient,omitempty"`
+	Popularity     int    `json:"popularity"`
+}
+
+// ChartsAndSportsSnapshot caches fetched chart shows, TVMaze network airings, and upcoming F1/Boxing/MMA/Tennis/Football events.
+type ChartsAndSportsSnapshot struct {
+	FetchedAt       time.Time             `json:"fetchedAt"`
+	ChartShows      []ChartShowEntry      `json:"chartShows"`
+	TVMazeAirings   []guideScheduleEntry  `json:"tvMazeAirings"`
+	SportsEvents    []SportsUpcomingEntry `json:"sportsEvents"`
+	PopularNetworks map[string]int        `json:"popularNetworks"`
+}
+
+var (
+	chartsMu        sync.Mutex
+	cachedSnapshot  *ChartsAndSportsSnapshot
+	tsdbSportsCache sync.Mutex
+	tsdbLastFetched time.Time
+	tsdbCachedItems []SportsUpcomingEntry
+
+	tvmazeNetLinkRe = regexp.MustCompile(`href="/networks/\d+/[^"]+"[^>]*>([^<]+)</a>`)
+	tableTagRe      = regexp.MustCompile(`(?s)<table[^>]*>(.*?)</table>`)
+	trTagRe         = regexp.MustCompile(`(?s)<tr[^>]*>(.*?)</tr>`)
+	tdthTagRe       = regexp.MustCompile(`(?s)<t[dh][^>]*>(.*?)</t[dh]>`)
+	barbTokenRe     = regexp.MustCompile(`"token"\s*:\s*"([^"]+)"`)
+	barbWeekRe      = regexp.MustCompile(`latestWeek\s*=\s*\{[^}]*"period"\s*:\s*"(\d+)"`)
+	seriesSuffixRe  = regexp.MustCompile(`(?i)(?::\s*series\s+\d+.*|,\s*episode\s+\d+.*|\s+-\s+s\d+e\d+.*|\s*\(\d{4}\))$`)
+)
+
+func normalizeChartTitle(raw string) string {
+	s := html.UnescapeString(strings.TrimSpace(raw))
+	s = strings.NewReplacer("–", "-", "—", "-", "’", "'").Replace(s)
+	s = seriesSuffixRe.ReplaceAllString(s, "")
+	s = strings.ToLower(s)
+	s = nonAlnumRe.ReplaceAllString(s, " ")
+	return strings.TrimSpace(multiSpaceRe.ReplaceAllString(s, " "))
+}
+
+func cleanBARBTitle(raw string) string {
+	s := html.UnescapeString(strings.TrimSpace(raw))
+	s = seriesSuffixRe.ReplaceAllString(s, "")
+	return strings.TrimSpace(s)
+}
+
+// ParseTVMazeNetworksHTML extracts popular network rankings (1..N) from https://www.tvmaze.com/networks.
+func ParseTVMazeNetworksHTML(rawHTML []byte) map[string]int {
+	matches := tvmazeNetLinkRe.FindAllSubmatch(rawHTML, -1)
+	out := make(map[string]int, len(matches))
+	rank := 1
+	for _, m := range matches {
+		if len(m) < 2 {
+			continue
+		}
+		name := strings.TrimSpace(html.UnescapeString(string(m[1])))
+		k := normalizeChannelKey(name)
+		if k == "" {
+			continue
+		}
+		if _, exists := out[k]; !exists {
+			out[k] = rank
+			rank++
+		}
+	}
+	return out
+}
+
+// ParseNielsenTopTenHTML extracts Broadcast, Cable, Syndication, and Streaming Top 10 programs from Nielsen HTML tables.
+func ParseNielsenTopTenHTML(rawHTML []byte) []ChartShowEntry {
+	src := string(rawHTML)
+	tables := tableTagRe.FindAllStringSubmatch(src, -1)
+	var out []ChartShowEntry
+	seen := make(map[string]bool)
+
+	for _, tbl := range tables {
+		if len(tbl) < 2 {
+			continue
+		}
+		rows := trTagRe.FindAllStringSubmatch(tbl[1], -1)
+		if len(rows) < 2 {
+			continue
+		}
+		hdrCells := extractTableCells(rows[0][1])
+		hdrLine := strings.ToLower(strings.Join(hdrCells, " "))
+		if !strings.Contains(hdrLine, "program") {
+			continue
+		}
+		isLinear := strings.Contains(hdrLine, "originator") || strings.Contains(hdrLine, "network")
+		isStreaming := strings.Contains(hdrLine, "streaming provider")
+		if !isLinear && !isStreaming {
+			continue
+		}
+
+		for _, r := range rows[1:] {
+			cells := extractTableCells(r[1])
+			if len(cells) < 2 {
+				continue
+			}
+			prog := strings.TrimSpace(cells[0])
+			if prog == "" {
+				continue
+			}
+			// Trim Nielsen inline matchup date suffix e.g. "THE FIVE (WED)" or "CBS NFL - NATIONAL (4:25P)"
+			cleanProg := cleanNielsenProgramTitle(prog)
+			norm := normalizeChartTitle(cleanProg)
+			if len(norm) < 3 || seen[norm] {
+				continue
+			}
+			rank := 10
+			if n, err := strconv.Atoi(strings.TrimSpace(cells[1])); err == nil && n >= 1 && n <= 20 {
+				rank = n
+			}
+			net := ""
+			if len(cells) >= 5 {
+				net = strings.TrimSpace(strings.Split(cells[4], "|")[0])
+			}
+			// Strip date codes like "PREMIOS JUVENTUD 24 7/25" -> "Premios Juventud"
+			cat := "Entertainment"
+			lowP := strings.ToLower(cleanProg)
+			switch {
+			case strings.Contains(lowP, "nfl") || strings.Contains(lowP, "football") || strings.Contains(lowP, "nba"):
+				cat = "Sports"
+			case strings.Contains(lowP, "five") || strings.Contains(lowP, "news") || strings.Contains(lowP, "tonight"):
+				cat = "News"
+			}
+			score := 115 - rank*3
+			if isLinear {
+				score += 12 // Broadcast/Cable Top 10 directly maps to Linear Live channels
+			}
+			seen[norm] = true
+			out = append(out, ChartShowEntry{
+				Title:           cleanProg,
+				NormalizedTitle: norm,
+				Source:          "nielsen",
+				Rank:            rank,
+				Network:         net,
+				NetworkKey:      normalizeChannelKey(net),
+				Category:        cat,
+				Description:     fmt.Sprintf("Nielsen Top 10 (#%d%s) • High-demand live broadcast & linear TV.", rank, formatParenNet(net)),
+				Badge:           fmt.Sprintf("NIELSEN #%d", rank),
+				Score:           score,
+			})
+		}
+	}
+	return out
+}
+
+func extractTableCells(trHTML string) []string {
+	rawCells := tdthTagRe.FindAllStringSubmatch(trHTML, -1)
+	out := make([]string, 0, len(rawCells))
+	for _, c := range rawCells {
+		out = append(out, cleanGuideHTMLText(c[1]))
+	}
+	return out
+}
+
+func cleanNielsenProgramTitle(raw string) string {
+	s := html.UnescapeString(strings.TrimSpace(raw))
+	s = strings.NewReplacer("–", "-", "—", "-").Replace(s)
+	// Strip parenthetical time/day markers like "(4:25P)", "(WED)", "(1:00P)"
+	s = regexp.MustCompile(`\s*\([^)]{1,14}\)\s*$`).ReplaceAllString(s, "")
+	// Title-case ALL-CAPS Nielsen broadcast rows gently for cleaner UI display
+	if s == strings.ToUpper(s) && len(s) > 4 {
+		words := strings.Fields(strings.ToLower(s))
+		for i, w := range words {
+			switch w {
+			case "nfl", "cbs", "nbc", "fox", "espn", "abc", "usa", "wwe", "ufc", "f1":
+				words[i] = strings.ToUpper(w)
+			default:
+				if len(w) > 0 {
+					words[i] = strings.ToUpper(w[:1]) + w[1:]
+				}
+			}
+		}
+		s = strings.Join(words, " ")
+	}
+	return strings.TrimSpace(s)
+}
+
+func formatParenNet(net string) string {
+	if strings.TrimSpace(net) == "" {
+		return ""
+	}
+	return " · " + strings.TrimSpace(net)
+}
+
+// ParseBARBFiguresJSON converts BARB API get-period-figures JSON into deduplicated Top 50 ChartShowEntry items.
+func ParseBARBFiguresJSON(raw []byte) ([]ChartShowEntry, error) {
+	var parsed struct {
+		Figures []struct {
+			Broadcaster    string `json:"Broadcaster"`
+			ProgrammeTitle string `json:"Programme Title"`
+			SevenDayValue  string `json:"seven_day_value_all"`
+		} `json:"figures"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, err
+	}
+	var out []ChartShowEntry
+	seen := make(map[string]bool)
+	rank := 1
+	for _, f := range parsed.Figures {
+		clean := cleanBARBTitle(f.ProgrammeTitle)
+		norm := normalizeChartTitle(clean)
+		if len(norm) < 3 || seen[norm] {
+			rank++
+			continue
+		}
+		seen[norm] = true
+		bc := strings.TrimSpace(f.Broadcaster)
+		bcKey := normalizeChannelKey(bc)
+		switch strings.ToLower(bc) {
+		case "bbc":
+			bcKey = "bbcone"
+		case "itv":
+			bcKey = "itv1"
+		case "5", "channel 5":
+			bcKey = "channel5"
+		}
+		out = append(out, ChartShowEntry{
+			Title:           clean,
+			NormalizedTitle: norm,
+			Source:          "barb",
+			Rank:            rank,
+			Network:         bc,
+			NetworkKey:      bcKey,
+			Category:        "Entertainment",
+			Description:     fmt.Sprintf("UK Weekly Top 50 (#%d on %s) via BARB ratings.", rank, bc),
+			Badge:           fmt.Sprintf("BARB #%d", rank),
+			Score:           130 - rank,
+		})
+		rank++
+	}
+	return out, nil
+}
+
+func FetchBARBTop50(ctx context.Context, client *http.Client) []ChartShowEntry {
+	pageBody, err := fetchGuideBody(ctx, client, "https://www.barb.co.uk/viewing-data/weekly-top-50-shows/", 512*1024)
+	if err != nil {
+		return nil
+	}
+	token := "barb2025"
+	if m := barbTokenRe.FindSubmatch(pageBody); len(m) == 2 {
+		token = string(m[1])
+	}
+	period := ""
+	if m := barbWeekRe.FindSubmatch(pageBody); len(m) == 2 {
+		period = string(m[1])
+	}
+	if period == "" {
+		return nil
+	}
+
+	postForm := func(targetURL string, form url.Values) ([]byte, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, strings.NewReader(form.Encode()))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "StreamOS-EPG/1.0")
+		req.Header.Set("Origin", "https://www.barb.co.uk")
+		req.Header.Set("Referer", "https://www.barb.co.uk/")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	}
+
+	bcBody, err := postForm("https://barb-api.mediatel.co.uk/as-viewed-top-50/get-broadcasters-and-channels", url.Values{"api_key": {token}})
+	if err != nil {
+		return nil
+	}
+	var broadcasters []struct {
+		Channels []struct {
+			ID int `json:"id"`
+		} `json:"channels"`
+	}
+	if json.Unmarshal(bcBody, &broadcasters) != nil {
+		return nil
+	}
+	form := url.Values{
+		"api_key":          {token},
+		"period":           {period},
+		"svod_channels":    {""},
+		"isSubscriberMode": {"0"},
+		"consolidation":    {"7"},
+	}
+	for _, b := range broadcasters {
+		for _, ch := range b.Channels {
+			form.Add("channels[]", strconv.Itoa(ch.ID))
+		}
+	}
+	figBody, err := postForm("https://barb-api.mediatel.co.uk/as-viewed-top-50/get-period-figures", form)
+	if err != nil {
+		return nil
+	}
+	entries, err := ParseBARBFiguresJSON(figBody)
+	if err != nil {
+		return nil
+	}
+	return entries
+}
+
+// FetchOpenF1AndTSDBSports fetches upcoming & live Formula 1 sessions (OpenF1) plus UFC & Boxing events (TheSportsDB).
+func FetchOpenF1AndTSDBSports(ctx context.Context, client *http.Client, now time.Time) []SportsUpcomingEntry {
+	var out []SportsUpcomingEntry
+	year := now.UTC().Year()
+
+	// 1. OpenF1 Sessions for active race weekends (within [-4h, +7d] or next upcoming GP)
+	f1URL := fmt.Sprintf("https://api.openf1.org/v1/sessions?year=%d", year)
+	if body, err := fetchGuideBody(ctx, client, f1URL, 2*1024*1024); err == nil {
+		var sessions []struct {
+			SessionKey  int    `json:"session_key"`
+			SessionName string `json:"session_name"`
+			SessionType string `json:"session_type"`
+			Location    string `json:"location"`
+			CountryName string `json:"country_name"`
+			Circuit     string `json:"circuit_short_name"`
+			DateStart   string `json:"date_start"`
+			DateEnd     string `json:"date_end"`
+		}
+		if json.Unmarshal(body, &sessions) == nil {
+			var nextFuture *SportsUpcomingEntry
+			for _, sess := range sessions {
+				st, err1 := time.Parse(time.RFC3339, sess.DateStart)
+				et, err2 := time.Parse(time.RFC3339, sess.DateEnd)
+				if err1 != nil {
+					continue
+				}
+				if err2 != nil || !et.After(st) {
+					et = st.Add(90 * time.Minute)
+				}
+				if et.Before(now.Add(-2 * time.Hour)) {
+					continue
+				}
+				isLive := !st.After(now) && et.After(now)
+				place := firstNonEmptyGuide(sess.CountryName, sess.Location, sess.Circuit)
+				title := fmt.Sprintf("F1 %s GP: %s", place, sess.SessionName)
+				if place == "" {
+					title = "Formula 1: " + sess.SessionName
+				}
+				entry := SportsUpcomingEntry{
+					ID:            fmt.Sprintf("f1_%d", sess.SessionKey),
+					Title:         title,
+					SportKind:     "Formula 1",
+					Competition:   "Formula 1",
+					Badge:         "F1 RACING",
+					StartTime:     st.UTC().Format(time.RFC3339),
+					TimeLabel:     formatUpcomingClockLabel(st, isLive),
+					IsLiveNow:     isLive,
+					Description:   fmt.Sprintf("FIA Formula 1 World Championship • %s (%s)", sess.SessionName, firstNonEmptyGuide(sess.Circuit, place)),
+					PreferredKeys: []string{"skysportsf1", "supersportmotorsport", "espn2", "espn", "daznf1", "tsn1", "skysportf1", "rtl", "foxsports506", "skysportsmainevent"},
+					Score:         125,
+				}
+				if isLive {
+					entry.Score = 155
+					out = append(out, entry)
+				} else if st.Before(now.Add(72 * time.Hour)) {
+					out = append(out, entry)
+				} else if nextFuture == nil {
+					cp := entry
+					nextFuture = &cp
+				}
+			}
+			if len(out) == 0 && nextFuture != nil {
+				out = append(out, *nextFuture)
+			}
+		}
+	}
+
+	// 2. Cached UFC (4443), Boxing (4445), F1 (4370) from TheSportsDB free key (rate-limit protected every 30m)
+	tsdbSportsCache.Lock()
+	shouldFetchTSDB := time.Since(tsdbLastFetched) > 30*time.Minute
+	cachedTSDB := append([]SportsUpcomingEntry(nil), tsdbCachedItems...)
+	tsdbSportsCache.Unlock()
+
+	if !shouldFetchTSDB {
+		return append(out, cachedTSDB...)
+	}
+
+	leagues := []struct {
+		id    string
+		kind  string
+		badge string
+		keys  []string
+	}{
+		{"4443", "Fights", "UFC / MMA", []string{"tntsports1", "tntsports2", "espn", "espn2", "fs1", "abc", "supersportaction", "supersportvariety1"}},
+		{"4445", "Boxing", "BOXING", []string{"dazn1", "dazn2", "skysportsaction", "skysportsmainevent", "skysportsboxoffice", "tntsports1", "tntsportsboxoffice", "espn", "supersportaction", "supersportvariety1"}},
+		{"4370", "Formula 1", "F1 RACING", []string{"skysportsf1", "supersportmotorsport", "espn2", "espn", "daznf1", "tsn1", "foxsports506", "skysportsmainevent"}},
+	}
+	var fetchedTSDB []SportsUpcomingEntry
+	for idx, lg := range leagues {
+		if idx > 0 {
+			select {
+			case <-ctx.Done():
+				break
+			case <-time.After(350 * time.Millisecond):
+			}
+		}
+		u := fmt.Sprintf("https://www.thesportsdb.com/api/v1/json/123/eventsnextleague.php?id=%s", lg.id)
+		body, err := fetchGuideBody(ctx, client, u, 512*1024)
+		if err != nil {
+			continue
+		}
+		var resp struct {
+			Events []struct {
+				IDEvent      string `json:"idEvent"`
+				StrEvent     string `json:"strEvent"`
+				StrLeague    string `json:"strLeague"`
+				StrTimestamp string `json:"strTimestamp"`
+				DateEvent    string `json:"dateEvent"`
+				StrTime      string `json:"strTime"`
+				StrThumb     string `json:"strThumb"`
+				StrBanner    string `json:"strBanner"`
+			} `json:"events"`
+		}
+		if json.Unmarshal(body, &resp) != nil {
+			continue
+		}
+		for _, ev := range resp.Events {
+			title := strings.TrimSpace(ev.StrEvent)
+			if title == "" {
+				continue
+			}
+			ts := parseFlexSportsTime(ev.StrTimestamp, ev.DateEvent, ev.StrTime)
+			if !ts.IsZero() && ts.Before(now.Add(-3*time.Hour)) {
+				continue
+			}
+			isLive := !ts.IsZero() && !ts.After(now) && ts.Add(3*time.Hour).After(now)
+			lbl := "UPCOMING"
+			if !ts.IsZero() {
+				lbl = formatUpcomingClockLabel(ts, isLive)
+			}
+			score := 112
+			if isLive {
+				score = 150
+			} else if !ts.IsZero() && ts.Before(now.Add(48*time.Hour)) {
+				score = 132
+			}
+			fetchedTSDB = append(fetchedTSDB, SportsUpcomingEntry{
+				ID:            "tsdb_" + ev.IDEvent,
+				Title:         title,
+				SportKind:     lg.kind,
+				Competition:   firstNonEmptyGuide(ev.StrLeague, lg.kind),
+				Badge:         lg.badge,
+				StartTime:     ts.UTC().Format(time.RFC3339),
+				TimeLabel:     lbl,
+				IsLiveNow:     isLive,
+				Description:   fmt.Sprintf("%s • %s", firstNonEmptyGuide(ev.StrLeague, lg.kind), title),
+				PosterURL:     firstNonEmptyGuide(ev.StrThumb, ev.StrBanner),
+				PreferredKeys: lg.keys,
+				Score:         score,
+			})
+		}
+	}
+
+	tsdbSportsCache.Lock()
+	if len(fetchedTSDB) > 0 {
+		tsdbCachedItems = fetchedTSDB
+		tsdbLastFetched = time.Now()
+		cachedTSDB = fetchedTSDB
+	}
+	tsdbSportsCache.Unlock()
+
+	return append(out, cachedTSDB...)
+}
+
+func parseFlexSportsTime(ts, dateStr, timeStr string) time.Time {
+	if s := strings.TrimSpace(ts); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse("2006-01-02T15:04:05", s); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse("2006-01-02 15:04:05", s); err == nil {
+			return t.UTC()
+		}
+	}
+	if dateStr != "" {
+		tPart := strings.TrimSpace(timeStr)
+		if tPart == "" {
+			tPart = "20:00:00"
+		}
+		if t, err := time.Parse("2006-01-02 15:04:05", strings.TrimSpace(dateStr)+" "+tPart); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+func formatUpcomingClockLabel(st time.Time, isLive bool) string {
+	if isLive {
+		return "● LIVE NOW"
+	}
+	return st.UTC().Format("02 Jan • 15:04 UTC")
+}
+
+// GetChartsAndSportsSnapshot returns a 30-minute cached snapshot of TVMaze Networks/Schedule, Nielsen Top 10, BARB Top 50 & Sports Events.
+func GetChartsAndSportsSnapshot(ctx context.Context) *ChartsAndSportsSnapshot {
+	chartsMu.Lock()
+	if cachedSnapshot != nil && time.Since(cachedSnapshot.FetchedAt) < 30*time.Minute {
+		snap := cachedSnapshot
+		chartsMu.Unlock()
+		return snap
+	}
+	chartsMu.Unlock()
+
+	client := &http.Client{Timeout: 18 * time.Second}
+	now := time.Now().UTC()
+	winStart := now.Add(-30 * time.Minute)
+	winEnd := now.Add(24 * time.Hour)
+
+	var (
+		netRanks      map[string]int
+		nielsenShows  []ChartShowEntry
+		barbShows     []ChartShowEntry
+		tvMazeAirings []guideScheduleEntry
+		sportsEvents  []SportsUpcomingEntry
+		wg            sync.WaitGroup
+	)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if body, err := fetchGuideBody(c, client, "https://www.tvmaze.com/networks", 1024*1024); err == nil {
+			netRanks = ParseTVMazeNetworksHTML(body)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if body, err := fetchGuideBody(c, client, "https://www.nielsen.com/data-center/top-ten/", 2*1024*1024); err == nil {
+			nielsenShows = ParseNielsenTopTenHTML(body)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 18*time.Second)
+		defer cancel()
+		barbShows = FetchBARBTop50(c, client)
+	}()
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 18*time.Second)
+		defer cancel()
+		tvMazeAirings = FetchTVMazeListings(c, client, now, winStart, winEnd)
+	}()
+	go func() {
+		defer wg.Done()
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		sportsEvents = FetchOpenF1AndTSDBSports(c, client, now)
+	}()
+	wg.Wait()
+
+	var allCharts []ChartShowEntry
+	allCharts = append(allCharts, barbShows...)
+	allCharts = append(allCharts, nielsenShows...)
+
+	// Promote TVMaze schedule shows airing on TVMaze popular networks today/upcoming
+	seenMaze := make(map[string]bool)
+	for _, m := range tvMazeAirings {
+		netName := ""
+		if len(m.ChannelNames) > 0 {
+			netName = m.ChannelNames[0]
+		}
+		nk := normalizeChannelKey(netName)
+		netRank := netRanks[nk]
+		if len(netRanks) > 0 && netRank == 0 {
+			continue
+		}
+		showBase := m.Title
+		if colon := strings.Index(showBase, ":"); colon > 0 {
+			showBase = strings.TrimSpace(showBase[:colon])
+		}
+		norm := normalizeChartTitle(showBase)
+		if len(norm) < 3 || seenMaze[norm] {
+			continue
+		}
+		seenMaze[norm] = true
+		r := netRank
+		if r == 0 {
+			r = 25
+		}
+		allCharts = append(allCharts, ChartShowEntry{
+			Title:           m.Title,
+			NormalizedTitle: norm,
+			Source:          "tvmaze",
+			Rank:            r,
+			Network:         netName,
+			NetworkKey:      nk,
+			Category:        firstNonEmptyGuide(m.Category, "Entertainment"),
+			Description:     firstNonEmptyGuide(m.Description, fmt.Sprintf("Popular airing on %s via TVMaze Networks.", netName)),
+			ImageURL:        m.IconURL,
+			Badge:           fmt.Sprintf("TVMAZE · %s", strings.ToUpper(firstNonEmptyGuide(netName, "TV"))),
+			Score:           118 - minInt(r, 40),
+		})
+	}
+
+	snap := &ChartsAndSportsSnapshot{
+		FetchedAt:       time.Now().UTC(),
+		ChartShows:      allCharts,
+		TVMazeAirings:   tvMazeAirings,
+		SportsEvents:    sportsEvents,
+		PopularNetworks: netRanks,
+	}
+	chartsMu.Lock()
+	cachedSnapshot = snap
+	chartsMu.Unlock()
+	return snap
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// ChannelMatchCandidate abstracts either a public LiveChannelDTO or private Viu/IPTV channel for matcher parity.
+type ChannelMatchCandidate struct {
+	ID         string
+	Name       string
+	Category   string
+	LogoURL    string
+	StreamURL  string
+	SourceType string
+	NowPlaying string
+	Tracked    bool
+	TrackGroup string
+	Slots      []EPGSlotDTO
+}
+
+func titleMatchesAny(slotTitleNorm string, targets ...string) bool {
+	if len(slotTitleNorm) < 3 {
+		return false
+	}
+	for _, raw := range targets {
+		tn := normalizeChartTitle(raw)
+		if len(tn) < 4 {
+			continue
+		}
+		if slotTitleNorm == tn || strings.Contains(slotTitleNorm, tn) || (len(slotTitleNorm) >= 6 && strings.Contains(tn, slotTitleNorm)) {
+			return true
+		}
+	}
+	return false
+}
+
+// MatchChartsAndSportsToChannels matches BARB Top 50, Nielsen Top 10, TVMaze Popular Networks,
+// and major European Football / F1 / Boxing / Fights / Wrestling / Tennis events against ONLY available channels.
+func MatchChartsAndSportsToChannels(
+	candidates []ChannelMatchCandidate,
+	snap *ChartsAndSportsSnapshot,
+	extraSports []SportsUpcomingEntry,
+	now time.Time,
+) []LivePopularUpcomingDTO {
+	if len(candidates) == 0 {
+		return nil
+	}
+	byKey := make(map[string]ChannelMatchCandidate, len(candidates)*2)
+	for _, c := range candidates {
+		nk := normalizeChannelKey(foldDiacritics(c.Name))
+		if nk != "" {
+			if _, exists := byKey[nk]; !exists {
+				byKey[nk] = c
+			}
+		}
+		if sp, ok := MatchTrackedChannel(c.Name, c.ID); ok {
+			for _, mk := range sp.MatchKeys {
+				if _, exists := byKey[mk]; !exists {
+					byKey[mk] = c
+				}
+			}
+			if sp.HintBase != "" {
+				if _, exists := byKey[sp.HintBase]; !exists {
+					byKey[sp.HintBase] = c
+				}
+			}
+		}
+	}
+
+	findChannelByKeys := func(keys ...string) (ChannelMatchCandidate, bool) {
+		for _, k := range keys {
+			nk := normalizeChannelKey(foldDiacritics(k))
+			if ch, ok := byKey[nk]; ok {
+				return ch, true
+			}
+			// Digit-guarded prefix match
+			wantD := trailingChannelDigits(nk)
+			for candK, ch := range byKey {
+				if len(candK) >= 4 && trailingChannelDigits(candK) == wantD && (strings.HasPrefix(candK, nk) || strings.HasPrefix(nk, candK)) {
+					return ch, true
+				}
+			}
+		}
+		return ChannelMatchCandidate{}, false
+	}
+
+	var results []LivePopularUpcomingDTO
+	seen := make(map[string]bool)
+	addResult := func(dto LivePopularUpcomingDTO) {
+		key := strings.ToLower(dto.ChannelID + "|" + normalizeChartTitle(dto.Title))
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		results = append(results, dto)
+	}
+
+	// 1. Scan all available channels' EPG slots directly against BARB, Nielsen, TVMaze, and Major Sports keywords
+	for _, ch := range candidates {
+		for _, sl := range ch.Slots {
+			tNorm := normalizeChartTitle(sl.Title)
+			matchedChart := false
+			if snap != nil {
+				for _, cs := range snap.ChartShows {
+					if titleMatchesAny(tNorm, cs.Title) {
+						amb := sl.Ambient
+						if amb == "" {
+							amb = "rgba(56, 102, 184, 0.28)"
+						}
+						addResult(LivePopularUpcomingDTO{
+							ID:             fmt.Sprintf("pop-%s-%s", ch.ID, sl.ID),
+							Title:          sl.Title,
+							Subtitle:       fmt.Sprintf("%s • %s", ch.Name, cs.Badge),
+							Category:       firstNonEmptyGuide(sl.Category, cs.Category),
+							SourceBadge:    cs.Badge,
+							SourceKind:     cs.Source,
+							ChannelID:      ch.ID,
+							ChannelName:    ch.Name,
+							ChannelLogoURL: ch.LogoURL,
+							StreamURL:      ch.StreamURL,
+							SourceType:     ch.SourceType,
+							StartTime:      sl.StartTime,
+							EndTime:        sl.EndTime,
+							TimeLabel:      slotTimeLabel(sl),
+							IsLiveNow:      sl.IsLiveNow,
+							Description:    firstNonEmptyGuide(sl.Description, cs.Description),
+							Backdrop:       firstNonEmptyGuide(sl.Backdrop, cs.ImageURL, ch.LogoURL),
+							Ambient:        amb,
+							Popularity:     cs.Score + boolBoost(sl.IsLiveNow, 40),
+						})
+						matchedChart = true
+						break
+					}
+				}
+			}
+			if matchedChart {
+				continue
+			}
+
+			// Detect live/upcoming Football, F1, Boxing, UFC/MMA Fights, Wrestling, and Tennis inside channel EPG slots
+			if badge, kind, spScore, ok := classifySportsBroadcastTitle(sl.Title, sl.Category); ok {
+				addResult(LivePopularUpcomingDTO{
+					ID:             fmt.Sprintf("sp-epg-%s-%s", ch.ID, sl.ID),
+					Title:          sl.Title,
+					Subtitle:       fmt.Sprintf("%s • %s", ch.Name, kind),
+					Category:       "Sports",
+					SourceBadge:    badge,
+					SourceKind:     "sports",
+					ChannelID:      ch.ID,
+					ChannelName:    ch.Name,
+					ChannelLogoURL: ch.LogoURL,
+					StreamURL:      ch.StreamURL,
+					SourceType:     ch.SourceType,
+					StartTime:      sl.StartTime,
+					EndTime:        sl.EndTime,
+					TimeLabel:      slotTimeLabel(sl),
+					IsLiveNow:      sl.IsLiveNow,
+					Description:    firstNonEmptyGuide(sl.Description, fmt.Sprintf("%s live on %s", kind, ch.Name)),
+					Backdrop:       firstNonEmptyGuide(sl.Backdrop, ch.LogoURL),
+					Ambient:        "rgba(28, 231, 131, 0.25)",
+					Popularity:     spScore + boolBoost(sl.IsLiveNow, 45) + boolBoost(ch.Tracked, 20),
+				})
+			}
+		}
+	}
+
+	// 2. Match upcoming Sports Fixtures (European Football, F1 Racing, UFC/MMA Fights, Boxing, Tennis) against available broadcaster channels
+	var combinedSports []SportsUpcomingEntry
+	combinedSports = append(combinedSports, extraSports...)
+	if snap != nil {
+		combinedSports = append(combinedSports, snap.SportsEvents...)
+	}
+	for _, ev := range combinedSports {
+		// First try finding a channel whose EPG actually mentions this event or competition, else match broadcaster channel keys
+		var matchedCh ChannelMatchCandidate
+		var found bool
+		var matchedSlot *EPGSlotDTO
+		for _, ch := range candidates {
+			for idx := range ch.Slots {
+				sl := &ch.Slots[idx]
+				if titleMatchesAny(normalizeChartTitle(sl.Title), ev.Title, ev.Competition) {
+					matchedCh = ch
+					matchedSlot = sl
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		if !found && len(ev.PreferredKeys) > 0 {
+			matchedCh, found = findChannelByKeys(ev.PreferredKeys...)
+		}
+		if !found {
+			continue
+		}
+		st := ev.StartTime
+		endT := ""
+		if matchedSlot != nil {
+			st = matchedSlot.StartTime
+			endT = matchedSlot.EndTime
+		}
+		addResult(LivePopularUpcomingDTO{
+			ID:             "ev-" + ev.ID + "-" + matchedCh.ID,
+			Title:          ev.Title,
+			Subtitle:       fmt.Sprintf("%s • On %s", ev.Competition, matchedCh.Name),
+			Category:       "Sports",
+			SourceBadge:    ev.Badge,
+			SourceKind:     "sports",
+			ChannelID:      matchedCh.ID,
+			ChannelName:    matchedCh.Name,
+			ChannelLogoURL: matchedCh.LogoURL,
+			StreamURL:      matchedCh.StreamURL,
+			SourceType:     matchedCh.SourceType,
+			StartTime:      st,
+			EndTime:        endT,
+			TimeLabel:      ev.TimeLabel,
+			IsLiveNow:      ev.IsLiveNow || (matchedSlot != nil && matchedSlot.IsLiveNow),
+			Description:    firstNonEmptyGuide(ev.Description, fmt.Sprintf("%s broadcast on %s.", ev.Competition, matchedCh.Name)),
+			Backdrop:       firstNonEmptyGuide(ev.PosterURL, matchedCh.LogoURL),
+			Ambient:        "rgba(28, 231, 131, 0.26)",
+			Popularity:     ev.Score + boolBoost(matchedCh.Tracked, 25),
+		})
+	}
+
+	// 3. Match BARB / Nielsen / TVMaze Linear Shows whose broadcast network is available in user's channels (when no EPG text match already added that channel+show)
+	if snap != nil {
+		for _, cs := range snap.ChartShows {
+			if cs.NetworkKey == "" {
+				continue
+			}
+			ch, ok := findChannelByKeys(cs.NetworkKey, cs.Network)
+			if !ok {
+				continue
+			}
+			// Only attach TVMaze airing times or currently verified linear broadcast slots if present
+			var chosenSlot *EPGSlotDTO
+			for idx := range ch.Slots {
+				sl := &ch.Slots[idx]
+				if titleMatchesAny(normalizeChartTitle(sl.Title), cs.Title) {
+					chosenSlot = sl
+					break
+				}
+			}
+			// If TVMaze has an exact upcoming/live airing schedule in TVMazeAirings, use its startTime!
+			stStr, endStr, timeLbl, isLive := "", "", "Popular on "+ch.Name, false
+			desc := cs.Description
+			backdrop := firstNonEmptyGuide(cs.ImageURL, ch.LogoURL)
+			if chosenSlot != nil {
+				stStr, endStr = chosenSlot.StartTime, chosenSlot.EndTime
+				timeLbl = slotTimeLabel(*chosenSlot)
+				isLive = chosenSlot.IsLiveNow
+				desc = firstNonEmptyGuide(chosenSlot.Description, desc)
+				backdrop = firstNonEmptyGuide(chosenSlot.Backdrop, backdrop)
+			} else if cs.Source == "tvmaze" {
+				for _, ma := range snap.TVMazeAirings {
+					if ma.Title == cs.Title {
+						stStr = ma.StartTime.UTC().Format(time.RFC3339)
+						endStr = ma.EndTime.UTC().Format(time.RFC3339)
+						isLive = !ma.StartTime.After(now) && ma.EndTime.After(now)
+						timeLbl = formatUpcomingClockLabel(ma.StartTime, isLive)
+						break
+					}
+				}
+			}
+			addResult(LivePopularUpcomingDTO{
+				ID:             fmt.Sprintf("chart-%s-%s", cs.Source, ch.ID+"-"+normalizeChannelKey(cs.Title)),
+				Title:          cs.Title,
+				Subtitle:       fmt.Sprintf("%s • %s", ch.Name, cs.Badge),
+				Category:       firstNonEmptyGuide(cs.Category, ch.Category),
+				SourceBadge:    cs.Badge,
+				SourceKind:     cs.Source,
+				ChannelID:      ch.ID,
+				ChannelName:    ch.Name,
+				ChannelLogoURL: ch.LogoURL,
+				StreamURL:      ch.StreamURL,
+				SourceType:     ch.SourceType,
+				StartTime:      stStr,
+				EndTime:        endStr,
+				TimeLabel:      timeLbl,
+				IsLiveNow:      isLive,
+				Description:    desc,
+				Backdrop:       backdrop,
+				Ambient:        "rgba(56, 102, 184, 0.28)",
+				Popularity:     cs.Score - 15 + boolBoost(isLive, 40) + boolBoost(chosenSlot != nil, 25),
+			})
+		}
+	}
+
+	sort.SliceStable(results, func(i, j int) bool {
+		if results[i].IsLiveNow != results[j].IsLiveNow {
+			return results[i].IsLiveNow
+		}
+		if results[i].Popularity != results[j].Popularity {
+			return results[i].Popularity > results[j].Popularity
+		}
+		return results[i].Title < results[j].Title
+	})
+	if len(results) > 48 {
+		results = results[:48]
+	}
+	return results
+}
+
+func slotTimeLabel(sl EPGSlotDTO) string {
+	if sl.IsLiveNow {
+		return "● ON NOW"
+	}
+	if t, err := time.Parse(time.RFC3339, sl.StartTime); err == nil {
+		return t.UTC().Format("15:04 UTC")
+	}
+	return "UPCOMING"
+}
+
+func boolBoost(b bool, pts int) int {
+	if b {
+		return pts
+	}
+	return 0
+}
+
+func classifySportsBroadcastTitle(title, cat string) (badge string, kind string, score int, ok bool) {
+	low := strings.ToLower(strings.TrimSpace(title))
+	switch {
+	case strings.Contains(low, "formula 1") || strings.Contains(low, "f1 ") || strings.HasPrefix(low, "f1:") || strings.Contains(low, "grand prix"):
+		return "F1 RACING", "Formula 1", 132, true
+	case strings.Contains(low, "ufc") || strings.Contains(low, "mma") || strings.Contains(low, "bellator") || strings.Contains(low, "pfl ") || strings.Contains(low, "fight night"):
+		return "UFC / MMA", "Fights", 130, true
+	case strings.Contains(low, "boxing") || strings.Contains(low, "heavyweight") || strings.Contains(low, "matchroom") || strings.Contains(low, "queensberry"):
+		return "BOXING", "Boxing", 128, true
+	case strings.Contains(low, "wwe") || strings.Contains(low, "aew") || strings.Contains(low, "smackdown") || strings.Contains(low, "monday night raw") || strings.Contains(low, "dynamite") || strings.Contains(low, "wrestlemania"):
+		return "WRESTLING", "Wrestling", 124, true
+	case strings.Contains(low, "tennis") || strings.Contains(low, "wta ") || strings.Contains(low, "atp ") || strings.Contains(low, "wimbledon") || strings.Contains(low, "roland garros") || strings.Contains(low, "us open"):
+		return "TENNIS", "Tennis", 122, true
+	case strings.Contains(low, "premier league") || strings.Contains(low, "champions league") || strings.Contains(low, "europa league") || strings.Contains(low, "la liga") || strings.Contains(low, "bundesliga") || strings.Contains(low, "serie a") || strings.Contains(low, "ligue 1"):
+		return "FOOTBALL", "European Football", 135, true
+	case strings.EqualFold(cat, "Sports"):
+		return "LIVE SPORT", "Sports", 105, true
+	default:
+		return "", "", 0, false
+	}
+}

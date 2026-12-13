@@ -1,0 +1,447 @@
+{
+  "English_Premier_League": [
+    {
+      "name": "SuperSport Premier League",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportPremierLeague.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-premier-league-za.png"
+    },
+    {
+      "name": "SuperSport Grandstand",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "SuperSportGrandstand.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-grandstand-za.png"
+    },
+    {
+      "name": "SuperSport Máximo 2",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "Portuguese",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportMaximo2.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-maximo2-za.png"
+    },
+    {
+      "name": "Showmax Premier League",
+      "type": "streaming",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-premier-league-za.png"
+    },
+    {
+      "name": "Sky Sports Premier League",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SkySportsPremierLeague.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-premier-league-uk.png"
+    },
+    {
+      "name": "Sky Sports Main Event",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "SkySportsMainEvent.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-main-event-uk.png"
+    },
+    {
+      "name": "TNT Sports 1",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "TNTSports1.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-1-uk.png"
+    },
+    {
+      "name": "Sky Go / NOW Sports",
+      "type": "streaming",
+      "region": "UK & Europe",
+      "language": "English/German/Italian",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "SkySportsMainEvent.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-main-event-uk.png"
+    },
+    {
+      "name": "NBC",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "NBC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/nbc-sports-us.png"
+    },
+    {
+      "name": "USA Network",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football & Wrestling",
+      "epg_id_hint": "USANetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/usa-network-ca.png"
+    },
+    {
+      "name": "Universo / Telemundo",
+      "type": "linear",
+      "region": "USA",
+      "language": "Spanish",
+      "sport_category": "Football",
+      "epg_id_hint": "Telemundo.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/telemundo-us.png"
+    },
+    {
+      "name": "Peacock",
+      "type": "streaming",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football & Wrestling",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/nbc-sports-us.png"
+    },
+    {
+      "name": "Sportsnet World / One",
+      "type": "linear",
+      "region": "Canada",
+      "language": "English",
+      "sport_category": "Football & Wrestling",
+      "epg_id_hint": "SportsnetWorld.ca",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/sportsnet-one-ca.png"
+    },
+    {
+      "name": "Canal+ (France)",
+      "type": "linear",
+      "region": "France",
+      "language": "French",
+      "sport_category": "Football & Motorsport",
+      "epg_id_hint": "CanalPlus.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/canal-plus-fr.png"
+    },
+    {
+      "name": "Canal+ Foot",
+      "type": "linear",
+      "region": "France",
+      "language": "French",
+      "sport_category": "Football",
+      "epg_id_hint": "CanalPlusFoot.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/canal-plus-foot-fr.png"
+    },
+    {
+      "name": "Canal+ Sport 1–5 (Africa)",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "French",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "CanalPlusSport1.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/canal-plus-sport-fr.png"
+    },
+    {
+      "name": "Canal+ App / myCANAL",
+      "type": "streaming",
+      "region": "France & Africa",
+      "language": "French",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "CanalPlus.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/canal-plus-fr.png"
+    },
+    {
+      "name": "Viaplay Sports / TV+",
+      "type": "linear",
+      "region": "Nordics & Netherlands",
+      "language": "Nordic/Dutch",
+      "sport_category": "Football & Motorsport",
+      "epg_id_hint": "ViaplaySport.se",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/netherlands/viaplay-nl.png"
+    },
+    {
+      "name": "Viaplay Streaming Feeds",
+      "type": "streaming",
+      "region": "Nordics & Netherlands",
+      "language": "Nordic/Dutch",
+      "sport_category": "Football & Motorsport",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/nordic/sweden/viaplay-sport-se.png"
+    },
+    {
+      "name": "Sport TV 1–6",
+      "type": "linear",
+      "region": "Portugal",
+      "language": "Portuguese",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "SportTV1.pt",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/portugal/sport-tv-1-pt.png"
+    },
+    {
+      "name": "Nova Sports Premier League",
+      "type": "linear",
+      "region": "Greece",
+      "language": "Greek",
+      "sport_category": "Football",
+      "epg_id_hint": "NovaSportsPremierLeague.gr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/greece/nova-sports-1-gr.png"
+    },
+    {
+      "name": "Digi Sport 1–4",
+      "type": "linear",
+      "region": "Romania",
+      "language": "Romanian",
+      "sport_category": "Football & Motorsport",
+      "epg_id_hint": "DigiSport1.ro",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/romania/digi-sport-1-ro.png"
+    },
+    {
+      "name": "Arena Sport 1–10",
+      "type": "linear",
+      "region": "Balkans",
+      "language": "Serbian/Croatian",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "ArenaSport1.rs",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/croatia/arena-sport-1-hr.png"
+    },
+    {
+      "name": "beIN Sports Premium 1–3",
+      "type": "linear",
+      "region": "MENA",
+      "language": "Arabic/English",
+      "sport_category": "Football",
+      "epg_id_hint": "beINSportsPremium1.qa",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bein-sports-fr.png"
+    },
+    {
+      "name": "TOD TV",
+      "type": "streaming",
+      "region": "MENA",
+      "language": "Arabic/English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "beINSportsPremium1.qa",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bein-sports-fr.png"
+    },
+    {
+      "name": "Star Sports 1 / Select 1–2",
+      "type": "linear",
+      "region": "India",
+      "language": "English/Hindi",
+      "sport_category": "Football",
+      "epg_id_hint": "StarSportsSelect1.in",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/star-sports-1-in.png"
+    },
+    {
+      "name": "Disney+ Hotstar",
+      "type": "streaming",
+      "region": "India & SEA",
+      "language": "English/Hindi",
+      "sport_category": "Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/disney-channel-au.png"
+    },
+    {
+      "name": "Optus Sport",
+      "type": "streaming",
+      "region": "Australia",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "OptusSport1.au",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/optus-sport-1-au.png"
+    },
+    {
+      "name": "U-NEXT",
+      "type": "streaming",
+      "region": "Japan",
+      "language": "Japanese",
+      "sport_category": "Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://www.google.com/s2/favicons?domain=video.unext.jp&sz=128"
+    }
+  ],
+  "UEFA_Champions_League_And_Europe": [
+    {
+      "name": "SuperSport Football Plus",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportFootballPlus.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-football-plus-za.png"
+    },
+    {
+      "name": "SuperSport Máximo 1",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "Portuguese",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportMaximo1.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-maximo1-za.png"
+    },
+    {
+      "name": "TNT Sports 2",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "TNTSports2.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-2-uk.png"
+    },
+    {
+      "name": "TNT Sports 3",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "TNTSports3.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-3-uk.png"
+    },
+    {
+      "name": "TNT Sports 4",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "TNTSports4.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-4-uk.png"
+    },
+    {
+      "name": "discovery+",
+      "type": "streaming",
+      "region": "UK & Europe",
+      "language": "Multi-language",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "TNTSports1.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/discovery-channel-au.png"
+    },
+    {
+      "name": "Prime Video Sport",
+      "type": "streaming",
+      "region": "UK, DE, IT, US",
+      "language": "English/German/Italian",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/misc/media/prime-video.png"
+    },
+    {
+      "name": "CBS Sports Network",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "CBSSportsNetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/cbs-sports-network-us.png"
+    },
+    {
+      "name": "Paramount+",
+      "type": "streaming",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/paramount-plus-us.png"
+    },
+    {
+      "name": "TUDN",
+      "type": "linear",
+      "region": "USA & Mexico",
+      "language": "Spanish",
+      "sport_category": "Football",
+      "epg_id_hint": "TUDN.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/tudn-us.png"
+    },
+    {
+      "name": "ViX",
+      "type": "streaming",
+      "region": "USA & Mexico",
+      "language": "Spanish",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/6/6a/ViX_Logo.svg/500px-ViX_Logo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+    },
+    {
+      "name": "Movistar Liga de Campeones",
+      "type": "linear",
+      "region": "Spain",
+      "language": "Spanish",
+      "sport_category": "Football",
+      "epg_id_hint": "MovistarLigadeCampeones.es",
+      "logo_url": "https://cdn.sincroguia.tv/storage/channels/1015-square.jpg.webp 1x, /img/webp/q75/w120/storage/channels/1015-square.jpg.webp 2x&quot;&gt;&amp;#xA;        &lt;img src=&quot;/storage/channels/1015-square.jpg&quot; alt=&quot;Movistar Liga de Campeones"
+    },
+    {
+      "name": "Ziggo Sport",
+      "type": "linear",
+      "region": "Netherlands",
+      "language": "Dutch",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "ZiggoSport.nl",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/netherlands/ziggo-sport-nl.png"
+    },
+    {
+      "name": "Polsat Sport 1–3",
+      "type": "linear",
+      "region": "Poland",
+      "language": "Polish",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "PolsatSport1.pl",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/polsat-sport-1-pl.png"
+    },
+    {
+      "name": "Cosmote Sport 1–9",
+      "type": "linear",
+      "region": "Greece",
+      "language": "Greek",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "CosmoteSport1.gr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/greece/cosmote-sport-1-gr.png"
+    },
+    {
+      "name": "beIN Sports 1–9 (MENA)",
+      "type": "linear",
+      "region": "MENA",
+      "language": "Arabic/English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "beINSports1.qa",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bein-sports-fr.png"
+    },
+    {
+      "name": "SSC 1–5",
+      "type": "linear",
+      "region": "Saudi Arabia / MENA",
+      "language": "Arabic",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "SSC1.sa",
+      "logo_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2f/Saudi_Sports_Company_Logo.svg/500px-Saudi_Sports_Company_Logo.svg.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+    },
+    {
+      "name": "Sony Sports Ten 1–5",
+      "type": "linear",
+      "region": "India",
+      "language": "English/Hindi",
+      "sport_category": "Football, Boxing & Wrestling",
+      "epg_id_hint": "SonyTen1.in",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/india/sony-ten-1-hd-in.png"
+    },
+    {
+      "name": "SonyLIV",
+      "type": "streaming",
+      "region": "India",
+      "language": "English/Hindi",
+      "sport_category": "Football, Boxing & Wrestling",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://upload.wikimedia.org/wikipedia/commons/f/f7/SonyLIV_2020.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail_unscaled"
+    },
+    {
+      "name": "Stan Sport",
+      "type": "streaming",
+      "region": "Australia",
+      "language": "English",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/stan-sport-au.png"
+    }
+  ]
+}

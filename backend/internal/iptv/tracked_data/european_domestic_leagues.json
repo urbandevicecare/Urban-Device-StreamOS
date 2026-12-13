@@ -1,0 +1,238 @@
+{
+  "La_Liga_Serie_A_Bundesliga_Domestic": [
+    {
+      "name": "SuperSport La Liga",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportLaLiga.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-laliga-za.png"
+    },
+    {
+      "name": "SuperSport Football",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SuperSportFootball.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-football-plus-za.png"
+    },
+    {
+      "name": "ESPN Africa",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "ESPNAfrica.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/espn-au.png"
+    },
+    {
+      "name": "ESPN 2 Africa",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "ESPN2Africa.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/espn-2-au.png"
+    },
+    {
+      "name": "StarTimes ON",
+      "type": "streaming",
+      "region": "Sub-Saharan Africa",
+      "language": "English/French",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://www.google.com/s2/favicons?domain=startimes.com&sz=128"
+    },
+    {
+      "name": "Sky Sports Football",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "SkySportsFootball.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-football-uk.png"
+    },
+    {
+      "name": "Premier Sports 1",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football",
+      "epg_id_hint": "PremierSports1.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/premier-sports-1-uk.png"
+    },
+    {
+      "name": "Premier Sports 2",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "PremierSports2.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/premier-sports-2-uk.png"
+    },
+    {
+      "name": "ESPN",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "ESPN.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/espn-au.png"
+    },
+    {
+      "name": "ESPN2",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football, F1 & Boxing",
+      "epg_id_hint": "ESPN2.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/espn-2-au.png"
+    },
+    {
+      "name": "ESPN Deportes",
+      "type": "linear",
+      "region": "USA",
+      "language": "Spanish",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "ESPNDeportes.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/espn-deportes-us.png"
+    },
+    {
+      "name": "ESPN+",
+      "type": "streaming",
+      "region": "USA",
+      "language": "English/Spanish",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/espn-plus-us.png"
+    },
+    {
+      "name": "Fox Sports 1 (FS1)",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "FS1.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/fox-sports-1-us.png"
+    },
+    {
+      "name": "Fox Deportes",
+      "type": "linear",
+      "region": "USA",
+      "language": "Spanish",
+      "sport_category": "Football",
+      "epg_id_hint": "FoxDeportes.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/fox-sports-deportes-us.png"
+    },
+    {
+      "name": "beIN Sports USA",
+      "type": "linear",
+      "region": "USA & Canada",
+      "language": "English/Spanish",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "beINSports.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bein-sports-fr.png"
+    },
+    {
+      "name": "ESPN Play / Disney+ Star",
+      "type": "streaming",
+      "region": "Latin America",
+      "language": "Spanish/Portuguese",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/espn-us.png"
+    },
+    {
+      "name": "beIN Sports 1–3 (France)",
+      "type": "linear",
+      "region": "France",
+      "language": "French",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "beINSports1.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bein-sports-fr.png"
+    },
+    {
+      "name": "Movistar LaLiga",
+      "type": "linear",
+      "region": "Spain",
+      "language": "Spanish",
+      "sport_category": "Football",
+      "epg_id_hint": "MovistarLaLiga.es",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/spain/movistar-plus-es.png"
+    },
+    {
+      "name": "DAZN 1 & 2 (DE / IT / UK)",
+      "type": "linear",
+      "region": "Germany, Italy, UK",
+      "language": "German/Italian/English",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "DAZN1.de",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/dazn1-de.png"
+    },
+    {
+      "name": "DAZN Domestic Feeds",
+      "type": "streaming",
+      "region": "DE, IT, ES, JP, CA",
+      "language": "Local Languages",
+      "sport_category": "Football & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/dazn1-de.png"
+    },
+    {
+      "name": "Sky Sport Uno / Calcio",
+      "type": "linear",
+      "region": "Italy",
+      "language": "Italian",
+      "sport_category": "Football",
+      "epg_id_hint": "SkySportCalcio.it",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/italy/hd/sky-sport-uno-hd-it.png"
+    },
+    {
+      "name": "Sky Sport Bundesliga",
+      "type": "linear",
+      "region": "Germany",
+      "language": "German",
+      "sport_category": "Football",
+      "epg_id_hint": "SkySportBundesliga1.de",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/sky-sport/hd/sky-sport-bundesliga-hd-de.png"
+    },
+    {
+      "name": "RTL+",
+      "type": "streaming",
+      "region": "Germany",
+      "language": "German",
+      "sport_category": "Football, F1 & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/rtl-plus-de.png"
+    },
+    {
+      "name": "Eleven Sports 1–4",
+      "type": "linear",
+      "region": "Poland & Portugal",
+      "language": "Polish/Portuguese",
+      "sport_category": "Football & Motorsport",
+      "epg_id_hint": "ElevenSports1.pl",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/portugal/eleven-sports-1-pt.png"
+    },
+    {
+      "name": "JioCinema",
+      "type": "streaming",
+      "region": "India",
+      "language": "English/Hindi",
+      "sport_category": "Football & Combat",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/5/5a/Jio_cinema.png/500px-Jio_cinema.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail"
+    },
+    {
+      "name": "OneFootball",
+      "type": "streaming",
+      "region": "Global",
+      "language": "Multi-language",
+      "sport_category": "Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://www.google.com/s2/favicons?domain=onefootball.com&sz=128"
+    }
+  ]
+}

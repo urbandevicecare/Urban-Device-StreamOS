@@ -1,0 +1,233 @@
+{
+  "Formula_1": [
+    {
+      "name": "SuperSport Motorsport",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Motorsport",
+      "epg_id_hint": "SuperSportMotorsport.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-motorsport-za.png"
+    },
+    {
+      "name": "Sky Sports F1",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Motorsport",
+      "epg_id_hint": "SkySportsF1.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-f1-uk.png"
+    },
+    {
+      "name": "F1 TV Pro",
+      "type": "streaming",
+      "region": "Global",
+      "language": "Multi-language",
+      "sport_category": "Motorsport",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-f1-uk.png"
+    },
+    {
+      "name": "TSN 1–5",
+      "type": "linear",
+      "region": "Canada",
+      "language": "English",
+      "sport_category": "Motorsport, Football & Wrestling",
+      "epg_id_hint": "TSN1.ca",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/tsn-1-ca.png"
+    },
+    {
+      "name": "DAZN F1",
+      "type": "linear",
+      "region": "Spain",
+      "language": "Spanish",
+      "sport_category": "Motorsport",
+      "epg_id_hint": "DAZNF1.es",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/spain/dazn-f1-4k-es.png"
+    },
+    {
+      "name": "Sky Sport F1 (IT & DE)",
+      "type": "linear",
+      "region": "Italy & Germany",
+      "language": "Italian/German",
+      "sport_category": "Motorsport",
+      "epg_id_hint": "SkySportF1.it",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/sky-sport/hd/sky-sport-f1-hd-de.png"
+    },
+    {
+      "name": "RTL",
+      "type": "linear",
+      "region": "Germany",
+      "language": "German",
+      "sport_category": "Motorsport, Football & Boxing",
+      "epg_id_hint": "RTL.de",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/rtl-hd-de.png"
+    },
+    {
+      "name": "Fox Sports 506",
+      "type": "linear",
+      "region": "Australia",
+      "language": "English",
+      "sport_category": "Motorsport, Boxing & Wrestling",
+      "epg_id_hint": "FoxSports506.au",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/fox-sports-506-au.png"
+    },
+    {
+      "name": "Kayo Sports",
+      "type": "streaming",
+      "region": "Australia",
+      "language": "English",
+      "sport_category": "Motorsport, Boxing & Wrestling",
+      "epg_id_hint": "FoxSports506.au",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/fox-sports-506-au.png"
+    }
+  ],
+  "Boxing": [
+    {
+      "name": "SuperSport Action",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Boxing & Combat",
+      "epg_id_hint": "SuperSportAction.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-action-za.png"
+    },
+    {
+      "name": "SuperSport Variety 1 / Extra",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Multi-Sport",
+      "epg_id_hint": "SuperSportVariety1.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-variety1-za.png"
+    },
+    {
+      "name": "Sky Sports Action / Arena",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Boxing & Multi-Sport",
+      "epg_id_hint": "SkySportsAction.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-action-uk.png"
+    },
+    {
+      "name": "Sky Sports Box Office",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Boxing PPV",
+      "epg_id_hint": "SkySportsBoxOffice.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-box-office-uk.png"
+    },
+    {
+      "name": "TNT Sports Box Office",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Boxing PPV",
+      "epg_id_hint": "TNTSportsBoxOffice.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/tnt-sports-box-office-uk.png"
+    },
+    {
+      "name": "DAZN Global / PPV",
+      "type": "streaming",
+      "region": "Global",
+      "language": "English/Spanish",
+      "sport_category": "Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/dazn-ca.png"
+    },
+    {
+      "name": "YouTube (Matchroom & Queensberry)",
+      "type": "streaming",
+      "region": "Global",
+      "language": "English",
+      "sport_category": "Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/misc/media/youtube.png"
+    }
+  ],
+  "Wrestling_WWE_AEW": [
+    {
+      "name": "SuperSport WWE",
+      "type": "linear",
+      "region": "Sub-Saharan Africa",
+      "language": "English",
+      "sport_category": "Wrestling",
+      "epg_id_hint": "SuperSportWWE.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/supersport-wwe-za.png"
+    },
+    {
+      "name": "Netflix Sports",
+      "type": "streaming",
+      "region": "Global",
+      "language": "Multi-language",
+      "sport_category": "Wrestling & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/international/netflix-int.png"
+    },
+    {
+      "name": "ITV4",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "sport_category": "Wrestling, Football & Boxing",
+      "epg_id_hint": "ITV4.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/hd/itv-4-hd-uk.png"
+    },
+    {
+      "name": "TBS",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Wrestling",
+      "epg_id_hint": "TBS.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/tbs-us.png"
+    },
+    {
+      "name": "TNT",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Wrestling",
+      "epg_id_hint": "TNT.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/tnt-hd-pl.png"
+    },
+    {
+      "name": "The CW",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "sport_category": "Wrestling",
+      "epg_id_hint": "CW.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/the-cw-us.png"
+    },
+    {
+      "name": "Max (B/R Sports)",
+      "type": "streaming",
+      "region": "USA & Latin America",
+      "language": "English/Spanish",
+      "sport_category": "Wrestling & Football",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b3/HBO_Max_%282025%29.svg/960px-HBO_Max_%282025%29.svg.png?utm_source=en.wikipedia.org&utm_campaign=api&utm_content=thumbnail"
+    },
+    {
+      "name": "TrillerTV / FITE+",
+      "type": "streaming",
+      "region": "Global",
+      "language": "English",
+      "sport_category": "Wrestling & Boxing",
+      "epg_id_hint": "API_Schedule_Only",
+      "logo_url": "https://www.google.com/s2/favicons?domain=trillertv.com&sz=128"
+    },
+    {
+      "name": "WWE Network",
+      "type": "streaming",
+      "region": "Select International",
+      "language": "English",
+      "sport_category": "Wrestling",
+      "epg_id_hint": "WWENetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/wwe-us.png"
+    }
+  ]
+}

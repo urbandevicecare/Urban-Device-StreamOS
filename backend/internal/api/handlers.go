@@ -1777,6 +1777,10 @@ func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	// Enrich public channels with tracked metadata/logos and merge free local Kenyan/African streams when missing
+	if offset == 0 {
+		channels = enrichAndInjectPublicTrackedChannels(channels, cat, q)
+	}
 	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
 	s.signPublicHTTPChannels(channels, allowNativeDirect)
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "channels": channels})
@@ -2821,4 +2825,281 @@ func (s *Server) HandleImageProxy(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(body)
 	}
+}
+
+func enrichAndInjectPublicTrackedChannels(channels []iptv.LiveChannelDTO, catFilter, query string) []iptv.LiveChannelDTO {
+	seenKey := make(map[string]bool, len(channels)*2)
+	for i := range channels {
+		ch := &channels[i]
+		nk := iptv.NormalizeChannelEPGKey(ch.Name)
+		if nk != "" {
+			seenKey[nk] = true
+		}
+		if sp, ok := iptv.MatchTrackedChannel(ch.Name, ch.ID); ok {
+			ch.Tracked = true
+			ch.TrackGroup = sp.PartGroup
+			ch.SportCategory = sp.SportCategory
+			ch.Region = sp.Region
+			if sp.UICategory != "" {
+				ch.Category = sp.UICategory
+			}
+			if ch.Description == "" {
+				ch.Description = sp.Description
+			}
+			if ch.NowDescription == "" {
+				ch.NowDescription = sp.Description
+			}
+			if ch.LogoURL == "" && sp.LogoURL != "" {
+				ch.LogoURL = sp.LogoURL
+			}
+			if sp.CanonicalKey != "" {
+				seenKey[sp.CanonicalKey] = true
+			}
+			if ch.PopularityScore < 200-sp.PriorityRank {
+				ch.PopularityScore = maxInt(110, 220-sp.PriorityRank)
+			}
+			ch.Popular = true
+		}
+	}
+
+	qLow := strings.ToLower(strings.TrimSpace(query))
+	now := time.Now().UTC()
+	for idx, src := range iptv.ListFreeLocalChannelSources() {
+		if seenKey[src.Canonical] {
+			continue
+		}
+		if catFilter != "" && !strings.EqualFold(catFilter, src.Category) {
+			continue
+		}
+		if qLow != "" && !strings.Contains(strings.ToLower(src.Name), qLow) && !strings.Contains(strings.ToLower(src.Region), qLow) {
+			continue
+		}
+		dto := iptv.LiveChannelDTO{
+			ID:              src.ID,
+			Name:            src.Name,
+			LogoText:        strings.ToUpper(src.Name[:min(3, len(src.Name))]),
+			LogoURL:         src.LogoURL,
+			LogoClass:       "ch-ps1",
+			Dot:             "green",
+			Active:          true,
+			Category:        src.Category,
+			Popular:         true,
+			Tracked:         true,
+			TrackGroup:      "Kenya_Local_And_PayTV",
+			Region:          src.Region,
+			Description:     src.Description,
+			NowDescription:  src.Description,
+			Number:          901 + idx,
+			StreamURL:       src.Primary.StreamURL,
+			SourceType:      src.Primary.SourceType,
+			PopularityScore: 210,
+		}
+		if slots := iptv.LookupPopularOnlineEPG(context.Background(), src.ID, src.Name, src.Category, src.LogoURL, now); len(slots) > 0 {
+			dto.HasLiveEpg = true
+			dto.NowPlaying = slots[0].Title
+			if slots[0].Description != "" {
+				dto.NowDescription = slots[0].Description
+			}
+			dto.NowEnd = slots[0].EndTime
+			dto.NowProgressPct = slots[0].ProgressPct
+			dto.NowIcon = slots[0].Backdrop
+			if len(slots) > 1 {
+				dto.NextUp = slots[1].Title
+			}
+		}
+		channels = append(channels, dto)
+	}
+	return channels
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// HandleLiveTVPopularUpcoming returns popular BARB Top 50, Nielsen Top 10, TVMaze Networks airings,
+// and major European Football / F1 / Boxing / Fights / Tennis / Wrestling events matched strictly
+// against the user's available playable channels.
+func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+	var candidates []iptv.ChannelMatchCandidate
+
+	// 1. Prefer connected user's Viu / SkyCast / IPTV curated live channels when signed in
+	if claims, ok := auth.ClaimsFromContext(ctx); ok && s.Pool != nil {
+		if payload, err := s.getConsolidatedUserIPTVCached(ctx, claims.UserID, allowNativeDirect, false); err == nil && len(payload.Live) > 0 {
+			slotsByID := make(map[string][]iptv.EPGSlotDTO, len(payload.EpgRows))
+			for _, row := range payload.EpgRows {
+				slotsByID[row.Channel.ID] = row.Slots
+			}
+			for _, ch := range payload.Live {
+				slots := slotsByID[ch.ID]
+				if len(slots) == 0 {
+					slots = iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.GroupTitle, ch.LogoURL, time.Now().UTC())
+				}
+				candidates = append(candidates, iptv.ChannelMatchCandidate{
+					ID:         ch.ID,
+					Name:       ch.Name,
+					Category:   ch.GroupTitle,
+					LogoURL:    ch.LogoURL,
+					StreamURL:  ch.StreamURL,
+					SourceType: ch.SourceType,
+					NowPlaying: ch.NowPlaying,
+					Tracked:    ch.Tracked,
+					TrackGroup: ch.TrackGroup,
+					Slots:      slots,
+				})
+			}
+		}
+	}
+
+	// 2. Fallback to public DB channels + free local stations if user isn't connected to private IPTV
+	if len(candidates) == 0 && s.Pool != nil {
+		if chs, err := iptv.ListChannelsWithSearch(ctx, s.Pool, "", "", "", 150, 0); err == nil {
+			chs = enrichAndInjectPublicTrackedChannels(chs, "", "")
+			s.signPublicHTTPChannels(chs, allowNativeDirect)
+			epgRows, _ := iptv.BuildEPG(ctx, s.Pool, "")
+			slotsByID := make(map[string][]iptv.EPGSlotDTO, len(epgRows))
+			for _, row := range epgRows {
+				slotsByID[row.Channel.ID] = row.Slots
+			}
+			for _, ch := range chs {
+				slots := slotsByID[ch.ID]
+				if len(slots) == 0 {
+					slots = iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.Category, ch.LogoURL, time.Now().UTC())
+				}
+				candidates = append(candidates, iptv.ChannelMatchCandidate{
+					ID:         ch.ID,
+					Name:       ch.Name,
+					Category:   ch.Category,
+					LogoURL:    ch.LogoURL,
+					StreamURL:  ch.StreamURL,
+					SourceType: ch.SourceType,
+					NowPlaying: ch.NowPlaying,
+					Tracked:    ch.Tracked,
+					TrackGroup: ch.TrackGroup,
+					Slots:      slots,
+				})
+			}
+		}
+	}
+
+	// Collect upcoming major European football fixtures (next 72h) alongside charts/OpenF1/TSDB
+	var extraSports []iptv.SportsUpcomingEntry
+	if s.SportsEngine != nil {
+		rep := s.SportsEngine.LoadReplays(ctx, false)
+		allFx := append([]sportsengine.MatchFixture(nil), rep.Fixtures...)
+		seenFx := make(map[string]bool, len(allFx))
+		for _, fx := range allFx {
+			seenFx[fx.ID] = true
+		}
+		for _, fx := range rep.UpcomingFixtures {
+			if !seenFx[fx.ID] {
+				seenFx[fx.ID] = true
+				allFx = append(allFx, fx)
+			}
+		}
+		for _, fx := range allFx {
+			prefKeys := preferredBroadcasterKeysForCompetition(fx.Competition)
+			badge := "FOOTBALL"
+			if fx.IsEPL {
+				badge = "EPL"
+			} else if fx.IsUCL {
+				badge = "UCL"
+			}
+			score := 132
+			if fx.IsLive {
+				score = 160
+			} else if fx.IsEPL || fx.IsUCL {
+				score = 144
+			}
+			extraSports = append(extraSports, iptv.SportsUpcomingEntry{
+				ID:            fx.ID,
+				Title:         fx.Title,
+				SportKind:     "European Football",
+				Competition:   fx.Competition,
+				Badge:         badge,
+				StartTime:     fx.KickoffISO,
+				TimeLabel:     fx.StatusText,
+				IsLiveNow:     fx.IsLive,
+				Description:   fmt.Sprintf("%s • %s", fx.Competition, fx.StatusText),
+				PosterURL:     firstNonEmptyString(fx.CoverURL, fx.HomeLogo, fx.CompetitionLogo),
+				PreferredKeys: prefKeys,
+				Score:         score,
+			})
+		}
+	}
+
+	snap := iptv.GetChartsAndSportsSnapshot(ctx)
+	items := iptv.MatchChartsAndSportsToChannels(candidates, snap, extraSports, time.Now().UTC())
+	if items == nil {
+		items = []iptv.LivePopularUpcomingDTO{}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
+func preferredBroadcasterKeysForCompetition(comp string) []string {
+	low := strings.ToLower(comp)
+	switch {
+	case strings.Contains(low, "premier league"):
+		return []string{"supersportpremierleague", "skysportspremierleague", "skysportsmainevent", "tntsports1", "nbc", "usanetwork", "supersportgrandstand", "canalplusfoot", "optussport1"}
+	case strings.Contains(low, "champions league") || strings.Contains(low, "europa"):
+		return []string{"tntsports1", "tntsports2", "supersportfootballplus", "supersportpremierleague", "cbssportsnetwork", "tudn", "movistarligadecampeones", "beinsports1", "canalplus"}
+	case strings.Contains(low, "la liga"):
+		return []string{"supersportlaliga", "espn", "espn2", "espnplus", "movistarlaliga", "premiersports1", "beinsports1", "dazn1"}
+	case strings.Contains(low, "bundesliga"):
+		return []string{"skysportbundesliga", "espn", "espn2", "skysportsfootball", "supersportfootball", "dazn1", "sat1", "beinsports1"}
+	case strings.Contains(low, "serie a"):
+		return []string{"tntsports1", "skysportcalcio", "cbssportsnetwork", "supersportfootball", "dazn1", "beinsports1"}
+	case strings.Contains(low, "ligue 1"):
+		return []string{"beinsports", "beinsports1", "tntsports2", "canalplusfoot", "supersportfootball"}
+	default:
+		return []string{"supersportfootball", "skysportsfootball", "tntsports1", "espn", "fs1", "beinsports1"}
+	}
+}
+
+func (s *Server) HandleAdminListTrackedChannels(w http.ResponseWriter, r *http.Request) {
+	list, err := iptv.ListTrackedChannelsDB(r.Context(), s.Pool)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "channels": list})
+}
+
+func (s *Server) HandleAdminUpsertTrackedChannel(w http.ResponseWriter, r *http.Request) {
+	var spec iptv.TrackedChannelSpec
+	if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	if strings.TrimSpace(spec.Name) == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_name"})
+		return
+	}
+	saved, err := iptv.UpsertTrackedChannelDB(r.Context(), s.Pool, spec)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "channel": saved})
+}
+
+func (s *Server) HandleAdminDeleteTrackedChannel(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+		return
+	}
+	if s.Pool != nil {
+		_, _ = s.Pool.Exec(r.Context(), `DELETE FROM tracked_channels WHERE id = $1`, id)
+		if list, err := iptv.ListTrackedChannelsDB(r.Context(), s.Pool); err == nil {
+			iptv.RefreshTrackedRegistryInMemory(list)
+		}
+	}
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

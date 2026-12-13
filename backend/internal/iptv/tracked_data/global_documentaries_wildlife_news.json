@@ -1,0 +1,222 @@
+{
+  "Documentaries_And_Wildlife": [
+    {
+      "name": "National Geographic",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Science, History & Exploration",
+      "epg_id_hint": "NationalGeographic.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/national-geographic-au.png"
+    },
+    {
+      "name": "Nat Geo Wild",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Wildlife & Nature",
+      "epg_id_hint": "NatGeoWild.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/nat-geo-wild-hd-de.png"
+    },
+    {
+      "name": "Discovery Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Science, Survival & Engineering",
+      "epg_id_hint": "DiscoveryChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/discovery-channel-au.png"
+    },
+    {
+      "name": "Discovery Science",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Space, Tech & Science",
+      "epg_id_hint": "ScienceChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/discovery-science-ca.png"
+    },
+    {
+      "name": "Animal Planet",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Wildlife & Animal Documentaries",
+      "epg_id_hint": "AnimalPlanet.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/animal-planet-au.png"
+    },
+    {
+      "name": "BBC Earth",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Natural History & Wildlife",
+      "epg_id_hint": "BBCEarth.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/bbc-earth-au.png"
+    },
+    {
+      "name": "History Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Historical Documentaries & Series",
+      "epg_id_hint": "History.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/history-channel-au.png"
+    },
+    {
+      "name": "Investigation Discovery (ID)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "True Crime Documentaries",
+      "epg_id_hint": "InvestigationDiscovery.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/investigation-discovery-ca.png"
+    },
+    {
+      "name": "Smithsonian Channel",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "History, Aviation & Nature",
+      "epg_id_hint": "SmithsonianChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/smithsonian-channel-ca.png"
+    },
+    {
+      "name": "Love Nature",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "4K Wildlife & Nature",
+      "epg_id_hint": "LoveNature.ca",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/love-nature-4k-ca.png"
+    },
+    {
+      "name": "Curiosity Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Science & Civilization",
+      "epg_id_hint": "CuriosityChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/curiosity-channel-de.png"
+    },
+    {
+      "name": "Travel Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Travel & Culture",
+      "epg_id_hint": "TravelChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/travel-channel-uk.png"
+    }
+  ],
+  "Global_News": [
+    {
+      "name": "BBC News (World)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "International News",
+      "epg_id_hint": "BBCNews.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-news-uk.png"
+    },
+    {
+      "name": "CNN International",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "International News",
+      "epg_id_hint": "CNNInternational.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/cnn-us.png"
+    },
+    {
+      "name": "Al Jazeera English",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "International News & Documentaries",
+      "epg_id_hint": "AlJazeeraEnglish.qa",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/aljazeera-uk.png"
+    },
+    {
+      "name": "Sky News",
+      "type": "linear",
+      "region": "UK & Global",
+      "language": "English",
+      "category": "Breaking News",
+      "epg_id_hint": "SkyNews.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/sky-news-au.png"
+    },
+    {
+      "name": "France 24 (English)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "International News",
+      "epg_id_hint": "France24English.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/france-24-fr.png"
+    },
+    {
+      "name": "DW (Deutsche Welle)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "European & Global News",
+      "epg_id_hint": "DWEnglish.de",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/dw-de.png"
+    },
+    {
+      "name": "Euronews",
+      "type": "linear",
+      "region": "Europe & Global",
+      "language": "English",
+      "category": "European News",
+      "epg_id_hint": "EuronewsEnglish.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/euro-news-ca.png"
+    },
+    {
+      "name": "Bloomberg Television",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Business & Financial News",
+      "epg_id_hint": "BloombergTV.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/bloomberg-television-us.png"
+    },
+    {
+      "name": "CNBC",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Markets & Business News",
+      "epg_id_hint": "CNBC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/cnbc-us.png"
+    },
+    {
+      "name": "Fox News Channel",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "US News & Commentary",
+      "epg_id_hint": "FoxNews.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/fox-sports-news-au.png"
+    },
+    {
+      "name": "MSNBC",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "US News & Politics",
+      "epg_id_hint": "MSNBC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/msnbc-alt-us.png"
+    },
+    {
+      "name": "CGTN / NHK World-Japan",
+      "type": "linear",
+      "region": "Asia & Global",
+      "language": "English",
+      "category": "Asian & International News",
+      "epg_id_hint": "NHKWorldJapan.jp",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/CC9.png"
+    }
+  ]
+}

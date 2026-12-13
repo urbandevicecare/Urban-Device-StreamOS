@@ -26,7 +26,7 @@ export interface UserIPTVSourceHealthDTO {
 export interface PrivateIPTVMirrorDTO {
   label: string
   streamUrl: string
-  sourceType: 'hls' | 'direct_url' | 'video'
+  sourceType: 'hls' | 'direct_url' | 'video' | 'iframe'
 }
 
 export interface PrivateIPTVItemDTO {
@@ -37,12 +37,16 @@ export interface PrivateIPTVItemDTO {
   backdrop?: string
   description?: string
   streamUrl: string
-  sourceType: 'hls' | 'direct_url' | 'video'
+  sourceType: 'hls' | 'direct_url' | 'video' | 'iframe'
   kind: 'live' | 'vod'
   format?: 'movie' | 'series' | string
   provider?: string
   popular?: boolean
   popularityScore?: number
+  tracked?: boolean
+  trackGroup?: string
+  sportCategory?: string
+  region?: string
   nowPlaying?: string
   nowDescription?: string
   nowIcon?: string
@@ -232,6 +236,11 @@ export interface LiveChannelDTO extends ChannelItem {
   streamUrl?: string
   sourceType?: 'hls' | 'iframe' | 'direct_url'
   popularityScore?: number
+  tracked?: boolean
+  trackGroup?: string
+  sportCategory?: string
+  region?: string
+  description?: string
   hasLiveEpg?: boolean
   nowStart?: string
   nowEnd?: string
@@ -240,6 +249,28 @@ export interface LiveChannelDTO extends ChannelItem {
   nowIcon?: string
   nextStart?: string
   mirrors?: Array<{ label: string; streamUrl: string; sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe' }>
+}
+
+export interface LivePopularUpcomingItemDTO {
+  id: string
+  title: string
+  subtitle: string
+  category: string
+  sourceBadge: string
+  sourceKind: 'barb' | 'nielsen' | 'tvmaze' | 'sports'
+  channelId: string
+  channelName: string
+  channelLogoUrl?: string
+  streamUrl?: string
+  sourceType?: string
+  startTime?: string
+  endTime?: string
+  timeLabel: string
+  isLiveNow: boolean
+  description?: string
+  backdrop?: string
+  ambient?: string
+  popularity: number
 }
 
 export interface EpgSlotDTO {
@@ -737,6 +768,8 @@ export const ApiClient = {
       `/api/v1/livetv/channels?q=${encodeURIComponent(q)}&limit=${limit}&offset=0`,
     ),
   getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
+  getLivePopularUpcoming: () =>
+    apiFetch<{ ok: boolean; items: LivePopularUpcomingItemDTO[] }>('/api/v1/livetv/popular-upcoming'),
   getLiveEPGBatch: (channelIds: string[]) =>
     apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>(
       `/api/v1/livetv/epg?channelIds=${encodeURIComponent(channelIds.slice(0, 30).join(','))}`,

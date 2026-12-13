@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
-import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
+import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
@@ -33,6 +33,7 @@ interface LiveTvViewProps {
   allChannels: ChannelItem[]
   liveChannels?: LiveChannelDTO[]
   liveEpgRows?: EpgRowDTO[]
+  popularUpcomingItems?: LivePopularUpcomingItemDTO[]
   pinnedChannelIds?: string[]
   matchFixtures?: MatchFixtureDTO[]
   guidePrograms: TvGuideProgram[]
@@ -45,7 +46,7 @@ interface LiveTvViewProps {
   onHoverAmbient: (color: string) => void
 }
 
-type HuluLiveTab = 'all' | 'recent' | 'News' | 'Sports' | 'Kids' | 'Movies' | 'Entertainment' | 'Documentary'
+type HuluLiveTab = 'all' | 'recent' | 'News' | 'Sports' | 'Kids' | 'Movies' | 'Entertainment' | 'Documentary' | 'Music'
 
 interface LiveSpotlightSlide {
   id: string
@@ -75,11 +76,13 @@ const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
   { key: 'Movies', label: 'MOVIES' },
   { key: 'Entertainment', label: 'ENTERTAINMENT' },
   { key: 'Documentary', label: 'DOCUMENTARY' },
+  { key: 'Music', label: 'MUSIC' },
 ]
 
 export default function LiveTvView({
   liveChannels = [],
   liveEpgRows = [],
+  popularUpcomingItems = [],
   pinnedChannelIds = [],
   matchFixtures = [],
   profile,
@@ -355,14 +358,33 @@ export default function LiveTvView({
     }),
   )
 
-  const orderedPrograms = rankProgramsByTaste(liveGuideFromEpg, profile)
-    .filter((p) => {
+  const matchedChannelIdSet = useMemo(() => new Set(effectiveChannels.map((c) => c.id)), [effectiveChannels])
+
+  const filteredPopularUpcoming = useMemo(() => {
+    const valid = popularUpcomingItems.filter((item) => item.channelId && matchedChannelIdSet.has(item.channelId))
+    return valid.filter((item) => {
       if (activeTab === 'all') return true
-      if (activeTab === 'recent') return Boolean(p.isLiveNow)
-      return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
-        p.channelName.toLowerCase().includes(activeTab.toLowerCase())
+      if (activeTab === 'recent') return Boolean(item.isLiveNow)
+      return (item.category ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
+        (item.channelName ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
+        (item.sourceBadge ?? '').toLowerCase().includes(activeTab.toLowerCase())
     })
-    .slice(0, isTvEnv ? 16 : 60)
+  }, [popularUpcomingItems, matchedChannelIdSet, activeTab])
+
+  const orderedPrograms = useMemo(() => {
+    const seenPop = new Set(
+      filteredPopularUpcoming.map((item) => `${item.channelId}:${item.title.toLowerCase().trim()}`),
+    )
+    return rankProgramsByTaste(liveGuideFromEpg, profile)
+      .filter((p) => !seenPop.has(`${p.channelId}:${p.title.toLowerCase().trim()}`))
+      .filter((p) => {
+        if (activeTab === 'all') return true
+        if (activeTab === 'recent') return Boolean(p.isLiveNow)
+        return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
+          p.channelName.toLowerCase().includes(activeTab.toLowerCase())
+      })
+      .slice(0, isTvEnv ? 16 : 60)
+  }, [filteredPopularUpcoming, liveGuideFromEpg, profile, activeTab, isTvEnv])
 
   const directoryPool = useMemo(() => {
     const filtered = effectiveChannels.filter((ch) => {
@@ -748,8 +770,8 @@ export default function LiveTvView({
         </div>
       </section>
 
-      {/* 4. Merged Live Matches & Active Broadcast Highlights */}
-      {(activeFixtures.length > 0 || primarySportsCards.length > 0 || orderedPrograms.length > 0) && (
+      {/* 4. Live & Upcoming Today (BARB Top 50, Nielsen Top 10, TVMaze Networks + Football, Fights, Tennis, Boxing, F1 matched to Available Channels) */}
+      {(filteredPopularUpcoming.length > 0 || activeFixtures.length > 0 || primarySportsCards.length > 0 || orderedPrograms.length > 0) && (
         <section class="content-section">
           <div class="section-header">
             <div>
@@ -759,6 +781,98 @@ export default function LiveTvView({
           </div>
           <div class="row-carousel">
             <div ref={horizTrackRef} class="row-track">
+              {filteredPopularUpcoming.map((item) => {
+                const matchedCh = effectiveChannels.find((c) => c.id === item.channelId)
+                const chLogo = item.channelLogoUrl || matchedCh?.logoUrl || ''
+                const bgArt = item.backdrop || matchedCh?.nowIcon || chLogo || ''
+                const logoText = matchedCh?.logoText || item.channelName.slice(0, 3).toUpperCase()
+                const logoClass = matchedCh?.logoClass || 'c-blue'
+                return (
+                  <button
+                    key={`pop-up-${item.id}`}
+                    type="button"
+                    tabIndex={0}
+                    class="guide-card live-merged-guide interactive-card"
+                    onMouseEnter={() => {
+                      if (matchedCh) {
+                        highlightStation(
+                          buildChannelSpotlightSlide(matchedCh, {
+                            id: item.id,
+                            title: item.title,
+                            description: item.description || item.subtitle,
+                            category: item.category,
+                            startOffsetMins: 0,
+                            durationMins: 60,
+                            startTime: item.startTime || new Date(windowStartMs).toISOString(),
+                            endTime: item.endTime || new Date(windowStartMs + 60 * 60000).toISOString(),
+                            progressPct: matchedCh.nowProgressPct ?? 35,
+                            isLiveNow: item.isLiveNow,
+                            backdrop: bgArt,
+                            ambient: item.ambient || 'rgba(56, 102, 184, 0.28)',
+                          }),
+                        )
+                      } else if (item.ambient) {
+                        onHoverAmbient(item.ambient)
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      onHoverAmbient('')
+                      heroSpotlight.resume()
+                    }}
+                    onFocus={() => {
+                      if (matchedCh) {
+                        highlightStation(buildChannelSpotlightSlide(matchedCh, findPrimarySlotForChannel(matchedCh.id)))
+                      }
+                    }}
+                    onClick={() => openStation(item.channelId, item.channelName, item.title, bgArt)}
+                  >
+                    <div class={`guide-card-bg${bgArt ? '' : ' no-art'}`}>
+                      {bgArt && (
+                        <img
+                          src={sanitizeImageUrl(bgArt)}
+                          alt={item.title}
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      )}
+                      <div class="guide-card-scrim" />
+                    </div>
+                    <div class="guide-card-body">
+                      <div class="guide-card-top">
+                        <span class={`guide-time-pill${item.isLiveNow ? ' live' : ''}`}>
+                          {item.isLiveNow ? '● ON NOW' : item.timeLabel}
+                        </span>
+                        <span class="guide-cat-pill">{item.sourceBadge}</span>
+                      </div>
+                      <div class="guide-card-bottom">
+                        <div class="guide-station-row">
+                          {chLogo ? (
+                            <img
+                              src={sanitizeImageUrl(chLogo)}
+                              alt={item.channelName}
+                              class="ch-logo mini-logo"
+                              loading="lazy"
+                              decoding="async"
+                              style="object-fit:contain;background:rgba(8,14,26,0.72);padding:2px;"
+                              onError={(e: Event) => {
+                                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                              }}
+                            />
+                          ) : (
+                            <span class={`ch-logo mini-logo ${logoClass}`}>{logoText}</span>
+                          )}
+                          <span class="guide-station-name">{item.channelName}</span>
+                        </div>
+                        <div class="guide-program-title">{item.title}</div>
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
               {activeFixtures.map((fx, idx) => (
                 <MatchPosterCard
                   key={`fx-livetv-${fx.id}`}

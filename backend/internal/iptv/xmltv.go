@@ -26,6 +26,16 @@ var DefaultXMLTVFeeds = []string{
 	"https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_FR1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_DE1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_ES1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_IT1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_PT1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_NL1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_GR1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_RO1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_SE1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_BEIN1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PLEX1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_IN4.xml.gz",
@@ -51,7 +61,7 @@ type epgProgramRecord struct {
 
 var (
 	resTagRe       = regexp.MustCompile(`\(\d{3,4}p\)|\[[^\]]+\]|\{[^}]+\}`)
-	prefixRegionRe = regexp.MustCompile(`^(?:uk|us|usa|gb|ca|au|nz|ke|za|af|afr|eu|fr|de|es|it|nl|in|pl|tr|dstv|gotv|viu|sky|raw|vip|hd|fhd|uhd|4k)\s*(?::|\||-|┃|—|–|/)\s*`)
+	prefixRegionRe = regexp.MustCompile(`^(?:uk|us|usa|gb|ca|au|nz|ke|za|af|afr|africa|global|intl|int|world|mena|latam|asia|eu|fr|de|es|it|nl|in|pl|tr|dstv|gotv|viu|sky|raw|vip|hd|fhd|uhd|4k)\s*(?::|\||-|┃|—|–|/)\s*`)
 	nonAlnumRe     = regexp.MustCompile(`[^a-z0-9]+`)
 	stopTokenRe    = regexp.MustCompile(`\b(hd|sd|fhd|uhd|4k|8k|hevc|h265|60fps|50fps|raw|vip|bak|backup|usa|us|uk|gb|au|ca|nz|ke|za|af|pl|in|eu|eng|english|united states|australia|north america|south asia|london|meridian|granada|yorkshire|midlands|scotland|wales|sydney|melbourne|west|east|pacific|central|mountain|turkiye|us2|plex|tv|channel|network|feed|digital)\b`)
 )
@@ -104,6 +114,7 @@ var channelAliases = map[string]string{
 	"aetv":                    "ae",
 	"nationalgeographic":      "natgeo",
 	"natgeotv":                "natgeo",
+	"nationalgeographicwild":  "natgeowild",
 	"thehistorychannel":       "history",
 	"historychannel":          "history",
 	"usanetwork":              "usa",
@@ -391,8 +402,9 @@ func parseXMLTVTime(raw string) (time.Time, error) {
 }
 
 type xmltvChannelElem struct {
-	ID           string   `xml:"id,attr"`
-	DisplayNames []string `xml:"display-name"`
+	ID           string      `xml:"id,attr"`
+	DisplayNames []string    `xml:"display-name"`
+	Icons        []xmltvIcon `xml:"icon"`
 }
 
 type xmltvText struct {
@@ -441,6 +453,13 @@ func ParseXMLTVStream(
 			var ch xmltvChannelElem
 			if err := dec.DecodeElement(&ch, &se); err != nil {
 				continue
+			}
+			chLogo := ""
+			if len(ch.Icons) > 0 {
+				chLogo = strings.TrimSpace(ch.Icons[0].Src)
+			}
+			if chLogo != "" {
+				RecordDiscoveredChannelLogo(chLogo, append([]string{ch.ID}, ch.DisplayNames...)...)
 			}
 			if ids := matchChannel(ch.ID, ch.DisplayNames); len(ids) > 0 {
 				matchedMap[ch.ID] = ids
@@ -574,15 +593,29 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 				}
 			}
 		}
+		seenHit := make(map[string]bool)
+		addHit := func(id string) {
+			if id != "" && !seenHit[id] {
+				seenHit[id] = true
+				hits = append(hits, id)
+			}
+		}
 		if pk := resolvePopularEPGKeyCandidate(base); pk != "" {
-			hits = append(hits, "pop:"+pk)
-		} else {
-			for _, dn := range displayNames {
-				if pk := resolvePopularEPGKeyCandidate(dn); pk != "" {
-					hits = append(hits, "pop:"+pk)
-					break
+			addHit("pop:" + pk)
+		}
+		for _, dn := range displayNames {
+			if pk := resolvePopularEPGKeyCandidate(dn); pk != "" {
+				addHit("pop:" + pk)
+			}
+			if sp, ok := MatchTrackedChannel(dn, base); ok && sp.CanonicalKey != "" {
+				addHit("pop:" + sp.CanonicalKey)
+				if sp.HintBase != "" && sp.HintBase != sp.CanonicalKey {
+					addHit("pop:" + sp.HintBase)
 				}
 			}
+		}
+		if sp, ok := MatchTrackedChannel(base, base); ok && sp.CanonicalKey != "" {
+			addHit("pop:" + sp.CanonicalKey)
 		}
 		return hits
 	}
@@ -598,11 +631,14 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 
 	var tvGuideUKE, tvGuideUSE, radioTimesE, tvMazeE []guideScheduleEntry
 
+	feedSem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
 	for feedIdx, feedURL := range DefaultXMLTVFeeds {
 		wg.Add(1)
 		go func(idx int, u string) {
 			defer wg.Done()
+			feedSem <- struct{}{}
+			defer func() { <-feedSem }()
 			reqCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
@@ -650,7 +686,13 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 		wantKeys[k] = true
 	}
 
-	wg.Add(4)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		gCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		RefreshFreeLocalStreamsFromWild(gCtx, client)
+	}()
 	go func() {
 		defer wg.Done()
 		gCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -790,6 +832,7 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 		popularEPGUpdatedAt = time.Now().UTC()
 		popularEPGMu.Unlock()
 	}
+	BackfillTrackedChannelLogos(ctx, pool)
 
 	if pool == nil {
 		return &EPGSyncReport{

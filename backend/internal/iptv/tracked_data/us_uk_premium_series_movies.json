@@ -1,0 +1,285 @@
+{
+  "US_Premium_And_Cable": [
+    {
+      "name": "HBO",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Prestige Series & Movies",
+      "epg_id_hint": "HBO.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/hbo-hd-pl.png"
+    },
+    {
+      "name": "HBO 2 / Hits / Signature",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Movies & Series",
+      "epg_id_hint": "HBO2.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/hbo-2-ca.png"
+    },
+    {
+      "name": "Paramount+ with Showtime",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Series & Movies",
+      "epg_id_hint": "Showtime.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/paramount-plus-with-showtime-us.png"
+    },
+    {
+      "name": "Starz",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Series & Movies",
+      "epg_id_hint": "Starz.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/starz-uk.png"
+    },
+    {
+      "name": "MGM+",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Series & Movies",
+      "epg_id_hint": "MGMPlus.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/mgm-plus-us.png"
+    },
+    {
+      "name": "AMC",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Drama Series & Movies",
+      "epg_id_hint": "AMC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/portugal/amc-hd-pt.png"
+    },
+    {
+      "name": "FX",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Drama & Comedy Series",
+      "epg_id_hint": "FX.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/greece/fx-gr.png"
+    },
+    {
+      "name": "FXX",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Comedy Series & Movies",
+      "epg_id_hint": "FXX.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/fxx-us.png"
+    },
+    {
+      "name": "FXM (FX Movie Channel)",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Movies",
+      "epg_id_hint": "FXM.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/argentina/fxm-ar.png"
+    },
+    {
+      "name": "Cinemax",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Action Movies",
+      "epg_id_hint": "Cinemax.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/cinemax-hd-pl.png"
+    },
+    {
+      "name": "Paramount Network",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Drama Series & Movies",
+      "epg_id_hint": "ParamountNetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/italy/paramount-network-it.png"
+    },
+    {
+      "name": "Syfy",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Sci-Fi Series & Movies",
+      "epg_id_hint": "Syfy.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/syfy-hd-de.png"
+    },
+    {
+      "name": "Comedy Central",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Comedy Series",
+      "epg_id_hint": "ComedyCentral.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/comedy-central-de.png"
+    },
+    {
+      "name": "TCM (Turner Classic Movies)",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Classic Movies",
+      "epg_id_hint": "TCM.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/spain/tcm-es.png"
+    },
+    {
+      "name": "Hallmark Channel",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "Romance & Family Movies",
+      "epg_id_hint": "HallmarkChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/hallmark-channel-us.png"
+    },
+    {
+      "name": "ABC",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "US Broadcast Series, News & Sports",
+      "epg_id_hint": "ABC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/abc-au.png"
+    },
+    {
+      "name": "CBS",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "US Broadcast Series, News & Sports",
+      "epg_id_hint": "CBS.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/cbs-sports-network-us.png"
+    },
+    {
+      "name": "FOX",
+      "type": "linear",
+      "region": "USA",
+      "language": "English",
+      "category": "US Broadcast Series & Sports",
+      "epg_id_hint": "FOX.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/fox-de.png"
+    }
+  ],
+  "UK_Flagship_And_Cinema": [
+    {
+      "name": "Sky Atlantic",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Prestige Drama Series",
+      "epg_id_hint": "SkyAtlantic.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/sky-atlantic-hd-de.png"
+    },
+    {
+      "name": "Sky Max",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Entertainment & Series",
+      "epg_id_hint": "SkyMax.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/hd/sky-max-hd-uk.png"
+    },
+    {
+      "name": "Sky Showcase",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Flagship Series & Movies",
+      "epg_id_hint": "SkyShowcase.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/sky-showcase-hd-de.png"
+    },
+    {
+      "name": "Sky Sci-Fi",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Sci-Fi & Fantasy Series",
+      "epg_id_hint": "SkySciFi.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/sky-sci-fi-de.png"
+    },
+    {
+      "name": "Sky Cinema Premiere",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "New Release Movies",
+      "epg_id_hint": "SkyCinemaPremiere.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/sky-cinema-premiere-hd-de.png"
+    },
+    {
+      "name": "Sky Cinema Hits / Select",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Blockbuster Movies",
+      "epg_id_hint": "SkyCinemaHits.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/hd/sky-cinema-hits-hd-uk.png"
+    },
+    {
+      "name": "Sky Cinema Action / Thriller",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Genre Movies",
+      "epg_id_hint": "SkyCinemaAction.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/hd/sky-cinema-action-hd-de.png"
+    },
+    {
+      "name": "BBC One",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "British Drama & Entertainment",
+      "epg_id_hint": "BBCOne.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-one-uk.png"
+    },
+    {
+      "name": "BBC Two",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "British Drama & Documentary",
+      "epg_id_hint": "BBCTwo.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/bbc-two-uk.png"
+    },
+    {
+      "name": "ITV1",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "British Drama & Entertainment",
+      "epg_id_hint": "ITV1.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/hd/itv-1-hd-uk.png"
+    },
+    {
+      "name": "Channel 4",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Series, Comedy & Film",
+      "epg_id_hint": "Channel4.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/channel-4-uk.png"
+    },
+    {
+      "name": "Film4",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "Movies",
+      "epg_id_hint": "Film4.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/film-4-plus-uk.png"
+    },
+    {
+      "name": "E4",
+      "type": "linear",
+      "region": "UK & Ireland",
+      "language": "English",
+      "category": "US & UK Sitcoms/Series",
+      "epg_id_hint": "E4.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/e-4-plus-uk.png"
+    }
+  ]
+}

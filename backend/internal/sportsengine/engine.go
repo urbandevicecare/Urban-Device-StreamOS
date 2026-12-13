@@ -108,8 +108,9 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	var (
 		primaryItems []MatchReplay
 		backupItems  []MatchReplay
-		fixtures     []MatchFixture
-		crests       = make(map[string]TeamCrests, 128)
+		fixtures         []MatchFixture
+		upcomingFixtures []MatchFixture
+		crests           = make(map[string]TeamCrests, 128)
 		highlights   []MatchHighlight
 		primaryErr   error
 		backupErr    error
@@ -211,10 +212,12 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 				return
 			}
 			parsed, cr := ParseCamelHomeMatchJSON(raw, now)
+			upParsed, _ := ParseCamelHomeMatchJSONWithWindow(raw, now, 72*3600)
 			mergeCrests(cr)
-			if len(parsed) > 0 {
+			if len(parsed) > 0 || len(upParsed) > 0 {
 				fxMu.Lock()
 				fixtures = append(fixtures, parsed...)
+				upcomingFixtures = append(upcomingFixtures, upParsed...)
 				fxMu.Unlock()
 			}
 		}()
@@ -229,10 +232,12 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 					return
 				}
 				parsed, cr := ParseCamelLeagueSSRHTML(raw, comp, now)
+				upParsed, _ := ParseCamelLeagueSSRHTMLWithWindow(raw, comp, now, 72*3600)
 				mergeCrests(cr)
-				if len(parsed) > 0 {
+				if len(parsed) > 0 || len(upParsed) > 0 {
 					fxMu.Lock()
 					fixtures = append(fixtures, parsed...)
+					upcomingFixtures = append(upcomingFixtures, upParsed...)
 					fxMu.Unlock()
 				}
 			}(lp.URL, lp.Comp)
@@ -288,6 +293,7 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 
 	merged := MergeAndRankReplays(primaryItems, backupItems)
 	fixtures = dedupeAndRankFixtures(fixtures)
+	upcomingFixtures = dedupeAndRankFixtures(upcomingFixtures)
 	enrichReplaysAndHighlights(merged, highlights, crests)
 	highlights = dedupeAndRankHighlights(highlights)
 
@@ -345,10 +351,11 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 	})
 
 	res := ReplaysResponse{
-		Ok:         true,
-		Replays:    merged,
-		Highlights: highlights,
-		Fixtures:   fixtures,
+		Ok:               true,
+		Replays:          merged,
+		Highlights:       highlights,
+		Fixtures:         fixtures,
+		UpcomingFixtures: upcomingFixtures,
 		Leagues:    leagues,
 		Source:     source,
 		UpdatedAt:  now.Format(time.RFC3339),

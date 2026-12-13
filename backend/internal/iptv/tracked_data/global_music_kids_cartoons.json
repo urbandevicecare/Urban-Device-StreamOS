@@ -1,0 +1,231 @@
+{
+  "Music": [
+    {
+      "name": "MTV",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Music & Youth Entertainment",
+      "epg_id_hint": "MTV.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/mtv-au.png"
+    },
+    {
+      "name": "MTV Live",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Live Concerts & Music Videos",
+      "epg_id_hint": "MTVLive.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/netherlands/mtv-live-hd-nl.png"
+    },
+    {
+      "name": "MTV 80s / 90s / 00s",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Decade Music Hits",
+      "epg_id_hint": "MTV90s.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/mtv-80s-uk.png"
+    },
+    {
+      "name": "BET",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Hip-Hop, R&B & Urban Culture",
+      "epg_id_hint": "BET.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/bet-fr.png"
+    },
+    {
+      "name": "Trace Urban",
+      "type": "linear",
+      "region": "Global",
+      "language": "English/French",
+      "category": "Afrobeats, Hip-Hop & R&B",
+      "epg_id_hint": "TraceUrban.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/trace-urban-fr.png"
+    },
+    {
+      "name": "Trace Mziki / Africa",
+      "type": "linear",
+      "region": "Pan-African & Global",
+      "language": "Swahili/English",
+      "category": "East African & Afropop Hits",
+      "epg_id_hint": "TraceMziki.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/trace-urban-fr.png"
+    },
+    {
+      "name": "Channel O",
+      "type": "linear",
+      "region": "Pan-African",
+      "language": "English",
+      "category": "African Music Videos",
+      "epg_id_hint": "ChannelO.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/south-africa/channel-o-za.png"
+    },
+    {
+      "name": "VH1",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Pop Music & Reality",
+      "epg_id_hint": "VH1.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/vh1-uk.png"
+    },
+    {
+      "name": "CMT (Country Music Television)",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "Country Music",
+      "epg_id_hint": "CMT.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/cmt-au.png"
+    },
+    {
+      "name": "Mezzo / Mezzo Live",
+      "type": "linear",
+      "region": "Global",
+      "language": "French/English",
+      "category": "Classical, Opera & Jazz",
+      "epg_id_hint": "Mezzo.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/mezzo-fr.png"
+    },
+    {
+      "name": "Stingray iConcerts / DJAZZ",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Live Concerts & Jazz",
+      "epg_id_hint": "StingrayiConcerts.ca",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/spain/stingray-iconcerts-es.png"
+    }
+  ],
+  "Cartoons_And_Kids": [
+    {
+      "name": "Cartoon Network",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Animated Series & Cartoons",
+      "epg_id_hint": "CartoonNetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/cartoon-network-au.png"
+    },
+    {
+      "name": "Nickelodeon",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Cartoons & Kids Sitcoms",
+      "epg_id_hint": "Nickelodeon.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/nickelodeon-au.png"
+    },
+    {
+      "name": "Nick Jr.",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Preschool Cartoons",
+      "epg_id_hint": "NickJr.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/nick-jr-au.png"
+    },
+    {
+      "name": "Nicktoons",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "24/7 Animation",
+      "epg_id_hint": "Nicktoons.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/nick-toons-de.png"
+    },
+    {
+      "name": "Disney Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Kids Series & Animated Movies",
+      "epg_id_hint": "DisneyChannel.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/disney-channel-au.png"
+    },
+    {
+      "name": "Disney Junior",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Preschool Animation",
+      "epg_id_hint": "DisneyJunior.us",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/DPH.png"
+    },
+    {
+      "name": "Disney XD",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Action Cartoons & Gaming",
+      "epg_id_hint": "DisneyXD.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/disney-xd-ca.png"
+    },
+    {
+      "name": "Boomerang / Cartoonito",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Classic & Preschool Cartoons",
+      "epg_id_hint": "Boomerang.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/boomerang-au.png"
+    },
+    {
+      "name": "CBeebies",
+      "type": "linear",
+      "region": "UK & Global",
+      "language": "English",
+      "category": "Educational Preschool",
+      "epg_id_hint": "CBeebies.uk",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/CBB.png"
+    },
+    {
+      "name": "CBBC",
+      "type": "linear",
+      "region": "UK & Global",
+      "language": "English",
+      "category": "Kids Drama & Cartoons",
+      "epg_id_hint": "CBBC.uk",
+      "logo_url": "https://images.production.immediate.co.uk/remote/images.atlas.metabroadcast.com/api.pressassociation.com/channel/169f87e7-0372-519c-81df-d167685f730b.png"
+    },
+    {
+      "name": "PBS Kids",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "Educational Cartoons",
+      "epg_id_hint": "PBSKids.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/hd/pbs-hd-us.png"
+    },
+    {
+      "name": "JimJam",
+      "type": "linear",
+      "region": "Europe & Africa",
+      "language": "English",
+      "category": "Preschool Animation",
+      "epg_id_hint": "JimJam.uk",
+      "logo_url": "https://03mcdecdnimagerepository.blob.core.windows.net/epguideimage/channel/JJM.png"
+    },
+    {
+      "name": "Adult Swim",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "Adult Animation & Anime",
+      "epg_id_hint": "AdultSwim.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/adult-swim-au.png"
+    },
+    {
+      "name": "Animax",
+      "type": "linear",
+      "region": "Asia & Global",
+      "language": "Japanese/English",
+      "category": "24/7 Anime",
+      "epg_id_hint": "Animax.jp",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/hong-kong/animax-hk.png"
+    }
+  ]
+}

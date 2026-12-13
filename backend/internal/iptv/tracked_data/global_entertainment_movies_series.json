@@ -1,0 +1,168 @@
+{
+  "Global_Movies_And_Series": [
+    {
+      "name": "Warner TV",
+      "type": "linear",
+      "region": "Europe, Asia & LatAm",
+      "language": "English/Local",
+      "category": "Hollywood Movies & WB Series",
+      "epg_id_hint": "WarnerTV.de",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/warner-tv-fr.png"
+    },
+    {
+      "name": "TNT (International)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English/Local",
+      "category": "Action Movies & Drama Series",
+      "epg_id_hint": "TNT.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/tnt-hd-pl.png"
+    },
+    {
+      "name": "AXN",
+      "type": "linear",
+      "region": "Europe & Asia",
+      "language": "English/Local",
+      "category": "Action, Crime & Thriller Series",
+      "epg_id_hint": "AXN.jp",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/axn-hd-pl.png"
+    },
+    {
+      "name": "Sony Movies / Sony Channel",
+      "type": "linear",
+      "region": "Global",
+      "language": "English/Local",
+      "category": "Hollywood Movies & Series",
+      "epg_id_hint": "SonyMovies.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/obsolete/sony-movies-plus-uk.png"
+    },
+    {
+      "name": "Universal TV / USA Network",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Crime, Procedural & Drama Series",
+      "epg_id_hint": "UniversalTV.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/universal-tv-au.png"
+    },
+    {
+      "name": "STAR Channel (formerly FOX)",
+      "type": "linear",
+      "region": "Europe, Asia & LatAm",
+      "language": "English/Local",
+      "category": "US Hit Series & Movies",
+      "epg_id_hint": "StarChannel.gr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/greece/star-channel-gr.png"
+    },
+    {
+      "name": "Comedy Central (International)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Sitcoms & Stand-Up Comedy",
+      "epg_id_hint": "ComedyCentral.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/germany/comedy-central-de.png"
+    },
+    {
+      "name": "Paramount Network (International)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Blockbuster Movies & Drama",
+      "epg_id_hint": "ParamountNetwork.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/france/paramount-channel-fr.png"
+    },
+    {
+      "name": "AMC (International)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Original Drama Series & Movies",
+      "epg_id_hint": "AMC.uk",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/portugal/amc-hd-pt.png"
+    },
+    {
+      "name": "FX (International)",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Prestige Drama & Comedy",
+      "epg_id_hint": "FX.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/greece/fx-gr.png"
+    }
+  ],
+  "Lifestyle_And_Reality_Entertainment": [
+    {
+      "name": "E! Entertainment",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Pop Culture, Celebrity & Reality",
+      "epg_id_hint": "E.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/e-entertainment-au.png"
+    },
+    {
+      "name": "TLC",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Reality, Lifestyle & Family",
+      "epg_id_hint": "TLC.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/australia/tlc-au.png"
+    },
+    {
+      "name": "HGTV",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Home Design & Renovation",
+      "epg_id_hint": "HGTV.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/hgtv-ca.png"
+    },
+    {
+      "name": "Food Network",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Cooking & Culinary Competitions",
+      "epg_id_hint": "FoodNetwork.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/canada/food-network-ca.png"
+    },
+    {
+      "name": "Bravo",
+      "type": "linear",
+      "region": "USA & Global",
+      "language": "English",
+      "category": "Reality TV & Pop Culture",
+      "epg_id_hint": "Bravo.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-states/bravo-us.png"
+    },
+    {
+      "name": "BBC Lifestyle",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Food, Home & British Reality",
+      "epg_id_hint": "BBCLifestyle.za",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/poland/bbc-lifestyle-pl.png"
+    },
+    {
+      "name": "Lifetime",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Drama Movies & Reality",
+      "epg_id_hint": "Lifetime.us",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/lifetime-uk.png"
+    },
+    {
+      "name": "FashionTV",
+      "type": "linear",
+      "region": "Global",
+      "language": "English",
+      "category": "Runway, Fashion & Luxury",
+      "epg_id_hint": "FashionTV.fr",
+      "logo_url": "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/netherlands/fashion-tv-nl.png"
+    }
+  ]
+}
