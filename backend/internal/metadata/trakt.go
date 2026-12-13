@@ -225,6 +225,7 @@ func fetchTraktEndpoints(
 				Provider:          "trakt",
 				OriginCountry:     originCountryTag,
 				IsRegionalAfrican: isAfrican,
+				IsLocalOrigin:     isAfrican,
 				TraktID:           obj.IDs.Trakt,
 				TMDBID:            obj.IDs.TMDB,
 				TVDBID:            obj.IDs.TVDB,

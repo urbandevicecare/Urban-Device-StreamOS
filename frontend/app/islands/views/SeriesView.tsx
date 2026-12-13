@@ -35,18 +35,19 @@ export default function SeriesView({
   const [filter, setFilter] = useState<'all' | '4k' | 'africa'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
-  const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount)
+  const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount, profile)
   const allSeries =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
   const epoch = getRotationEpoch()
+  const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
   const africanSeries = allSeries.filter(isAfricanSpotlightItem)
   const featuredPool = buildRotatingSpotlightPool(
     [
       rotateWindowSlice(allSeries, epoch, 0, 2, 24),
       rotateWindowSlice(africanSeries, epoch, 0, 2, 16),
     ],
-    8,
+    7,
   )
   const featuredCarousel = useRotatingSpotlight(featuredPool, 7500)
   const featured = featuredCarousel.activeItem ?? allSeries[0]
@@ -66,7 +67,7 @@ export default function SeriesView({
       return true
     }),
     epoch,
-    2,
+    adaptivePinFirst,
     4,
     36,
   )

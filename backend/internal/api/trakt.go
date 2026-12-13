@@ -1322,7 +1322,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v3"
+	const cacheKey = "trakt:trending:preview:v5"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1364,43 +1364,82 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 		addFetch(func() ([]metadata.TrendingCandidate, error) {
 			return metadata.FetchTMDBAfricanTrending(r.Context(), cfg.TMDBAPIKey)
 		})
+		addFetch(func() ([]metadata.TrendingCandidate, error) {
+			return metadata.FetchTMDBNetflix(r.Context(), cfg.TMDBAPIKey)
+		})
 	}
 	fetchWG.Wait()
 
 	allMerged := metadata.RankConsensusCandidates(combinedInput)
 
+	// Identify Global Top 5 movies and series so regional watch_region hits never duplicate them back-to-back.
+	globalTop5 := make(map[string]bool, 10)
+	topM, topS := 0, 0
+	for _, c := range allMerged {
+		if c.IsLocalOrigin {
+			continue
+		}
+		norm := metadata.NormalizeTitle(c.Title)
+		if norm == "" {
+			continue
+		}
+		if c.Category == "movies" && topM < 5 {
+			globalTop5["movies:"+norm] = true
+			topM++
+		} else if c.Category == "series" && topS < 5 {
+			globalTop5["series:"+norm] = true
+			topS++
+		}
+		if topM >= 5 && topS >= 5 {
+			break
+		}
+	}
+
 	// Enrich a slightly wider pool per bucket BEFORE dropping empty posters so quotas backfill cleanly.
 	var picked []metadata.TrendingCandidate
 	globalMovieCnt, globalSeriesCnt := 0, 0
-	africaMovieCnt, africaSeriesCnt := 0, 0
+	originMovieCnt, originSeriesCnt := 0, 0
+	watchMovieCnt, watchSeriesCnt := 0, 0
+	netflixMovieCnt, netflixSeriesCnt := 0, 0
 	for _, c := range allMerged {
+		key := c.Category + ":" + metadata.NormalizeTitle(c.Title)
+		added := false
 		if c.IsRegionalAfrican {
-			if c.Category == "movies" {
-				if africaMovieCnt >= 16 {
-					continue
+			if c.IsLocalOrigin {
+				if c.Category == "movies" && originMovieCnt < 16 {
+					originMovieCnt++
+					added = true
+				} else if c.Category == "series" && originSeriesCnt < 16 {
+					originSeriesCnt++
+					added = true
 				}
-				africaMovieCnt++
-				picked = append(picked, c)
-			} else if c.Category == "series" {
-				if africaSeriesCnt >= 16 {
-					continue
+			} else if !globalTop5[key] {
+				if c.Category == "movies" && watchMovieCnt < 10 {
+					watchMovieCnt++
+					added = true
+				} else if c.Category == "series" && watchSeriesCnt < 10 {
+					watchSeriesCnt++
+					added = true
 				}
-				africaSeriesCnt++
-				picked = append(picked, c)
 			}
-			continue
 		}
-		if c.Category == "movies" {
-			if globalMovieCnt >= 22 {
-				continue
+		if c.IsNetflixTopRated {
+			if c.Category == "movies" && netflixMovieCnt < 14 {
+				netflixMovieCnt++
+				added = true
+			} else if c.Category == "series" && netflixSeriesCnt < 14 {
+				netflixSeriesCnt++
+				added = true
 			}
+		}
+		if c.Category == "movies" && !c.IsLocalOrigin && globalMovieCnt < 22 {
 			globalMovieCnt++
-			picked = append(picked, c)
-		} else if c.Category == "series" {
-			if globalSeriesCnt >= 22 {
-				continue
-			}
+			added = true
+		} else if c.Category == "series" && !c.IsLocalOrigin && globalSeriesCnt < 22 {
 			globalSeriesCnt++
+			added = true
+		}
+		if added {
 			picked = append(picked, c)
 		}
 	}
@@ -1461,37 +1500,69 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 
 	curYear := time.Now().UTC().Year()
 	out := make([]map[string]any, 0, len(results))
-	outGlobalM, outGlobalS, outAfricaM, outAfricaS := 0, 0, 0, 0
+	outGlobalM, outGlobalS := 0, 0
+	outOriginM, outOriginS := 0, 0
+	outWatchM, outWatchS := 0, 0
+	outNetflixM, outNetflixS := 0, 0
+	seenOut := make(map[string]bool, len(results))
 	for i, res := range results {
 		if hasAnyPoster && res.poster == "" {
 			continue
 		}
 		c := res.cand
-		if c.IsRegionalAfrican {
-			if c.Category == "movies" {
-				if outAfricaM >= 10 {
-					continue
-				}
-				outAfricaM++
+		bucketRole := "global"
+		key := c.Category + ":" + metadata.NormalizeTitle(c.Title)
+		if c.IsRegionalAfrican && c.IsLocalOrigin {
+			if c.Category == "movies" && outOriginM < 10 {
+				outOriginM++
+				bucketRole = "local"
+			} else if c.Category == "series" && outOriginS < 10 {
+				outOriginS++
+				bucketRole = "local"
 			} else {
-				if outAfricaS >= 10 {
-					continue
-				}
-				outAfricaS++
+				continue
+			}
+		} else if c.IsRegionalAfrican && !c.IsLocalOrigin && !globalTop5[key] {
+			// Allocate ~30% (4 of 14) of Local slots to regional KE/ZA watch trends excluded from Global Top 5.
+			if c.Category == "movies" && outWatchM < 4 && (outOriginM+outWatchM) < 14 {
+				outWatchM++
+				bucketRole = "local"
+			} else if c.Category == "series" && outWatchS < 4 && (outOriginS+outWatchS) < 14 {
+				outWatchS++
+				bucketRole = "local"
+			} else if c.Category == "movies" && outGlobalM < 14 {
+				outGlobalM++
+			} else if c.Category == "series" && outGlobalS < 14 {
+				outGlobalS++
+			} else if c.IsNetflixTopRated && c.Category == "movies" && outNetflixM < 10 {
+				outNetflixM++
+				bucketRole = "netflix"
+			} else if c.IsNetflixTopRated && c.Category == "series" && outNetflixS < 10 {
+				outNetflixS++
+				bucketRole = "netflix"
+			} else {
+				continue
 			}
 		} else {
-			if c.Category == "movies" {
-				if outGlobalM >= 14 {
-					continue
-				}
+			if c.Category == "movies" && outGlobalM < 14 {
 				outGlobalM++
-			} else {
-				if outGlobalS >= 14 {
-					continue
-				}
+			} else if c.Category == "series" && outGlobalS < 14 {
 				outGlobalS++
+			} else if c.IsNetflixTopRated && c.Category == "movies" && outNetflixM < 10 {
+				outNetflixM++
+				bucketRole = "netflix"
+			} else if c.IsNetflixTopRated && c.Category == "series" && outNetflixS < 10 {
+				outNetflixS++
+				bucketRole = "netflix"
+			} else {
+				continue
 			}
 		}
+		outKey := bucketRole + ":" + key
+		if seenOut[outKey] {
+			continue
+		}
+		seenOut[outKey] = true
 		format := "series"
 		typeLabel := "Series"
 		cat := "series"
@@ -1506,7 +1577,7 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 		}
 		badge := "TRENDING ON TRAKT"
 		studio := "Trakt Trending"
-		if c.IsRegionalAfrican {
+		if bucketRole == "local" {
 			regionLabel := "Kenya & SA"
 			if c.OriginCountry != "" && c.OriginCountry != "KE/ZA" {
 				regionLabel = c.OriginCountry + " • Africa"
@@ -1518,6 +1589,14 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			} else {
 				genres = []string{"African", "Popular Locally", "Series", "Trending"}
 			}
+		} else if c.IsNetflixTopRated || bucketRole == "netflix" {
+			badge = "NETFLIX TOP RATED"
+			studio = "Netflix Top Rated"
+			if !strings.Contains(strings.Join(genres, " "), "Netflix") {
+				genres = append([]string{"Netflix"}, genres...)
+			}
+		} else if c.IsNetflix {
+			genres = append([]string{"Netflix"}, genres...)
 		}
 		idNum := c.TraktID
 		if idNum <= 0 {
@@ -1535,30 +1614,33 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			backdrop = res.poster
 		}
 		out = append(out, map[string]any{
-			"id":            fmt.Sprintf("trakt_%s_%d", format, idNum),
-			"title":         strings.TrimSpace(c.Title),
-			"type":          typeLabel,
-			"category":      cat,
-			"format":        format,
-			"origin":        "real",
-			"provider":      "trakt_preview",
-			"badge":         badge,
-			"genres":        genres,
-			"rating":        "HD",
-			"year":          curYear,
-			"seasonsCount":  1,
-			"episodesCount": 1,
-			"duration":      duration,
-			"studio":        studio,
-			"quality":       "4K",
-			"desc":          desc,
-			"poster":        res.poster,
-			"backdrop":      backdrop,
-			"ambient":       "rgba(229, 9, 20, 0.28)",
-			"trendingScore": c.Score,
-			"isAfrican":     c.IsRegionalAfrican,
-			"originCountry": c.OriginCountry,
-			"sources":       []any{},
+			"id":                fmt.Sprintf("trakt_%s_%d", format, idNum),
+			"title":             strings.TrimSpace(c.Title),
+			"type":              typeLabel,
+			"category":          cat,
+			"format":            format,
+			"origin":            "real",
+			"provider":          "trakt_preview",
+			"badge":             badge,
+			"genres":            genres,
+			"rating":            "HD",
+			"year":              curYear,
+			"seasonsCount":      1,
+			"episodesCount":     1,
+			"duration":          duration,
+			"studio":            studio,
+			"quality":           "4K",
+			"desc":              desc,
+			"poster":            res.poster,
+			"backdrop":          backdrop,
+			"ambient":           "rgba(229, 9, 20, 0.28)",
+			"trendingScore":     c.Score,
+			"isAfrican":         bucketRole == "local",
+			"isLocalOrigin":     c.IsLocalOrigin,
+			"originCountry":     c.OriginCountry,
+			"isNetflix":         c.IsNetflix,
+			"isNetflixTopRated": c.IsNetflixTopRated,
+			"sources":           []any{},
 		})
 	}
 

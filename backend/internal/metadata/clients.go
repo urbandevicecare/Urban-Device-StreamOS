@@ -23,6 +23,9 @@ type TrendingCandidate struct {
 	Provider          string
 	OriginCountry     string
 	IsRegionalAfrican bool
+	IsLocalOrigin     bool
+	IsNetflix         bool
+	IsNetflixTopRated bool
 	Overview          string
 	AniListID         int
 	MALID             int
@@ -314,13 +317,21 @@ func FetchTVMazeSchedule(ctx context.Context) ([]TVMazeShowEPG, error) {
 	return out, nil
 }
 
+type tmdbListOpts struct {
+	ForcedCat         string
+	BaseScore         float64
+	ProviderTag       string
+	OriginCountry     string
+	IsAfrican         bool
+	IsLocalOrigin     bool
+	IsNetflix         bool
+	IsNetflixTopRated bool
+}
+
 func fetchTMDBList(
 	ctx context.Context,
 	endpointURL string,
-	forcedCat string,
-	baseScore float64,
-	originCountry string,
-	isAfrican bool,
+	opts tmdbListOpts,
 ) ([]TrendingCandidate, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL, nil)
 	if err != nil {
@@ -359,7 +370,7 @@ func fetchTMDBList(
 		if t == "" {
 			continue
 		}
-		cat := forcedCat
+		cat := opts.ForcedCat
 		if cat == "" {
 			cat = "series"
 			if r.MediaType == "movie" {
@@ -374,12 +385,16 @@ func fetchTMDBList(
 		if r.BackdropPath != "" {
 			backdrop = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
 		}
-		countryTag := originCountry
+		countryTag := opts.OriginCountry
 		if len(r.OriginCountry) > 0 && strings.TrimSpace(r.OriginCountry[0]) != "" {
 			code := strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
-			if originCountry == "" || code == "KE" || code == "ZA" || code == "NG" || code == "GH" {
+			if opts.OriginCountry == "" || code == "KE" || code == "ZA" || code == "NG" || code == "GH" {
 				countryTag = code
 			}
+		}
+		prov := opts.ProviderTag
+		if prov == "" {
+			prov = "tmdb"
 		}
 		out = append(out, TrendingCandidate{
 			Title:             t,
@@ -387,10 +402,13 @@ func fetchTMDBList(
 			Origin:            "real",
 			PosterURL:         poster,
 			BackdropURL:       backdrop,
-			Score:             baseScore - float64(i*2),
-			Provider:          "tmdb",
+			Score:             opts.BaseScore - float64(i*2),
+			Provider:          prov,
 			OriginCountry:     countryTag,
-			IsRegionalAfrican: isAfrican,
+			IsRegionalAfrican: opts.IsAfrican,
+			IsLocalOrigin:     opts.IsLocalOrigin,
+			IsNetflix:         opts.IsNetflix,
+			IsNetflixTopRated: opts.IsNetflixTopRated,
 			Overview:          strings.TrimSpace(r.Overview),
 			TMDBID:            r.ID,
 		})
@@ -403,7 +421,7 @@ func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate,
 		return nil, nil
 	}
 	u := fmt.Sprintf("%s/trending/all/week?api_key=%s", tmdbAPIBase, strings.TrimSpace(apiKey))
-	return fetchTMDBList(ctx, u, "", 100, "", false)
+	return fetchTMDBList(ctx, u, tmdbListOpts{BaseScore: 100})
 }
 
 // FetchTMDBAfricanTrending discovers popular & trending series and movies in Kenya (KE) and South Africa (ZA)
@@ -418,60 +436,154 @@ func FetchTMDBAfricanTrending(ctx context.Context, apiKey string) ([]TrendingCan
 		cat           string
 		baseScore     float64
 		originCountry string
+		isLocalOrigin bool
 	}{
 		{
 			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=5", tmdbAPIBase, key),
 			cat:           "series",
 			baseScore:     99,
 			originCountry: "KE/ZA",
+			isLocalOrigin: true,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=5", tmdbAPIBase, key),
 			cat:           "movies",
 			baseScore:     99,
 			originCountry: "KE/ZA",
+			isLocalOrigin: true,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&watch_region=KE&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
 			cat:           "series",
 			baseScore:     96,
 			originCountry: "KE",
+			isLocalOrigin: false,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&watch_region=KE&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
 			cat:           "movies",
 			baseScore:     96,
 			originCountry: "KE",
+			isLocalOrigin: false,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&watch_region=ZA&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
 			cat:           "series",
 			baseScore:     95,
 			originCountry: "ZA",
+			isLocalOrigin: false,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&watch_region=ZA&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
 			cat:           "movies",
 			baseScore:     95,
 			originCountry: "ZA",
+			isLocalOrigin: false,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=3", tmdbAPIBase, key),
 			cat:           "series",
 			baseScore:     92,
 			originCountry: "Africa",
+			isLocalOrigin: true,
 		},
 		{
 			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=3", tmdbAPIBase, key),
 			cat:           "movies",
 			baseScore:     92,
 			originCountry: "Africa",
+			isLocalOrigin: true,
 		},
 	}
 
 	dedup := make(map[string]TrendingCandidate)
 	for _, spec := range specs {
-		list, err := fetchTMDBList(ctx, spec.url, spec.cat, spec.baseScore, spec.originCountry, true)
+		list, err := fetchTMDBList(ctx, spec.url, tmdbListOpts{
+			ForcedCat:     spec.cat,
+			BaseScore:     spec.baseScore,
+			OriginCountry: spec.originCountry,
+			IsAfrican:     true,
+			IsLocalOrigin: spec.isLocalOrigin,
+		})
+		if err != nil {
+			continue
+		}
+		for _, cand := range list {
+			k := cand.Category + ":" + NormalizeTitle(cand.Title)
+			if existing, ok := dedup[k]; !ok {
+				dedup[k] = cand
+			} else {
+				dedup[k] = MergeTrendingCandidate(existing, cand)
+			}
+		}
+	}
+	out := make([]TrendingCandidate, 0, len(dedup))
+	for _, c := range dedup {
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+// FetchTMDBNetflix discovers Netflix popular rankings (KE + US watch provider 8)
+// and Netflix top-rated Originals/catalog movies & series via TMDB.
+func FetchTMDBNetflix(ctx context.Context, apiKey string) ([]TrendingCandidate, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return nil, nil
+	}
+	specs := []struct {
+		url      string
+		cat      string
+		score    float64
+		topRated bool
+	}{
+		{
+			url:      fmt.Sprintf("%s/discover/tv?api_key=%s&with_watch_providers=8&watch_region=KE&sort_by=popularity.desc&vote_count.gte=20", tmdbAPIBase, key),
+			cat:      "series",
+			score:    97,
+			topRated: false,
+		},
+		{
+			url:      fmt.Sprintf("%s/discover/movie?api_key=%s&with_watch_providers=8&watch_region=KE&sort_by=popularity.desc&vote_count.gte=20", tmdbAPIBase, key),
+			cat:      "movies",
+			score:    97,
+			topRated: false,
+		},
+		{
+			url:      fmt.Sprintf("%s/discover/tv?api_key=%s&with_watch_providers=8&watch_region=US&sort_by=popularity.desc&vote_count.gte=30", tmdbAPIBase, key),
+			cat:      "series",
+			score:    96,
+			topRated: false,
+		},
+		{
+			url:      fmt.Sprintf("%s/discover/movie?api_key=%s&with_watch_providers=8&watch_region=US&sort_by=popularity.desc&vote_count.gte=30", tmdbAPIBase, key),
+			cat:      "movies",
+			score:    96,
+			topRated: false,
+		},
+		{
+			url:      fmt.Sprintf("%s/discover/tv?api_key=%s&with_networks=213&sort_by=vote_average.desc&vote_count.gte=250", tmdbAPIBase, key),
+			cat:      "series",
+			score:    95,
+			topRated: true,
+		},
+		{
+			url:      fmt.Sprintf("%s/discover/movie?api_key=%s&with_watch_providers=8&watch_region=US&sort_by=vote_average.desc&vote_count.gte=300", tmdbAPIBase, key),
+			cat:      "movies",
+			score:    95,
+			topRated: true,
+		},
+	}
+
+	dedup := make(map[string]TrendingCandidate)
+	for _, spec := range specs {
+		list, err := fetchTMDBList(ctx, spec.url, tmdbListOpts{
+			ForcedCat:         spec.cat,
+			BaseScore:         spec.score,
+			ProviderTag:       "tmdb:netflix",
+			IsNetflix:         true,
+			IsNetflixTopRated: spec.topRated,
+		})
 		if err != nil {
 			continue
 		}

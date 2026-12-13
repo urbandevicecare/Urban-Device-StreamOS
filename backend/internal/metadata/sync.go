@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -56,6 +57,30 @@ func ComputeConsensusTrendingScore(maxProviderScore float64, distinctProviders, 
 	return score
 }
 
+// ComputeInternalVelocityScore calculates an organic 0-100 trending score for catalog items
+// using 7-day unique viewers, total play signals, and user favorites/high ratings so local
+// or provider-exclusive titles without external Trakt/TMDB matches still surface cleanly.
+func ComputeInternalVelocityScore(uniqueViewers, totalPlays, favOrHighRatings int) float64 {
+	if uniqueViewers <= 0 && totalPlays <= 0 && favOrHighRatings <= 0 {
+		return 0
+	}
+	viewerPart := 15.0 * math.Log1p(float64(maxInt(0, uniqueViewers)))
+	playPart := math.Min(float64(maxInt(0, totalPlays))*2.0, 20.0)
+	favPart := math.Min(float64(maxInt(0, favOrHighRatings))*5.0, 25.0)
+	total := viewerPart + playPart + favPart
+	if total > 100 {
+		return 100
+	}
+	return math.Round(total*100) / 100
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
 func consensusProviderFamily(provider string) string {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if idx := strings.IndexByte(p, ':'); idx > 0 {
@@ -92,6 +117,15 @@ func MergeTrendingCandidate(existing, incoming TrendingCandidate) TrendingCandid
 	}
 	if incoming.IsRegionalAfrican {
 		merged.IsRegionalAfrican = true
+	}
+	if incoming.IsLocalOrigin {
+		merged.IsLocalOrigin = true
+	}
+	if incoming.IsNetflix {
+		merged.IsNetflix = true
+	}
+	if incoming.IsNetflixTopRated {
+		merged.IsNetflixTopRated = true
 	}
 	if merged.AniListID == 0 && incoming.AniListID > 0 {
 		merged.AniListID = incoming.AniListID
@@ -200,16 +234,26 @@ func loadRecentEngagementCounts(ctx context.Context, pool *pgxpool.Pool) map[str
 // ShouldDecayTrendingScores enforces a cooldown via store so old trending peaks decay softly every 6h
 // instead of locking stale titles in place for weeks, while skipping decay if all providers returned 0 matches.
 func ShouldDecayTrendingScores(ctx context.Context, store cache.Store, matchedCount int) bool {
+	return ShouldDecayBucketScores(ctx, store, "global", matchedCount)
+}
+
+// ShouldDecayBucketScores gates 6h decay per catalog bucket so a transient failure in one feed
+// (e.g. Anime) never decays unrelated buckets, nor freezes decay when another bucket succeeds.
+func ShouldDecayBucketScores(ctx context.Context, store cache.Store, bucket string, matchedCount int) bool {
 	if matchedCount <= 0 {
 		return false
 	}
 	if store == nil {
 		return true
 	}
-	if v, ok := store.Get(ctx, trendingDecayCooldownKey); ok && v != "" {
+	key := trendingDecayCooldownKey
+	if bucket != "" && bucket != "global" {
+		key = "metadata:trending:decay:v2:" + bucket
+	}
+	if v, ok := store.Get(ctx, key); ok && v != "" {
 		return false
 	}
-	store.Set(ctx, trendingDecayCooldownKey, "1", trendingDecayInterval)
+	store.Set(ctx, key, "1", trendingDecayInterval)
 	return true
 }
 
@@ -260,6 +304,7 @@ func SyncTrendingCatalog(
 	if cfg.TMDBAPIKey != "" {
 		runProvider("tmdb", func() ([]TrendingCandidate, error) { return FetchTMDBTrending(ctx, cfg.TMDBAPIKey) })
 		runProvider("tmdb_africa", func() ([]TrendingCandidate, error) { return FetchTMDBAfricanTrending(ctx, cfg.TMDBAPIKey) })
+		runProvider("tmdb_netflix", func() ([]TrendingCandidate, error) { return FetchTMDBNetflix(ctx, cfg.TMDBAPIKey) })
 	}
 	if cfg.TraktClientID != "" {
 		runProvider("trakt", func() ([]TrendingCandidate, error) { return FetchTraktTrending(ctx, cfg.TraktClientID) })
@@ -271,7 +316,7 @@ func SyncTrendingCatalog(
 
 	// Cross-reference only against media_items that are actually playable in our DB
 	rows, err := pool.Query(ctx, `
-		SELECT m.id, m.title, m.normalized_title, m.format
+		SELECT m.id, m.title, m.normalized_title, m.format, m.origin
 		FROM media_items m
 		WHERE m.is_active = TRUE AND m.admin_disabled = FALSE
 		  AND (m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
@@ -284,12 +329,16 @@ func SyncTrendingCatalog(
 		title  string
 		norm   string
 		format string
+		origin string
 	}
 	var playable []dbItem
+	playableOriginByID := make(map[string]string)
 	for rows.Next() {
 		var it dbItem
-		if err := rows.Scan(&it.id, &it.title, &it.norm, &it.format); err == nil {
+		// Read origin alongside id/title/norm/format for per-bucket decay gating
+		if err := rows.Scan(&it.id, &it.title, &it.norm, &it.format, &it.origin); err == nil {
 			playable = append(playable, it)
+			playableOriginByID[it.id] = it.origin
 		}
 	}
 	rows.Close()
@@ -338,17 +387,38 @@ func SyncTrendingCatalog(
 	}
 
 	engagementCounts := loadRecentEngagementCounts(ctx, pool)
-	seenTitles := make(map[string]bool)
-	if ShouldDecayTrendingScores(ctx, store, len(bestMatch)) {
+	animeMatched, realMatched := 0, 0
+	for id := range bestMatch {
+		if playableOriginByID[id] == "anime" {
+			animeMatched++
+		} else {
+			realMatched++
+		}
+	}
+	// Decay gently (0.93x per 6h ≈ 0.75x/day) per bucket so weekly shows stay visible between episodes
+	// and a single provider outage doesn't freeze or erode unrelated buckets.
+	if ShouldDecayBucketScores(ctx, store, "anime", animeMatched) {
 		_, _ = pool.Exec(ctx, `
 			UPDATE media_items
 			SET trending_score = CASE
-				WHEN trending_score > 1 THEN ROUND((trending_score * 0.85)::numeric, 2)
+				WHEN trending_score > 1 THEN ROUND((trending_score * 0.93)::numeric, 2)
 				ELSE 0
 			END
-			WHERE is_active = TRUE AND admin_disabled = FALSE AND trending_score > 0
+			WHERE is_active = TRUE AND admin_disabled = FALSE AND origin = 'anime' AND trending_score > 0
 		`)
 	}
+	if ShouldDecayBucketScores(ctx, store, "real", realMatched) {
+		_, _ = pool.Exec(ctx, `
+			UPDATE media_items
+			SET trending_score = CASE
+				WHEN trending_score > 1 THEN ROUND((trending_score * 0.93)::numeric, 2)
+				ELSE 0
+			END
+			WHERE is_active = TRUE AND admin_disabled = FALSE AND origin <> 'anime' AND trending_score > 0
+		`)
+	}
+
+	seenTitles := make(map[string]bool)
 	for id, match := range bestMatch {
 		c := match.cand
 		finalScore := ComputeConsensusTrendingScore(c.Score, len(match.providers), engagementCounts[id])
@@ -365,10 +435,13 @@ func SyncTrendingCatalog(
 				imdb_id = CASE WHEN $10 <> '' THEN $10 ELSE imdb_id END,
 				tvdb_id = CASE WHEN $11 > 0 THEN $11 ELSE tvdb_id END,
 				is_african = CASE WHEN $12 THEN TRUE ELSE is_african END,
-				origin_country = CASE WHEN $13 <> '' AND ($12 OR origin_country = '' OR origin_country = 'Africa') THEN $13 ELSE origin_country END,
+				is_local_origin = CASE WHEN $13 THEN TRUE ELSE is_local_origin END,
+				origin_country = CASE WHEN $14 <> '' AND ($12 OR origin_country = '' OR origin_country = 'Africa') THEN $14 ELSE origin_country END,
+				is_netflix = CASE WHEN $15 THEN TRUE ELSE is_netflix END,
+				is_netflix_top_rated = CASE WHEN $16 THEN TRUE ELSE is_netflix_top_rated END,
 				updated_at = NOW()
 			WHERE id = $1
-		`, id, finalScore, c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID, c.IsRegionalAfrican, c.OriginCountry)
+		`, id, finalScore, c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID, c.IsRegionalAfrican, c.IsLocalOrigin, c.OriginCountry, c.IsNetflix, c.IsNetflixTopRated)
 		if err == nil {
 			report.MatchedCount++
 			if !seenTitles[c.Title] {
@@ -377,6 +450,43 @@ func SyncTrendingCatalog(
 			}
 		}
 	}
+
+	// Apply internal 7-day velocity floor to all active items so unmatched Viu/IPTV/local hits rank organically.
+	_, _ = pool.Exec(ctx, `
+		WITH vel AS (
+			SELECT m.id,
+			       LEAST(100.0, ROUND((
+			         15.0 * LN(1.0 + COALESCE(wh.viewers, 0))
+			         + LEAST(COALESCE(wh.plays, 0) * 2.0, 20.0)
+			         + LEAST(COALESCE(fav.cnt, 0) * 5.0, 25.0)
+			       )::numeric, 2))::double precision AS internal_score
+			FROM media_items m
+			LEFT JOIN (
+				SELECT media_item_id,
+				       COUNT(DISTINCT user_id)::int AS viewers,
+				       SUM(LEAST(watch_count, 5))::int AS plays
+				FROM watch_history
+				WHERE last_watched_at >= NOW() - INTERVAL '7 days'
+				GROUP BY media_item_id
+			) wh ON wh.media_item_id = m.id
+			LEFT JOIN (
+				SELECT media_item_id, COUNT(*)::int AS cnt
+				FROM (
+					SELECT media_item_id, user_id FROM user_lists WHERE list_type = 'favorite' AND created_at >= NOW() - INTERVAL '14 days'
+					UNION
+					SELECT media_item_id, user_id FROM user_ratings WHERE rating >= 8 AND updated_at >= NOW() - INTERVAL '14 days'
+				) f
+				GROUP BY media_item_id
+			) fav ON fav.media_item_id = m.id
+			WHERE m.is_active = TRUE AND m.admin_disabled = FALSE
+			  AND (COALESCE(wh.viewers, 0) > 0 OR COALESCE(fav.cnt, 0) > 0)
+		)
+		UPDATE media_items m
+		SET trending_score = GREATEST(m.trending_score, vel.internal_score),
+		    updated_at = NOW()
+		FROM vel
+		WHERE m.id = vel.id AND vel.internal_score > m.trending_score
+	`)
 
 	if cfg.TraktClientID != "" {
 		_, _ = EnrichCatalogFromTraktBridge(ctx, pool, cfg, 15)

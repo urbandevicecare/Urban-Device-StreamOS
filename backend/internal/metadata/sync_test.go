@@ -65,4 +65,26 @@ func TestShouldDecayTrendingScoresCooldownAndGuard(t *testing.T) {
 	if ShouldDecayTrendingScores(ctx, store, 12) {
 		t.Fatal("expected cooldown to skip consecutive decay")
 	}
+
+	// Per-bucket decay isolates anime vs real feeds
+	if ShouldDecayBucketScores(ctx, store, "anime", 0) {
+		t.Fatal("expected zero matched anime count to skip anime decay")
+	}
+	if !ShouldDecayBucketScores(ctx, store, "anime", 5) {
+		t.Fatal("expected anime bucket decay when anime matchedCount > 0")
+	}
+	if !ShouldDecayBucketScores(ctx, store, "real", 4) {
+		t.Fatal("expected real bucket decay independently from anime bucket")
+	}
+}
+
+func TestComputeInternalVelocityScore(t *testing.T) {
+	if got := ComputeInternalVelocityScore(0, 0, 0); got != 0 {
+		t.Fatalf("expected 0 velocity when no engagement, got %v", got)
+	}
+	low := ComputeInternalVelocityScore(2, 2, 0)
+	high := ComputeInternalVelocityScore(15, 20, 4)
+	if !(low > 0 && high > low && high <= 100) {
+		t.Fatalf("expected monotonic bounded velocity scores, got low=%v high=%v", low, high)
+	}
 }

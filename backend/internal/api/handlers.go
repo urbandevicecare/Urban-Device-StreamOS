@@ -103,8 +103,11 @@ type MediaItemDTO struct {
 	PriorityTags    []string         `json:"priorityTags,omitempty"`
 	LatestEpisode   int              `json:"latestEpisode,omitempty"`
 	LatestReleaseAt string           `json:"latestReleaseAt,omitempty"`
-	IsAfrican       bool             `json:"isAfrican,omitempty"`
-	OriginCountry   string           `json:"originCountry,omitempty"`
+	IsAfrican         bool             `json:"isAfrican,omitempty"`
+	IsLocalOrigin     bool             `json:"isLocalOrigin,omitempty"`
+	OriginCountry     string           `json:"originCountry,omitempty"`
+	IsNetflix         bool             `json:"isNetflix,omitempty"`
+	IsNetflixTopRated bool             `json:"isNetflixTopRated,omitempty"`
 	Sources         []MediaSourceDTO `json:"sources"`
 }
 
@@ -460,7 +463,8 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
 		       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
 		       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at,
-		       COALESCE(m.is_african, FALSE), COALESCE(m.origin_country, '')
+		       COALESCE(m.is_african, FALSE), COALESCE(m.is_local_origin, FALSE), COALESCE(m.origin_country, ''),
+		       COALESCE(m.is_netflix, FALSE), COALESCE(m.is_netflix_top_rated, FALSE)
 		FROM media_items m
 		WHERE m.is_active = TRUE
 		  AND m.admin_disabled = FALSE
@@ -494,7 +498,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 			&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 			&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 			&it.PriorityTags, &it.LatestEpisode, &relAt,
-			&it.IsAfrican, &it.OriginCountry,
+			&it.IsAfrican, &it.IsLocalOrigin, &it.OriginCountry, &it.IsNetflix, &it.IsNetflixTopRated,
 		); err != nil {
 			continue
 		}
@@ -611,7 +615,8 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		       badge, genres, rating, year, seasons_count, episodes_count, duration,
 		       studio, quality, description, poster_url, backdrop_url, ambient_color, trending_score,
 		       priority_tags, COALESCE(latest_episode, 0), latest_release_at, COALESCE(trakt_id, 0),
-		       COALESCE(is_african, FALSE), COALESCE(origin_country, '')
+		       COALESCE(is_african, FALSE), COALESCE(is_local_origin, FALSE), COALESCE(origin_country, ''),
+		       COALESCE(is_netflix, FALSE), COALESCE(is_netflix_top_rated, FALSE)
 		FROM media_items
 		WHERE id = $1
 		  AND ($2 = TRUE OR (is_active = TRUE AND admin_disabled = FALSE))
@@ -620,7 +625,7 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 		&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 		&it.PriorityTags, &it.LatestEpisode, &relAt, &traktID,
-		&it.IsAfrican, &it.OriginCountry,
+		&it.IsAfrican, &it.IsLocalOrigin, &it.OriginCountry, &it.IsNetflix, &it.IsNetflixTopRated,
 	)
 	if err != nil {
 		var resolved bool
@@ -1090,7 +1095,8 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 			       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
 			       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
 			       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at,
-		       COALESCE(m.is_african, FALSE), COALESCE(m.origin_country, '')
+		       COALESCE(m.is_african, FALSE), COALESCE(m.is_local_origin, FALSE), COALESCE(m.origin_country, ''),
+		       COALESCE(m.is_netflix, FALSE), COALESCE(m.is_netflix_top_rated, FALSE)
 			FROM media_items m
 			WHERE m.id = ANY($1)
 			  AND m.is_active = TRUE
@@ -1107,7 +1113,7 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 					&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 					&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 					&it.PriorityTags, &it.LatestEpisode, &relAt,
-			&it.IsAfrican, &it.OriginCountry,
+			&it.IsAfrican, &it.IsLocalOrigin, &it.OriginCountry, &it.IsNetflix, &it.IsNetflixTopRated,
 				); err == nil {
 					if relAt != nil {
 						it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)

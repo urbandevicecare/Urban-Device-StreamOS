@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { TitleItem } from './catalog.ts'
-import { balanceAnimeProviders, emptyWatchPrefs, rankTitlesByTaste } from './personalization.ts'
+import {
+  balanceAnimeProviders,
+  computeTasteProfile,
+  emptyWatchPrefs,
+  rankTitlesByTaste,
+  recordTitleWatch,
+  resolveAdaptiveAnimeCadence,
+} from './personalization.ts'
 
 function makeAnimeTitle(
   id: string,
@@ -98,4 +105,59 @@ test('rankTitlesByTaste preserves 75/25 provider balance instead of letting doub
     ['ah_2', 'ah_3', 'ah_1', 'ld_1'],
   )
   assert.equal(emptyWatchPrefs().genreCounts && ranked.length, 6)
+})
+
+test('balanceAnimeProviders adapts cadence to user donghua affinity once watch history grows', () => {
+  assert.deepEqual(resolveAdaptiveAnimeCadence(null), ['ah', 'ah', 'ah', 'ld'])
+  assert.deepEqual(resolveAdaptiveAnimeCadence(0.1), ['ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ld'])
+  assert.deepEqual(resolveAdaptiveAnimeCadence(0.55), ['ah', 'ld'])
+  assert.deepEqual(resolveAdaptiveAnimeCadence(0.85), ['ld', 'ld', 'ld', 'ah'])
+
+  let prefs = emptyWatchPrefs()
+  const ldSample = makeAnimeTitle('ld_s', 'ld', 140)
+  const ahSample = makeAnimeTitle('ah_s', 'ah', 140)
+  for (let i = 0; i < 4; i++) prefs = recordTitleWatch(prefs, ldSample)
+  prefs = recordTitleWatch(prefs, ahSample)
+
+  const profile = computeTasteProfile([ldSample, ahSample], prefs, [], [], [])
+  assert.equal(profile.signalStrength, 5)
+  assert.equal(profile.donghuaAffinity, 0.8)
+
+  const pool = [
+    makeAnimeTitle('ah_1', 'ah', 145),
+    makeAnimeTitle('ah_2', 'ah', 144),
+    makeAnimeTitle('ld_1', 'ld', 140),
+    makeAnimeTitle('ld_2', 'ld', 139),
+    makeAnimeTitle('ld_3', 'ld', 138),
+  ]
+  const adapted = rankTitlesByTaste(pool, profile)
+  assert.deepEqual(
+    adapted.slice(0, 4).map((x) => x.id),
+    ['ld_1', 'ld_2', 'ld_3', 'ah_1'],
+  )
+})
+
+test('smooth movie age decay allows top-trending matched 2022 hit to outrank weak 2024 film', () => {
+  const fav2022: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('mov_2022', 'tmdb', 150, ['popular_today']),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Sci-Fi'],
+    year: 2022,
+  }
+  const weak2024: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('mov_2024', 'tmdb', 85, ['latest_release']),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Comedy'],
+    year: 2024,
+  }
+  const ranked = rankTitlesByTaste([weak2024, fav2022], {
+    topGenres: ['Sci-Fi'],
+    topChannels: [],
+    topLeagues: [],
+    preferredOrigin: 'real',
+    signalStrength: 8,
+  })
+  assert.equal(ranked[0].id, 'mov_2022')
 })

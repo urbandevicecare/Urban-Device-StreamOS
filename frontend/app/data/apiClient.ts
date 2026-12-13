@@ -219,7 +219,10 @@ export interface ApiMediaItem extends TitleItem {
   latestEpisode?: number
   latestReleaseAt?: string
   isAfrican?: boolean
+  isLocalOrigin?: boolean
   originCountry?: string
+  isNetflix?: boolean
+  isNetflixTopRated?: boolean
   sources?: MediaSourceDTO[]
 }
 

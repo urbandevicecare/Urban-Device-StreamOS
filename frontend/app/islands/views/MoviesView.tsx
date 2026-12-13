@@ -39,18 +39,19 @@ export default function MoviesView({
   const [filter, setFilter] = useState<'all' | '4k' | 'africa'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
-  const selection = selectRealMoviesForView(catalog, privateVod, hasPrivateAccount)
+  const selection = selectRealMoviesForView(catalog, privateVod, hasPrivateAccount, profile)
   const allMovies =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
   const epoch = getRotationEpoch()
+  const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
   const africanMovies = allMovies.filter(isAfricanSpotlightItem)
   const marqueePool = buildRotatingSpotlightPool(
     [
       rotateWindowSlice(allMovies, epoch, 0, 2, 24),
       rotateWindowSlice(africanMovies, epoch, 0, 2, 16),
     ],
-    8,
+    7,
   )
   const marqueeCarousel = useRotatingSpotlight(marqueePool, 7500)
   const marquee = marqueeCarousel.activeItem ?? allMovies[0]
@@ -67,7 +68,7 @@ export default function MoviesView({
       return true
     }),
     epoch,
-    2,
+    adaptivePinFirst,
     4,
     36,
   )

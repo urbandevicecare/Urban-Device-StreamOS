@@ -32,6 +32,7 @@ import {
   matchesGenreKeywords,
   normalizeCatalogTitle,
   selectAfricanItemsForHome,
+  selectNetflixTopRatedForHome,
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
@@ -864,9 +865,10 @@ export default function BrowseApp({
 
   const realReferenceCatalog = mergeCatalogExtras(catalog, traktTrendingItems)
   const effectiveCatalog = deduplicateCatalogItems(mergeCatalogExtras(realReferenceCatalog, privateIptvVod))
+  const tasteProfile = computeTasteProfile(effectiveCatalog, watchPrefs, continueWatching, myList, favorites)
   const hasPrivateVodAccount = privateIptvVod.length > 0
   const homePopularConnected = hasPrivateVodAccount
-    ? selectPopularConnectedForHome(realReferenceCatalog, privateIptvVod)
+    ? selectPopularConnectedForHome(realReferenceCatalog, privateIptvVod, tasteProfile)
     : null
 
   const homeChannels = (() => {
@@ -928,7 +930,7 @@ export default function BrowseApp({
   })()
 
   const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
-  const balancedCatalog = balanceAnimeProviders(effectiveCatalog)
+  const balancedCatalog = balanceAnimeProviders(effectiveCatalog, tasteProfile.donghuaAffinity)
 
   const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const europeanHighlights = matchHighlights.filter((hl) => isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl)
@@ -1003,16 +1005,19 @@ export default function BrowseApp({
         })()
       : []
 
-  const trendingRaw = balanceAnimeProviders(
-    effectiveCatalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
+  const adaptivePinFirst = (tasteProfile.signalStrength ?? 0) >= 6 ? 5 : 2
+  const hasTasteHistory = (tasteProfile.signalStrength ?? 0) >= 3
+  const trendingFiltered = effectiveCatalog.filter(
+    (item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter),
   )
-  const trendingItems = rotateWindowSlice(trendingRaw, rotationEpoch, 2, 3, 28).slice(0, 16)
-
-  const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
+  const trendingRaw = hasTasteHistory
+    ? rankTitlesByTaste(trendingFiltered, tasteProfile)
+    : balanceAnimeProviders(trendingFiltered, tasteProfile.donghuaAffinity)
+  const trendingItems = rotateWindowSlice(trendingRaw, rotationEpoch, adaptivePinFirst, 3, 28).slice(0, 16)
 
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
-    : selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+    : selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount, tasteProfile)
   const filteredSeriesRaw = (
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
@@ -1024,11 +1029,11 @@ export default function BrowseApp({
     )
     return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
   })
-  const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, 2, 3, 32).slice(0, 20)
+  const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
 
   const homeMoviesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
-    : selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
+    : selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount, tasteProfile)
   const filteredMoviesRaw = (
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
@@ -1040,22 +1045,37 @@ export default function BrowseApp({
     )
     return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
   })
-  const movieItems = rotateWindowSlice(filteredMoviesRaw, rotationEpoch, 2, 3, 32).slice(0, 20)
+  const movieItems = rotateWindowSlice(filteredMoviesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
 
-  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30)
-  const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, 2, 3, 30).slice(0, 20)
+  const globalTop5Keys = new Set<string>([
+    ...filteredSeriesRaw.slice(0, 5).map((i) => `${i.format || 'series'}:${normalizeCatalogTitle(i.title)}`),
+    ...filteredMoviesRaw.slice(0, 5).map((i) => `${i.format || 'movie'}:${normalizeCatalogTitle(i.title)}`),
+  ])
+  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30, globalTop5Keys, tasteProfile)
+  const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, adaptivePinFirst, 3, 30).slice(0, 20)
 
-  const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(
-    [
-      rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-      rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-      rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 0, 2, 20),
-      rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-      rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
-      rotateWindowSlice(balancedCatalog as ApiMediaItem[], rotationEpoch, 1, 3, 24),
-    ],
-    10,
-  )
+  const netflixRaw = selectNetflixTopRatedForHome(effectiveCatalog, 24, tasteProfile)
+  const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
+
+  const heroPoolSources: ApiMediaItem[][] =
+    tasteProfile.preferredOrigin === 'anime'
+      ? [
+          rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
+          rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 1, 2, 20),
+          rotateWindowSlice(netflixRaw as ApiMediaItem[], rotationEpoch, 0, 2, 16),
+          rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+        ]
+      : [
+          rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
+          rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 1, 2, 20),
+          rotateWindowSlice(netflixRaw as ApiMediaItem[], rotationEpoch, 1, 2, 16),
+          rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+        ]
+  const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(heroPoolSources, 7)
   const fallbackHero = balancedCatalog[0] ?? byId('berserk')
   const heroSpotlight = useRotatingSpotlight(
     homeSpotlightPool.length > 0 ? homeSpotlightPool : fallbackHero ? [fallbackHero] : [],
@@ -2203,6 +2223,21 @@ export default function BrowseApp({
             </div>
             <ScrollableRow label="Popular Locally">
               {africanItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Netflix Top Rated */}
+        {netflixItems.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">NETFLIX • TOP RATED &amp; POPULAR</div>
+                <h2 class="section-title">Netflix Top Rated</h2>
+              </div>
+            </div>
+            <ScrollableRow label="Netflix Top Rated">
+              {netflixItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>
         )}

@@ -5,6 +5,7 @@ export interface WatchPrefs {
   channelCounts: Record<string, number>
   leagueCounts: Record<string, number>
   originCounts: Record<string, number>
+  animeProviderCounts?: { ah?: number; ld?: number }
 }
 
 export interface TasteProfile {
@@ -12,6 +13,9 @@ export interface TasteProfile {
   topChannels: string[]
   topLeagues: string[]
   preferredOrigin: 'anime' | 'real' | null
+  signalStrength?: number
+  donghuaAffinity?: number | null
+  genreWeights?: Record<string, number>
 }
 
 const STORAGE_KEY = 'streamos:watch-prefs:v1'
@@ -22,6 +26,7 @@ export function emptyWatchPrefs(): WatchPrefs {
     channelCounts: {},
     leagueCounts: {},
     originCounts: {},
+    animeProviderCounts: { ah: 0, ld: 0 },
   }
 }
 
@@ -36,6 +41,10 @@ export function loadWatchPrefs(): WatchPrefs {
       channelCounts: parsed.channelCounts ?? {},
       leagueCounts: parsed.leagueCounts ?? {},
       originCounts: parsed.originCounts ?? {},
+      animeProviderCounts: {
+        ah: parsed.animeProviderCounts?.ah ?? 0,
+        ld: parsed.animeProviderCounts?.ld ?? 0,
+      },
     }
   } catch {
     return emptyWatchPrefs()
@@ -52,11 +61,20 @@ export function saveWatchPrefs(prefs: WatchPrefs): void {
 }
 
 export function recordTitleWatch(prefs: WatchPrefs, item: TitleItem): WatchPrefs {
+  const nextAnimeCounts = {
+    ah: prefs.animeProviderCounts?.ah ?? 0,
+    ld: prefs.animeProviderCounts?.ld ?? 0,
+  }
+  const bucket = resolveAnimeProviderBucket(item as { provider?: string; studio?: string })
+  if (bucket === 'ah') nextAnimeCounts.ah += 1
+  else if (bucket === 'ld') nextAnimeCounts.ld += 1
+
   const next: WatchPrefs = {
     genreCounts: { ...prefs.genreCounts },
     channelCounts: { ...prefs.channelCounts },
     leagueCounts: { ...prefs.leagueCounts },
     originCounts: { ...prefs.originCounts },
+    animeProviderCounts: nextAnimeCounts,
   }
   for (const g of item.genres ?? []) {
     next.genreCounts[g] = (next.genreCounts[g] ?? 0) + 1
@@ -94,6 +112,8 @@ export function computeTasteProfile(
 ): TasteProfile {
   const genreScores: Record<string, number> = { ...prefs.genreCounts }
   const originScores: Record<string, number> = { ...prefs.originCounts }
+  let ahCount = prefs.animeProviderCounts?.ah ?? 0
+  let ldCount = prefs.animeProviderCounts?.ld ?? 0
 
   const seedIds = new Set([...continueWatching.map((c) => c.id), ...myList, ...favorites])
   for (const id of seedIds) {
@@ -104,6 +124,9 @@ export function computeTasteProfile(
       genreScores[g] = (genreScores[g] ?? 0) + weight
     }
     originScores[item.origin] = (originScores[item.origin] ?? 0) + weight
+    const bucket = resolveAnimeProviderBucket(item as { provider?: string; studio?: string })
+    if (bucket === 'ah') ahCount += weight
+    else if (bucket === 'ld') ldCount += weight
   }
 
   const topGenres = Object.entries(genreScores)
@@ -122,8 +145,20 @@ export function computeTasteProfile(
   const animeScore = originScores.anime ?? 0
   const realScore = originScores.real ?? 0
   const preferredOrigin = animeScore === realScore ? null : animeScore > realScore ? 'anime' : 'real'
+  const totalAnimeSignals = ahCount + ldCount
+  const donghuaAffinity = totalAnimeSignals >= 5 ? ldCount / totalAnimeSignals : null
+  const signalStrength =
+    Object.values(originScores).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0)
 
-  return { topGenres, topChannels, topLeagues, preferredOrigin }
+  return {
+    topGenres,
+    topChannels,
+    topLeagues,
+    preferredOrigin,
+    signalStrength,
+    donghuaAffinity,
+    genreWeights: genreScores,
+  }
 }
 
 export type ScorableTitle = TitleItem & {
@@ -133,7 +168,24 @@ export type ScorableTitle = TitleItem & {
   latestEpisode?: number
 }
 
-const ANIME_BALANCE_CADENCE: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ah', 'ld']
+const CADENCE_90_10: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ah', 'ld']
+const CADENCE_75_25: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ah', 'ld']
+const CADENCE_50_50: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ld']
+const CADENCE_25_75: ReadonlyArray<'ah' | 'ld'> = ['ld', 'ld', 'ld', 'ah']
+
+/**
+ * Selects an AnimeHeaven/LuciferDonghua slot pattern based on learned user Donghua affinity,
+ * keeping cold-start users on a balanced 75/25 split and adapting after >=5 anime/donghua plays.
+ */
+export function resolveAdaptiveAnimeCadence(donghuaAffinity?: number | null): ReadonlyArray<'ah' | 'ld'> {
+  if (typeof donghuaAffinity !== 'number' || !Number.isFinite(donghuaAffinity)) {
+    return CADENCE_75_25
+  }
+  if (donghuaAffinity < 0.15) return CADENCE_90_10
+  if (donghuaAffinity <= 0.4) return CADENCE_75_25
+  if (donghuaAffinity <= 0.7) return CADENCE_50_50
+  return CADENCE_25_75
+}
 
 export function resolveAnimeProviderBucket(item: { provider?: string; studio?: string }): 'ah' | 'ld' | null {
   const p = (item.provider ?? '').trim().toLowerCase()
@@ -146,10 +198,14 @@ export function resolveAnimeProviderBucket(item: { provider?: string; studio?: s
 }
 
 /**
- * Interleaves AnimeHeaven ('ah') and LuciferDonghua ('ld') titles at a 75/25 ratio (3:1 cadence)
+ * Interleaves AnimeHeaven ('ah') and LuciferDonghua ('ld') titles using an adaptive cadence
+ * (default 75/25 on cold start, adapting smoothly to learned Donghua vs Anime history)
  * while preserving each provider's internal ranking and keeping non-anime titles in place.
  */
-export function balanceAnimeProviders<T extends { provider?: string; studio?: string }>(items: readonly T[]): T[] {
+export function balanceAnimeProviders<T extends { provider?: string; studio?: string }>(
+  items: readonly T[],
+  donghuaAffinity?: number | null,
+): T[] {
   if (items.length <= 1) return [...items]
   const ahQueue: T[] = []
   const ldQueue: T[] = []
@@ -162,6 +218,7 @@ export function balanceAnimeProviders<T extends { provider?: string; studio?: st
     return [...items]
   }
 
+  const cadence = resolveAdaptiveAnimeCadence(donghuaAffinity)
   let ahIdx = 0
   let ldIdx = 0
   let cadenceIdx = 0
@@ -169,7 +226,7 @@ export function balanceAnimeProviders<T extends { provider?: string; studio?: st
     if (resolveAnimeProviderBucket(item) === null) {
       return item
     }
-    const want = ANIME_BALANCE_CADENCE[cadenceIdx % ANIME_BALANCE_CADENCE.length]
+    const want = cadence[cadenceIdx % cadence.length]
     cadenceIdx++
     if (want === 'ah') {
       if (ahIdx < ahQueue.length) return ahQueue[ahIdx++]
@@ -180,26 +237,76 @@ export function balanceAnimeProviders<T extends { provider?: string; studio?: st
   })
 }
 
-export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile): number {
-  let score = 0
+/**
+ * Returns 0 on cold start (<3 watch signals) and ramps smoothly up to 1.0 as history grows,
+ * shifting connected & preview selections progressively toward what the user actually watches.
+ */
+export function computeAdaptiveTasteWeight(profile?: TasteProfile | null): number {
+  if (!profile) return 0
+  const signals =
+    profile.signalStrength ??
+    (profile.topGenres.length * 2 + (profile.preferredOrigin ? 1 : 0))
+  if (signals < 3) return 0
+  return Math.min(1, (signals - 2) / 14)
+}
+
+/**
+ * Computes pure user-taste affinity on a 0..420 scale (genres, origin, freshness) so it can
+ * blend cleanly with 0..1000 external/reference popularity scores.
+ */
+export function computePersonalTasteBonus(item: ScorableTitle, profile?: TasteProfile | null): number {
+  const weight = computeAdaptiveTasteWeight(profile)
+  if (!profile || weight <= 0) return 0
+
+  let affinity = 0
   for (let i = 0; i < profile.topGenres.length; i++) {
     if ((item.genres ?? []).includes(profile.topGenres[i])) {
-      score += 3 - i
+      affinity += (6 - i * 2) * 30 // +180 / +120 / +60
+    }
+  }
+  if (profile.genreWeights) {
+    for (const g of item.genres ?? []) {
+      const cnt = profile.genreWeights[g] ?? 0
+      if (cnt > 0 && !profile.topGenres.includes(g)) {
+        affinity += Math.min(24, cnt * 8)
+      }
     }
   }
   if (profile.preferredOrigin && item.origin === profile.preferredOrigin) {
-    score += 1.5
-  }
-  if (typeof item.trendingScore === 'number' && item.trendingScore > 0) {
-    score += item.trendingScore * 0.12
+    affinity += 75
   }
   const tags = item.priorityTags ?? []
-  if (tags.includes('popular_today')) score += 6
-  if (tags.includes('latest_release')) score += 5
+  if (tags.includes('popular_today')) affinity += 20
+  if (tags.includes('latest_release')) affinity += 15
+  return Math.round(affinity * weight)
+}
+
+export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile, currentYear = new Date().getUTCFullYear()): number {
+  let score = 0
+  const adaptiveMult = 1 + computeAdaptiveTasteWeight(profile) * 0.65
+  for (let i = 0; i < profile.topGenres.length; i++) {
+    if ((item.genres ?? []).includes(profile.topGenres[i])) {
+      score += (6 - i * 2) * adaptiveMult
+    }
+  }
+  if (profile.preferredOrigin && item.origin === profile.preferredOrigin) {
+    score += 2.5 * adaptiveMult
+  }
+  if (typeof item.trendingScore === 'number' && item.trendingScore > 0) {
+    score += Math.min(18, (item.trendingScore / 152) * 18)
+  }
+  const tags = item.priorityTags ?? []
+  if (tags.includes('popular_today')) score += 5
+  if (tags.includes('latest_release')) score += 4
   if (tags.includes('new_series')) score += 2
-  if (item.format === 'movie' && item.year > 0 && item.year < 2023) {
-    score -= 5
-  } else if (item.year >= 2024) {
+  if (item.format === 'movie' && item.year > 1900) {
+    const ageYears = Math.max(1, currentYear - item.year)
+    if (ageYears <= 1) {
+      score += 0.5
+    } else {
+      score -= Math.min(7, 1.5 * Math.log2(ageYears))
+    }
+  } else if (item.year >= currentYear - 1) {
     score += 0.5
   }
   return score
@@ -207,7 +314,7 @@ export function scoreTitleForTaste(item: ScorableTitle, profile: TasteProfile): 
 
 export function rankTitlesByTaste<T extends ScorableTitle>(items: T[], profile: TasteProfile): T[] {
   const sorted = [...items].sort((a, b) => scoreTitleForTaste(b, profile) - scoreTitleForTaste(a, profile))
-  return balanceAnimeProviders(sorted)
+  return balanceAnimeProviders(sorted, profile.donghuaAffinity)
 }
 
 export function rankChannelsByPopularityAndTaste(channels: ChannelItem[], profile: TasteProfile): ChannelItem[] {

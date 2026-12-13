@@ -5,13 +5,15 @@ import {
   deduplicateCatalogItems,
   interleaveAllSources,
   normalizeCatalogTitle,
+  selectAfricanItemsForHome,
+  selectNetflixTopRatedForHome,
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
   sourceBucketKey,
 } from './mediaSeparation.ts'
 
-function mkItem(overrides: Partial<TitleItem> & { provider?: string; trendingScore?: number }): TitleItem {
+function mkItem(overrides: Partial<TitleItem> & { provider?: string; trendingScore?: number; originCountry?: string }): TitleItem {
   return {
     id: overrides.id ?? 'item_1',
     title: overrides.title ?? 'Sample Title',
@@ -33,6 +35,7 @@ function mkItem(overrides: Partial<TitleItem> & { provider?: string; trendingSco
     suggestions: [],
     ...(overrides.provider ? { provider: overrides.provider } : {}),
     ...(overrides.trendingScore ? { trendingScore: overrides.trendingScore } : {}),
+    ...(overrides.originCountry ? { originCountry: overrides.originCountry } : {}),
   } as TitleItem
 }
 
@@ -213,5 +216,73 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       ['viu_hotter', 'viu_older'],
     )
     assert.equal(homePick.heroCandidate?.id, 'viu_hotter')
+  })
+
+  it('adapts connected selection as user watch history builds while preserving cold-start order', () => {
+    const refA = mkItem({ id: 'trakt_a', title: 'Action Hit', format: 'movie', genres: ['Action'], trendingScore: 95 })
+    const refB = mkItem({ id: 'trakt_b', title: 'Sci-Fi Gem', format: 'movie', genres: ['Sci-Fi'], trendingScore: 84 })
+    const vodA = mkItem({ id: 'viu_a', title: 'Action Hit', format: 'movie', genres: ['Action'], provider: 'iptv' })
+    const vodB = mkItem({ id: 'viu_b', title: 'Sci-Fi Gem', format: 'movie', genres: ['Sci-Fi'], provider: 'iptv' })
+
+    const coldStart = selectPopularConnectedForHome([refA, refB], [vodA, vodB], {
+      topGenres: ['Sci-Fi'],
+      topChannels: [],
+      topLeagues: [],
+      preferredOrigin: 'real',
+      signalStrength: 1,
+    })
+    assert.equal(coldStart.popularMovies[0].id, 'viu_a')
+
+    const adapted = selectPopularConnectedForHome([refA, refB], [vodA, vodB], {
+      topGenres: ['Sci-Fi'],
+      topChannels: [],
+      topLeagues: [],
+      preferredOrigin: 'real',
+      signalStrength: 14,
+    })
+    assert.equal(adapted.popularMovies[0].id, 'viu_b')
+  })
+
+  it('enforces 70/30 local-origin vs watch-region mix and excludes Global Top 5 from regional watch slice', () => {
+    const origin1 = { ...mkItem({ id: 'ke_1', title: '40 Sticks', originCountry: 'KE', trendingScore: 99 }), isAfrican: true, isLocalOrigin: true }
+    const origin2 = { ...mkItem({ id: 'za_1', title: 'Blood & Water', originCountry: 'ZA', trendingScore: 98 }), isAfrican: true, isLocalOrigin: true }
+    const origin3 = { ...mkItem({ id: 'ke_2', title: 'Crime and Justice', originCountry: 'KE', trendingScore: 97 }), isAfrican: true, isLocalOrigin: true }
+    const watchGlobalTop = { ...mkItem({ id: 'ke_watch_dup', title: 'Stranger Things', format: 'series', originCountry: 'US', trendingScore: 140 }), isAfrican: true, isLocalOrigin: false }
+    const watchLocal = { ...mkItem({ id: 'ke_watch_ok', title: 'Shogun', format: 'series', originCountry: 'US', trendingScore: 110 }), isAfrican: true, isLocalOrigin: false }
+
+    assert.equal(normalizeCatalogTitle('S01E05 - 40 Sticks Multi-Sub (2025)'), '40sticks')
+
+    const excludeTop = new Set(['series:strangerthings'])
+    const picked = selectAfricanItemsForHome([watchGlobalTop, watchLocal, origin1, origin2, origin3], 4, excludeTop)
+    assert.equal(picked.some((x) => x.id === 'ke_watch_dup'), false)
+    assert.deepEqual(
+      picked.map((x) => x.id),
+      ['ke_1', 'za_1', 'ke_watch_ok', 'ke_2'],
+    )
+  })
+
+  it('selects Netflix Top Rated items, surfaces connected playable matches first, and ranks by top-rated status + taste', () => {
+    const nfTopPreview = {
+      ...mkItem({ id: 'trakt_series_501', title: 'Dark', format: 'series', trendingScore: 95 }),
+      provider: 'trakt_preview',
+      isNetflix: true,
+      isNetflixTopRated: true,
+    }
+    const nfPopularPreview = {
+      ...mkItem({ id: 'trakt_movie_602', title: 'Carry-On', format: 'movie', trendingScore: 98 }),
+      provider: 'trakt_preview',
+      isNetflix: true,
+      isNetflixTopRated: false,
+    }
+    const nfConnectedPlayable = {
+      ...mkItem({ id: 'viu_series_99', title: 'Dark', format: 'series', provider: 'iptv', genres: ['Sci-Fi'] }),
+    }
+    const nonNetflix = mkItem({ id: 'trakt_movie_700', title: 'Non Netflix Film', format: 'movie', trendingScore: 120 })
+
+    const selected = selectNetflixTopRatedForHome([nfPopularPreview, nonNetflix, nfTopPreview, nfConnectedPlayable], 10)
+    assert.deepEqual(
+      selected.map((x) => x.id),
+      ['viu_series_99', 'trakt_movie_602'],
+    )
   })
 })

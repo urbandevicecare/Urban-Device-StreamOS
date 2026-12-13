@@ -1,5 +1,7 @@
 import type { ApiMediaItem } from './apiClient'
 import type { TitleItem } from './catalog'
+import type { TasteProfile } from './personalization.ts'
+import { computePersonalTasteBonus } from './personalization.ts'
 
 type CatalogItemLike = TitleItem & {
   provider?: string
@@ -24,8 +26,8 @@ export function normalizeCatalogTitle(title = ''): string {
     s = s.replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top)\s*[-|:]\s*/i, '').trim()
   }
   s = s
-    .replace(/[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|eng|us|uk|en|19\d{2}|20\d{2})[^\]\)]*[\])]/gi, ' ')
-    .replace(/\b(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|hevc|x265|x264|bluray|webrip|cam|ts|extended|unrated|remastered|multi)\b/gi, ' ')
+    .replace(/[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|multi-?sub|eng|us|uk|en|19\d{2}|20\d{2})[^\]\)]*[\])]/gi, ' ')
+    .replace(/\b(?:s\d{1,2}e\d{1,3}|s\d{1,2}|e\d{1,3}|4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|hevc|x265|x264|bluray|webrip|cam|ts|extended|unrated|remastered|multi-?sub|multi)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\b(?:19\d{2}|20\d{2})\s*$/g, '')
@@ -58,10 +60,22 @@ export function deduplicateCatalogItems<T extends ApiMediaItem>(items: readonly 
           mergedSources.push(s)
         }
       }
+      const existingIsPreview = existing.provider === 'trakt_preview'
+      const incomingIsPreview = item.provider === 'trakt_preview'
+      const primary = existingIsPreview && !incomingIsPreview ? item : existing
+      const secondary = primary === item ? existing : item
       out[existingIdx] = {
-        ...existing,
-        poster: existing.poster || item.poster,
-        backdrop: existing.backdrop || item.backdrop,
+        ...primary,
+        poster: primary.poster || secondary.poster,
+        backdrop: primary.backdrop || secondary.backdrop,
+        desc: primary.desc || secondary.desc,
+        genres: (primary.genres && primary.genres.length > 0 ? primary.genres : secondary.genres) ?? [],
+        trendingScore: Math.max(primary.trendingScore ?? 0, secondary.trendingScore ?? 0),
+        isAfrican: Boolean(primary.isAfrican || secondary.isAfrican),
+        isLocalOrigin: Boolean(primary.isLocalOrigin || secondary.isLocalOrigin),
+        originCountry: primary.originCountry || secondary.originCountry,
+        isNetflix: Boolean(primary.isNetflix || secondary.isNetflix),
+        isNetflixTopRated: Boolean(primary.isNetflixTopRated || secondary.isNetflixTopRated),
         sources: mergedSources,
       }
       continue
@@ -95,14 +109,14 @@ function buildReferenceScoreLookup(refItems: readonly TitleItem[]): ReferenceSco
     if (!key) return
     const api = t as ApiMediaItem
     const rawTrending = api.trendingScore ?? 0
-    // Score primarily by actual trending/consensus score + freshness/local tags;
-    // list position serves only as a minor tiebreaker rather than overriding scores.
-    const trendingBoost = rawTrending > 0 ? Math.round(rawTrending * 100) : Math.max(0, 200 - idx)
-    const popTag = api.priorityTags?.includes('popular_today') ? 500 : 0
-    const latestTag = api.priorityTags?.includes('latest_release') ? 250 : 0
-    const localTag = isAfricanSpotlightItem(t) ? 350 : 0
-    const posTiebreak = Math.max(0, 100 - idx)
-    const score = trendingBoost + popTag + latestTag + localTag + posTiebreak
+    // Normalize backend score (up to ~152) onto a 0..1000 scale so tag weights stay calibrated.
+    const normalizedBase =
+      rawTrending > 0 ? Math.min(1000, Math.round((rawTrending / 152) * 1000)) : Math.max(0, 120 - idx)
+    const popTag = api.priorityTags?.includes('popular_today') ? 150 : 0
+    const localTag = isAfricanSpotlightItem(t) ? 120 : 0
+    const latestTag = api.priorityTags?.includes('latest_release') ? 80 : 0
+    const posTiebreak = Math.max(0, 40 - idx)
+    const score = normalizedBase + popTag + localTag + latestTag + posTiebreak
 
     const prevExact = exact.get(key)
     if (prevExact === undefined || score > prevExact) {
@@ -132,20 +146,32 @@ function lookupReferenceScore(title: string, lookup: ReferenceScoreLookup): numb
 export function selectPopularConnectedForHome(
   realReferenceCatalog: TitleItem[],
   privateVod: TitleItem[],
+  tasteProfile?: TasteProfile | null,
 ): { popularMovies: TitleItem[]; popularSeries: TitleItem[]; heroCandidate?: TitleItem } {
   const dedupedPrivate = deduplicateCatalogItems(privateVod as ApiMediaItem[])
   const traktRef = realReferenceCatalog.filter((item) => !isAnimeItem(item) && !isPrivateAccountItem(item))
   const scoreLookup = buildReferenceScoreLookup(traktRef)
 
+  const scoreItem = (item: TitleItem) => {
+    const refScore = lookupReferenceScore(item.title, scoreLookup)
+    const tasteBonus = computePersonalTasteBonus(item, tasteProfile)
+    if (refScore < 0) {
+      return tasteBonus > 0 ? { matched: false, refScore: -1, rankScore: tasteBonus } : { matched: false, refScore: -1, rankScore: -1 }
+    }
+    return { matched: true, refScore, rankScore: refScore + tasteBonus }
+  }
+
   const rankByTraktPopularity = (items: TitleItem[]) => {
     const scored = items.map((item, idx) => ({
       item,
       idx,
-      score: lookupReferenceScore(item.title, scoreLookup),
+      ...scoreItem(item),
     }))
-    const matches = scored.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score)
-    const fallback = scored.filter((x) => x.score < 0).sort((a, b) => a.idx - b.idx)
-    const picked = matches.length >= 6 ? matches : [...matches, ...fallback.slice(0, Math.max(0, 12 - matches.length))]
+    const matches = scored.filter((x) => x.matched).sort((a, b) => b.rankScore - a.rankScore)
+    const unmatched = scored
+      .filter((x) => !x.matched)
+      .sort((a, b) => (b.rankScore !== a.rankScore ? b.rankScore - a.rankScore : a.idx - b.idx))
+    const picked = matches.length >= 6 ? matches : [...matches, ...unmatched.slice(0, Math.max(0, 12 - matches.length))]
     return picked.map((x) => x.item)
   }
 
@@ -153,11 +179,14 @@ export function selectPopularConnectedForHome(
   const popularSeries = rankByTraktPopularity(dedupedPrivate.filter((i) => i.format === 'series' && !isAnimeItem(i)))
 
   const combined = [...popularSeries, ...popularMovies]
-    .map((item) => ({
-      item,
-      score: lookupReferenceScore(item.title, scoreLookup),
-      hasArt: Boolean(item.backdrop || item.poster) ? 1 : 0,
-    }))
+    .map((item) => {
+      const s = scoreItem(item)
+      return {
+        item,
+        score: s.matched ? s.rankScore : -1,
+        hasArt: Boolean(item.backdrop || item.poster) ? 1 : 0,
+      }
+    })
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score
       return b.hasArt - a.hasArt
@@ -170,16 +199,26 @@ export function selectPopularConnectedForHome(
   }
 }
 
-export function prioritizePrivateItemsByTrakt(privateItems: TitleItem[], traktRef: TitleItem[]): TitleItem[] {
+export function prioritizePrivateItemsByTrakt(
+  privateItems: TitleItem[],
+  traktRef: TitleItem[],
+  tasteProfile?: TasteProfile | null,
+): TitleItem[] {
   const rankLookup = buildReferenceScoreLookup(traktRef)
 
   return privateItems
-    .map((item, idx) => ({
-      item,
-      idx,
-      score: lookupReferenceScore(item.title, rankLookup),
-    }))
+    .map((item, idx) => {
+      const refScore = lookupReferenceScore(item.title, rankLookup)
+      const tasteBonus = computePersonalTasteBonus(item, tasteProfile)
+      return {
+        item,
+        idx,
+        matched: refScore >= 0,
+        score: (refScore >= 0 ? refScore : 0) + tasteBonus,
+      }
+    })
     .sort((a, b) => {
+      if (a.matched !== b.matched) return a.matched ? -1 : 1
       if (b.score !== a.score) return b.score - a.score
       return a.idx - b.idx
     })
@@ -195,6 +234,7 @@ export function selectRealMoviesForView(
   catalog: TitleItem[],
   privateVod: TitleItem[],
   hasConnectedAccount: boolean,
+  tasteProfile?: TasteProfile | null,
 ): RealMediaSelection {
   const traktRef = catalog.filter(
     (item) => item.format === 'movie' && !isAnimeItem(item) && !isPrivateAccountItem(item),
@@ -203,7 +243,7 @@ export function selectRealMoviesForView(
   if (hasConnectedAccount && privateMovies.length > 0) {
     return {
       mode: 'connected',
-      items: prioritizePrivateItemsByTrakt(privateMovies, traktRef),
+      items: prioritizePrivateItemsByTrakt(privateMovies, traktRef, tasteProfile),
     }
   }
   return {
@@ -216,6 +256,7 @@ export function selectRealSeriesForView(
   catalog: TitleItem[],
   privateVod: TitleItem[],
   hasConnectedAccount: boolean,
+  tasteProfile?: TasteProfile | null,
 ): RealMediaSelection {
   const traktRef = catalog.filter(
     (item) => item.format === 'series' && !isAnimeItem(item) && !isPrivateAccountItem(item),
@@ -224,7 +265,7 @@ export function selectRealSeriesForView(
   if (hasConnectedAccount && privateSeries.length > 0) {
     return {
       mode: 'connected',
-      items: prioritizePrivateItemsByTrakt(privateSeries, traktRef),
+      items: prioritizePrivateItemsByTrakt(privateSeries, traktRef, tasteProfile),
     }
   }
   return {
@@ -291,19 +332,117 @@ export function isAfricanSpotlightItem(item: TitleItem): boolean {
 }
 
 /**
- * Selects Kenyan, South African, and African trending/popular titles for Home & category filters,
- * preferring connected playable matches first over Trakt/TMDB preview cards.
+ * Selects Kenyan, South African, and African trending/popular titles for Home & category filters:
+ * enforces a 70% local-origin / 30% regional-watch mix, excludes global Top 5 titles from the watch
+ * slice to avoid duplicate hero rows, and prefers connected playable matches & user taste.
  */
-export function selectAfricanItemsForHome(catalog: TitleItem[], maxItems = 20): TitleItem[] {
-  const matches = catalog.filter(isAfricanSpotlightItem)
-  const playable: TitleItem[] = []
-  const previews: TitleItem[] = []
-  for (const item of matches) {
-    if ((item as ApiMediaItem).provider === 'trakt_preview') {
-      previews.push(item)
-    } else {
-      playable.push(item)
+export function selectAfricanItemsForHome(
+  catalog: TitleItem[],
+  maxItems = 20,
+  excludeGlobalTopKeys?: ReadonlySet<string>,
+  tasteProfile?: TasteProfile | null,
+): TitleItem[] {
+  const matches = deduplicateCatalogItems(catalog.filter(isAfricanSpotlightItem) as ApiMediaItem[])
+  const sortTier = (list: ApiMediaItem[]) =>
+    [...list].sort((a, b) => {
+      const aPlay = a.provider === 'trakt_preview' ? 0 : 1
+      const bPlay = b.provider === 'trakt_preview' ? 0 : 1
+      if (bPlay !== aPlay) return bPlay - aPlay
+      const aScore = (a.trendingScore ?? 0) + computePersonalTasteBonus(a, tasteProfile) * 0.25
+      const bScore = (b.trendingScore ?? 0) + computePersonalTasteBonus(b, tasteProfile) * 0.25
+      return bScore - aScore
+    })
+
+  const isLocalOriginEntry = (item: ApiMediaItem): boolean => {
+    if (typeof item.isLocalOrigin === 'boolean') return item.isLocalOrigin
+    return Boolean(item.originCountry && AFRICAN_COUNTRY_CODE_RE.test(item.originCountry.trim())) ||
+      AFRICAN_REGION_RE.test(`${(item.genres ?? []).join(' ')} ${item.desc ?? ''}`)
+  }
+
+  const originPool = sortTier(matches.filter(isLocalOriginEntry))
+  const watchPool = sortTier(
+    matches.filter((item) => {
+      if (isLocalOriginEntry(item)) return false
+      const normKey = normalizeCatalogTitle(item.title)
+      return !(excludeGlobalTopKeys && normKey && excludeGlobalTopKeys.has(`${item.format || 'series'}:${normKey}`))
+    }),
+  )
+
+  const originQuota = Math.ceil(maxItems * 0.7)
+  const watchQuota = maxItems - originQuota
+  const pickedOrigin = originPool.slice(0, originQuota)
+  const pickedWatch = watchPool.slice(0, watchQuota)
+
+  // Interleave ~70/30 (2 origin, 1 watch cadence) and backfill from whichever pool has leftovers.
+  const result: ApiMediaItem[] = []
+  let oIdx = 0
+  let wIdx = 0
+  while (result.length < maxItems && (oIdx < pickedOrigin.length || wIdx < pickedWatch.length)) {
+    for (let k = 0; k < 2 && oIdx < pickedOrigin.length && result.length < maxItems; k++) {
+      result.push(pickedOrigin[oIdx++])
+    }
+    if (wIdx < pickedWatch.length && result.length < maxItems) {
+      result.push(pickedWatch[wIdx++])
     }
   }
-  return deduplicateCatalogItems([...(playable as ApiMediaItem[]), ...(previews as ApiMediaItem[])]).slice(0, maxItems)
+  if (result.length < maxItems) {
+    const usedIds = new Set(result.map((x) => x.id))
+    for (const item of [...originPool.slice(oIdx), ...watchPool.slice(wIdx)]) {
+      if (result.length >= maxItems) break
+      if (!usedIds.has(item.id)) {
+        result.push(item)
+        usedIds.add(item.id)
+      }
+    }
+  }
+  return result.slice(0, maxItems)
+}
+
+const NETFLIX_TEXT_RE = /\bnetflix\b/i
+
+/**
+ * Identifies top-rated Netflix titles and Netflix hits across metadata + connected VOD.
+ */
+export function selectNetflixTopRatedForHome(
+  catalog: TitleItem[],
+  maxItems = 20,
+  tasteProfile?: TasteProfile | null,
+): TitleItem[] {
+  const deduped = deduplicateCatalogItems(catalog as ApiMediaItem[])
+  const netflixKeys = new Map<string, boolean>()
+
+  for (const item of deduped) {
+    const badgeGenres = `${item.badge ?? ''} ${item.studio ?? ''} ${(item.genres ?? []).join(' ')}`
+    const flagged = Boolean(item.isNetflixTopRated || item.isNetflix || NETFLIX_TEXT_RE.test(badgeGenres))
+    if (!flagged) continue
+    const key = normalizeCatalogTitle(item.title)
+    if (!key) continue
+    const prevTop = netflixKeys.get(key) ?? false
+    netflixKeys.set(key, prevTop || Boolean(item.isNetflixTopRated))
+  }
+
+  const matched = deduped.filter((item) => {
+    const badgeGenres = `${item.badge ?? ''} ${item.studio ?? ''} ${(item.genres ?? []).join(' ')}`
+    if (item.isNetflixTopRated || item.isNetflix || NETFLIX_TEXT_RE.test(badgeGenres)) {
+      return true
+    }
+    const key = normalizeCatalogTitle(item.title)
+    return Boolean(key && netflixKeys.has(key))
+  })
+
+  return matched
+    .sort((a, b) => {
+      const aPlay = a.provider === 'trakt_preview' ? 0 : 1
+      const bPlay = b.provider === 'trakt_preview' ? 0 : 1
+      if (bPlay !== aPlay) return bPlay - aPlay
+
+      const aTopRated = (a.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(a.title))) ? 1 : 0
+      const bTopRated = (b.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(b.title))) ? 1 : 0
+      if (bTopRated !== aTopRated) return bTopRated - aTopRated
+
+      const aScore = (a.trendingScore ?? 0) + computePersonalTasteBonus(a, tasteProfile) * 0.25
+      const bScore = (b.trendingScore ?? 0) + computePersonalTasteBonus(b, tasteProfile) * 0.25
+      return bScore - aScore
+    })
+    .slice(0, maxItems)
 }

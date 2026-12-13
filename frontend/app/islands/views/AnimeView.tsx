@@ -39,9 +39,13 @@ export default function AnimeView({
     catalog.filter((item) => item.origin === 'anime'),
     profile,
   )
-  const animeMovies = balanceAnimeProviders(animeAll.filter((i) => i.format === 'movie'))
+  const animeMovies = balanceAnimeProviders(
+    animeAll.filter((i) => i.format === 'movie'),
+    profile.donghuaAffinity,
+  )
 
   const epoch = getRotationEpoch()
+  const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
   // Rotate across balanced active Popular Today / Latest Release Anime & Donghua series
   const animeSpotlightCandidates = balanceAnimeProviders(
     animeAll.filter(
@@ -49,14 +53,24 @@ export default function AnimeView({
         i.format === 'series' &&
         (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
     ),
+    profile.donghuaAffinity,
   )
   const animePool = buildRotatingSpotlightPool(
     [
       rotateWindowSlice(animeSpotlightCandidates, epoch, 0, 2, 24),
-      rotateWindowSlice(balanceAnimeProviders(animeAll.filter((i) => i.format === 'series')), epoch, 0, 2, 24),
+      rotateWindowSlice(
+        balanceAnimeProviders(
+          animeAll.filter((i) => i.format === 'series'),
+          profile.donghuaAffinity,
+        ),
+        epoch,
+        0,
+        2,
+        24,
+      ),
       rotateWindowSlice(animeAll, epoch, 0, 2, 24),
     ],
-    8,
+    7,
   )
   const spotlightCarousel = useRotatingSpotlight(animePool, 7500)
   const spotlight = spotlightCarousel.activeItem ?? animeAll[0]
@@ -70,9 +84,10 @@ export default function AnimeView({
         if (mood !== 'All' && !(item.genres ?? []).includes(mood)) return false
         return true
       }),
+      profile.donghuaAffinity,
     ),
     epoch,
-    2,
+    adaptivePinFirst,
     4,
     36,
   )

@@ -359,7 +359,13 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 		watchRegion := r.URL.Query().Get("watch_region")
 		switch r.URL.Path {
 		case "/discover/tv":
-			if origCountry == "KE|ZA" {
+			if r.URL.Query().Get("with_watch_providers") == "8" || r.URL.Query().Get("with_networks") == "213" {
+				if r.URL.Query().Get("with_networks") == "213" {
+					_, _ = w.Write([]byte(`{"results":[{"id":501,"name":"Dark","poster_path":"/dark.jpg","backdrop_path":"/dark-bg.jpg","overview":"Netflix top rated sci-fi"}]}`))
+				} else {
+					_, _ = w.Write([]byte(`{"results":[{"id":502,"name":"Adolescence","poster_path":"/ad.jpg","backdrop_path":"/ad-bg.jpg","overview":"Netflix popular drama"}]}`))
+				}
+			} else if origCountry == "KE|ZA" {
 				_, _ = w.Write([]byte(`{"results":[{"id":301,"name":"Blood & Water","poster_path":"/bw.jpg","backdrop_path":"/bw-bg.jpg","overview":"Cape Town drama","origin_country":["ZA"]}]}`))
 			} else if watchRegion == "KE" {
 				_, _ = w.Write([]byte(`{"results":[{"id":303,"name":"Severance","poster_path":"/sev.jpg","backdrop_path":"/sev-bg.jpg","overview":"Popular in Kenya","origin_country":["US"]}]}`))
@@ -369,7 +375,13 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 				_, _ = w.Write([]byte(`{"results":[{"id":302,"name":"Anikulapo: Rise of the Spectre","poster_path":"/ak.jpg","backdrop_path":"/ak-bg.jpg","overview":"Nigerian epic","origin_country":["NG"]}]}`))
 			}
 		case "/discover/movie":
-			if origCountry == "KE|ZA" {
+			if r.URL.Query().Get("with_watch_providers") == "8" {
+				if r.URL.Query().Get("sort_by") == "vote_average.desc" {
+					_, _ = w.Write([]byte(`{"results":[{"id":601,"title":"Klaus","poster_path":"/klaus.jpg","backdrop_path":"/klaus-bg.jpg","overview":"Netflix top rated film"}]}`))
+				} else {
+					_, _ = w.Write([]byte(`{"results":[{"id":602,"title":"Carry-On","poster_path":"/carry.jpg","backdrop_path":"/carry-bg.jpg","overview":"Netflix popular thriller"}]}`))
+				}
+			} else if origCountry == "KE|ZA" {
 				_, _ = w.Write([]byte(`{"results":[{"id":401,"title":"40 Sticks","poster_path":"/40s.jpg","backdrop_path":"/40s-bg.jpg","overview":"Kenyan thriller","origin_country":["KE"]}]}`))
 			} else {
 				_, _ = w.Write([]byte(`{"results":[]}`))
@@ -411,12 +423,36 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 		t.Fatalf("expected 4 TMDB local/African items, got %d: %+v", len(tmdbAfrica), tmdbAfrica)
 	}
 	foundWatchKE := false
+	foundLocalOrigin := false
 	for _, c := range tmdbAfrica {
-		if c.Title == "Severance" && c.IsRegionalAfrican && c.OriginCountry == "KE" {
+		if c.Title == "Severance" && c.IsRegionalAfrican && !c.IsLocalOrigin && c.OriginCountry == "KE" {
 			foundWatchKE = true
 		}
+		if c.Title == "Blood & Water" && c.IsRegionalAfrican && c.IsLocalOrigin {
+			foundLocalOrigin = true
+		}
 	}
-	if !foundWatchKE {
-		t.Fatalf("expected watch_region=KE hit to retain OriginCountry=KE and IsRegionalAfrican=true, got %+v", tmdbAfrica)
+	if !foundWatchKE || !foundLocalOrigin {
+		t.Fatalf("expected watch_region=KE (IsLocalOrigin=false) and origin_country=KE|ZA (IsLocalOrigin=true), got %+v", tmdbAfrica)
+	}
+
+	netflixCands, err := FetchTMDBNetflix(ctx, "test-tmdb")
+	if err != nil {
+		t.Fatalf("FetchTMDBNetflix error: %v", err)
+	}
+	if len(netflixCands) != 4 {
+		t.Fatalf("expected 4 Netflix candidates, got %d: %+v", len(netflixCands), netflixCands)
+	}
+	topRatedFound := 0
+	for _, c := range netflixCands {
+		if !c.IsNetflix {
+			t.Fatalf("expected IsNetflix=true, got %+v", c)
+		}
+		if c.IsNetflixTopRated {
+			topRatedFound++
+		}
+	}
+	if topRatedFound < 2 {
+		t.Fatalf("expected both series and movie top-rated Netflix items, got %d", topRatedFound)
 	}
 }
