@@ -2,7 +2,7 @@ import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import { isAfricanSpotlightItem, selectRealMoviesForView } from '../../data/mediaSeparation'
-import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
+import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
@@ -43,21 +43,34 @@ export default function MoviesView({
   const allMovies =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
+  const epoch = getRotationEpoch()
   const africanMovies = allMovies.filter(isAfricanSpotlightItem)
-  const marqueePool = buildRotatingSpotlightPool([allMovies.slice(0, 6), africanMovies.slice(0, 4)], 8)
+  const marqueePool = buildRotatingSpotlightPool(
+    [
+      rotateWindowSlice(allMovies, epoch, 0, 2, 24),
+      rotateWindowSlice(africanMovies, epoch, 0, 2, 16),
+    ],
+    8,
+  )
   const marqueeCarousel = useRotatingSpotlight(marqueePool, 7500)
   const marquee = marqueeCarousel.activeItem ?? allMovies[0]
 
-  const filtered = allMovies.filter((item) => {
-    if (filter === 'africa') return isAfricanSpotlightItem(item)
-    if (filter === '4k') {
-      const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
-        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-      )
-      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-    }
-    return true
-  })
+  const filtered = rotateWindowSlice(
+    allMovies.filter((item) => {
+      if (filter === 'africa') return isAfricanSpotlightItem(item)
+      if (filter === '4k') {
+        const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
+          (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+        )
+        return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+      }
+      return true
+    }),
+    epoch,
+    2,
+    4,
+    36,
+  )
 
   return (
     <div class="page-stack">

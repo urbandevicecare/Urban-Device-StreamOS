@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -17,6 +18,33 @@ type SyncReport struct {
 	AnimeSynced   int            `json:"animeSynced"`
 	MatchedCount  int            `json:"matchedCount"`
 	UpdatedTitles []string       `json:"updatedTitles"`
+}
+
+const trendingDecayCooldownKey = "metadata:trending:decay:v1"
+const trendingDecayInterval = 6 * time.Hour
+
+// ComputeTrendingBoostScore maps a provider rank score into persisted trending_score.
+func ComputeTrendingBoostScore(rawScore float64) float64 {
+	if rawScore <= 0 {
+		return 0
+	}
+	return rawScore + 10
+}
+
+// ShouldDecayTrendingScores enforces a cooldown via store so old trending peaks decay softly every 6h
+// instead of locking stale titles in place for weeks, while skipping decay if all providers returned 0 matches.
+func ShouldDecayTrendingScores(ctx context.Context, store cache.Store, matchedCount int) bool {
+	if matchedCount <= 0 {
+		return false
+	}
+	if store == nil {
+		return true
+	}
+	if v, ok := store.Get(ctx, trendingDecayCooldownKey); ok && v != "" {
+		return false
+	}
+	store.Set(ctx, trendingDecayCooldownKey, "1", trendingDecayInterval)
+	return true
 }
 
 // SyncTrendingCatalog refreshes AnimeCatalogEngine into DB, pulls trending items from AniList/Jikan/TVMaze/TMDB/Trakt,
@@ -130,10 +158,20 @@ func SyncTrendingCatalog(
 	}
 
 	seenTitles := make(map[string]bool)
+	if ShouldDecayTrendingScores(ctx, store, len(bestMatch)) {
+		_, _ = pool.Exec(ctx, `
+			UPDATE media_items
+			SET trending_score = CASE
+				WHEN trending_score > 1 THEN ROUND((trending_score * 0.85)::numeric, 2)
+				ELSE 0
+			END
+			WHERE is_active = TRUE AND admin_disabled = FALSE AND trending_score > 0
+		`)
+	}
 	for id, c := range bestMatch {
 		_, err := pool.Exec(ctx, `
 			UPDATE media_items SET
-				trending_score = GREATEST(trending_score, $2),
+				trending_score = $2,
 				poster_url = CASE WHEN poster_url = '' AND $3 <> '' THEN $3 ELSE poster_url END,
 				backdrop_url = CASE WHEN backdrop_url = '' AND $4 <> '' THEN $4 ELSE backdrop_url END,
 				anilist_id = CASE WHEN $5 > 0 THEN $5 ELSE anilist_id END,
@@ -145,7 +183,7 @@ func SyncTrendingCatalog(
 				tvdb_id = CASE WHEN $11 > 0 THEN $11 ELSE tvdb_id END,
 				updated_at = NOW()
 			WHERE id = $1
-		`, id, c.Score+10, c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID)
+		`, id, ComputeTrendingBoostScore(c.Score), c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID)
 		if err == nil {
 			report.MatchedCount++
 			if !seenTitles[c.Title] {

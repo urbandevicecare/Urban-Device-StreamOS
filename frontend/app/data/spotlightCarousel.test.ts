@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { isAfricanSpotlightItem, selectAfricanItemsForHome } from './mediaSeparation.ts'
-import { buildRotatingSpotlightPool, stepSpotlightIndex } from './spotlightCarousel.ts'
+import { buildRotatingSpotlightPool, getRotationEpoch, rotateWindowSlice, stepSpotlightIndex } from './spotlightCarousel.ts'
 import type { ApiMediaItem } from './apiClient.ts'
 
 function makeItem(id: string, title: string, overrides: Partial<ApiMediaItem> = {}): ApiMediaItem {
@@ -80,5 +80,13 @@ describe('Rotating spotlight carousel & Kenyan/South African regional picks', ()
       picked.map((x) => x.id),
       ['viu_series_101', 'trakt_series_901'],
     )
+  })
+
+  it('cycles candidate pools across time windows while keeping top hits pinned when requested', () => {
+    const items = ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8']
+    assert.deepEqual(rotateWindowSlice(items, 0, 2, 2, 6), ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8'])
+    assert.deepEqual(rotateWindowSlice(items, 1, 2, 2, 6), ['t1', 't2', 't5', 't6', 't3', 't4', 't7', 't8'])
+    assert.deepEqual(rotateWindowSlice(items, 1, 0, 3, 6), ['t4', 't5', 't6', 't1', 't2', 't3', 't7', 't8'])
+    assert.equal(getRotationEpoch(12 * 60 * 60 * 1000, 6 * 60 * 60 * 1000), 2)
   })
 })

@@ -30,7 +30,7 @@ import {
   selectRealMoviesForView,
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
-import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../data/spotlightCarousel'
+import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../data/spotlightCarousel'
 import SpotlightDots from './SpotlightDots'
 import {
   balanceAnimeProviders,
@@ -220,6 +220,7 @@ export default function BrowseApp({
   const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
+  const [rotationEpoch, setRotationEpoch] = useState<number>(() => getRotationEpoch())
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -227,8 +228,11 @@ export default function BrowseApp({
   const togglingMyListIdsRef = useRef<Set<string>>(new Set())
   const myListIdsRef = useRef<string[]>(initialMyList)
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
+  const currentUserRef = useRef<AuthUser | null>(initialUser)
+  const lastCatalogRefreshRef = useRef<number>(Date.now())
   myListIdsRef.current = myList
   favoriteIdsRef.current = favorites
+  currentUserRef.current = currentUser
 
   const mergeCatalogExtras = (base: ApiMediaItem[], extras?: ApiMediaItem[]): ApiMediaItem[] => {
     if (!extras || extras.length === 0) return base
@@ -442,6 +446,8 @@ export default function BrowseApp({
   }
 
   const refreshBackendCatalog = async (hasApprovedUser = false) => {
+    lastCatalogRefreshRef.current = Date.now()
+    setRotationEpoch(getRotationEpoch())
     try {
       const [catRes, chRes, epgRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
@@ -591,12 +597,33 @@ export default function BrowseApp({
       void refreshSportsReplays(false)
     }, 10 * 60 * 1000)
 
+    // Auto-refresh Catalog, Trakt/TMDB Trending (Global + Kenya/SA), and IPTV library every 25 minutes
+    const catalogRefreshTimer = window.setInterval(() => {
+      const approved = Boolean(currentUserRef.current && currentUserRef.current.status === 'approved')
+      void refreshBackendCatalog(approved)
+    }, 25 * 60 * 1000)
+
+    // Also resync stale catalog/spotlights when returning to an inactive TV/browser session (>20m)
+    const onVisibilityRefresh = () => {
+      if (document.visibilityState === 'visible') {
+        const nextEpoch = getRotationEpoch()
+        setRotationEpoch((prev) => (prev !== nextEpoch ? nextEpoch : prev))
+        if (Date.now() - lastCatalogRefreshRef.current >= 20 * 60 * 1000) {
+          const approved = Boolean(currentUserRef.current && currentUserRef.current.status === 'approved')
+          void refreshBackendCatalog(approved)
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityRefresh)
+
     return () => {
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
+      document.removeEventListener('visibilitychange', onVisibilityRefresh)
       window.clearInterval(liveFixturePoll)
       window.clearInterval(epgRefreshTimer)
       window.clearInterval(sportsRefreshTimer)
+      window.clearInterval(catalogRefreshTimer)
     }
   }, [])
 
@@ -912,57 +939,56 @@ export default function BrowseApp({
       })()
     : []
 
-  const trendingItems = balanceAnimeProviders(
+  const trendingRaw = balanceAnimeProviders(
     effectiveCatalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
-  ).slice(0, 16)
+  )
+  const trendingItems = rotateWindowSlice(trendingRaw, rotationEpoch, 2, 3, 28).slice(0, 16)
 
   const tasteProfile = computeTasteProfile(catalog, watchPrefs, continueWatching, myList, favorites)
 
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
     : selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
-  const seriesItems = (
+  const filteredSeriesRaw = (
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
       : rankTitlesByTaste(homeSeriesSelection.items, tasteProfile)
-  )
-    .filter((item) => {
-      if (seriesFilter === 'all') return true
-      const has4kSrc = (item as ApiMediaItem).sources?.some(
-        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-      )
-      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-    })
-    .slice(0, 20)
+  ).filter((item) => {
+    if (seriesFilter === 'all') return true
+    const has4kSrc = (item as ApiMediaItem).sources?.some(
+      (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+    )
+    return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+  })
+  const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, 2, 3, 32).slice(0, 20)
 
   const homeMoviesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
     : selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount)
-  const movieItems = (
+  const filteredMoviesRaw = (
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
       : rankTitlesByTaste(homeMoviesSelection.items, tasteProfile)
-  )
-    .filter((item) => {
-      if (moviesFilter === 'all') return true
-      const has4kSrc = (item as ApiMediaItem).sources?.some(
-        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-      )
-      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-    })
-    .slice(0, 20)
+  ).filter((item) => {
+    if (moviesFilter === 'all') return true
+    const has4kSrc = (item as ApiMediaItem).sources?.some(
+      (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+    )
+    return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+  })
+  const movieItems = rotateWindowSlice(filteredMoviesRaw, rotationEpoch, 2, 3, 32).slice(0, 20)
 
-  const africanItems = selectAfricanItemsForHome(effectiveCatalog, 20)
+  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30)
+  const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, 2, 3, 30).slice(0, 20)
 
   const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(
     [
-      (homePopularConnected?.heroCandidate ? [homePopularConnected.heroCandidate] : []) as ApiMediaItem[],
-      seriesItems as ApiMediaItem[],
-      movieItems as ApiMediaItem[],
-      africanItems as ApiMediaItem[],
-      trendingItems as ApiMediaItem[],
-      (curatedSpotlight?.items ?? []) as ApiMediaItem[],
-      balancedCatalog as ApiMediaItem[],
+      rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+      rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+      rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+      rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+      rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+      rotateWindowSlice(balancedCatalog as ApiMediaItem[], rotationEpoch, 1, 3, 24),
     ],
     10,
   )
@@ -998,7 +1024,13 @@ export default function BrowseApp({
     { label: 'All Sources Featured', match: () => true },
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreItems = interleaveAllSources(effectiveCatalog.filter(currentGenre.match)).slice(0, 20)
+  const genreItems = rotateWindowSlice(
+    interleaveAllSources(effectiveCatalog.filter(currentGenre.match)),
+    rotationEpoch,
+    2,
+    3,
+    30,
+  ).slice(0, 20)
 
   const favoriteItems = effectiveCatalog.filter((item) => favorites.includes(item.id))
 

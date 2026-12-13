@@ -4,7 +4,7 @@ import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
-import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
+import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
@@ -41,6 +41,7 @@ export default function AnimeView({
   )
   const animeMovies = balanceAnimeProviders(animeAll.filter((i) => i.format === 'movie'))
 
+  const epoch = getRotationEpoch()
   // Rotate across balanced active Popular Today / Latest Release Anime & Donghua series
   const animeSpotlightCandidates = balanceAnimeProviders(
     animeAll.filter(
@@ -50,7 +51,11 @@ export default function AnimeView({
     ),
   )
   const animePool = buildRotatingSpotlightPool(
-    [animeSpotlightCandidates, balanceAnimeProviders(animeAll.filter((i) => i.format === 'series')), animeAll],
+    [
+      rotateWindowSlice(animeSpotlightCandidates, epoch, 0, 2, 24),
+      rotateWindowSlice(balanceAnimeProviders(animeAll.filter((i) => i.format === 'series')), epoch, 0, 2, 24),
+      rotateWindowSlice(animeAll, epoch, 0, 2, 24),
+    ],
     8,
   )
   const spotlightCarousel = useRotatingSpotlight(animePool, 7500)
@@ -58,12 +63,18 @@ export default function AnimeView({
 
   const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
 
-  const filtered = balanceAnimeProviders(
-    animeAll.filter((item) => {
-      if (format !== 'all' && item.format !== format) return false
-      if (mood !== 'All' && !(item.genres ?? []).includes(mood)) return false
-      return true
-    }),
+  const filtered = rotateWindowSlice(
+    balanceAnimeProviders(
+      animeAll.filter((item) => {
+        if (format !== 'all' && item.format !== format) return false
+        if (mood !== 'All' && !(item.genres ?? []).includes(mood)) return false
+        return true
+      }),
+    ),
+    epoch,
+    2,
+    4,
+    36,
   )
 
   const spotlightEp = spotlight ? Math.max(spotlight.latestEpisode ?? 0, spotlight.episodesCount ?? 0, 1) : 1

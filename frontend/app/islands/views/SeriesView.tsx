@@ -2,7 +2,7 @@ import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import { isAfricanSpotlightItem, selectRealSeriesForView } from '../../data/mediaSeparation'
-import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
+import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
@@ -39,24 +39,37 @@ export default function SeriesView({
   const allSeries =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
+  const epoch = getRotationEpoch()
   const africanSeries = allSeries.filter(isAfricanSpotlightItem)
-  const featuredPool = buildRotatingSpotlightPool([allSeries.slice(0, 6), africanSeries.slice(0, 4)], 8)
+  const featuredPool = buildRotatingSpotlightPool(
+    [
+      rotateWindowSlice(allSeries, epoch, 0, 2, 24),
+      rotateWindowSlice(africanSeries, epoch, 0, 2, 16),
+    ],
+    8,
+  )
   const featuredCarousel = useRotatingSpotlight(featuredPool, 7500)
   const featured = featuredCarousel.activeItem ?? allSeries[0]
   const seriesCw = continueWatching
     .map((cw) => ({ cw, item: allSeries.find((t) => t.id === cw.id) }))
     .filter((x): x is { cw: ContinueWatchingItem; item: TitleItem } => Boolean(x.item))
 
-  const filtered = allSeries.filter((item) => {
-    if (filter === 'africa') return isAfricanSpotlightItem(item)
-    if (filter === '4k') {
-      const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
-        (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-      )
-      return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-    }
-    return true
-  })
+  const filtered = rotateWindowSlice(
+    allSeries.filter((item) => {
+      if (filter === 'africa') return isAfricanSpotlightItem(item)
+      if (filter === '4k') {
+        const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
+          (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
+        )
+        return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
+      }
+      return true
+    }),
+    epoch,
+    2,
+    4,
+    36,
+  )
 
   return (
     <div class="page-stack">

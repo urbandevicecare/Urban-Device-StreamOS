@@ -8,6 +8,39 @@ export interface SpotlightCandidateLike {
   backdrop?: string
 }
 
+export const SIX_HOUR_WINDOW_MS = 6 * 60 * 60 * 1000
+
+/**
+ * Returns a deterministic rotation epoch (identical across SSR and browser within the same 6h window).
+ */
+export function getRotationEpoch(nowMs = Date.now(), windowMs = SIX_HOUR_WINDOW_MS): number {
+  if (!Number.isFinite(nowMs) || !Number.isFinite(windowMs) || windowMs <= 0) return 0
+  return Math.max(0, Math.floor(nowMs / windowMs))
+}
+
+/**
+ * Cyclically rotates a candidate slice within `[pinFirst .. windowCap)` by time window so spotlights
+ * and category shelves naturally cycle fresh titles across days while keeping the newest/top hits visible.
+ */
+export function rotateWindowSlice<T>(
+  items: readonly T[],
+  windowIndex: number,
+  pinFirst = 0,
+  step = 3,
+  windowCap = 30,
+): T[] {
+  if (items.length <= 1) return [...items]
+  const safePin = Math.max(0, Math.min(pinFirst, items.length))
+  const safeCap = Math.max(safePin, Math.min(windowCap, items.length))
+  const head = items.slice(0, safePin)
+  const pool = items.slice(safePin, safeCap)
+  const tail = items.slice(safeCap)
+  if (pool.length <= 1) return [...items]
+  const offset = (((windowIndex * step) % pool.length) + pool.length) % pool.length
+  if (offset === 0) return [...head, ...pool, ...tail]
+  return [...head, ...pool.slice(offset), ...pool.slice(0, offset), ...tail]
+}
+
 /**
  * Wraps spotlight index cleanly modulo `total`.
  */
