@@ -367,3 +367,64 @@ func TestParseTheIntroDBResponseAndSkipTimesAndEpisodeEndpoint(t *testing.T) {
 		t.Fatalf("expected TheIntroDB fallback Skip Intro interval, got %s (err=%v)", rec.Body.String(), err)
 	}
 }
+
+func TestFilterPopularChannelVariantsAndOnlineEPGAttachment(t *testing.T) {
+	now := time.Now().UTC()
+	iptv.StorePopularOnlineEPGForTest("ABC", []struct {
+		Title, Description, Category, IconURL string
+		StartTime, EndTime                    time.Time
+	}{
+		{
+			Title:       "Local News: Special Edition",
+			Description: "Evening news broadcast.",
+			Category:    "News",
+			IconURL:     "https://img.example/abc-news.jpg",
+			StartTime:   now.Add(-20 * time.Minute),
+			EndTime:     now.Add(40 * time.Minute),
+		},
+		{
+			Title:       "Daily Recap",
+			Description: "Late evening recap.",
+			Category:    "News",
+			StartTime:   now.Add(40 * time.Minute),
+			EndTime:     now.Add(100 * time.Minute),
+		},
+	})
+
+	raw := []PrivateIPTVItemDTO{
+		{ID: "c1", Name: "ABC 7 KABC Los Angeles HD", StreamURL: "http://ex/1.m3u8", Provider: "xtream", GroupTitle: "Entertainment", PopularityScore: 80},
+		{ID: "c2", Name: "ABC WABC New York", StreamURL: "http://ex/2.m3u8", Provider: "viu", GroupTitle: "Entertainment", PopularityScore: 70},
+		{ID: "c3", Name: "DAZN 1 UK FHD", StreamURL: "http://ex/d1.m3u8", Provider: "xtream", GroupTitle: "Sports", PopularityScore: 105},
+		{ID: "c4", Name: "DAZN 1 DE", StreamURL: "http://ex/d1de.m3u8", Provider: "viu", GroupTitle: "Sports", PopularityScore: 95},
+		{ID: "c5", Name: "DAZN 14 PPV", StreamURL: "http://ex/d14.m3u8", Provider: "xtream", GroupTitle: "Sports", PopularityScore: 80},
+	}
+	s := &Server{}
+	enriched, epgRows := s.enrichPrivateChannelsWithEPG(context.Background(), raw, true)
+	if len(enriched) != 2 {
+		t.Fatalf("expected ABC variants + DAZN 1 variants collapsed and DAZN 14 PPV filtered (2 total), got %d: %+v", len(enriched), enriched)
+	}
+	if len(enriched[0].Mirrors) < 2 || len(enriched[1].Mirrors) < 2 {
+		t.Fatalf("expected failover mirrors preserved across collapsed variants: %+v", enriched)
+	}
+	var abcRow *iptv.EPGRowDTO
+	for i := range epgRows {
+		if epgRows[i].Channel.Name == "ABC" {
+			abcRow = &epgRows[i]
+			break
+		}
+	}
+	if abcRow == nil || abcRow.Channel.NowPlaying != "Local News: Special Edition" || abcRow.Channel.NextUp != "Daily Recap" || len(abcRow.Slots) != 2 {
+		t.Fatalf("expected online XMLTV EPG attached to ABC, got %+v", abcRow)
+	}
+}
+
+func TestClassifyProviderFailureProvidesActionableMessage(t *testing.T) {
+	viuFail := ClassifyProviderFailure("s1", "viu", "My Viu", errors.New("401 unauthorized token expired"))
+	if viuFail.Status != "unavailable" || !strings.Contains(strings.ToLower(viuFail.Message), "payment") {
+		t.Fatalf("expected actionable Viu failure message, got %+v", viuFail)
+	}
+	xtFail := ClassifyProviderFailure("s2", "xtream", "SkyCast", errors.New("xtream catalog returned no playable streams"))
+	if xtFail.Status != "unavailable" || !strings.Contains(strings.ToLower(xtFail.Message), "provider") {
+		t.Fatalf("expected actionable Xtream failure message, got %+v", xtFail)
+	}
+}

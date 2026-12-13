@@ -75,6 +75,30 @@ export function formatHudClockTime(isoTime?: string): string {
   })
 }
 
+export function formatMinutesLeftLabel(endIso?: string, nowMs: number = Date.now()): string {
+  const raw = (endIso ?? '').trim()
+  if (!raw) return ''
+  const endMs = Date.parse(raw)
+  if (!Number.isFinite(endMs) || endMs <= nowMs) return ''
+  const mins = Math.max(1, Math.round((endMs - nowMs) / 60000))
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60)
+    const rem = mins % 60
+    return rem > 0 ? `${hrs} HR ${rem} MIN LEFT` : `${hrs} HR LEFT`
+  }
+  return `${mins} MIN LEFT`
+}
+
+export function formatLiveTimeWindowLabel(startIso?: string, endIso?: string, nowMs: number = Date.now()): string {
+  const startLabel = formatHudClockTime(startIso)
+  const endLabel = formatHudClockTime(endIso)
+  const remLabel = formatMinutesLeftLabel(endIso, nowMs)
+  if (startLabel && endLabel) {
+    return remLabel ? `${startLabel} – ${endLabel} (${remLabel})` : `${startLabel} – ${endLabel}`
+  }
+  return remLabel ? `ON NOW • ${remLabel}` : 'ON NOW'
+}
+
 export function formatEpisodeBadge(season: number, episode: number): string {
   const s = season > 0 ? season : 1
   const e = episode > 0 ? episode : 1

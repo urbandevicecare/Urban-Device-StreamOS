@@ -130,7 +130,7 @@ export default function MoviesView({
           </a>
           <div key={`mq-info-${marquee.id}`} class="cinema-marquee-info spotlight-fade-stage">
             <div class="hero-badge-row">
-              <span class="badge-tag">{isAfricanSpotlightItem(marquee) ? 'POPULAR IN KENYA & SA' : "TONIGHT'S FEATURE"}</span>
+              <span class="badge-tag">{isAfricanSpotlightItem(marquee) ? 'POPULAR LOCALLY' : "TONIGHT'S FEATURE"}</span>
               <span class="badge-genre">{marquee.quality.toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{marquee.title}</h1>
@@ -204,7 +204,7 @@ export default function MoviesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Movies' },
-              { value: 'africa', label: 'African • Kenya & SA' },
+              { value: 'africa', label: 'Popular Locally' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {

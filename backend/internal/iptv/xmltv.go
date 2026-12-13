@@ -18,9 +18,12 @@ import (
 )
 
 var DefaultXMLTVFeeds = []string{
+	"https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PLEX1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_IN4.xml.gz",
@@ -64,9 +67,206 @@ var channelAliases = map[string]string{
 	"abcnewslive9":  "abcnewslive",
 	"abcnewslive10": "abcnewslive",
 	"fifaplus":      "fifa",
-	"bbcone":        "bbconelondon",
+	"bbcone":        "bbcone",
+	"bbc1":          "bbcone",
+	"bbconelondon":  "bbcone",
 	"bbctwo":        "bbctwo",
+	"bbc2":          "bbctwo",
 	"bbcnews":       "bbcnews",
+	"bbcworldnews":  "bbcnews",
+	"aande":         "ae",
+	"aetv":          "ae",
+	"nationalgeographic": "natgeo",
+	"natgeotv":      "natgeo",
+	"dazn":          "dazn1",
+	"skysports1":    "skysportsmainevent",
+	"btsport1":      "tntsports1",
+	"btsport2":      "tntsports2",
+}
+
+var popularEPGAllowKeys = map[string]bool{
+	"abc": true, "abcnews": true, "abcnewslive": true, "nbc": true, "nbcsports": true, "cbs": true, "cbssports": true,
+	"fox": true, "foxnews": true, "fs1": true, "fs2": true, "cw": true, "pbs": true,
+	"espn": true, "espn2": true, "espnu": true, "espnnews": true,
+	"dazn1": true, "dazn2": true, "skysportsmainevent": true, "skysportspremierleague": true,
+	"skysportsfootball": true, "skysportsf1": true, "skysportsnews": true,
+	"tntsports1": true, "tntsports2": true, "tntsports3": true, "tntsports4": true,
+	"beinsports1": true, "beinsports2": true, "beinsportsenglish": true,
+	"supersportpremierleague": true, "supersportfootball": true, "supersportvariety": true,
+	"optussport1": true, "optussport2": true, "tsn1": true, "tsn2": true, "eurosport1": true, "eurosport2": true,
+	"cnn": true, "msnbc": true, "cnbc": true, "skynews": true, "bbcnews": true, "aljazeera": true, "bloomberg": true,
+	"bbcone": true, "bbctwo": true, "itv1": true, "channel4": true,
+	"hbo": true, "showtime": true, "starz": true, "cinemax": true, "skycinema": true,
+	"ae": true, "amc": true, "fx": true, "tnt": true, "tbs": true, "usa": true, "usanetwork": true, "bravo": true, "syfy": true,
+	"discovery": true, "natgeo": true, "history": true, "animalplanet": true, "tlc": true,
+	"disney": true, "disneychannel": true, "cartoonnetwork": true, "nickelodeon": true, "cbeebies": true,
+}
+
+type cachedEPGProgram struct {
+	Title       string
+	Description string
+	Category    string
+	IconURL     string
+	StartTime   time.Time
+	EndTime     time.Time
+}
+
+var (
+	popularEPGMu          sync.RWMutex
+	popularEPGByNormKey   = make(map[string][]cachedEPGProgram)
+	popularEPGUpdatedAt   time.Time
+	popularEPGWarmRunning bool
+)
+
+// NormalizeChannelEPGKey exposes canonical channel key normalization for XMLTV and private EPG matching.
+func NormalizeChannelEPGKey(name string) string {
+	return normalizeChannelKey(name)
+}
+
+func resolvePopularEPGKeyCandidate(raw string) string {
+	k := normalizeChannelKey(raw)
+	if popularEPGAllowKeys[k] {
+		return k
+	}
+	// Strip US regional/city affiliate prefixes/suffixes for flagship broadcast matching (e.g. WABC ABC -> abc)
+	for _, prefix := range []string{"abc", "nbc", "cbs", "fox", "espn", "dazn", "hbo", "cnn"} {
+		if k == prefix {
+			return prefix
+		}
+	}
+	return ""
+}
+
+// BuildEPGSlotFromProgram formats an EPG schedule record relative to now.
+func BuildEPGSlotFromProgram(
+	id, title, desc, cat, iconURL, chCat, chLogo, amb string,
+	startT, endT, now time.Time,
+) EPGSlotDTO {
+	winEnd := now.Add(6 * time.Hour)
+	visStart := startT
+	if visStart.Before(now) {
+		visStart = now
+	}
+	visEnd := endT
+	if visEnd.After(winEnd) {
+		visEnd = winEnd
+	}
+	startOffset := int(visStart.Sub(now).Minutes())
+	if startOffset < 0 {
+		startOffset = 0
+	}
+	durMins := int(visEnd.Sub(visStart).Minutes())
+	if durMins < 15 {
+		durMins = 15
+	}
+	isLiveNow := !startT.After(now) && endT.After(now)
+	progPct := 0
+	if isLiveNow {
+		progPct = computeProgressPct(now, startT, endT)
+	}
+	slotCat := strings.TrimSpace(cat)
+	if slotCat == "" {
+		slotCat = chCat
+	}
+	backdrop := strings.TrimSpace(iconURL)
+	if backdrop == "" {
+		backdrop = chLogo
+	}
+	return EPGSlotDTO{
+		ID:              id,
+		Title:           title,
+		Description:     desc,
+		Category:        slotCat,
+		StartOffsetMins: startOffset,
+		DurationMins:    durMins,
+		StartTime:       startT.UTC().Format(time.RFC3339),
+		EndTime:         endT.UTC().Format(time.RFC3339),
+		ProgressPct:     progPct,
+		IsLiveNow:       isLiveNow,
+		Backdrop:        backdrop,
+		Ambient:         amb,
+	}
+}
+
+// LookupPopularOnlineEPG returns upcoming 6-hour EPG slots for popular networks synced from XMLTV feeds.
+func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo string, now time.Time) []EPGSlotDTO {
+	popularEPGMu.RLock()
+	emptyOrStale := len(popularEPGByNormKey) == 0 || time.Since(popularEPGUpdatedAt) > 2*time.Hour
+	isWarming := popularEPGWarmRunning
+	popularEPGMu.RUnlock()
+
+	if emptyOrStale && !isWarming {
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			defer cancel()
+			_, _ = SyncXMLTVEPG(bgCtx, nil)
+		}()
+	}
+
+	norm := normalizeChannelKey(chName)
+	popularEPGMu.RLock()
+	progs := popularEPGByNormKey[norm]
+	if len(progs) == 0 {
+		for k, list := range popularEPGByNormKey {
+			if k != "" && len(k) >= 3 && (strings.HasPrefix(norm, k) || strings.HasPrefix(k, norm)) {
+				progs = list
+				break
+			}
+		}
+	}
+	popularEPGMu.RUnlock()
+
+	if len(progs) == 0 {
+		return nil
+	}
+	winEnd := now.Add(6 * time.Hour)
+	amb := ambientByCategory(chCat)
+	var out []EPGSlotDTO
+	for idx, p := range progs {
+		if !p.EndTime.After(now) || !p.StartTime.Before(winEnd) {
+			continue
+		}
+		out = append(out, BuildEPGSlotFromProgram(
+			fmt.Sprintf("%s-xml-%d", chID, idx),
+			p.Title,
+			p.Description,
+			p.Category,
+			p.IconURL,
+			chCat,
+			chLogo,
+			amb,
+			p.StartTime,
+			p.EndTime,
+			now,
+		))
+		if len(out) >= 12 {
+			break
+		}
+	}
+	return out
+}
+
+// StorePopularOnlineEPGForTest seeds the in-memory popular EPG cache in tests.
+func StorePopularOnlineEPGForTest(channelName string, items []struct {
+	Title, Description, Category, IconURL string
+	StartTime, EndTime                    time.Time
+}) {
+	norm := normalizeChannelKey(channelName)
+	popularEPGMu.Lock()
+	defer popularEPGMu.Unlock()
+	list := make([]cachedEPGProgram, 0, len(items))
+	for _, it := range items {
+		list = append(list, cachedEPGProgram{
+			Title:       it.Title,
+			Description: it.Description,
+			Category:    it.Category,
+			IconURL:     it.IconURL,
+			StartTime:   it.StartTime,
+			EndTime:     it.EndTime,
+		})
+	}
+	popularEPGByNormKey[norm] = list
+	popularEPGUpdatedAt = time.Now().UTC()
 }
 
 func normalizeChannelKey(s string) string {
@@ -228,13 +428,16 @@ func ParseXMLTVStream(
 }
 
 // SyncXMLTVEPG downloads free XMLTV EPG feeds, matches active live_channels by tvg-id/name/aliases,
-// and upserts real upcoming broadcast schedules into epg_programs.
+// updates the popular online EPG index for private Viu/IPTV stations, and upserts DB schedules.
 func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, error) {
-	rows, err := pool.Query(ctx, `SELECT id, tvg_id, name FROM live_channels WHERE is_alive = TRUE AND admin_disabled = FALSE`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
+	popularEPGMu.Lock()
+	popularEPGWarmRunning = true
+	popularEPGMu.Unlock()
+	defer func() {
+		popularEPGMu.Lock()
+		popularEPGWarmRunning = false
+		popularEPGMu.Unlock()
+	}()
 
 	byExactBaseID := make(map[string][]string)
 	byNormKey := make(map[string][]string)
@@ -251,33 +454,52 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 		m[k] = append(m[k], id)
 	}
 
-	for rows.Next() {
-		var id, tvgID, name string
-		if err := rows.Scan(&id, &tvgID, &name); err != nil {
-			continue
+	if pool != nil {
+		rows, err := pool.Query(ctx, `SELECT id, tvg_id, name FROM live_channels WHERE is_alive = TRUE AND admin_disabled = FALSE`)
+		if err != nil {
+			return nil, err
 		}
-		if tvgID != "" {
-			base := strings.ToLower(strings.TrimSpace(strings.Split(tvgID, "@")[0]))
-			addKey(byExactBaseID, base, id)
-			addKey(byNormKey, normalizeChannelKey(base), id)
+		for rows.Next() {
+			var id, tvgID, name string
+			if err := rows.Scan(&id, &tvgID, &name); err != nil {
+				continue
+			}
+			if tvgID != "" {
+				base := strings.ToLower(strings.TrimSpace(strings.Split(tvgID, "@")[0]))
+				addKey(byExactBaseID, base, id)
+				addKey(byNormKey, normalizeChannelKey(base), id)
+			}
+			addKey(byNormKey, normalizeChannelKey(name), id)
 		}
-		addKey(byNormKey, normalizeChannelKey(name), id)
+		rows.Close()
 	}
 
 	matchChannel := func(xmlID string, displayNames []string) []string {
 		base := strings.ToLower(strings.TrimSpace(strings.Split(xmlID, "@")[0]))
-		if hits := byExactBaseID[base]; len(hits) > 0 {
-			return hits
-		}
-		if hits := byNormKey[normalizeChannelKey(base)]; len(hits) > 0 {
-			return hits
-		}
-		for _, dn := range displayNames {
-			if hits := byNormKey[normalizeChannelKey(dn)]; len(hits) > 0 {
-				return hits
+		var hits []string
+		if h := byExactBaseID[base]; len(h) > 0 {
+			hits = append(hits, h...)
+		} else if h := byNormKey[normalizeChannelKey(base)]; len(h) > 0 {
+			hits = append(hits, h...)
+		} else {
+			for _, dn := range displayNames {
+				if h := byNormKey[normalizeChannelKey(dn)]; len(h) > 0 {
+					hits = append(hits, h...)
+					break
+				}
 			}
 		}
-		return nil
+		if pk := resolvePopularEPGKeyCandidate(base); pk != "" {
+			hits = append(hits, "pop:"+pk)
+		} else {
+			for _, dn := range displayNames {
+				if pk := resolvePopularEPGKeyCandidate(dn); pk != "" {
+					hits = append(hits, "pop:"+pk)
+					break
+				}
+			}
+		}
+		return hits
 	}
 
 	now := time.Now().UTC()
@@ -361,17 +583,65 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 		}
 	}
 
-	if len(matchedSet) > 0 {
-		matchedIDs := make([]string, 0, len(matchedSet))
-		for cid := range matchedSet {
-			matchedIDs = append(matchedIDs, cid)
+	popularNext := make(map[string][]cachedEPGProgram)
+	dbRecs := make([]epgProgramRecord, 0, len(dedup))
+	for _, rec := range dedup {
+		if strings.HasPrefix(rec.ChannelID, "pop:") {
+			popKey := strings.TrimPrefix(rec.ChannelID, "pop:")
+			popularNext[popKey] = append(popularNext[popKey], cachedEPGProgram{
+				Title:       rec.Title,
+				Description: rec.Description,
+				Category:    rec.Category,
+				IconURL:     rec.IconURL,
+				StartTime:   rec.StartTime,
+				EndTime:     rec.EndTime,
+			})
+			continue
 		}
-		_, _ = pool.Exec(ctx, `DELETE FROM epg_programs WHERE channel_id = ANY($1) AND end_time > NOW()`, matchedIDs)
+		dbRecs = append(dbRecs, rec)
+	}
+	if len(popularNext) > 0 {
+		for k := range popularNext {
+			list := popularNext[k]
+			// Sort chronologically
+			for i := 0; i < len(list); i++ {
+				for j := i + 1; j < len(list); j++ {
+					if list[j].StartTime.Before(list[i].StartTime) {
+						list[i], list[j] = list[j], list[i]
+					}
+				}
+			}
+			popularNext[k] = list
+		}
+		popularEPGMu.Lock()
+		for k, list := range popularNext {
+			popularEPGByNormKey[k] = list
+		}
+		popularEPGUpdatedAt = time.Now().UTC()
+		popularEPGMu.Unlock()
+	}
+
+	if pool == nil {
+		return &EPGSyncReport{
+			FeedsFetched:    feedsFetched,
+			MatchedChannels: len(popularNext),
+			ProgramsStored:  0,
+		}, nil
+	}
+
+	var dbMatchedIDs []string
+	for cid := range matchedSet {
+		if !strings.HasPrefix(cid, "pop:") {
+			dbMatchedIDs = append(dbMatchedIDs, cid)
+		}
+	}
+	if len(dbMatchedIDs) > 0 {
+		_, _ = pool.Exec(ctx, `DELETE FROM epg_programs WHERE channel_id = ANY($1) AND end_time > NOW()`, dbMatchedIDs)
 	}
 
 	batch := &pgx.Batch{}
 	stored := 0
-	for _, rec := range dedup {
+	for _, rec := range dbRecs {
 		batch.Queue(`
 			INSERT INTO epg_programs (
 				channel_id, xmltv_channel_id, title, subtitle, description, category, icon_url, start_time, end_time
@@ -402,7 +672,7 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 
 	return &EPGSyncReport{
 		FeedsFetched:    feedsFetched,
-		MatchedChannels: len(matchedSet),
+		MatchedChannels: len(dbMatchedIDs) + len(popularNext),
 		ProgramsStored:  stored,
 	}, nil
 }

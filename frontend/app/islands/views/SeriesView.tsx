@@ -117,7 +117,7 @@ export default function SeriesView({
           <div class="series-showcase-scrim" />
           <div key={`ser-content-${featured.id}`} class="series-showcase-content spotlight-fade-stage">
             <div class="hero-badge-row">
-              <span class="badge-tag">{isAfricanSpotlightItem(featured) ? 'POPULAR IN KENYA & SA' : 'BINGE PICK FOR YOU'}</span>
+              <span class="badge-tag">{isAfricanSpotlightItem(featured) ? 'POPULAR LOCALLY' : 'BINGE PICK FOR YOU'}</span>
               <span class="badge-genre">{(featured.genres ?? []).join(' • ').toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{featured.title}</h1>
@@ -225,7 +225,7 @@ export default function SeriesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Series' },
-              { value: 'africa', label: 'African • Kenya & SA' },
+              { value: 'africa', label: 'Popular Locally' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {

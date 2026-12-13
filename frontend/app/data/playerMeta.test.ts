@@ -1,6 +1,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveLiveHudMetadata, resolveVodHudMetadata } from './playerMeta.ts'
+import {
+  formatLiveTimeWindowLabel,
+  formatMinutesLeftLabel,
+  resolveLiveHudMetadata,
+  resolveVodHudMetadata,
+} from './playerMeta.ts'
+
+test('formatMinutesLeftLabel and formatLiveTimeWindowLabel format live durations cleanly', () => {
+  const now = Date.parse('2026-12-13T18:37:00Z')
+  assert.equal(formatMinutesLeftLabel('2026-12-13T19:00:00Z', now), '23 MIN LEFT')
+  assert.equal(formatMinutesLeftLabel('2026-12-13T20:30:00Z', now), '1 HR 53 MIN LEFT')
+  assert.ok(formatLiveTimeWindowLabel('2026-12-13T18:00:00Z', '2026-12-13T19:00:00Z', now).includes('23 MIN LEFT'))
+})
 
 test('resolveLiveHudMetadata selects current and next EPG slots cleanly', () => {
   const now = Date.parse('2026-12-13T18:30:00Z')

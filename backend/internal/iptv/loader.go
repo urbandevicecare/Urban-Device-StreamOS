@@ -309,49 +309,24 @@ func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDT
 		if err := rows.Scan(&progID, &title, &desc, &cat, &iconURL, &startT, &endT); err != nil {
 			continue
 		}
-		visStart := startT
-		if visStart.Before(now) {
-			visStart = now
+		slots = append(slots, BuildEPGSlotFromProgram(
+			ch.ID+"-"+strconv.FormatInt(progID, 10),
+			title,
+			desc,
+			cat,
+			iconURL,
+			ch.Category,
+			ch.LogoURL,
+			amb,
+			startT,
+			endT,
+			now,
+		))
+	}
+	if len(slots) == 0 {
+		if onlineSlots := LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.Category, ch.LogoURL, now); len(onlineSlots) > 0 {
+			slots = onlineSlots
 		}
-		visEnd := endT
-		if visEnd.After(winEnd) {
-			visEnd = winEnd
-		}
-		startOffset := int(visStart.Sub(now).Minutes())
-		if startOffset < 0 {
-			startOffset = 0
-		}
-		durMins := int(visEnd.Sub(visStart).Minutes())
-		if durMins < 15 {
-			durMins = 15
-		}
-		isLiveNow := !startT.After(now) && endT.After(now)
-		progPct := 0
-		if isLiveNow {
-			progPct = computeProgressPct(now, startT, endT)
-		}
-		slotCat := cat
-		if slotCat == "" {
-			slotCat = ch.Category
-		}
-		backdrop := iconURL
-		if backdrop == "" {
-			backdrop = ch.LogoURL
-		}
-		slots = append(slots, EPGSlotDTO{
-			ID:              ch.ID + "-" + strconv.FormatInt(progID, 10),
-			Title:           title,
-			Description:     desc,
-			Category:        slotCat,
-			StartOffsetMins: startOffset,
-			DurationMins:    durMins,
-			StartTime:       startT.UTC().Format(time.RFC3339),
-			EndTime:         endT.UTC().Format(time.RFC3339),
-			ProgressPct:     progPct,
-			IsLiveNow:       isLiveNow,
-			Backdrop:        backdrop,
-			Ambient:         amb,
-		})
 	}
 	return slots
 }

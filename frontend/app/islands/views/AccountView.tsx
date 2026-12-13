@@ -1200,31 +1200,41 @@ export default function AccountView({
 
             {iptvSources.length > 0 && (
               <div class="admin-tracker-list">
-                {iptvSources.map((src) => (
-                  <div key={src.id} class="admin-tracker-row">
-                    <div>
-                      <div class="admin-user-email">
-                        <span>{src.label}</span>{' '}
-                        <span class="status-badge online">{String(src.sourceKind || 'iptv').toUpperCase()}</span>
+                {iptvSources.map((src) => {
+                  const isUnavailable = src.status === 'unavailable'
+                  return (
+                    <div key={src.id} class={`admin-tracker-row${isUnavailable ? ' has-provider-alert' : ''}`}>
+                      <div>
+                        <div class="admin-user-email">
+                          <span>{src.label}</span>{' '}
+                          <span class={`status-badge ${isUnavailable ? 'offline' : 'online'}`}>
+                            {String(src.sourceKind || 'iptv').toUpperCase()} • {isUnavailable ? 'UNAVAILABLE' : 'ONLINE'}
+                          </span>
+                        </div>
+                        <div class="admin-user-sub">
+                          {src.sourceKind === 'viu'
+                            ? `Viu • ${src.xtreamUsername || 'Connected'}`
+                            : src.sourceKind === 'xtream'
+                              ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
+                              : `M3U • ${src.m3uUrl}`}
+                        </div>
+                        {isUnavailable && src.statusMessage && (
+                          <div class="provider-health-alert-text" role="alert">
+                            ⚠ {src.statusMessage}
+                          </div>
+                        )}
                       </div>
-                      <div class="admin-user-sub">
-                        {src.sourceKind === 'viu'
-                          ? `Viu • ${src.xtreamUsername || 'Connected'}`
-                          : src.sourceKind === 'xtream'
-                            ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
-                            : `M3U • ${src.m3uUrl}`}
-                      </div>
+                      <button
+                        type="button"
+                        class="saved-remove-pill"
+                        disabled={busy}
+                        onClick={() => void handleDeleteUserIPTV(src.id)}
+                      >
+                        Disconnect
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      class="saved-remove-pill"
-                      disabled={busy}
-                      onClick={() => void handleDeleteUserIPTV(src.id)}
-                    >
-                      Disconnect
-                    </button>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
             {iptvMsg && <div class="account-feedback">{iptvMsg}</div>}

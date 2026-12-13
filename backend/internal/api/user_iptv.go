@@ -29,7 +29,18 @@ type UserIPTVSourceDTO struct {
 	XtreamHost     string `json:"xtreamHost,omitempty"`
 	XtreamUsername string `json:"xtreamUsername,omitempty"`
 	IsActive       bool   `json:"isActive"`
+	Status         string `json:"status,omitempty"`
+	StatusMessage  string `json:"statusMessage,omitempty"`
 	CreatedAt      string `json:"createdAt,omitempty"`
+}
+
+type UserIPTVSourceHealthDTO struct {
+	ID         string `json:"id"`
+	Label      string `json:"label"`
+	SourceKind string `json:"sourceKind"`
+	Status     string `json:"status"` // "online" | "unavailable"
+	Error      string `json:"error,omitempty"`
+	Message    string `json:"message,omitempty"`
 }
 
 type PrivateIPTVMirrorDTO struct {
@@ -52,8 +63,11 @@ type PrivateIPTVItemDTO struct {
 	Popular         bool                   `json:"popular,omitempty"`
 	PopularityScore int                    `json:"popularityScore,omitempty"`
 	NowPlaying      string                 `json:"nowPlaying,omitempty"`
+	NowDescription  string                 `json:"nowDescription,omitempty"`
+	NowIcon         string                 `json:"nowIcon,omitempty"`
 	NowEnd          string                 `json:"nowEnd,omitempty"`
 	NowProgressPct  int                    `json:"nowProgressPct,omitempty"`
+	NextUp          string                 `json:"nextUp,omitempty"`
 	Mirrors         []PrivateIPTVMirrorDTO `json:"mirrors,omitempty"`
 }
 
@@ -1157,6 +1171,17 @@ func (s *Server) HandleListUserIPTVSources(w http.ResponseWriter, r *http.Reques
 		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
+	healthByID := make(map[string]UserIPTVSourceHealthDTO)
+	if s.Cache != nil {
+		if raw, hit := s.Cache.Get(r.Context(), "user:iptv:health:v1:"+claims.UserID); hit && raw != "" {
+			var list []UserIPTVSourceHealthDTO
+			if json.Unmarshal([]byte(raw), &list) == nil {
+				for _, h := range list {
+					healthByID[h.ID] = h
+				}
+			}
+		}
+	}
 	rows, err := s.Pool.Query(r.Context(), `
 		SELECT id::text, label, source_kind, m3u_url, xtream_host, xtream_username, is_active, created_at
 		FROM user_iptv_sources
@@ -1175,6 +1200,10 @@ func (s *Server) HandleListUserIPTVSources(w http.ResponseWriter, r *http.Reques
 		if rows.Scan(&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created) == nil {
 			if src.SourceKind == "viu" {
 				src.M3UURL = ""
+			}
+			if h, ok := healthByID[src.ID]; ok {
+				src.Status = h.Status
+				src.StatusMessage = h.Message
 			}
 			src.CreatedAt = created.UTC().Format(time.RFC3339)
 			sources = append(sources, src)
@@ -1344,17 +1373,20 @@ func (s *Server) invalidateUserIPTVCache(ctx context.Context, userID string) {
 	s.Cache.Delete(ctx, "user:iptv:playlist:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:playlist:v2:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v2:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v3:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v3:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:health:v1:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":direct")
 }
 
 type savedIPTVRow struct {
-	id, kind, m3uURL, xHost, xUser, xPass string
+	id, label, kind, m3uURL, xHost, xUser, xPass string
 }
 
 func (s *Server) loadUserSavedIPTVRows(ctx context.Context, userID string) ([]savedIPTVRow, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, source_kind, m3u_url, xtream_host, xtream_username, xtream_password
+		SELECT id::text, COALESCE(label, ''), source_kind, m3u_url, xtream_host, xtream_username, xtream_password
 		FROM user_iptv_sources
 		WHERE user_id = $1::uuid AND is_active = TRUE
 		ORDER BY CASE WHEN source_kind = 'viu' THEN 0 WHEN source_kind = 'xtream' THEN 1 ELSE 2 END, created_at DESC
@@ -1367,7 +1399,7 @@ func (s *Server) loadUserSavedIPTVRows(ctx context.Context, userID string) ([]sa
 	var savedRows []savedIPTVRow
 	for rows.Next() {
 		var row savedIPTVRow
-		if rows.Scan(&row.id, &row.kind, &row.m3uURL, &row.xHost, &row.xUser, &row.xPass) == nil {
+		if rows.Scan(&row.id, &row.label, &row.kind, &row.m3uURL, &row.xHost, &row.xUser, &row.xPass) == nil {
 			savedRows = append(savedRows, row)
 		}
 	}
@@ -1552,7 +1584,190 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	return allLive, allVod
 }
 
-func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []PrivateIPTVItemDTO) ([]PrivateIPTVItemDTO, []iptv.EPGRowDTO) {
+var (
+	chRegionTokenRe = regexp.MustCompile(`\b(?:us|usa|uk|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|vip|raw|hevc|50fps|60fps|backup|reserve|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b`)
+	chFeedNumRe     = regexp.MustCompile(`\b(?:(\d{1,2})|(ppv|event|extra|plus|live|alternate|alt))\b`)
+	chCallsignRe    = regexp.MustCompile(`\b[wk][a-z]{3}\b`)
+)
+
+func mergeChannelMirrors(dst *PrivateIPTVItemDTO, src PrivateIPTVItemDTO) {
+	if len(dst.Mirrors) == 0 && dst.StreamURL != "" {
+		dst.Mirrors = []PrivateIPTVMirrorDTO{{
+			Label:      privateMirrorLabel(*dst),
+			StreamURL:  dst.StreamURL,
+			SourceType: dst.SourceType,
+		}}
+	}
+	if dst.LogoURL == "" && src.LogoURL != "" {
+		dst.LogoURL = src.LogoURL
+	}
+	if dst.NowPlaying == "" && src.NowPlaying != "" {
+		dst.NowPlaying = src.NowPlaying
+	}
+	if src.PopularityScore > dst.PopularityScore {
+		dst.PopularityScore = src.PopularityScore
+		dst.Popular = dst.PopularityScore >= 70
+	}
+	srcMirrors := src.Mirrors
+	if len(srcMirrors) == 0 && src.StreamURL != "" {
+		srcMirrors = []PrivateIPTVMirrorDTO{{
+			Label:      privateMirrorLabel(src),
+			StreamURL:  src.StreamURL,
+			SourceType: src.SourceType,
+		}}
+	}
+	for _, m := range srcMirrors {
+		seen := false
+		for _, em := range dst.Mirrors {
+			if em.StreamURL == m.StreamURL {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			dst.Mirrors = append(dst.Mirrors, m)
+		}
+	}
+}
+
+// ClassifyChannelFamily normalizes noisy IPTV/Viu station names into a flagship family key so
+// 20x local ABC/NBC/CBS/FOX affiliates or 15x DAZN overflow feeds merge cleanly into popular flagships.
+func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dropOverflow bool) {
+	cleaned := strings.ToLower(strings.TrimSpace(CleanPrivateDisplayTitle(name)))
+	cleaned = iptvBracketRe.ReplaceAllString(cleaned, " ")
+	cleaned = chCallsignRe.ReplaceAllString(cleaned, " ")
+	cleaned = strings.NewReplacer("-", " ", "_", " ", "|", " ", ":", " ", "/", " ", ".", " ").Replace(cleaned)
+	cleaned = strings.TrimSpace(iptvMultiSpaceRe.ReplaceAllString(cleaned, " "))
+
+	// US broadcast flagships (keep ABC News, NBC Sports, CBS Sports, Fox News, FS1/FS2 separate)
+	switch {
+	case (cleaned == "abc" || strings.HasPrefix(cleaned, "abc ")) && !strings.Contains(cleaned, "news"):
+		return "net:abc", "ABC", false
+	case cleaned == "abc news" || strings.HasPrefix(cleaned, "abc news"):
+		if m := chFeedNumRe.FindStringSubmatch(cleaned); len(m) > 1 && m[1] != "" {
+			if n, _ := strconv.Atoi(m[1]); n >= 2 {
+				return "net:abcnews", "ABC News", true
+			}
+		}
+		return "net:abcnews", "ABC News", false
+	case (cleaned == "nbc" || strings.HasPrefix(cleaned, "nbc ")) && !strings.Contains(cleaned, "sport"):
+		return "net:nbc", "NBC", false
+	case (cleaned == "cbs" || strings.HasPrefix(cleaned, "cbs ")) && !strings.Contains(cleaned, "sport"):
+		return "net:cbs", "CBS", false
+	case (cleaned == "fox" || strings.HasPrefix(cleaned, "fox ")) && !strings.Contains(cleaned, "news") && !strings.Contains(cleaned, "sport") && !strings.Contains(cleaned, "business"):
+		return "net:fox", "FOX", false
+	}
+
+	stripped := strings.TrimSpace(iptvMultiSpaceRe.ReplaceAllString(chRegionTokenRe.ReplaceAllString(cleaned, " "), " "))
+	stripped = strings.TrimSpace(strings.ReplaceAll(stripped, "+1", ""))
+
+	// Multi-feed sports families: keep top 1-2 flagship feeds, mark numbered overflow (3+) & event/PPV clutter as overflow
+	multiSportBrands := []struct {
+		prefix string
+		label  string
+		maxNum int
+	}{
+		{"dazn", "DAZN", 2},
+		{"bein sports", "beIN Sports", 3},
+		{"optus sport", "Optus Sport", 2},
+		{"peacock", "Peacock", 2},
+		{"eurosport", "Eurosport", 2},
+		{"tnt sports", "TNT Sports", 4},
+		{"bt sport", "TNT Sports", 4},
+	}
+	for _, b := range multiSportBrands {
+		if stripped == b.prefix || strings.HasPrefix(stripped, b.prefix+" ") {
+			rest := strings.TrimSpace(strings.TrimPrefix(stripped, b.prefix))
+			if rest == "" {
+				return "sport:" + b.prefix + ":1", b.label + " 1", false
+			}
+			toks := strings.Fields(rest)
+			if len(toks) > 0 {
+				if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
+					return fmt.Sprintf("sport:%s:%d", b.prefix, n), fmt.Sprintf("%s %d", b.label, n), n > b.maxNum
+				}
+				if toks[0] == "ppv" || toks[0] == "event" || toks[0] == "extra" || toks[0] == "laliga" || toks[0] == "f1" {
+					if toks[0] == "f1" || toks[0] == "laliga" {
+						return "sport:" + b.prefix + ":" + toks[0], b.label + " " + strings.ToUpper(toks[0]), false
+					}
+					return "sport:" + b.prefix + ":overflow", b.label, true
+				}
+			}
+			return "sport:" + b.prefix + ":" + strings.Join(toks, "_"), b.label + " " + rest, false
+		}
+	}
+
+	// Popular flagship networks whose East/West/UK/US/HD/SD regional clones collapse into one primary station
+	flagships := []struct {
+		key   string
+		match string
+		label string
+	}{
+		{"aande", "a&e", "A&E"},
+		{"aande", "ae ", "A&E"},
+		{"cnn", "cnn", "CNN"},
+		{"hbo", "hbo", "HBO"},
+		{"espn", "espn", "ESPN"},
+		{"discovery", "discovery", "Discovery Channel"},
+		{"natgeo", "national geographic", "National Geographic"},
+		{"natgeo", "nat geo", "National Geographic"},
+		{"disney", "disney channel", "Disney Channel"},
+		{"cartoonnetwork", "cartoon network", "Cartoon Network"},
+		{"nickelodeon", "nickelodeon", "Nickelodeon"},
+	}
+	for _, fl := range flagships {
+		if stripped == fl.match || (fl.match == "espn" && stripped == "espn2") {
+			if stripped == "espn2" {
+				return "flag:espn2", "ESPN 2", false
+			}
+			return "flag:" + fl.key, fl.label, false
+		}
+		if fl.match != "espn" && fl.match != "hbo" && strings.HasPrefix(stripped, fl.match+" ") {
+			return "flag:" + fl.key, fl.label, false
+		}
+	}
+
+	return CanonicalChannelKey(name), "", false
+}
+
+// FilterPopularChannelVariants collapses redundant ABC/NBC/CBS/FOX/DAZN/etc. regional clones into
+// single flagship channels (preserving stream failover mirrors) and filters excess numbered overflow feeds.
+func FilterPopularChannelVariants(channels []PrivateIPTVItemDTO) []PrivateIPTVItemDTO {
+	if len(channels) == 0 {
+		return channels
+	}
+	out := make([]PrivateIPTVItemDTO, 0, len(channels))
+	byFamily := make(map[string]int)
+	for _, ch := range channels {
+		famKey, cleanLabel, dropOverflow := ClassifyChannelFamily(ch.Name)
+		if dropOverflow {
+			continue
+		}
+		if famKey == "" {
+			out = append(out, ch)
+			continue
+		}
+		if idx, exists := byFamily[famKey]; exists {
+			mergeChannelMirrors(&out[idx], ch)
+			if cleanLabel != "" && len(cleanLabel) < len(out[idx].Name) {
+				out[idx].Name = cleanLabel
+			}
+			continue
+		}
+		chCopy := ch
+		if cleanLabel != "" && strings.HasPrefix(famKey, "net:") {
+			chCopy.Name = cleanLabel
+		}
+		byFamily[famKey] = len(out)
+		out = append(out, chCopy)
+	}
+	return out
+}
+
+func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []PrivateIPTVItemDTO, filterPopularOnly bool) ([]PrivateIPTVItemDTO, []iptv.EPGRowDTO) {
+	if filterPopularOnly {
+		channels = FilterPopularChannelVariants(channels)
+	}
 	now := time.Now().UTC()
 	winEnd := now.Add(6 * time.Hour)
 	slotsByChannelKey := make(map[string][]iptv.EPGSlotDTO)
@@ -1579,94 +1794,82 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 				if ckey == "" || len(slotsByChannelKey[ckey]) >= 12 {
 					continue
 				}
-				visStart := startT
-				if visStart.Before(now) {
-					visStart = now
-				}
-				visEnd := endT
-				if visEnd.After(winEnd) {
-					visEnd = winEnd
-				}
-				startOffset := int(visStart.Sub(now).Minutes())
-				if startOffset < 0 {
-					startOffset = 0
-				}
-				durMins := int(visEnd.Sub(visStart).Minutes())
-				if durMins < 15 {
-					durMins = 15
-				}
-				isLiveNow := !startT.After(now) && endT.After(now)
-				pct := 0
-				if isLiveNow {
-					totalSec := endT.Sub(startT).Seconds()
-					if totalSec > 0 {
-						pct = int(((now.Sub(startT).Seconds()) / totalSec) * 100)
-						if pct < 0 {
-							pct = 0
-						} else if pct > 100 {
-							pct = 100
-						}
-					}
-				}
-				slotsByChannelKey[ckey] = append(slotsByChannelKey[ckey], iptv.EPGSlotDTO{
-					ID:              fmt.Sprintf("%s-%d", ckey, progID),
-					Title:           title,
-					Description:     desc,
-					Category:        cat,
-					StartOffsetMins: startOffset,
-					DurationMins:    durMins,
-					StartTime:       startT.UTC().Format(time.RFC3339),
-					EndTime:         endT.UTC().Format(time.RFC3339),
-					ProgressPct:     pct,
-					IsLiveNow:       isLiveNow,
-					Backdrop:        iconURL,
-					Ambient:         "rgba(56, 102, 184, 0.28)",
-				})
+				slotsByChannelKey[ckey] = append(slotsByChannelKey[ckey], iptv.BuildEPGSlotFromProgram(
+					fmt.Sprintf("%s-%d", ckey, progID),
+					title,
+					desc,
+					cat,
+					iconURL,
+					"",
+					"",
+					"rgba(56, 102, 184, 0.28)",
+					startT,
+					endT,
+					now,
+				))
 			}
 		}
 	}
 
-	epgRows := make([]iptv.EPGRowDTO, 0, 35)
+	epgRows := make([]iptv.EPGRowDTO, 0, 60)
 	for i := range channels {
 		ch := &channels[i]
 		ckey := CanonicalChannelKey(ch.Name)
 		slots := slotsByChannelKey[ckey]
+		if len(slots) == 0 {
+			if onlineSlots := iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.GroupTitle, ch.LogoURL, now); len(onlineSlots) > 0 {
+				slots = onlineSlots
+			}
+		}
 		if len(slots) > 0 {
-			for _, sl := range slots {
-				if sl.IsLiveNow {
-					if ch.NowPlaying == "" {
+			for sIdx, sl := range slots {
+				if sl.IsLiveNow || sIdx == 0 {
+					if ch.NowPlaying == "" || sl.IsLiveNow {
 						ch.NowPlaying = sl.Title
+					}
+					if ch.NowDescription == "" {
+						ch.NowDescription = sl.Description
+					}
+					if ch.NowIcon == "" && sl.Backdrop != "" {
+						ch.NowIcon = sl.Backdrop
 					}
 					ch.NowEnd = sl.EndTime
 					ch.NowProgressPct = sl.ProgressPct
-					break
+					if sIdx+1 < len(slots) && ch.NextUp == "" {
+						ch.NextUp = slots[sIdx+1].Title
+					}
+					if sl.IsLiveNow {
+						break
+					}
 				}
 			}
 		}
 		if len(slots) == 0 && strings.TrimSpace(ch.NowPlaying) != "" {
 			slots = []iptv.EPGSlotDTO{
-				{
-					ID:              ch.ID + "-now",
-					Title:           ch.NowPlaying,
-					Description:     ch.Name + " • Live Broadcast",
-					Category:        ch.GroupTitle,
-					StartOffsetMins: 0,
-					DurationMins:    60,
-					StartTime:       now.UTC().Format(time.RFC3339),
-					EndTime:         now.Add(1 * time.Hour).UTC().Format(time.RFC3339),
-					ProgressPct:     50,
-					IsLiveNow:       true,
-					Backdrop:        ch.LogoURL,
-					Ambient:         "rgba(56, 102, 184, 0.28)",
-				},
+				iptv.BuildEPGSlotFromProgram(
+					ch.ID+"-now",
+					ch.NowPlaying,
+					ch.NowDescription,
+					ch.GroupTitle,
+					ch.NowIcon,
+					ch.GroupTitle,
+					ch.LogoURL,
+					"rgba(56, 102, 184, 0.28)",
+					now,
+					now.Add(1*time.Hour),
+					now,
+				),
 			}
 		}
 		ch.PopularityScore = ScorePrivateChannel(ch.Name, ch.GroupTitle, ch.NowPlaying)
+		if len(slots) > 0 && ch.PopularityScore < 80 {
+			ch.PopularityScore += 10
+		}
 		ch.Popular = ch.PopularityScore >= 70
 		if slots == nil {
 			slots = []iptv.EPGSlotDTO{}
 		}
-		if len(epgRows) < 35 && (len(slots) > 0 || ch.Popular || i < 15) {
+		if len(epgRows) < 60 && (len(slots) > 0 || ch.Popular || i < 18) {
 			dot := "green"
 			if strings.EqualFold(ch.GroupTitle, "News") {
 				dot = "red"
@@ -1686,6 +1889,9 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 					NowPlaying:      ch.NowPlaying,
 					NowEnd:          ch.NowEnd,
 					NowProgressPct:  ch.NowProgressPct,
+					NowDescription:  ch.NowDescription,
+					NowIcon:         ch.NowIcon,
+					NextUp:          ch.NextUp,
 					Number:          101 + i,
 					StreamURL:       ch.StreamURL,
 					SourceType:      ch.SourceType,
@@ -1696,6 +1902,13 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 		}
 	}
 
+	sort.SliceStable(epgRows, func(i, j int) bool {
+		hasEpgI, hasEpgJ := len(epgRows[i].Slots) > 0, len(epgRows[j].Slots) > 0
+		if hasEpgI != hasEpgJ {
+			return hasEpgI
+		}
+		return epgRows[i].Channel.PopularityScore > epgRows[j].Channel.PopularityScore
+	})
 	sort.SliceStable(channels, func(i, j int) bool {
 		if channels[i].PopularityScore != channels[j].PopularityScore {
 			return channels[i].PopularityScore > channels[j].PopularityScore
@@ -1705,14 +1918,54 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 	return channels, epgRows
 }
 
-func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID string, allowNativeDirect bool) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, []iptv.EPGRowDTO, error) {
+// ClassifyProviderFailure turns raw Viu/Xtream/M3U failures into a clean user-facing provider health status.
+func ClassifyProviderFailure(id, kind, label string, err error) UserIPTVSourceHealthDTO {
+	kindLow := strings.ToLower(strings.TrimSpace(kind))
+	displayLabel := strings.TrimSpace(label)
+	if displayLabel == "" {
+		switch kindLow {
+		case "viu":
+			displayLabel = "Viu"
+		case "xtream":
+			displayLabel = "Xtream IPTV"
+		default:
+			displayLabel = "IPTV Playlist"
+		}
+	}
+	errStr := ""
+	if err != nil {
+		errStr = strings.TrimSpace(err.Error())
+	}
+	lowErr := strings.ToLower(errStr)
+	msg := fmt.Sprintf("%s is currently unavailable. Please check your subscription, payment, or credentials with your provider.", displayLabel)
+	switch {
+	case strings.Contains(lowErr, "401") || strings.Contains(lowErr, "403") || strings.Contains(lowErr, "auth") ||
+		strings.Contains(lowErr, "password") || strings.Contains(lowErr, "token") || strings.Contains(lowErr, "unpaid") ||
+		strings.Contains(lowErr, "expired") || strings.Contains(lowErr, "invalid"):
+		msg = fmt.Sprintf("%s sign-in or subscription failed (%s). Please sort out payment or password with your provider.", displayLabel, displayLabel)
+	case strings.Contains(lowErr, "no playable") || strings.Contains(lowErr, "empty") || strings.Contains(lowErr, "no live or vod"):
+		msg = fmt.Sprintf("%s returned no playable items. Your plan may be inactive or expired — please check with your provider.", displayLabel)
+	}
+	return UserIPTVSourceHealthDTO{
+		ID:         id,
+		Label:      displayLabel,
+		SourceKind: kindLow,
+		Status:     "unavailable",
+		Error:      errStr,
+		Message:    msg,
+	}
+}
+
+func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID string, allowNativeDirect bool) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, []iptv.EPGRowDTO, []UserIPTVSourceHealthDTO, error) {
 	savedRows, err := s.loadUserSavedIPTVRows(ctx, userID)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var rawLive, rawVod []PrivateIPTVItemDTO
+	sourceStatuses := make([]UserIPTVSourceHealthDTO, 0, len(savedRows))
 	for _, row := range savedRows {
-		switch strings.ToLower(strings.TrimSpace(row.kind)) {
+		kindLow := strings.ToLower(strings.TrimSpace(row.kind))
+		switch kindLow {
 		case "viu":
 			token := strings.TrimSpace(row.m3uURL)
 			vLive, vVod, vErr := FetchViuCatalog(ctx, token)
@@ -1720,37 +1973,87 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 				if freshToken, aErr := AuthenticateViu(ctx, row.xUser, row.xPass); aErr == nil && freshToken != "" {
 					_, _ = s.Pool.Exec(ctx, `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
 					vLive, vVod, vErr = FetchViuCatalog(ctx, freshToken)
+				} else if aErr != nil {
+					vErr = aErr
 				}
 			}
-			if vErr == nil {
+			if vErr == nil && (len(vLive) > 0 || len(vVod) > 0) {
 				rawLive = append(rawLive, vLive...)
 				rawVod = append(rawVod, vVod...)
+				sourceStatuses = append(sourceStatuses, UserIPTVSourceHealthDTO{
+					ID:         row.id,
+					Label:      row.label,
+					SourceKind: "viu",
+					Status:     "online",
+				})
+			} else {
+				if vErr == nil {
+					vErr = errors.New("no playable streams returned")
+				}
+				sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, "viu", row.label, vErr))
 			}
 		case "xtream":
 			xLive, xVod, xErr := FetchXtreamJSONCatalog(ctx, row.xHost, row.xUser, row.xPass)
-			if xErr == nil {
+			if xErr == nil && (len(xLive) > 0 || len(xVod) > 0) {
 				rawLive = append(rawLive, xLive...)
 				rawVod = append(rawVod, xVod...)
+				sourceStatuses = append(sourceStatuses, UserIPTVSourceHealthDTO{
+					ID:         row.id,
+					Label:      row.label,
+					SourceKind: "xtream",
+					Status:     "online",
+				})
 				continue
 			}
 			fallbackURL := BuildXtreamM3UURL(row.xHost, row.xUser, row.xPass)
-			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, fallbackURL); fErr == nil {
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, fallbackURL); fErr == nil && len(entries) > 0 {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
 				rawLive = append(rawLive, live...)
 				rawVod = append(rawVod, vod...)
+				sourceStatuses = append(sourceStatuses, UserIPTVSourceHealthDTO{
+					ID:         row.id,
+					Label:      row.label,
+					SourceKind: "xtream",
+					Status:     "online",
+				})
+			} else {
+				if xErr == nil {
+					xErr = fErr
+				}
+				if xErr == nil {
+					xErr = errors.New("no playable streams returned")
+				}
+				sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, "xtream", row.label, xErr))
 			}
 		default:
-			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, strings.TrimSpace(row.m3uURL)); fErr == nil {
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, strings.TrimSpace(row.m3uURL)); fErr == nil && len(entries) > 0 {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
 				rawLive = append(rawLive, live...)
 				rawVod = append(rawVod, vod...)
+				sourceStatuses = append(sourceStatuses, UserIPTVSourceHealthDTO{
+					ID:         row.id,
+					Label:      row.label,
+					SourceKind: kindLow,
+					Status:     "online",
+				})
+			} else {
+				if fErr == nil {
+					fErr = errors.New("no playable streams returned")
+				}
+				sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, kindLow, row.label, fErr))
 			}
 		}
 	}
 
+	if s.Cache != nil && len(sourceStatuses) > 0 {
+		if hb, hErr := json.Marshal(sourceStatuses); hErr == nil {
+			s.Cache.Set(ctx, "user:iptv:health:v1:"+userID, string(hb), 30*time.Minute)
+		}
+	}
+
 	allLive, allVod := ConsolidateAndPrioritizePrivateItems(rawLive, rawVod, s.sportsProxySecret(), allowNativeDirect)
-	allLive, epgRows := s.enrichPrivateChannelsWithEPG(ctx, allLive)
-	return allLive, allVod, epgRows, nil
+	allLive, epgRows := s.enrichPrivateChannelsWithEPG(ctx, allLive, true)
+	return allLive, allVod, epgRows, sourceStatuses, nil
 }
 
 // buildFullUserIPTVIndex loads and caches the entirety of all connected private sources (Viu, Xtream, M3U) without the 500-item curation cap.
@@ -1834,7 +2137,7 @@ func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Reques
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:playlist:v2:" + claims.UserID + ":" + modeSuffix
+	cacheKey := "user:iptv:playlist:v3:" + claims.UserID + ":" + modeSuffix
 	if s.Cache != nil && r.URL.Query().Get("refresh") != "1" {
 		if raw, hit := s.Cache.Get(r.Context(), cacheKey); hit && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1844,17 +2147,24 @@ func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	allLive, allVod, epgRows, err := s.buildConsolidatedUserIPTVPlaylist(r.Context(), claims.UserID, allowNativeDirect)
+	allLive, allVod, epgRows, sourceStatuses, err := s.buildConsolidatedUserIPTVPlaylist(r.Context(), claims.UserID, allowNativeDirect)
 	if err != nil {
-		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":             true,
+			"live":           []PrivateIPTVItemDTO{},
+			"vod":            []PrivateIPTVItemDTO{},
+			"epgRows":        []iptv.EPGRowDTO{},
+			"sourceStatuses": []UserIPTVSourceHealthDTO{},
+		})
 		return
 	}
 
 	payloadBytes, _ := json.Marshal(map[string]any{
-		"ok":      true,
-		"live":    allLive,
-		"vod":     allVod,
-		"epgRows": epgRows,
+		"ok":             true,
+		"live":           allLive,
+		"vod":            allVod,
+		"epgRows":        epgRows,
+		"sourceStatuses": sourceStatuses,
 	})
 	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
 		s.Cache.Set(r.Context(), cacheKey, string(payloadBytes), 5*time.Minute)
@@ -1871,6 +2181,11 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	scope := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("scope"))) // "all" | "live" | "vod"
+	if scope != "live" && scope != "vod" {
+		scope = "all"
+	}
+	wantFormat := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
 	if len(q) < 2 {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "live": []PrivateIPTVItemDTO{}, "vod": []PrivateIPTVItemDTO{}})
 		return
@@ -1884,21 +2199,49 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 
 	lowQ := strings.ToLower(q)
 	normQ := CanonicalIPTVTitleKey(q)
+	normChQ := CanonicalChannelKey(q)
 	matchesQuery := func(name, group, extra string) bool {
 		if strings.Contains(strings.ToLower(name), lowQ) ||
 			strings.Contains(strings.ToLower(group), lowQ) ||
 			(extra != "" && strings.Contains(strings.ToLower(extra), lowQ)) {
 			return true
 		}
-		return normQ != "" && strings.Contains(CanonicalIPTVTitleKey(name), normQ)
+		if normQ != "" && strings.Contains(CanonicalIPTVTitleKey(name), normQ) {
+			return true
+		}
+		return normChQ != "" && strings.Contains(CanonicalChannelKey(name), normChQ)
 	}
 
 	rawMatchedVod := make([]PrivateIPTVItemDTO, 0, 64)
-	for _, it := range allVod {
-		if matchesQuery(it.Name, it.GroupTitle, "") {
-			rawMatchedVod = append(rawMatchedVod, it)
-			if len(rawMatchedVod) >= 150 {
-				break
+	matchedLive := make([]PrivateIPTVItemDTO, 0, 64)
+
+	if scope != "live" {
+		for _, it := range allVod {
+			if wantFormat != "" && strings.ToLower(it.Format) != wantFormat {
+				continue
+			}
+			if matchesQuery(it.Name, it.GroupTitle, "") {
+				rawMatchedVod = append(rawMatchedVod, it)
+				if len(rawMatchedVod) >= 220 {
+					break
+				}
+			}
+		}
+	}
+
+	seenLiveIDs := make(map[string]bool)
+	if scope != "vod" {
+		liveCap := 80
+		if scope == "live" {
+			liveCap = 150
+		}
+		for _, ch := range allLive {
+			if matchesQuery(ch.Name, ch.GroupTitle, ch.NowPlaying) {
+				matchedLive = append(matchedLive, ch)
+				seenLiveIDs[ch.ID] = true
+				if len(matchedLive) >= liveCap {
+					break
+				}
 			}
 		}
 	}
@@ -1906,25 +2249,34 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 	savedRows, _ := s.loadUserSavedIPTVRows(r.Context(), claims.UserID)
 	for _, row := range savedRows {
 		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
-			rawMatchedVod = append(rawMatchedVod, SearchViuCatalog(r.Context(), row.m3uURL, q)...)
-		}
-	}
-
-	var matchedVod []PrivateIPTVItemDTO
-	if len(rawMatchedVod) > 0 {
-		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 100)
-	} else {
-		matchedVod = []PrivateIPTVItemDTO{}
-	}
-
-	matchedLive := make([]PrivateIPTVItemDTO, 0, 32)
-	for _, ch := range allLive {
-		if matchesQuery(ch.Name, ch.GroupTitle, ch.NowPlaying) {
-			matchedLive = append(matchedLive, ch)
-			if len(matchedLive) >= 60 {
-				break
+			viuHits := SearchViuCatalog(r.Context(), row.m3uURL, q)
+			if len(viuHits) == 0 && row.xUser != "" && row.xPass != "" {
+				if freshToken, aErr := AuthenticateViu(r.Context(), row.xUser, row.xPass); aErr == nil && freshToken != "" {
+					_, _ = s.Pool.Exec(r.Context(), `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
+					viuHits = SearchViuCatalog(r.Context(), freshToken, q)
+				}
+			}
+			for _, vh := range viuHits {
+				if vh.Kind == "live" {
+					if scope != "vod" && !seenLiveIDs[vh.ID] {
+						seenLiveIDs[vh.ID] = true
+						matchedLive = append(matchedLive, vh)
+					}
+				} else if scope != "live" {
+					if wantFormat == "" || strings.ToLower(vh.Format) == wantFormat {
+						rawMatchedVod = append(rawMatchedVod, vh)
+					}
+				}
 			}
 		}
+	}
+
+	matchedVod := []PrivateIPTVItemDTO{}
+	if scope != "live" && len(rawMatchedVod) > 0 {
+		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 140)
+	}
+	if scope != "vod" && len(matchedLive) > 0 {
+		matchedLive, _ = s.enrichPrivateChannelsWithEPG(r.Context(), matchedLive, false)
 	}
 
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
@@ -1954,7 +2306,7 @@ func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItem
 }
 
 func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string, allowNativeDirect bool) (MediaItemDTO, []SeasonGroupDTO, bool) {
-	_, allVod, _, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
+	_, allVod, _, _, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
 	var matched *PrivateIPTVItemDTO
 	if err == nil {
 		matched = findPrivateItemByID(allVod, id)

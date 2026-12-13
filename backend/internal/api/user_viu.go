@@ -760,9 +760,10 @@ func SearchViuCatalog(ctx context.Context, token, query string) []PrivateIPTVIte
 	for _, it := range items {
 		code := parseFlexInt(it.Code)
 		title := strings.TrimSpace(it.Title)
-		if code <= 0 || title == "" || parseFlexInt(it.IsLive) == 1 {
+		if code <= 0 || title == "" {
 			continue
 		}
+		isLive := parseFlexInt(it.IsLive) == 1
 		isSeries := parseFlexInt(it.IsSeries) == 1
 		poster := strings.TrimSpace(it.Cover)
 		if poster == "" {
@@ -772,7 +773,23 @@ func SearchViuCatalog(ctx context.Context, token, query string) []PrivateIPTVIte
 		if backdrop == "" {
 			backdrop = poster
 		}
-		if isSeries {
+		if isLive {
+			cat := ClassifyPrivateChannelCategory(title, "Viu Live")
+			popScore := ScorePrivateChannel(title, cat, "")
+			out = append(out, PrivateIPTVItemDTO{
+				ID:              fmt.Sprintf("viu_ch_%d", code),
+				Name:            title,
+				GroupTitle:      cat,
+				LogoURL:         poster,
+				Backdrop:        backdrop,
+				StreamURL:       fmt.Sprintf("/api/v1/user/viu/play?kind=live&code=%d", code),
+				SourceType:      "hls",
+				Kind:            "live",
+				Provider:        "viu",
+				Popular:         popScore >= 70,
+				PopularityScore: popScore,
+			})
+		} else if isSeries {
 			out = append(out, PrivateIPTVItemDTO{
 				ID:         fmt.Sprintf("viu_series_%d", code),
 				Name:       title,

@@ -5513,3 +5513,402 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
     max-width: 100%;
   }
 }
+
+/* Provider Connection Health Alerts (Main Screen Bubble + Account Warning) */
+.account-nav-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.account-notif-bubble {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #111319;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.provider-notif-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(220, 38, 38, 0.14));
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  color: #fef3c7;
+  font-size: 13.5px;
+}
+
+.provider-notif-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 280px;
+}
+
+.provider-notif-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.25);
+  color: #fde68a;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
+}
+
+.provider-notif-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-tracker-row.has-provider-alert {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.provider-health-alert-text {
+  margin-top: 6px;
+  color: #fcd34d;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* Hulu Live TV Style Hero + Underline Category Tabs + ON NOW Mint EPG Grid */
+.hulu-live-hero {
+  position: relative;
+  min-height: 360px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: #14171f;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  align-items: flex-end;
+  padding: 34px 38px 30px;
+}
+
+.hulu-live-hero-art {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.hulu-live-hero-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: right center;
+}
+
+.hulu-live-hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    linear-gradient(90deg, rgba(19, 22, 29, 0.98) 0%, rgba(19, 22, 29, 0.88) 42%, rgba(19, 22, 29, 0.28) 78%, rgba(19, 22, 29, 0.45) 100%),
+    linear-gradient(180deg, rgba(19, 22, 29, 0.12) 0%, rgba(19, 22, 29, 0.72) 100%);
+  pointer-events: none;
+}
+
+.hulu-live-hero-copy {
+  position: relative;
+  z-index: 2;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hulu-hero-time {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.hulu-hero-title {
+  margin: 0;
+  font-size: clamp(28px, 3.2vw, 44px);
+  font-weight: 800;
+  line-height: 1.08;
+  color: #ffffff;
+}
+
+.hulu-hero-meta {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.hulu-hero-desc {
+  margin: 2px 0 8px;
+  font-size: 14px;
+  line-height: 1.48;
+  color: rgba(255, 255, 255, 0.78);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.hulu-hero-progress-track {
+  width: min(360px, 100%);
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.hulu-hero-progress-fill {
+  height: 100%;
+  background: #1ce783;
+  border-radius: 999px;
+}
+
+.hulu-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.hulu-watch-live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  padding: 6px 16px 6px 6px !important;
+  border-radius: 999px !important;
+  color: #ffffff !important;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.hulu-play-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #ffffff;
+  color: #111319;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hulu-hero-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hulu-switch-arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  background: rgba(15, 18, 25, 0.55);
+  color: #ffffff;
+  font-size: 16px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.hulu-switch-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hulu-switch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.34);
+  cursor: pointer;
+}
+
+.hulu-switch-dot.active {
+  background: #1ce783;
+}
+
+.hulu-hero-network-badge {
+  position: absolute;
+  right: 28px;
+  bottom: 24px;
+  z-index: 2;
+  padding: 6px 12px;
+  border-radius: 8px;
+  background: rgba(12, 14, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.hulu-hero-network-logo {
+  height: 28px;
+  width: auto;
+  max-width: 96px;
+  object-fit: contain;
+  display: block;
+}
+
+.hulu-hero-network-text {
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: 0.04em;
+}
+
+.hulu-tabs-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  margin-bottom: 12px;
+}
+
+.hulu-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hulu-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.hulu-cat-tab {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 10px 2px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.hulu-cat-tab.active {
+  color: #ffffff;
+}
+
+.hulu-cat-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  border-radius: 999px;
+  background: #1ce783;
+}
+
+.hulu-tabs-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+
+.hulu-epg-shell {
+  background: #171a22;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.hulu-corner-cell {
+  background: #1d212b;
+  letter-spacing: 0.08em;
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.hulu-ch-circle {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #242936;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.hulu-ch-circle img {
+  width: 78%;
+  height: 78%;
+  object-fit: contain;
+}
+
+.epg-time-tick.hulu-on-now-tick {
+  background: #1ce783;
+  border-left: 0;
+  color: #07130d;
+}
+
+.hulu-on-now-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: #07130d;
+}
+
+.epg-now-needle.hulu-now-needle {
+  background: #1ce783;
+}
+
+.hulu-program-block.is-now {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(28, 231, 131, 0.32);
+}
+
+.hulu-live-mini-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #1ce783;
+  letter-spacing: 0.05em;
+}
+
+@media (max-width: 760px) {
+  .hulu-live-hero {
+    min-height: 290px;
+    padding: 22px 18px 20px;
+  }
+}

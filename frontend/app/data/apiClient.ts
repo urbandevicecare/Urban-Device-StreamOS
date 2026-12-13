@@ -9,7 +9,18 @@ export interface UserIPTVSourceDTO {
   xtreamHost?: string
   xtreamUsername?: string
   isActive: boolean
+  status?: 'online' | 'unavailable' | string
+  statusMessage?: string
   createdAt?: string
+}
+
+export interface UserIPTVSourceHealthDTO {
+  id: string
+  label: string
+  sourceKind: string
+  status: 'online' | 'unavailable' | string
+  error?: string
+  message?: string
 }
 
 export interface PrivateIPTVMirrorDTO {
@@ -32,8 +43,11 @@ export interface PrivateIPTVItemDTO {
   popular?: boolean
   popularityScore?: number
   nowPlaying?: string
+  nowDescription?: string
+  nowIcon?: string
   nowEnd?: string
   nowProgressPct?: number
+  nextUp?: string
   mirrors?: PrivateIPTVMirrorDTO[]
 }
 
@@ -1004,13 +1018,20 @@ export const ApiClient = {
   deleteUserIPTVSource: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/v1/user/iptv/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getUserIPTVPlaylist: () =>
-    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[]; epgRows?: EpgRowDTO[] }>(
-      '/api/v1/user/iptv/playlist',
-    ),
-  searchUserIPTV: (q: string) =>
-    apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>(
-      `/api/v1/user/iptv/search?q=${encodeURIComponent(q)}`,
-    ),
+    apiFetch<{
+      ok: boolean
+      live: PrivateIPTVItemDTO[]
+      vod: PrivateIPTVItemDTO[]
+      epgRows?: EpgRowDTO[]
+      sourceStatuses?: UserIPTVSourceHealthDTO[]
+    }>('/api/v1/user/iptv/playlist'),
+  searchUserIPTV: (q: string, scope: 'all' | 'live' | 'vod' = 'all', format?: string) => {
+    const params = new URLSearchParams({ q, scope })
+    if (format) params.set('format', format)
+    return apiFetch<{ ok: boolean; live: PrivateIPTVItemDTO[]; vod: PrivateIPTVItemDTO[] }>(
+      `/api/v1/user/iptv/search?${params.toString()}`,
+    )
+  },
   resolveViuPlay: (playPath: string) => {
     const sep = playPath.includes('?') ? '&' : '?'
     return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)

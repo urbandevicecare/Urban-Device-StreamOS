@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'hono/jsx'
+import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import { isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
+import { formatLiveTimeWindowLabel, formatMinutesLeftLabel } from '../../data/playerMeta'
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
+import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
-import FilterSelect from '../FilterSelect'
 import MatchPosterCard from './MatchPosterCard'
 
 export interface PlayerLaunchPayload {
@@ -41,7 +42,34 @@ interface LiveTvViewProps {
   onHoverAmbient: (color: string) => void
 }
 
+type HuluLiveTab = 'all' | 'recent' | 'News' | 'Sports' | 'Kids' | 'Movies' | 'Entertainment' | 'Documentary'
+
+interface LiveSpotlightSlide {
+  id: string
+  timeWindowLabel: string
+  title: string
+  metaLine: string
+  description: string
+  progressPct: number
+  backdrop: string
+  channelName: string
+  channelLogo?: string
+  ambient: string
+  launch: () => void
+}
+
 const CHANNEL_BATCH_SIZE = 30
+
+const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
+  { key: 'all', label: 'ALL CHANNELS' },
+  { key: 'recent', label: 'RECENT' },
+  { key: 'News', label: 'NEWS' },
+  { key: 'Sports', label: 'SPORTS' },
+  { key: 'Kids', label: 'KIDS' },
+  { key: 'Movies', label: 'MOVIES' },
+  { key: 'Entertainment', label: 'ENTERTAINMENT' },
+  { key: 'Documentary', label: 'DOCUMENTARY' },
+]
 
 export default function LiveTvView({
   liveChannels = [],
@@ -55,8 +83,7 @@ export default function LiveTvView({
   const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const isTvEnv = isTvEnvironment()
   const initialChannelBatch = isTvEnv ? 18 : CHANNEL_BATCH_SIZE
-  const [guideFilter, setGuideFilter] = useState<'all' | 'now' | 'Sports' | 'News' | 'Movies' | 'Entertainment'>('all')
-  const [channelCategory, setChannelCategory] = useState<string>('All')
+  const [activeTab, setActiveTab] = useState<HuluLiveTab>('all')
   const [visibleCount, setVisibleCount] = useState<number>(initialChannelBatch)
   const [showAllEpg, setShowAllEpg] = useState<boolean>(false)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
@@ -64,12 +91,10 @@ export default function LiveTvView({
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
   const horizSentinelRef = useRef<HTMLDivElement | null>(null)
-  const replayTrackRef = useRef<HTMLDivElement | null>(null)
-  const replaySentinelRef = useRef<HTMLDivElement | null>(null)
   const chWallRef = useRef<HTMLDivElement | null>(null)
   const timelineScrollRef = useRef<HTMLDivElement | null>(null)
 
-  const PX_PER_MIN = 6 // 180px per 30 mins -> spacious & readable
+  const PX_PER_MIN = 6 // 180px per 30 mins
   const TOTAL_MINS = 360 // Next 6 hours
   const baseTime = new Date()
   baseTime.setMinutes(baseTime.getMinutes() < 30 ? 0 : 30, 0, 0)
@@ -79,16 +104,136 @@ export default function LiveTvView({
     Math.min(TOTAL_MINS * PX_PER_MIN, ((Date.now() - windowStartMs) / 60000) * PX_PER_MIN),
   )
   const timeTicks = Array.from({ length: TOTAL_MINS / 30 }, (_, i) => i * 30)
+  const currentClockLabel = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   const effectiveChannels: LiveChannelDTO[] = liveChannels
 
-  const epgRows = liveEpgRows.filter((row) => {
+  const openStation = (channelId: string, channelName: string, programTitle?: string, backdrop?: string) => {
+    const matched = effectiveChannels.find((c) => c.id === channelId)
+    const chMirrors = matched?.mirrors?.map((m) => m.streamUrl).filter(Boolean)
+    const chLabels = matched?.mirrors?.map((m) => m.label).filter(Boolean)
+    onPlay({
+      title: channelName,
+      subtitle: programTitle || matched?.nowPlaying || 'Live Broadcast',
+      backdrop: backdrop || matched?.nowIcon || matched?.logoUrl || '',
+      progress: matched?.nowProgressPct ?? 100,
+      timeText: 'LIVE',
+      channelId,
+      streamUrl: matched?.streamUrl,
+      sourceType: matched?.sourceType ?? (matched?.streamUrl ? 'hls' : undefined),
+      mirrors: chMirrors && chMirrors.length > 0 ? chMirrors : undefined,
+      mirrorLabels: chLabels && chLabels.length > 0 ? chLabels : undefined,
+    })
+  }
+
+  // Merge XMLTV EPG schedule rows with popular stations so every flagship channel appears in the guide
+  const combinedGuideRows = useMemo<EpgRowDTO[]>(() => {
+    const rowByChId = new Map<string, EpgRowDTO>()
+    for (const row of liveEpgRows) {
+      if (row?.channel?.id) rowByChId.set(row.channel.id, row)
+    }
+    const merged: EpgRowDTO[] = [...liveEpgRows]
+    const rankedPopular = rankChannelsByPopularityAndTaste(effectiveChannels, profile) as LiveChannelDTO[]
+    for (const ch of rankedPopular) {
+      if (rowByChId.has(ch.id)) continue
+      const syntheticSlot = {
+        id: `${ch.id}-live-now`,
+        title: ch.nowPlaying || `${ch.name} Live`,
+        description: ch.nowDescription || `${ch.category || 'Live'} broadcast on ${ch.name}`,
+        category: ch.category || 'Entertainment',
+        startOffsetMins: 0,
+        durationMins: 60,
+        startTime: new Date(windowStartMs).toISOString(),
+        endTime: ch.nowEnd || new Date(windowStartMs + 60 * 60000).toISOString(),
+        progressPct: ch.nowProgressPct ?? 35,
+        isLiveNow: true,
+        backdrop: ch.nowIcon || ch.logoUrl || '',
+        ambient: 'rgba(28, 231, 131, 0.22)',
+      }
+      const nextRow: EpgRowDTO = { channel: ch, slots: [syntheticSlot] }
+      rowByChId.set(ch.id, nextRow)
+      merged.push(nextRow)
+      if (merged.length >= 60) break
+    }
+    return merged
+  }, [liveEpgRows, effectiveChannels, profile, windowStartMs])
+
+  const epgRows = combinedGuideRows.filter((row) => {
+    const ch = row.channel
     const slots = row.slots ?? []
-    if (guideFilter === 'all') return true
-    if (guideFilter === 'now') return slots.some((s) => s.isLiveNow)
-    const chCat = (row.channel?.category ?? '').toLowerCase()
-    if (chCat === guideFilter.toLowerCase()) return true
-    return slots.some((s) => (s.category ?? '').toLowerCase().includes(guideFilter.toLowerCase()))
+    if (activeTab === 'all') return true
+    if (activeTab === 'recent') {
+      return Boolean(ch?.popular || profile.topChannels.includes(ch?.id ?? '') || slots.some((s) => s.isLiveNow))
+    }
+    const chCat = (ch?.category ?? '').toLowerCase()
+    if (chCat === activeTab.toLowerCase()) return true
+    return slots.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase()))
   })
+
+  // Featured Live Spotlight slides (matches Hulu Live TV hero banner)
+  const spotlightSlides = useMemo<LiveSpotlightSlide[]>(() => {
+    const slides: LiveSpotlightSlide[] = []
+    const seenIds = new Set<string>()
+
+    for (const fx of activeFixtures.slice(0, 4)) {
+      if (seenIds.has(fx.id)) continue
+      seenIds.add(fx.id)
+      const label = fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title
+      slides.push({
+        id: `fx-${fx.id}`,
+        timeWindowLabel: fx.isLive ? `ON NOW • ${fx.statusText}` : `UPCOMING • ${fx.timeLabel}`,
+        title: label,
+        metaLine: `${fx.competition} • ${fx.dateLabel}`,
+        description: `Live ${fx.competition} coverage featuring ${fx.homeTeam} vs ${fx.awayTeam} with multi-server HD streaming.`,
+        progressPct: fx.isLive ? 45 : 10,
+        backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+        channelName: fx.competition,
+        channelLogo: fx.competitionLogo || fx.homeLogo,
+        ambient: fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)',
+        launch: () =>
+          onPlay({
+            title: label,
+            subtitle: `${fx.competition} • ${fx.statusText}`,
+            backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+            progress: 0,
+            timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+            league: fx.competition,
+            sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+              label: m.label,
+              url: m.url,
+              embedUrl: m.embedUrl,
+            })),
+          }),
+      })
+    }
+
+    for (const row of combinedGuideRows) {
+      const ch = row.channel
+      const slot = (row.slots ?? []).find((s) => s.isLiveNow) ?? (row.slots ?? [])[0]
+      if (!ch || !slot) continue
+      const isGeneric = slot.title === `${ch.name} Live` && !ch.nowPlaying
+      if (isGeneric && slides.length >= 2) continue
+      if (seenIds.has(ch.id)) continue
+      seenIds.add(ch.id)
+      slides.push({
+        id: `ch-${ch.id}`,
+        timeWindowLabel: formatLiveTimeWindowLabel(slot.startTime, slot.endTime),
+        title: slot.title || ch.nowPlaying || ch.name,
+        metaLine: `${ch.name} • ${slot.category || ch.category || 'Live TV'}`,
+        description: slot.description || ch.nowDescription || `Streaming live now on ${ch.name}.`,
+        progressPct: slot.progressPct || ch.nowProgressPct || 35,
+        backdrop: slot.backdrop || ch.nowIcon || ch.logoUrl || '',
+        channelName: ch.name,
+        channelLogo: ch.logoUrl,
+        ambient: slot.ambient || 'rgba(28, 231, 131, 0.25)',
+        launch: () => openStation(ch.id, ch.name, slot.title || ch.nowPlaying, slot.backdrop || ch.nowIcon || ch.logoUrl),
+      })
+      if (slides.length >= 8) break
+    }
+    return slides
+  }, [activeFixtures, combinedGuideRows])
+
+  const heroSpotlight = useRotatingSpotlight(spotlightSlides, 8000)
+  const activeSlide = heroSpotlight.activeItem ?? spotlightSlides[0] ?? null
 
   const scrollTimeline = (dir: -1 | 1) => {
     const el = timelineScrollRef.current
@@ -124,24 +269,26 @@ export default function LiveTvView({
 
   const orderedPrograms = rankProgramsByTaste(liveGuideFromEpg, profile)
     .filter((p) => {
-      if (guideFilter === 'all') return true
-      if (guideFilter === 'now') return Boolean(p.isLiveNow)
-      return p.category.toLowerCase().includes(guideFilter.toLowerCase()) ||
-        p.channelName.toLowerCase().includes(guideFilter.toLowerCase())
+      if (activeTab === 'all') return true
+      if (activeTab === 'recent') return Boolean(p.isLiveNow)
+      return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
+        p.channelName.toLowerCase().includes(activeTab.toLowerCase())
     })
     .slice(0, isTvEnv ? 16 : 60)
 
-  const orderedChannels = rankChannelsByPopularityAndTaste(effectiveChannels, profile).filter(
-    (ch) => channelCategory === 'All' || ch.category === channelCategory,
-  ) as LiveChannelDTO[]
+  const orderedChannels = rankChannelsByPopularityAndTaste(effectiveChannels, profile).filter((ch) => {
+    if (activeTab === 'all') return true
+    if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id))
+    return (ch.category ?? '').toLowerCase() === activeTab.toLowerCase()
+  }) as LiveChannelDTO[]
 
-  const visibleEpgRows = isTvEnv && !showAllEpg ? epgRows.slice(0, 12) : epgRows
+  const visibleEpgRows = isTvEnv && !showAllEpg ? epgRows.slice(0, 12) : epgRows.slice(0, showAllEpg ? epgRows.length : 30)
   const visibleChannels = orderedChannels.slice(0, visibleCount)
   const hasMoreChannels = visibleCount < orderedChannels.length
 
   useEffect(() => {
     setVisibleCount(initialChannelBatch)
-  }, [channelCategory, initialChannelBatch])
+  }, [activeTab, initialChannelBatch])
 
   useEffect(() => {
     const sentinel = sentinelRef.current
@@ -176,29 +323,8 @@ export default function LiveTvView({
     setFlipLeftKey(spaceRight < 275 && spaceLeft >= 220 ? key : null)
   }
 
-  const openStation = (channelId: string, channelName: string, programTitle?: string, backdrop?: string) => {
-    const matched = effectiveChannels.find((c) => c.id === channelId)
-    const chMirrors = matched?.mirrors?.map((m) => m.streamUrl).filter(Boolean)
-    const chLabels = matched?.mirrors?.map((m) => m.label).filter(Boolean)
-    onPlay({
-      title: channelName,
-      subtitle: programTitle || matched?.nowPlaying || 'Live Broadcast',
-      backdrop: backdrop || matched?.nowIcon || matched?.logoUrl || '',
-      progress: matched?.nowProgressPct ?? 100,
-      timeText: 'LIVE',
-      channelId,
-      streamUrl: matched?.streamUrl,
-      sourceType: matched?.sourceType ?? (matched?.streamUrl ? 'hls' : undefined),
-      mirrors: chMirrors && chMirrors.length > 0 ? chMirrors : undefined,
-      mirrorLabels: chLabels && chLabels.length > 0 ? chLabels : undefined,
-    })
-  }
-
   const liveSportsList = effectiveChannels.filter((c) => (c.category ?? '').toLowerCase() === 'sports')
   const primarySportsCards = liveSportsList.slice(0, 4)
-  const secondarySportsCards = liveSportsList.slice(4, 18)
-
-  const categories = ['All', 'Sports', 'News', 'Anime', 'Movies', 'Entertainment', 'Documentary']
 
   useEffect(() => {
     const hSentinel = horizSentinelRef.current
@@ -217,61 +343,116 @@ export default function LiveTvView({
     return () => observer.disconnect()
   }, [FIXED_CYCLES, primarySportsCards.length, orderedPrograms.length])
 
-  useEffect(() => {
-    const rSentinel = replaySentinelRef.current
-    const rRoot = replayTrackRef.current
-    if (FIXED_CYCLES <= 1 || !rSentinel || !rRoot || typeof IntersectionObserver === 'undefined') return
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting) && rRoot.scrollWidth > rRoot.clientWidth * 1.2) {
-          rRoot.scrollLeft = Math.max(0, rRoot.scrollLeft - rRoot.scrollWidth / FIXED_CYCLES)
-        }
-      },
-      { root: rRoot, rootMargin: '0px 180px 0px 0px' },
-    )
-    observer.observe(rSentinel)
-    return () => observer.disconnect()
-  }, [FIXED_CYCLES, secondarySportsCards.length])
-
   return (
-    <div class="page-stack">
-      {/* 1. Real XMLTV Live TV Timeline Guide */}
-      <section class="content-section">
-        <div class="section-header">
-          <div>
-            <div class="eyebrow-tag">
-              LIVE XMLTV GUIDE • {liveEpgRows.length} ACTIVE SCHEDULES
-              {profile.topGenres.length > 0 ? ` • FOR YOU: ${profile.topGenres[0].toUpperCase()}` : ''}
+    <div class="page-stack hulu-live-page">
+      {/* 1. Hulu Live TV Featured Spotlight Hero */}
+      {activeSlide && (
+        <section
+          class="hulu-live-hero"
+          aria-label="Featured Live Broadcast"
+          onMouseEnter={() => {
+            onHoverAmbient(activeSlide.ambient)
+            heroSpotlight.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            heroSpotlight.resume()
+          }}
+          onFocusCapture={() => heroSpotlight.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) heroSpotlight.resume()
+          }}
+        >
+          {activeSlide.backdrop && (
+            <div key={`hulu-bg-${activeSlide.id}`} class="hulu-live-hero-art spotlight-fade-stage" aria-hidden="true">
+              <img
+                src={sanitizeImageUrl(activeSlide.backdrop)}
+                alt=""
+                decoding="async"
+                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                onError={(e: Event) => {
+                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                }}
+              />
             </div>
-            <h1 class="page-heading">Live TV Guide &amp; Schedule</h1>
-          </div>
-          <div class="section-header-right">
-            <FilterSelect
-              label="Filter Live Guide"
-              value={guideFilter}
-              options={[
-                { value: 'all', label: 'All Schedules' },
-                { value: 'now', label: 'On Now' },
-                { value: 'Sports', label: 'Sports' },
-                { value: 'News', label: 'News' },
-                { value: 'Movies', label: 'Movies' },
-                { value: 'Entertainment', label: 'Entertainment' },
-              ]}
-              onChange={(val) => setGuideFilter(val as typeof guideFilter)}
-            />
-            <button type="button" class="btn-secondary compact-btn" onClick={onManageChannels}>
-              + Pin Stations
-            </button>
-          </div>
-        </div>
+          )}
+          <div class="hulu-live-hero-scrim" aria-hidden="true" />
 
-        <div class="epg-shell">
-          <div class="epg-toolbar">
-            <div class="epg-toolbar-left">
-              <span class="guide-time-pill live">● LIVE TIMELINE</span>
-              <span class="epg-toolbar-sub">Real broadcast schedule (next 6 hours) • Click any channel or show to watch</span>
+          <div key={`hulu-copy-${activeSlide.id}`} class="hulu-live-hero-copy spotlight-fade-stage">
+            <div class="hulu-hero-time">{activeSlide.timeWindowLabel}</div>
+            <h1 class="hulu-hero-title">{activeSlide.title}</h1>
+            <div class="hulu-hero-meta">{activeSlide.metaLine}</div>
+            <p class="hulu-hero-desc">{activeSlide.description}</p>
+
+            <div class="hulu-hero-progress-track" aria-hidden="true">
+              <div
+                class="hulu-hero-progress-fill"
+                style={`width: ${Math.max(8, Math.min(100, activeSlide.progressPct))}%`}
+              />
             </div>
+
+            <div class="hulu-hero-actions">
+              <button type="button" class="btn-primary hulu-watch-live-btn" onClick={activeSlide.launch}>
+                <span class="hulu-play-circle" aria-hidden="true">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21 5 3" />
+                  </svg>
+                </span>
+                <span>WATCH LIVE</span>
+              </button>
+
+              {heroSpotlight.total > 1 && (
+                <div class="hulu-hero-switcher" role="group" aria-label="Switch featured live show">
+                  <button type="button" class="hulu-switch-arrow" aria-label="Previous live show" onClick={heroSpotlight.prev}>
+                    ‹
+                  </button>
+                  <div class="hulu-switch-dots">
+                    {Array.from({ length: Math.min(4, heroSpotlight.total) }, (_, idx) => (
+                      <button
+                        key={`hd-${idx}`}
+                        type="button"
+                        class={`hulu-switch-dot${idx === heroSpotlight.activeIndex % Math.min(4, heroSpotlight.total) ? ' active' : ''}`}
+                        aria-label={`Show slide ${idx + 1}`}
+                        onClick={() => heroSpotlight.goTo(idx)}
+                      />
+                    ))}
+                  </div>
+                  <button type="button" class="hulu-switch-arrow" aria-label="Next live show" onClick={heroSpotlight.next}>
+                    ›
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div class="hulu-hero-network-badge">
+            {activeSlide.channelLogo ? (
+              <img src={sanitizeImageUrl(activeSlide.channelLogo)} alt={activeSlide.channelName} class="hulu-hero-network-logo" />
+            ) : (
+              <span class="hulu-hero-network-text">{activeSlide.channelName}</span>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 2. Hulu-Style Underline Category Tabs Bar + Timeline Pager */}
+      <section class="content-section hulu-guide-section">
+        <div class="hulu-tabs-bar">
+          <div class="hulu-tabs-scroll" role="tablist" aria-label="Filter Live TV Channels">
+            {HULU_LIVE_TABS.map((t) => (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.key}
+                class={`hulu-cat-tab${activeTab === t.key ? ' active' : ''}`}
+                onClick={() => setActiveTab(t.key)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div class="hulu-tabs-actions">
             <div class="epg-scroll-controls">
               <button type="button" class="genre-cycle-btn" aria-label="Scroll timeline earlier" onClick={() => scrollTimeline(-1)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -284,28 +465,48 @@ export default function LiveTvView({
                 </svg>
               </button>
             </div>
+            <button type="button" class="btn-secondary compact-btn" onClick={onManageChannels}>
+              + Pin Stations
+            </button>
           </div>
+        </div>
 
+        {/* 3. Hulu EPG Timeline Grid */}
+        <div class="epg-shell hulu-epg-shell">
           {epgRows.length === 0 ? (
             <div class="cinema-epg-empty">
               {liveChannels.length === 0
-                ? 'Loading verified Live TV channels…'
-                : 'No published EPG guide entries match this filter right now. Select any station below to stream live.'}
+                ? 'Loading verified Live TV channels & online EPG schedules…'
+                : 'No channels match this category filter right now. Switch tabs or open a station below.'}
             </div>
           ) : (
             <div class="epg-grid-wrap">
-              {/* Sticky Left Vertical Axis: TV Channels */}
               <div class="epg-channels-col">
-                <div class="epg-corner-cell">Channels</div>
+                <div class="epg-corner-cell hulu-corner-cell">CHANNELS</div>
                 {visibleEpgRows.map(({ channel }) => (
                   <button
                     key={channel.id}
                     type="button"
                     tabIndex={0}
-                    class="epg-channel-cell interactive-card"
+                    class="epg-channel-cell hulu-channel-cell interactive-card"
                     onClick={() => openStation(channel.id, channel.name, channel.nowPlaying, channel.nowIcon || channel.logoUrl)}
                   >
-                    <span class={`live-dot ${channel.dot === 'red' ? 'red' : ''}`} />
+                    <div class="hulu-ch-circle">
+                      {channel.logoUrl ? (
+                        <img
+                          src={sanitizeImageUrl(channel.logoUrl)}
+                          alt={channel.name}
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      ) : (
+                        <span>{channel.logoText}</span>
+                      )}
+                    </div>
                     <div class="epg-ch-meta">
                       <span class="epg-ch-name">{channel.name}</span>
                       <span class="epg-ch-num">{channel.category || 'Live'}</span>
@@ -314,20 +515,29 @@ export default function LiveTvView({
                 ))}
               </div>
 
-              {/* Horizontally Scrollable Exact-Minute Time & Program Tracks */}
               <div ref={timelineScrollRef} class="epg-timeline-scroll">
                 <div class="epg-timeline-canvas" style={`width: ${TOTAL_MINS * PX_PER_MIN}px`}>
-                  <div class="epg-time-header">
+                  <div class="epg-time-header hulu-time-header">
                     {timeTicks.map((mins) => (
-                      <div key={mins} class="epg-time-tick" style={`width: ${30 * PX_PER_MIN}px`}>
-                        <span>{mins === 0 ? `NOW • ${formatSlotTime(baseTime, 0)}` : formatSlotTime(baseTime, mins)}</span>
+                      <div
+                        key={mins}
+                        class={`epg-time-tick${mins === 0 ? ' hulu-on-now-tick' : ''}`}
+                        style={`width: ${30 * PX_PER_MIN}px`}
+                      >
+                        {mins === 0 ? (
+                          <span class="hulu-on-now-label">
+                            <strong>ON NOW</strong> <span>{currentClockLabel}</span>
+                          </span>
+                        ) : (
+                          <span>{formatSlotTime(baseTime, mins)}</span>
+                        )}
                       </div>
                     ))}
                   </div>
 
                   {visibleEpgRows.map(({ channel, slots }) => (
                     <div key={channel.id} class="epg-track-row">
-                      <div class="epg-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
+                      <div class="epg-now-needle hulu-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
                       {(slots ?? []).map((slot) => {
                         const geom = computeTimelineSlotGeometry(
                           slot.startTime,
@@ -339,14 +549,13 @@ export default function LiveTvView({
                           PX_PER_MIN,
                         )
                         if (!geom) return null
-                        const matchesTaste =
-                          profile.preferredOrigin === 'anime' && slot.category === 'Anime'
+                        const remLabel = geom.isLiveNow ? formatMinutesLeftLabel(slot.endTime) : ''
                         return (
                           <button
                             key={slot.id}
                             type="button"
                             tabIndex={0}
-                            class={`epg-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
+                            class={`epg-program-block hulu-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
                             style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
                             title={slot.description || slot.title}
                             onMouseEnter={() => onHoverAmbient(slot.ambient)}
@@ -356,22 +565,15 @@ export default function LiveTvView({
                           >
                             <div class="epg-prog-top">
                               <span class="epg-prog-time">
-                                {geom.isLiveNow
-                                  ? `● ON NOW • ${geom.startLabel}–${geom.endLabel}`
-                                  : `${geom.startLabel}–${geom.endLabel}`}
+                                {geom.isLiveNow ? remLabel || 'ON NOW' : `${geom.startLabel}–${geom.endLabel}`}
                               </span>
-                              {matchesTaste ? (
-                                <span class="taste-tag">FOR YOU</span>
+                              {geom.isLiveNow ? (
+                                <span class="hulu-live-mini-tag">● LIVE</span>
                               ) : (
                                 <span class="epg-prog-cat">{slot.category}</span>
                               )}
                             </div>
                             <div class="epg-prog-title">{slot.title}</div>
-                            {geom.isLiveNow && (
-                              <div class="epg-prog-progress" aria-hidden="true">
-                                <span style={`width: ${geom.progressPct}%`} />
-                              </div>
-                            )}
                           </button>
                         )
                       })}
@@ -381,7 +583,7 @@ export default function LiveTvView({
               </div>
             </div>
           )}
-          {isTvEnv && epgRows.length > visibleEpgRows.length && (
+          {epgRows.length > visibleEpgRows.length && (
             <div class="grid-load-more-wrap">
               <button type="button" class="btn-secondary" onClick={() => setShowAllEpg(true)}>
                 Show All Guide Channels ({epgRows.length - visibleEpgRows.length} more)
@@ -391,7 +593,7 @@ export default function LiveTvView({
         </div>
       </section>
 
-      {/* 2. Merged Row: Live & Upcoming Football (<=30m) + Live Sports Networks + Currently Showing Programs */}
+      {/* 4. Merged Live Matches & Active Broadcast Highlights */}
       {(activeFixtures.length > 0 || primarySportsCards.length > 0 || orderedPrograms.length > 0) && (
         <section class="content-section">
           <div class="section-header">
@@ -438,66 +640,66 @@ export default function LiveTvView({
               ))}
               {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) => cycleIdx).flatMap((cycleIdx) => [
                 ...primarySportsCards.map((ch, idx) => (
-                    <button
-                      key={`sport-live-${cycleIdx}-${ch.id}`}
-                      type="button"
-                      tabIndex={0}
-                      class={`sport-card live-merged-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
-                      onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
-                      onMouseLeave={() => onHoverAmbient('')}
-                      onFocus={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
-                      onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
-                    >
-                      <div class="sport-card-top-row">
-                        <span class="sport-status-pill live">● LIVE</span>
-                        <span class="sport-score-chip">CH {ch.number ?? 101}</span>
-                      </div>
-                      <div class="sport-title">{ch.name}</div>
-                      <div class="sport-sub">{ch.nowPlaying || 'Live Sports Broadcast'}</div>
-                    </button>
+                  <button
+                    key={`sport-live-${cycleIdx}-${ch.id}`}
+                    type="button"
+                    tabIndex={0}
+                    class={`sport-card live-merged-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
+                    onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
+                    onMouseLeave={() => onHoverAmbient('')}
+                    onFocus={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
+                    onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
+                  >
+                    <div class="sport-card-top-row">
+                      <span class="sport-status-pill live">● LIVE</span>
+                      <span class="sport-score-chip">CH {ch.number ?? 101}</span>
+                    </div>
+                    <div class="sport-title">{ch.name}</div>
+                    <div class="sport-sub">{ch.nowPlaying || 'Live Sports Broadcast'}</div>
+                  </button>
                 )),
                 ...orderedPrograms.map((prog) => (
-                    <button
-                      key={`prog-${cycleIdx}-${prog.id}`}
-                      type="button"
-                      tabIndex={0}
-                      class="guide-card live-merged-guide interactive-card"
-                      onMouseEnter={() => onHoverAmbient(prog.ambient)}
-                      onMouseLeave={() => onHoverAmbient('')}
-                      onFocus={() => onHoverAmbient(prog.ambient)}
-                      onClick={() => openStation(prog.channelId, prog.channelName, prog.title, prog.backdrop)}
-                    >
-                      <div class={`guide-card-bg${prog.backdrop ? '' : ' no-art'}`}>
-                        {prog.backdrop && (
-                          <img
-                            src={sanitizeImageUrl(prog.backdrop)}
-                            alt={prog.title}
-                            loading="lazy"
-                            decoding="async"
-                            onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                            onError={(e: Event) => {
-                              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                            }}
-                          />
-                        )}
-                        <div class="guide-card-scrim" />
+                  <button
+                    key={`prog-${cycleIdx}-${prog.id}`}
+                    type="button"
+                    tabIndex={0}
+                    class="guide-card live-merged-guide interactive-card"
+                    onMouseEnter={() => onHoverAmbient(prog.ambient)}
+                    onMouseLeave={() => onHoverAmbient('')}
+                    onFocus={() => onHoverAmbient(prog.ambient)}
+                    onClick={() => openStation(prog.channelId, prog.channelName, prog.title, prog.backdrop)}
+                  >
+                    <div class={`guide-card-bg${prog.backdrop ? '' : ' no-art'}`}>
+                      {prog.backdrop && (
+                        <img
+                          src={sanitizeImageUrl(prog.backdrop)}
+                          alt={prog.title}
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      )}
+                      <div class="guide-card-scrim" />
+                    </div>
+                    <div class="guide-card-body">
+                      <div class="guide-card-top">
+                        <span class={`guide-time-pill${prog.isLiveNow ? ' live' : ''}`}>
+                          {prog.isLiveNow ? '● ON NOW' : prog.timeSlot}
+                        </span>
+                        <span class="guide-cat-pill">{prog.category}</span>
                       </div>
-                      <div class="guide-card-body">
-                        <div class="guide-card-top">
-                          <span class={`guide-time-pill${prog.isLiveNow ? ' live' : ''}`}>
-                            {prog.isLiveNow ? '● ON NOW' : prog.timeSlot}
-                          </span>
-                          <span class="guide-cat-pill">{prog.category}</span>
+                      <div class="guide-card-bottom">
+                        <div class="guide-station-row">
+                          <span class={`ch-logo mini-logo ${prog.channelLogoClass}`}>{prog.channelLogoText}</span>
+                          <span class="guide-station-name">{prog.channelName}</span>
                         </div>
-                        <div class="guide-card-bottom">
-                          <div class="guide-station-row">
-                            <span class={`ch-logo mini-logo ${prog.channelLogoClass}`}>{prog.channelLogoText}</span>
-                            <span class="guide-station-name">{prog.channelName}</span>
-                          </div>
-                          <div class="guide-program-title">{prog.title}</div>
-                        </div>
+                        <div class="guide-program-title">{prog.title}</div>
                       </div>
-                    </button>
+                    </div>
+                  </button>
                 )),
               ])}
               <div ref={horizSentinelRef} class="horiz-sentinel" aria-hidden="true" />
@@ -506,51 +708,13 @@ export default function LiveTvView({
         </section>
       )}
 
-      {/* 3. More Verified Live Sports Streams */}
-      {secondarySportsCards.length > 0 && (
-        <section class="content-section replay-compact-section">
-          <div class="row-carousel">
-            <div ref={replayTrackRef} class="row-track">
-              {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) =>
-                secondarySportsCards.map((ch, idx) => (
-                  <button
-                    key={`sport-sec-${cycleIdx}-${ch.id}`}
-                    type="button"
-                    tabIndex={0}
-                    class={`sport-card replay-compact-card interactive-card ${['sport-cl', 'sport-f1', 'sport-nba', 'sport-pl'][idx % 4]}`}
-                    onMouseEnter={() => onHoverAmbient('rgba(32, 74, 178, 0.28)')}
-                    onMouseLeave={() => onHoverAmbient('')}
-                    onFocus={() => onHoverAmbient('rgba(32, 74, 178, 0.28)')}
-                    onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
-                  >
-                    <div class="sport-card-top-row">
-                      <span class="sport-status-pill live">LIVE SPORTS</span>
-                      <span class="sport-score-chip">CH {ch.number ?? 105}</span>
-                    </div>
-                    <div class="replay-compact-title">{ch.name}</div>
-                    <div class="replay-compact-sub">{ch.nowPlaying || ch.nextUp || 'Live Broadcast'}</div>
-                  </button>
-                )),
-              )}
-              <div ref={replaySentinelRef} class="horiz-sentinel" aria-hidden="true" />
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* 4. 3-Row Infinite Horizontal Wall of All Verified Channels */}
+      {/* 5. Popular Channel Directory Wall (De-duplicated & Popular-First) */}
       <section class="content-section">
         <div class="section-header">
           <div>
-            <div class="eyebrow-tag">ALL STATIONS • POPULAR FIRST ({orderedChannels.length} ONLINE)</div>
+            <div class="eyebrow-tag">POPULAR CHANNELS • REDUNDANT CLONES FILTERED ({orderedChannels.length} ONLINE)</div>
             <h2 class="section-title">Channel Directory</h2>
           </div>
-          <FilterSelect
-            label="Filter Channels"
-            value={channelCategory}
-            options={categories.map((cat) => ({ value: cat, label: cat === 'All' ? 'All Categories' : cat }))}
-            onChange={setChannelCategory}
-          />
         </div>
 
         <div class="row-carousel">
@@ -597,66 +761,66 @@ export default function LiveTvView({
             </>
           ) : (
             <div ref={chWallRef} class="channel-wall-track">
-            {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) =>
-              visibleChannels.map((ch) => {
-                const tileKey = `ch-${cycleIdx}-${ch.id}`
-                const isFlipped = flipLeftKey === tileKey
-                return (
-                  <div
-                    key={tileKey}
-                    class={`channel-tile-slot${isFlipped ? ' flip-left' : ''}`}
-                    onMouseEnter={(e) => updateFlipDirection(tileKey, e.currentTarget as HTMLElement)}
-                    onMouseLeave={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
-                  >
-                    <button
-                      type="button"
-                      tabIndex={0}
-                      class="channel-tile-expandable interactive-card"
-                      onFocus={(e) => updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))}
-                      onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
-                      onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
+              {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) =>
+                visibleChannels.map((ch) => {
+                  const tileKey = `ch-${cycleIdx}-${ch.id}`
+                  const isFlipped = flipLeftKey === tileKey
+                  return (
+                    <div
+                      key={tileKey}
+                      class={`channel-tile-slot${isFlipped ? ' flip-left' : ''}`}
+                      onMouseEnter={(e) => updateFlipDirection(tileKey, e.currentTarget as HTMLElement)}
+                      onMouseLeave={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
                     >
-                      <div class="channel-tile-face">
-                        <div class="channel-box">
-                          <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
-                          {ch.logoUrl ? (
-                            <img
-                              src={sanitizeImageUrl(ch.logoUrl)}
-                              alt={ch.name}
-                              class="ch-logo-img"
-                              loading="lazy"
-                              decoding="async"
-                              onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                              onError={(e: Event) => {
-                                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                              }}
-                            />
-                          ) : (
-                            <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
-                          )}
+                      <button
+                        type="button"
+                        tabIndex={0}
+                        class="channel-tile-expandable interactive-card"
+                        onFocus={(e) => updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))}
+                        onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
+                        onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
+                      >
+                        <div class="channel-tile-face">
+                          <div class="channel-box">
+                            <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                            {ch.logoUrl ? (
+                              <img
+                                src={sanitizeImageUrl(ch.logoUrl)}
+                                alt={ch.name}
+                                class="ch-logo-img"
+                                loading="lazy"
+                                decoding="async"
+                                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                                onError={(e: Event) => {
+                                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                                }}
+                              />
+                            ) : (
+                              <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                      <div class="channel-expand-drawer">
-                        <div class="channel-expand-top">
-                          <span class="channel-expand-title">{ch.name}</span>
-                          {ch.number && <span class="channel-expand-num">CH {ch.number}</span>}
+                        <div class="channel-expand-drawer">
+                          <div class="channel-expand-top">
+                            <span class="channel-expand-title">{ch.name}</span>
+                            {ch.number && <span class="channel-expand-num">CH {ch.number}</span>}
+                          </div>
+                          <div class="channel-expand-now">
+                            {ch.nowPlaying ? `Now: ${ch.nowPlaying}` : 'Live Broadcast'}
+                          </div>
+                          {ch.nextUp && <div class="channel-expand-next">Next: {ch.nextUp}</div>}
+                          <div class="channel-expand-meta">
+                            {ch.popular && <span class="popular-tag">POPULAR</span>}
+                            {profile.topChannels.includes(ch.id) && <span class="taste-tag">FREQUENT</span>}
+                            {ch.category && <span class="channel-cat-badge">{ch.category}</span>}
+                          </div>
                         </div>
-                        <div class="channel-expand-now">
-                          {ch.nowPlaying ? `Now: ${ch.nowPlaying}` : 'Live Broadcast'}
-                        </div>
-                        {ch.nextUp && <div class="channel-expand-next">Next: {ch.nextUp}</div>}
-                        <div class="channel-expand-meta">
-                          {ch.popular && <span class="popular-tag">POPULAR</span>}
-                          {profile.topChannels.includes(ch.id) && <span class="taste-tag">FREQUENT</span>}
-                          {ch.category && <span class="channel-cat-badge">{ch.category}</span>}
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-                )
-              }),
-            )}
-            <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />
+                      </button>
+                    </div>
+                  )
+                }),
+              )}
+              <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />
             </div>
           )}
         </div>

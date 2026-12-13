@@ -12,6 +12,7 @@ import {
   type MatchReplayDTO,
   type PrivateIPTVItemDTO,
   type TraktCustomListDTO,
+  type UserIPTVSourceHealthDTO,
 } from '../data/apiClient'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
@@ -176,6 +177,8 @@ export default function BrowseApp({
   const [privateIptvLive, setPrivateIptvLive] = useState<LiveChannelDTO[]>([])
   const [privateIptvVod, setPrivateIptvVod] = useState<ApiMediaItem[]>([])
   const [privateIptvEpgRows, setPrivateIptvEpgRows] = useState<EpgRowDTO[]>([])
+  const [providerAlerts, setProviderAlerts] = useState<UserIPTVSourceHealthDTO[]>([])
+  const [providerAlertDismissed, setProviderAlertDismissed] = useState<boolean>(false)
   const [liveEpgRows, setLiveEpgRows] = useState<EpgRowDTO[]>(initialLiveEpgRows)
   const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
   const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
@@ -303,6 +306,9 @@ export default function BrowseApp({
       setDismissedIds([])
       setPrivateIptvLive([])
       setPrivateIptvVod([])
+      setPrivateIptvEpgRows([])
+      setProviderAlerts([])
+      setProviderAlertDismissed(false)
     }
   }
 
@@ -388,29 +394,42 @@ export default function BrowseApp({
     logoUrl: ch.logoUrl,
     streamUrl: ch.streamUrl,
     sourceType: ch.sourceType === 'direct_url' || ch.sourceType === 'hls' ? ch.sourceType : 'hls',
-    popularityScore: ch.popularityScore ?? 50,
-    hasLiveEpg: Boolean(ch.nowPlaying),
-    nowPlaying: ch.nowPlaying,
-    nowEnd: ch.nowEnd,
-    nowProgressPct: ch.nowProgressPct,
-    mirrors: ch.mirrors,
+      popularityScore: ch.popularityScore ?? 50,
+      hasLiveEpg: Boolean(ch.nowPlaying),
+      nowPlaying: ch.nowPlaying,
+      nowDescription: ch.nowDescription,
+      nowIcon: ch.nowIcon,
+      nowEnd: ch.nowEnd,
+      nowProgressPct: ch.nowProgressPct,
+      nextUp: ch.nextUp,
+      mirrors: ch.mirrors,
     }
   }
 
-  const mapPrivateIPTVToState = (live: PrivateIPTVItemDTO[], vod: PrivateIPTVItemDTO[], epgRows?: EpgRowDTO[]) => {
+  const mapPrivateIPTVToState = (
+    live: PrivateIPTVItemDTO[],
+    vod: PrivateIPTVItemDTO[],
+    epgRows?: EpgRowDTO[],
+    sourceStatuses?: UserIPTVSourceHealthDTO[],
+  ) => {
     setPrivateIptvLive(live.map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
     setPrivateIptvVod(deduplicateCatalogItems(vod.map(mapPrivateItemToMedia)))
     setPrivateIptvEpgRows(Array.isArray(epgRows) ? epgRows : [])
+    if (Array.isArray(sourceStatuses)) {
+      const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
+      setProviderAlerts(broken)
+      if (broken.length > 0) setProviderAlertDismissed(false)
+    }
   }
 
   const refreshPrivateIPTV = async () => {
     try {
       const res = await ApiClient.getUserIPTVPlaylist()
       if (res?.ok) {
-        mapPrivateIPTVToState(res.live ?? [], res.vod ?? [], res.epgRows)
+        mapPrivateIPTVToState(res.live ?? [], res.vod ?? [], res.epgRows, res.sourceStatuses)
       }
     } catch {
-      // Ignore if offline or unauthenticated
+      // Fail silently and keep Trakt/curated catalog visible
     }
   }
 
@@ -676,6 +695,11 @@ export default function BrowseApp({
     })
   }, [authResolved, isApproved])
 
+  const searchScope: 'all' | 'live' | 'vod' =
+    nav === 'channels' ? 'live' : nav === 'movies' || nav === 'series' || nav === 'anime' ? 'vod' : 'all'
+  const searchFormat: 'movie' | 'series' | undefined =
+    nav === 'movies' ? 'movie' : nav === 'series' ? 'series' : undefined
+
   useEffect(() => {
     const trimmed = searchQuery.trim()
     if (trimmed.length < 2) {
@@ -690,66 +714,83 @@ export default function BrowseApp({
     let cancelled = false
     setSearchLoading(true)
     const timer = setTimeout(() => {
-      const tasks: Promise<unknown>[] = [
-        ApiClient.searchCatalog(trimmed)
-          .then((catRes) => {
-            if (!cancelled && catRes?.ok && Array.isArray(catRes.items)) {
-              setRemoteCatalogItems(catRes.items)
-            }
-          })
-          .catch(() => {}),
-        ApiClient.searchLiveChannels(trimmed, 40)
-          .then((chRes) => {
-            if (!cancelled && chRes?.ok && Array.isArray(chRes.channels)) {
-              setRemoteLiveChannels(chRes.channels)
-            }
-          })
-          .catch(() => {}),
-        fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
-          .then(async (r) => {
-            if (!r.ok) return null
-            return (await r.json()) as {
-              ok?: boolean
-              items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
-            }
-          })
-          .then((res) => {
-            if (cancelled || !res?.ok || !res.items) return
-            const mapped: ApiMediaItem[] = res.items.map((it) => ({
-              id: it.id,
-              title: it.title,
-              type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
-              category: it.type === 'movie' ? 'movies' : 'anime',
-              format: it.type === 'movie' ? 'movie' : 'series',
-              origin: 'anime',
-              provider: it.provider,
-              detailUrl: it.detailUrl,
-              badge: it.badge,
-              genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
-              rating: it.rating || 'HD',
-              year: 2025,
-              episodesCount: it.totalEps || 1,
-              duration: it.duration,
-              studio: it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
-              quality: 'HD',
-              desc: it.desc,
-              poster: it.poster,
-              backdrop: it.banner || it.poster,
-              ambient: 'rgba(88, 108, 148, 0.28)',
-              suggestions: [],
-            }))
-            setRemoteSearchItems(mapped)
-          })
-          .catch(() => {}),
-      ]
+      const tasks: Promise<unknown>[] = []
+      if (searchScope !== 'live') {
+        tasks.push(
+          ApiClient.searchCatalog(trimmed)
+            .then((catRes) => {
+              if (!cancelled && catRes?.ok && Array.isArray(catRes.items)) {
+                setRemoteCatalogItems(catRes.items)
+              }
+            })
+            .catch(() => {}),
+        )
+        if (nav === 'all' || nav === 'anime') {
+          tasks.push(
+            fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
+              .then(async (r) => {
+                if (!r.ok) return null
+                return (await r.json()) as {
+                  ok?: boolean
+                  items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
+                }
+              })
+              .then((res) => {
+                if (cancelled || !res?.ok || !res.items) return
+                const mapped: ApiMediaItem[] = res.items.map((it) => ({
+                  id: it.id,
+                  title: it.title,
+                  type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
+                  category: it.type === 'movie' ? 'movies' : 'anime',
+                  format: it.type === 'movie' ? 'movie' : 'series',
+                  origin: 'anime',
+                  provider: it.provider,
+                  detailUrl: it.detailUrl,
+                  badge: it.badge,
+                  genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
+                  rating: it.rating || 'HD',
+                  year: 2025,
+                  episodesCount: it.totalEps || 1,
+                  duration: it.duration,
+                  studio: it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
+                  quality: 'HD',
+                  desc: it.desc,
+                  poster: it.poster,
+                  backdrop: it.banner || it.poster,
+                  ambient: 'rgba(88, 108, 148, 0.28)',
+                  suggestions: [],
+                }))
+                setRemoteSearchItems(mapped)
+              })
+              .catch(() => {}),
+          )
+        }
+      } else {
+        setRemoteCatalogItems([])
+        setRemoteSearchItems([])
+      }
+
+      if (searchScope !== 'vod') {
+        tasks.push(
+          ApiClient.searchLiveChannels(trimmed, 60)
+            .then((chRes) => {
+              if (!cancelled && chRes?.ok && Array.isArray(chRes.channels)) {
+                setRemoteLiveChannels(chRes.channels)
+              }
+            })
+            .catch(() => {}),
+        )
+      } else {
+        setRemoteLiveChannels([])
+      }
 
       if (isLoggedIn) {
         tasks.push(
-          ApiClient.searchUserIPTV(trimmed)
+          ApiClient.searchUserIPTV(trimmed, searchScope, searchFormat)
             .then((iptvRes) => {
               if (cancelled || !iptvRes?.ok) return
-              setRemoteIptvVod(deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
-              setRemoteIptvLive((iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+              setRemoteIptvVod(searchScope === 'live' ? [] : deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
+              setRemoteIptvLive(searchScope === 'vod' ? [] : (iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
             })
             .catch(() => {}),
         )
@@ -763,7 +804,7 @@ export default function BrowseApp({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [searchQuery, isLoggedIn])
+  }, [searchQuery, isLoggedIn, nav, searchScope, searchFormat])
 
   const togglePinChannel = (id: string) => {
     setPinnedChannelIds((prev) => {
@@ -887,56 +928,64 @@ export default function BrowseApp({
       ...traktLists.flatMap((l) => l.items ?? []),
     ],
   )
-  const localSearchResults = q
-    ? searchableCatalogPool.filter(
-        (item) =>
-          (item.title ?? '').toLowerCase().includes(q) ||
-          (normQ.length >= 2 && normalizeCatalogTitle(item.title ?? '').includes(normQ)) ||
-          (Array.isArray(item.genres) && item.genres.some((g) => (g ?? '').toLowerCase().includes(q))) ||
-          (item.type ?? '').toLowerCase().includes(q) ||
-          (item.studio ?? '').toLowerCase().includes(q),
-      )
-    : []
-  const searchResults = q
-    ? deduplicateCatalogItems([
-        ...localSearchResults,
-        ...remoteCatalogItems,
-        ...(remoteIptvVod as ApiMediaItem[]),
-        ...remoteSearchItems,
-      ])
-    : []
-
-  const liveSearchChannels = q
-    ? (() => {
-        const fixtureLiveMatch = activeHomeFixtures.some(
-          (fx) => (fx.title ?? '').toLowerCase().includes(q) || (fx.competition ?? '').toLowerCase().includes(q),
+  const localSearchResults =
+    q && searchScope !== 'live'
+      ? searchableCatalogPool.filter(
+          (item) =>
+            (item.title ?? '').toLowerCase().includes(q) ||
+            (normQ.length >= 2 && normalizeCatalogTitle(item.title ?? '').includes(normQ)) ||
+            (Array.isArray(item.genres) && item.genres.some((g) => (g ?? '').toLowerCase().includes(q))) ||
+            (item.type ?? '').toLowerCase().includes(q) ||
+            (item.studio ?? '').toLowerCase().includes(q),
         )
-        const epgTextByChannelId = new Map<string, string>()
-        for (const row of effectiveEpgRows) {
-          if (!row?.channel?.id) continue
-          const text = (row.slots ?? []).map((s) => `${s?.title ?? ''} ${s?.description ?? ''}`).join(' ').toLowerCase()
-          epgTextByChannelId.set(row.channel.id, text)
-        }
-        const combinedChannels = [...mergedLiveChannels]
-        const seenCh = new Set(combinedChannels.map((c) => c.id))
-        for (const ch of [...remoteIptvLive, ...liveChannels, ...remoteLiveChannels]) {
-          if (ch?.id && !seenCh.has(ch.id)) {
-            seenCh.add(ch.id)
-            combinedChannels.push(ch)
+      : []
+  const searchResults =
+    q && searchScope !== 'live'
+      ? deduplicateCatalogItems([
+          ...localSearchResults,
+          ...remoteCatalogItems,
+          ...(remoteIptvVod as ApiMediaItem[]),
+          ...remoteSearchItems,
+        ]).filter((item) => {
+          if (nav === 'movies') return item.format === 'movie' && item.origin !== 'anime'
+          if (nav === 'series') return item.format === 'series' && item.origin !== 'anime'
+          if (nav === 'anime') return item.origin === 'anime'
+          return true
+        })
+      : []
+
+  const liveSearchChannels =
+    q && searchScope !== 'vod'
+      ? (() => {
+          const fixtureLiveMatch = activeHomeFixtures.some(
+            (fx) => (fx.title ?? '').toLowerCase().includes(q) || (fx.competition ?? '').toLowerCase().includes(q),
+          )
+          const epgTextByChannelId = new Map<string, string>()
+          for (const row of effectiveEpgRows) {
+            if (!row?.channel?.id) continue
+            const text = (row.slots ?? []).map((s) => `${s?.title ?? ''} ${s?.description ?? ''}`).join(' ').toLowerCase()
+            epgTextByChannelId.set(row.channel.id, text)
           }
-        }
-        return combinedChannels
-          .filter((ch) => {
-            const nameMatch = (ch.name ?? '').toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
-            const nowMatch = (ch.nowPlaying ?? '').toLowerCase().includes(q)
-            const epgMatch = (epgTextByChannelId.get(ch.id) ?? '').includes(q)
-            const sportsBroadcastFallback =
-              fixtureLiveMatch && (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70)
-            return nameMatch || nowMatch || epgMatch || sportsBroadcastFallback
-          })
-          .slice(0, 30)
-      })()
-    : []
+          const combinedChannels = [...mergedLiveChannels]
+          const seenCh = new Set(combinedChannels.map((c) => c.id))
+          for (const ch of [...remoteIptvLive, ...liveChannels, ...remoteLiveChannels]) {
+            if (ch?.id && !seenCh.has(ch.id)) {
+              seenCh.add(ch.id)
+              combinedChannels.push(ch)
+            }
+          }
+          return combinedChannels
+            .filter((ch) => {
+              const nameMatch = (ch.name ?? '').toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
+              const nowMatch = (ch.nowPlaying ?? '').toLowerCase().includes(q)
+              const epgMatch = (epgTextByChannelId.get(ch.id) ?? '').includes(q)
+              const sportsBroadcastFallback =
+                fixtureLiveMatch && (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70)
+              return nameMatch || nowMatch || epgMatch || sportsBroadcastFallback
+            })
+            .slice(0, searchScope === 'live' ? 60 : 30)
+        })()
+      : []
 
   const trendingRaw = balanceAnimeProviders(
     effectiveCatalog.filter((item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter)),
@@ -1000,7 +1049,7 @@ export default function BrowseApp({
   const heroBadgeLabel = !heroItem
     ? 'FEATURED'
     : isAfricanSpotlightItem(heroItem)
-      ? 'POPULAR IN KENYA & SA'
+      ? 'POPULAR LOCALLY'
       : homePopularConnected && (heroItem.provider === 'iptv' || heroItem.id.startsWith('iptv_') || heroItem.id.startsWith('viu_'))
         ? 'POPULAR ON VIU / SKYCAST'
         : heroItem.priorityTags?.includes('popular_today')
@@ -1014,7 +1063,7 @@ export default function BrowseApp({
                 : 'FEATURED SERIES'
 
   const genreBuckets = [
-    { label: 'African • Kenya & SA', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
+    { label: 'Popular Locally', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
     { label: 'Dark Fantasy & Action', match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
     { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
     { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
@@ -1396,7 +1445,13 @@ export default function BrowseApp({
                 ref={searchInputRef}
                 type="search"
                 class="search-input"
-                placeholder="Search full catalog & channels..."
+                placeholder={
+                  nav === 'channels'
+                    ? 'Search all live channels (Viu & IPTV)…'
+                    : searchScope === 'vod'
+                      ? 'Search full VOD library…'
+                      : 'Search full catalog & channels...'
+                }
                 value={searchQuery}
                 onInput={(e) => {
                   setSearchLimit(30)
@@ -1453,6 +1508,11 @@ export default function BrowseApp({
           >
             {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
             {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
+            {providerAlerts.length > 0 && (
+              <span class="account-notif-bubble" title={`${providerAlerts.length} provider connection alert`}>
+                {providerAlerts.length}
+              </span>
+            )}
           </button>
           <span>{clock}</span>
         </div>
@@ -1526,6 +1586,30 @@ export default function BrowseApp({
           />
         ) : (
         <div key={q ? 'search' : nav} class="page-transition-stage">
+        {providerAlerts.length > 0 && !providerAlertDismissed && nav !== 'account' && (
+          <div class="provider-notif-banner" role="status">
+            <div class="provider-notif-copy">
+              <span class="provider-notif-pill">! PROVIDER ALERT</span>
+              <span>
+                {providerAlerts[0].message ||
+                  `${providerAlerts.map((a) => a.label).join(', ')} is currently unavailable — check payment or password with your provider. Showing Trakt items instead.`}
+              </span>
+            </div>
+            <div class="provider-notif-actions">
+              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('account')}>
+                Check Account
+              </button>
+              <button
+                type="button"
+                class="btn-ghost compact-btn"
+                aria-label="Dismiss notification"
+                onClick={() => setProviderAlertDismissed(true)}
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
         {nav !== 'all' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
             <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
@@ -1670,20 +1754,37 @@ export default function BrowseApp({
                 </div>
               </div>
             )}
-            <div class="section-header">
-              <h2 class="section-title">Search Results</h2>
-              <span class="section-count">
-                {searchLoading
-                  ? 'Searching full catalog & connected accounts…'
-                  : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
-              </span>
-            </div>
-            <div class="poster-grid">
-              {searchResults.slice(0, searchLimit).map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
-            </div>
-            {!searchLoading && searchResults.length === 0 && liveSearchChannels.length === 0 && (
+            {searchScope !== 'live' && (
+              <>
+                <div class="section-header">
+                  <h2 class="section-title">
+                    {nav === 'movies'
+                      ? 'Movies Search Results'
+                      : nav === 'series'
+                        ? 'Series Search Results'
+                        : nav === 'anime'
+                          ? 'Anime Search Results'
+                          : 'Search Results'}
+                  </h2>
+                  <span class="section-count">
+                    {searchLoading
+                      ? 'Searching full Viu, IPTV & catalog VOD…'
+                      : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
+                  </span>
+                </div>
+                <div class="poster-grid">
+                  {searchResults.slice(0, searchLimit).map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+                </div>
+                {!searchLoading && searchResults.length === 0 && liveSearchChannels.length === 0 && (
+                  <p class="auth-subtitle" style="margin-top: 12px">
+                    No matches found for “{searchQuery.trim()}”.
+                  </p>
+                )}
+              </>
+            )}
+            {searchScope === 'live' && !searchLoading && liveSearchChannels.length === 0 && (
               <p class="auth-subtitle" style="margin-top: 12px">
-                No matches found for “{searchQuery.trim()}”.
+                No matching live channels found across Viu, IPTV, or public feeds for “{searchQuery.trim()}”.
               </p>
             )}
             {searchResults.length > searchLimit && (
@@ -2065,16 +2166,16 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Kenya, South Africa & African Popular Series / Movies */}
+        {/* Popular Locally (Kenya / South Africa / Africa regional picks) */}
         {africanItems.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
-                <div class="eyebrow-tag">KENYA • SOUTH AFRICA • AFRICAN SPOTLIGHT</div>
-                <h2 class="section-title">Trending in Kenya, South Africa &amp; Africa</h2>
+                <div class="eyebrow-tag">LOCAL SPOTLIGHT</div>
+                <h2 class="section-title">Popular Locally</h2>
               </div>
             </div>
-            <ScrollableRow label="Trending in Kenya, South Africa and Africa">
+            <ScrollableRow label="Popular Locally">
               {africanItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>
