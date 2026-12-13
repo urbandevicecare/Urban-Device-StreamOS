@@ -782,17 +782,21 @@ input:focus-visible,
   position: absolute;
   top: 10px;
   right: 10px;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: rgba(9, 10, 13, 0.78);
-  color: rgba(255, 255, 255, 0.8);
+  background: rgba(9, 10, 13, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+  color: rgba(255, 255, 255, 0.9);
   font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 0.2s ease, background 0.2s ease;
+  transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease;
 }
 
 .cw-card:hover .cw-remove-btn,
@@ -801,7 +805,8 @@ input:focus-visible,
 }
 
 .cw-remove-btn:hover {
-  background: rgba(239, 68, 68, 0.85);
+  background: rgba(239, 68, 68, 0.72);
+  border-color: rgba(255, 255, 255, 0.3);
   color: #fff;
 }
 
