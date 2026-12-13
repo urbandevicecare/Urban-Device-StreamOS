@@ -6015,23 +6015,27 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 }
 
 /* Full-Bleed Edge Backdrop Hero (Home-style) for Live TV + Underline Category Tabs + ON NOW Mint EPG Grid */
+.page-stack.hulu-live-page {
+  padding-top: 0;
+}
+
 .hulu-live-hero {
   position: relative;
-  height: 490px;
-  min-height: 490px;
+  height: 500px;
+  min-height: 500px;
   border-radius: 0;
   overflow: visible;
   background: transparent;
   border: none;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   padding: 82px 0 28px;
 }
 
 .hulu-live-hero-art img.is-station-logo-art {
   object-fit: contain;
-  padding: 68px 110px;
-  opacity: 0.5;
+  padding: 24px 64px;
+  opacity: 0.52;
 }
 
 .hulu-live-hero-copy {
@@ -6079,16 +6083,23 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  padding: 6px 16px 6px 6px !important;
+  background: transparent !important;
+  border: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
   border-radius: 999px !important;
   color: #ffffff !important;
   font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
+}
+
+.hulu-watch-live-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: none !important;
+  opacity: 0.9;
 }
 
 .hulu-play-circle {
