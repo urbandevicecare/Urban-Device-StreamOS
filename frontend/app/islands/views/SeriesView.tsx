@@ -227,7 +227,7 @@ export default function SeriesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Series' },
-              { value: 'africa', label: 'Popular Locally' },
+              { value: 'africa', label: 'Trending Near You' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {

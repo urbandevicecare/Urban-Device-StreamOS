@@ -206,7 +206,7 @@ export default function MoviesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Movies' },
-              { value: 'africa', label: 'Popular Locally' },
+              { value: 'africa', label: 'Trending Near You' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {

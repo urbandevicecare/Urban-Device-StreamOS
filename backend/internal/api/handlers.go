@@ -1039,11 +1039,11 @@ func (s *Server) HandleHistoryProgress(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleHistoryContinue(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT h.media_item_id, m.title, h.season, h.episode, h.progress_pct, m.duration
+		SELECT h.media_item_id, COALESCE(m.title, ''), h.season, h.episode, h.progress_pct
 		FROM watch_history h
-		JOIN media_items m ON m.id = h.media_item_id
+		LEFT JOIN media_items m ON m.id = h.media_item_id
 		WHERE h.user_id::text = $1 AND h.progress_pct > 0 AND h.progress_pct < 100
-		  AND m.is_active = TRUE AND m.admin_disabled = FALSE
+		  AND (m.id IS NULL OR (m.is_active = TRUE AND m.admin_disabled = FALSE))
 		ORDER BY h.last_watched_at DESC
 		LIMIT 15
 	`, claims.UserID)
@@ -1053,27 +1053,59 @@ func (s *Server) HandleHistoryContinue(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
+	type rawCW struct {
+		id     string
+		title  string
+		season int
+		ep     int
+		pct    int
+	}
+	var rawRows []rawCW
+	needPrivateLookup := false
+	for rows.Next() {
+		var item rawCW
+		if err := rows.Scan(&item.id, &item.title, &item.season, &item.ep, &item.pct); err == nil {
+			if item.title == "" && (strings.HasPrefix(item.id, "viu_") || strings.HasPrefix(item.id, "iptv_")) {
+				needPrivateLookup = true
+			}
+			rawRows = append(rawRows, item)
+		}
+	}
+
+	privateByID := make(map[string]PrivateIPTVItemDTO)
+	if needPrivateLookup {
+		if _, allVod, _, _, pErr := s.buildConsolidatedUserIPTVPlaylist(r.Context(), claims.UserID, false); pErr == nil {
+			for _, v := range allVod {
+				if v.ID != "" {
+					privateByID[v.ID] = v
+				}
+			}
+		}
+	}
+
 	type cwDTO struct {
 		ID        string `json:"id"`
 		Label     string `json:"label"`
 		Remaining string `json:"remaining"`
 		Progress  int    `json:"progress"`
 	}
-	var out []cwDTO
-	for rows.Next() {
-		var id, title, dur string
-		var season, ep, pct int
-		if err := rows.Scan(&id, &title, &season, &ep, &pct, &dur); err == nil {
-			out = append(out, cwDTO{
-				ID:        id,
-				Label:     title + " • S" + strconv.Itoa(season) + " Ep " + strconv.Itoa(ep),
-				Remaining: strconv.Itoa(100-pct) + "% left",
-				Progress:  pct,
-			})
+	out := make([]cwDTO, 0, len(rawRows))
+	for _, item := range rawRows {
+		title := item.title
+		if title == "" {
+			if pv, ok := privateByID[item.id]; ok {
+				title = privateItemToMediaDTO(pv).Title
+			}
 		}
-	}
-	if out == nil {
-		out = []cwDTO{}
+		if title == "" {
+			continue
+		}
+		out = append(out, cwDTO{
+			ID:        item.id,
+			Label:     title + " • S" + strconv.Itoa(item.season) + " Ep " + strconv.Itoa(item.ep),
+			Remaining: strconv.Itoa(100-item.pct) + "% left",
+			Progress:  item.pct,
+		})
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": out})
 }
@@ -1167,6 +1199,25 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 			for _, id := range allIDs {
 				if it, ok := byID[id]; ok {
 					items = append(items, it)
+				}
+			}
+			var missingPrivate bool
+			for _, id := range allIDs {
+				if _, ok := byID[id]; !ok && (strings.HasPrefix(id, "viu_") || strings.HasPrefix(id, "iptv_")) {
+					missingPrivate = true
+					break
+				}
+			}
+			if missingPrivate {
+				if _, allVod, _, _, pErr := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, false); pErr == nil {
+					for _, id := range allIDs {
+						if _, ok := byID[id]; ok {
+							continue
+						}
+						if matched := findPrivateItemByID(allVod, id); matched != nil {
+							items = append(items, privateItemToMediaDTO(*matched))
+						}
+					}
 				}
 			}
 		}

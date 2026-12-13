@@ -1207,7 +1207,7 @@ export default function BrowseApp({
                 : 'FEATURED SERIES'
 
   const genreBuckets = [
-    { label: 'Popular Locally', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
+    { label: 'Trending Near You', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
     { label: 'Dark Fantasy & Action', match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
     { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
     { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
@@ -2498,16 +2498,16 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Popular Locally (Kenya / South Africa / Africa regional picks) */}
+        {/* Trending Near You (Regional Spotlight Picks) */}
         {africanItems.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
-                <div class="eyebrow-tag">LOCAL SPOTLIGHT</div>
-                <h2 class="section-title">Popular Locally</h2>
+                <div class="eyebrow-tag">LOCAL PULSE • POPULAR IN YOUR REGION</div>
+                <h2 class="section-title">Trending Near You</h2>
               </div>
             </div>
-            <ScrollableRow label="Popular Locally">
+            <ScrollableRow label="Trending Near You">
               {africanItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>

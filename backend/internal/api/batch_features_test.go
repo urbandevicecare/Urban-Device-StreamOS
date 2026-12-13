@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"streamflix-api/internal/iptv"
+	"streamflix-api/migrations"
 )
 
 func TestParseAniSkipResponseFiltersAndSortsOPED(t *testing.T) {
@@ -533,6 +534,19 @@ func TestRankSimilarCandidatesUsesTraktGenresAndTasteProfile(t *testing.T) {
 	for _, r := range ranked {
 		if r.ID == "dismissed_hit" || r.ID == "doc_1" {
 			t.Fatalf("did not expect dismissed or unrelated item %q in recommendations", r.ID)
+		}
+	}
+}
+
+func TestInitMigrationAllowsPrivateMediaIDsInUserTables(t *testing.T) {
+	for _, stmt := range []string{
+		"ALTER TABLE user_lists DROP CONSTRAINT IF EXISTS user_lists_media_item_id_fkey",
+		"ALTER TABLE watch_history DROP CONSTRAINT IF EXISTS watch_history_media_item_id_fkey",
+		"ALTER TABLE user_ratings DROP CONSTRAINT IF EXISTS user_ratings_media_item_id_fkey",
+		"ALTER TABLE user_dismissed_recs DROP CONSTRAINT IF EXISTS user_dismissed_recs_media_item_id_fkey",
+	} {
+		if !strings.Contains(migrations.InitSQL, stmt) {
+			t.Fatalf("expected migration SQL to include %q", stmt)
 		}
 	}
 }

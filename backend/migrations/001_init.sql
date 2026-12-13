@@ -71,7 +71,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_media_sources_unique_url
 CREATE TABLE IF NOT EXISTS watch_history (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+  media_item_id TEXT NOT NULL,
   media_source_id UUID REFERENCES media_sources(id) ON DELETE SET NULL,
   channel_id TEXT NOT NULL DEFAULT '',
   season INT NOT NULL DEFAULT 1,
@@ -95,13 +95,15 @@ CREATE TABLE IF NOT EXISTS channel_watch_history (
 
 CREATE TABLE IF NOT EXISTS user_lists (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+  media_item_id TEXT NOT NULL,
   list_type TEXT NOT NULL CHECK (list_type IN ('mylist', 'favorite')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, media_item_id, list_type)
 );
 
 ALTER TABLE user_lists ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE user_lists DROP CONSTRAINT IF EXISTS user_lists_media_item_id_fkey;
+ALTER TABLE watch_history DROP CONSTRAINT IF EXISTS watch_history_media_item_id_fkey;
 
 CREATE TABLE IF NOT EXISTS live_channels (
   id TEXT PRIMARY KEY,
@@ -182,7 +184,7 @@ ALTER TABLE media_items ADD COLUMN IF NOT EXISTS origin_country TEXT NOT NULL DE
 
 CREATE TABLE IF NOT EXISTS user_ratings (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+  media_item_id TEXT NOT NULL,
   rating INT NOT NULL CHECK (rating BETWEEN 1 AND 10),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, media_item_id)
@@ -190,10 +192,13 @@ CREATE TABLE IF NOT EXISTS user_ratings (
 
 CREATE TABLE IF NOT EXISTS user_dismissed_recs (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  media_item_id TEXT NOT NULL REFERENCES media_items(id) ON DELETE CASCADE,
+  media_item_id TEXT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, media_item_id)
 );
+
+ALTER TABLE user_ratings DROP CONSTRAINT IF EXISTS user_ratings_media_item_id_fkey;
+ALTER TABLE user_dismissed_recs DROP CONSTRAINT IF EXISTS user_dismissed_recs_media_item_id_fkey;
 
 -- Per-Episode Health Tracking (Auto-Hide / Auto-Delete Missing & Broken Episodes)
 CREATE TABLE IF NOT EXISTS episode_health (

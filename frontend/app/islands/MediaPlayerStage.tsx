@@ -1588,7 +1588,6 @@ export default function MediaPlayerStage({
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
           referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}
-          allowFullScreen
           onLoad={() => {
             reportOkOnce(rawIframeUrl)
             window.setTimeout(() => {
