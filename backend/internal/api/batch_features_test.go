@@ -550,3 +550,69 @@ func TestInitMigrationAllowsPrivateMediaIDsInUserTables(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateChannelEPGRolloverUpdatesProgramIconAndNextUp(t *testing.T) {
+	t0 := time.Date(2026, 12, 13, 18, 0, 0, 0, time.UTC)
+	iptv.StorePopularOnlineEPGForTest("Sky Sports Main Event", []struct {
+		Title, Description, Category, IconURL string
+		StartTime, EndTime                    time.Time
+	}{
+		{
+			Title:       "Premier League Kickoff",
+			Description: "Pre-match coverage",
+			Category:    "Sports",
+			IconURL:     "https://img.example/showA.jpg",
+			StartTime:   t0.Add(-15 * time.Minute),
+			EndTime:     t0.Add(1 * time.Minute),
+		},
+		{
+			Title:       "Arsenal vs Chelsea LIVE",
+			Description: "Main match coverage",
+			Category:    "Sports",
+			IconURL:     "https://img.example/showB.jpg",
+			StartTime:   t0.Add(1 * time.Minute),
+			EndTime:     t0.Add(120 * time.Minute),
+		},
+		{
+			Title:       "Post Match Reaction",
+			Description: "Studio pundits review",
+			Category:    "Sports",
+			IconURL:     "https://img.example/showC.jpg",
+			StartTime:   t0.Add(120 * time.Minute),
+			EndTime:     t0.Add(180 * time.Minute),
+		},
+	})
+
+	s := &Server{}
+	chans := []PrivateIPTVItemDTO{
+		{
+			ID:         "viu_ch_ssm",
+			Name:       "Sky Sports Main Event",
+			GroupTitle: "Sports",
+			LogoURL:    "https://img.example/sky-logo.png",
+			StreamURL:  "/api/v1/user/viu/play?kind=live&code=10",
+			SourceType: "hls",
+			Kind:       "live",
+		},
+	}
+
+	firstLive, firstRows := s.enrichPrivateChannelsWithEPGAt(context.Background(), chans, false, t0)
+	if len(firstLive) != 1 || firstLive[0].NowPlaying != "Premier League Kickoff" || firstLive[0].NextUp != "Arsenal vs Chelsea LIVE" {
+		t.Fatalf("expected Show A live and Show B next at t0, got %+v", firstLive)
+	}
+	if firstLive[0].NowIcon != "https://img.example/showA.jpg" || len(firstRows) != 1 {
+		t.Fatalf("expected Show A artwork and 1 EPG row at t0, got %+v", firstLive[0])
+	}
+
+	// Simulate 90s later after Show A ended and Show B is now airing
+	rolledLive, rolledRows := s.enrichPrivateChannelsWithEPGAt(context.Background(), firstLive, false, t0.Add(90*time.Second))
+	if rolledLive[0].NowPlaying != "Arsenal vs Chelsea LIVE" ||
+		rolledLive[0].NowDescription != "Main match coverage" ||
+		rolledLive[0].NowIcon != "https://img.example/showB.jpg" ||
+		rolledLive[0].NextUp != "Post Match Reaction" {
+		t.Fatalf("expected rollover to Show B at t0+90s, got %+v", rolledLive[0])
+	}
+	if len(rolledRows) != 1 || !rolledRows[0].Slots[0].IsLiveNow || rolledRows[0].Slots[0].Title != "Arsenal vs Chelsea LIVE" {
+		t.Fatalf("expected rolled EPG row live slot = Show B, got %+v", rolledRows[0].Slots)
+	}
+}

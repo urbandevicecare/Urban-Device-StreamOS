@@ -1046,6 +1046,13 @@ export const ApiClient = {
       epgRows?: EpgRowDTO[]
       sourceStatuses?: UserIPTVSourceHealthDTO[]
     }>('/api/v1/user/iptv/playlist'),
+  getUserIPTVEPG: () =>
+    apiFetch<{
+      ok: boolean
+      live: PrivateIPTVItemDTO[]
+      epgRows?: EpgRowDTO[]
+      sourceStatuses?: UserIPTVSourceHealthDTO[]
+    }>('/api/v1/user/iptv/epg'),
   searchUserIPTV: (q: string, scope: 'all' | 'live' | 'vod' = 'all', format?: string) => {
     const params = new URLSearchParams({ q, scope })
     if (format) params.set('format', format)

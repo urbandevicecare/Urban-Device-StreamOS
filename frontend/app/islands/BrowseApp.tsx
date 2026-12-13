@@ -248,6 +248,7 @@ export default function BrowseApp({
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
   const currentUserRef = useRef<AuthUser | null>(initialUser)
   const lastCatalogRefreshRef = useRef<number>(Date.now())
+  const lastEpgRefreshRef = useRef<number>(Date.now())
   const descFetchAttemptedRef = useRef<Set<string>>(new Set())
   const lastScrollYRef = useRef<number>(0)
   myListIdsRef.current = myList
@@ -480,20 +481,61 @@ export default function BrowseApp({
     }
   }
 
+  const applyPrivateSourceStatuses = (sourceStatuses?: UserIPTVSourceHealthDTO[]) => {
+    if (!Array.isArray(sourceStatuses)) return
+    const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
+    setProviderAlerts(broken)
+    setProviderAlertDismissed(broken.length > 0 && isProviderAlertDismissed(broken))
+  }
+
+  const mapPrivateLiveToState = (
+    live: PrivateIPTVItemDTO[],
+    epgRows?: EpgRowDTO[],
+    sourceStatuses?: UserIPTVSourceHealthDTO[],
+  ) => {
+    setPrivateIptvLive(live.map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+    setPrivateIptvEpgRows(Array.isArray(epgRows) ? epgRows : [])
+    applyPrivateSourceStatuses(sourceStatuses)
+  }
+
   const mapPrivateIPTVToState = (
     live: PrivateIPTVItemDTO[],
     vod: PrivateIPTVItemDTO[],
     epgRows?: EpgRowDTO[],
     sourceStatuses?: UserIPTVSourceHealthDTO[],
   ) => {
-    setPrivateIptvLive(live.map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+    mapPrivateLiveToState(live, epgRows, sourceStatuses)
     setPrivateIptvVod(deduplicateCatalogItems(vod.map(mapPrivateItemToMedia)))
-    setPrivateIptvEpgRows(Array.isArray(epgRows) ? epgRows : [])
-    if (Array.isArray(sourceStatuses)) {
-      const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
-      setProviderAlerts(broken)
-      setProviderAlertDismissed(broken.length > 0 && isProviderAlertDismissed(broken))
+  }
+
+  const refreshLiveAndPrivateEPG = async () => {
+    lastEpgRefreshRef.current = Date.now()
+    const u = currentUserRef.current
+    const approved = Boolean(u && u.status !== 'rejected')
+    const fetches: Promise<unknown>[] = [
+      ApiClient.getLiveChannels('', 120, 0)
+        .then((chRes) => {
+          if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
+        })
+        .catch(() => {}),
+      ApiClient.getLiveEPG()
+        .then((epgRes) => {
+          if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
+        })
+        .catch(() => {}),
+    ]
+    if (approved) {
+      fetches.push(
+        ApiClient.getUserIPTVEPG()
+          .then((privRes) => {
+            if (privRes?.ok && Array.isArray(privRes.live)) {
+              mapPrivateLiveToState(privRes.live, privRes.epgRows, privRes.sourceStatuses)
+            }
+          })
+          .catch(() => {}),
+      )
     }
+    await Promise.all(fetches)
   }
 
   const handleDismissProviderAlert = () => {
@@ -685,14 +727,9 @@ export default function BrowseApp({
       void refreshSportsReplays(false)
     }, 60000)
 
-    // Auto-refresh Live TV & "ON NOW" EPG every 90s so program rollovers stay current
+    // Auto-refresh public Live TV, connected IPTV/Viu stations, and "ON NOW" EPG every 90s for program rollovers
     const epgRefreshTimer = window.setInterval(() => {
-      void Promise.all([ApiClient.getLiveChannels('', 120, 0), ApiClient.getLiveEPG()])
-        .then(([chRes, epgRes]) => {
-          if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
-          if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
-        })
-        .catch(() => {})
+      void refreshLiveAndPrivateEPG()
     }, 90000)
 
     // Auto-refresh Full Match Replays & Highlights every 10 minutes
@@ -711,6 +748,9 @@ export default function BrowseApp({
       if (document.visibilityState === 'visible') {
         const nextEpoch = getRotationEpoch()
         setRotationEpoch((prev) => (prev !== nextEpoch ? nextEpoch : prev))
+        if (Date.now() - lastEpgRefreshRef.current >= 90 * 1000) {
+          void refreshLiveAndPrivateEPG()
+        }
         if (Date.now() - lastCatalogRefreshRef.current >= 20 * 60 * 1000) {
           const approved = Boolean(currentUserRef.current && currentUserRef.current.status === 'approved')
           void refreshBackendCatalog(approved)

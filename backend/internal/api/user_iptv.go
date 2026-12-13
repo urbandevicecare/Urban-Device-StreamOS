@@ -1794,10 +1794,13 @@ func FilterPopularChannelVariants(channels []PrivateIPTVItemDTO) []PrivateIPTVIt
 }
 
 func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []PrivateIPTVItemDTO, filterPopularOnly bool) ([]PrivateIPTVItemDTO, []iptv.EPGRowDTO) {
+	return s.enrichPrivateChannelsWithEPGAt(ctx, channels, filterPopularOnly, time.Now().UTC())
+}
+
+func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []PrivateIPTVItemDTO, filterPopularOnly bool, now time.Time) ([]PrivateIPTVItemDTO, []iptv.EPGRowDTO) {
 	if filterPopularOnly {
 		channels = FilterPopularChannelVariants(channels)
 	}
-	now := time.Now().UTC()
 	winEnd := now.Add(6 * time.Hour)
 	slotsByChannelKey := make(map[string][]iptv.EPGSlotDTO)
 
@@ -1856,16 +1859,18 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 					if ch.NowPlaying == "" || sl.IsLiveNow {
 						ch.NowPlaying = sl.Title
 					}
-					if ch.NowDescription == "" {
+					if sl.Description != "" || sl.IsLiveNow {
 						ch.NowDescription = sl.Description
 					}
-					if ch.NowIcon == "" && sl.Backdrop != "" {
+					if sl.Backdrop != "" && (sl.Backdrop != ch.LogoURL || ch.NowIcon == "") {
 						ch.NowIcon = sl.Backdrop
 					}
 					ch.NowEnd = sl.EndTime
 					ch.NowProgressPct = sl.ProgressPct
-					if sIdx+1 < len(slots) && ch.NextUp == "" {
+					if sIdx+1 < len(slots) {
 						ch.NextUp = slots[sIdx+1].Title
+					} else if sl.IsLiveNow {
+						ch.NextUp = ""
 					}
 					if sl.IsLiveNow {
 						break
@@ -2155,6 +2160,57 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	return allLive, allVod, nil
 }
 
+type userIPTVPlaylistPayload struct {
+	Ok             bool                      `json:"ok"`
+	Live           []PrivateIPTVItemDTO      `json:"live"`
+	Vod            []PrivateIPTVItemDTO      `json:"vod"`
+	EpgRows        []iptv.EPGRowDTO          `json:"epgRows"`
+	SourceStatuses []UserIPTVSourceHealthDTO `json:"sourceStatuses"`
+}
+
+func (s *Server) getConsolidatedUserIPTVCached(ctx context.Context, userID string, allowNativeDirect bool, forceRefresh bool) (userIPTVPlaylistPayload, error) {
+	modeSuffix := "proxy"
+	if allowNativeDirect {
+		modeSuffix = "direct"
+	}
+	cacheKey := "user:iptv:playlist:v3:" + userID + ":" + modeSuffix
+	if s.Cache != nil && !forceRefresh {
+		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
+			var cached userIPTVPlaylistPayload
+			if json.Unmarshal([]byte(raw), &cached) == nil {
+				cached.Ok = true
+				cached.Live, cached.EpgRows = s.enrichPrivateChannelsWithEPG(ctx, cached.Live, false)
+				return cached, nil
+			}
+		}
+	}
+
+	allLive, allVod, epgRows, sourceStatuses, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
+	if err != nil {
+		return userIPTVPlaylistPayload{
+			Ok:             true,
+			Live:           []PrivateIPTVItemDTO{},
+			Vod:            []PrivateIPTVItemDTO{},
+			EpgRows:        []iptv.EPGRowDTO{},
+			SourceStatuses: []UserIPTVSourceHealthDTO{},
+		}, err
+	}
+
+	payload := userIPTVPlaylistPayload{
+		Ok:             true,
+		Live:           allLive,
+		Vod:            allVod,
+		EpgRows:        epgRows,
+		SourceStatuses: sourceStatuses,
+	}
+	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
+		if b, mErr := json.Marshal(payload); mErr == nil {
+			s.Cache.Set(ctx, cacheKey, string(b), 5*time.Minute)
+		}
+	}
+	return payload, nil
+}
+
 func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
@@ -2162,45 +2218,25 @@ func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
-	modeSuffix := "proxy"
-	if allowNativeDirect {
-		modeSuffix = "direct"
-	}
-	cacheKey := "user:iptv:playlist:v3:" + claims.UserID + ":" + modeSuffix
-	if s.Cache != nil && r.URL.Query().Get("refresh") != "1" {
-		if raw, hit := s.Cache.Get(r.Context(), cacheKey); hit && raw != "" {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte(raw))
-			return
-		}
-	}
+	payload, _ := s.getConsolidatedUserIPTVCached(r.Context(), claims.UserID, allowNativeDirect, r.URL.Query().Get("refresh") == "1")
+	auth.WriteJSON(w, http.StatusOK, payload)
+}
 
-	allLive, allVod, epgRows, sourceStatuses, err := s.buildConsolidatedUserIPTVPlaylist(r.Context(), claims.UserID, allowNativeDirect)
-	if err != nil {
-		auth.WriteJSON(w, http.StatusOK, map[string]any{
-			"ok":             true,
-			"live":           []PrivateIPTVItemDTO{},
-			"vod":            []PrivateIPTVItemDTO{},
-			"epgRows":        []iptv.EPGRowDTO{},
-			"sourceStatuses": []UserIPTVSourceHealthDTO{},
-		})
+// HandleGetUserIPTVEPG serves fresh live channel and EPG rollover data for connected Viu/IPTV accounts every 90s without resending VOD catalogs.
+func (s *Server) HandleGetUserIPTVEPG(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
-
-	payloadBytes, _ := json.Marshal(map[string]any{
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+	payload, _ := s.getConsolidatedUserIPTVCached(r.Context(), claims.UserID, allowNativeDirect, r.URL.Query().Get("refresh") == "1")
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
-		"live":           allLive,
-		"vod":            allVod,
-		"epgRows":        epgRows,
-		"sourceStatuses": sourceStatuses,
+		"live":           payload.Live,
+		"epgRows":        payload.EpgRows,
+		"sourceStatuses": payload.SourceStatuses,
 	})
-	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
-		s.Cache.Set(r.Context(), cacheKey, string(payloadBytes), 5*time.Minute)
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(payloadBytes)
 }
 
 func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
