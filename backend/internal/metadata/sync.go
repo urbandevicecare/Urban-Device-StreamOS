@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,171 @@ func ComputeTrendingBoostScore(rawScore float64) float64 {
 		return 0
 	}
 	return rawScore + 10
+}
+
+// ComputeConsensusTrendingScore rewards titles corroborated across multiple independent metadata providers
+// and blends recent platform engagement without letting single-user plays overpower global consensus.
+func ComputeConsensusTrendingScore(maxProviderScore float64, distinctProviders, recentPlayCount int) float64 {
+	if maxProviderScore <= 0 && recentPlayCount <= 0 {
+		return 0
+	}
+	score := ComputeTrendingBoostScore(maxProviderScore)
+	if distinctProviders > 1 {
+		extra := distinctProviders - 1
+		if extra > 3 {
+			extra = 3
+		}
+		score += float64(extra * 8)
+	}
+	if recentPlayCount > 0 {
+		engBonus := float64(recentPlayCount) * 1.5
+		if engBonus > 18 {
+			engBonus = 18
+		}
+		score += engBonus
+	}
+	return score
+}
+
+func consensusProviderFamily(provider string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if idx := strings.IndexByte(p, ':'); idx > 0 {
+		p = p[:idx]
+	}
+	return p
+}
+
+// MergeTrendingCandidate combines metadata, artwork, IDs, and regional flags from matching provider hits.
+func MergeTrendingCandidate(existing, incoming TrendingCandidate) TrendingCandidate {
+	merged := existing
+	if incoming.Score > merged.Score {
+		merged.Score = incoming.Score
+		if merged.Provider == "" {
+			merged.Provider = incoming.Provider
+		}
+	}
+	if merged.AltTitle == "" && incoming.AltTitle != "" {
+		merged.AltTitle = incoming.AltTitle
+	}
+	if merged.PosterURL == "" && incoming.PosterURL != "" {
+		merged.PosterURL = incoming.PosterURL
+	}
+	if merged.BackdropURL == "" && incoming.BackdropURL != "" {
+		merged.BackdropURL = incoming.BackdropURL
+	}
+	if merged.Overview == "" && incoming.Overview != "" {
+		merged.Overview = incoming.Overview
+	}
+	if incoming.IsRegionalAfrican && incoming.OriginCountry != "" && (!existing.IsRegionalAfrican || merged.OriginCountry == "" || merged.OriginCountry == "Africa") {
+		merged.OriginCountry = incoming.OriginCountry
+	} else if incoming.OriginCountry != "" && (merged.OriginCountry == "" || merged.OriginCountry == "Africa") {
+		merged.OriginCountry = incoming.OriginCountry
+	}
+	if incoming.IsRegionalAfrican {
+		merged.IsRegionalAfrican = true
+	}
+	if merged.AniListID == 0 && incoming.AniListID > 0 {
+		merged.AniListID = incoming.AniListID
+	}
+	if merged.MALID == 0 && incoming.MALID > 0 {
+		merged.MALID = incoming.MALID
+	}
+	if merged.TVMazeID == 0 && incoming.TVMazeID > 0 {
+		merged.TVMazeID = incoming.TVMazeID
+	}
+	if merged.TMDBID == 0 && incoming.TMDBID > 0 {
+		merged.TMDBID = incoming.TMDBID
+	}
+	if merged.TraktID == 0 && incoming.TraktID > 0 {
+		merged.TraktID = incoming.TraktID
+	}
+	if merged.IMDBID == "" && incoming.IMDBID != "" {
+		merged.IMDBID = incoming.IMDBID
+	}
+	if merged.TVDBID == 0 && incoming.TVDBID > 0 {
+		merged.TVDBID = incoming.TVDBID
+	}
+	return merged
+}
+
+// RankConsensusCandidates deduplicates provider hits by category+title, adds multi-provider consensus
+// points (+8 per corroborating provider, capped at +24), and returns candidates sorted descending by score.
+func RankConsensusCandidates(candidates []TrendingCandidate) []TrendingCandidate {
+	type bucket struct {
+		cand      TrendingCandidate
+		providers map[string]bool
+	}
+	byKey := make(map[string]*bucket, len(candidates))
+	order := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		norm := NormalizeTitle(c.Title)
+		if norm == "" {
+			continue
+		}
+		k := c.Category + ":" + norm
+		fam := consensusProviderFamily(c.Provider)
+		b, ok := byKey[k]
+		if !ok {
+			provs := make(map[string]bool, 2)
+			if fam != "" {
+				provs[fam] = true
+			}
+			byKey[k] = &bucket{cand: c, providers: provs}
+			order = append(order, k)
+			continue
+		}
+		if fam != "" {
+			b.providers[fam] = true
+		}
+		b.cand = MergeTrendingCandidate(b.cand, c)
+	}
+	out := make([]TrendingCandidate, 0, len(order))
+	for _, k := range order {
+		b := byKey[k]
+		if n := len(b.providers); n > 1 {
+			extra := n - 1
+			if extra > 3 {
+				extra = 3
+			}
+			b.cand.Score += float64(extra * 8)
+		}
+		out = append(out, b.cand)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Score > out[j].Score
+	})
+	return out
+}
+
+func loadRecentEngagementCounts(ctx context.Context, pool *pgxpool.Pool) map[string]int {
+	counts := make(map[string]int)
+	if pool == nil {
+		return counts
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT media_item_id, SUM(sig)::int FROM (
+			SELECT media_item_id, LEAST(watch_count, 5) AS sig
+			FROM watch_history
+			WHERE last_watched_at >= NOW() - INTERVAL '14 days'
+			UNION ALL
+			SELECT media_item_id, 2 AS sig
+			FROM user_ratings
+			WHERE rating >= 8 AND updated_at >= NOW() - INTERVAL '30 days'
+		) eng
+		GROUP BY media_item_id
+	`)
+	if err != nil {
+		return counts
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var cnt int
+		if rows.Scan(&id, &cnt) == nil && id != "" && cnt > 0 {
+			counts[id] = cnt
+		}
+	}
+	return counts
 }
 
 // ShouldDecayTrendingScores enforces a cooldown via store so old trending peaks decay softly every 6h
@@ -128,7 +294,11 @@ func SyncTrendingCatalog(
 	}
 	rows.Close()
 
-	bestMatch := make(map[string]TrendingCandidate)
+	type candidateMatch struct {
+		cand      TrendingCandidate
+		providers map[string]bool
+	}
+	bestMatch := make(map[string]*candidateMatch)
 	for _, c := range candidates {
 		cNorm := NormalizeTitle(c.Title)
 		cAltNorm := NormalizeTitle(c.AltTitle)
@@ -136,6 +306,7 @@ func SyncTrendingCatalog(
 		if c.Category == "movies" {
 			cFmt = "movie"
 		}
+		fam := consensusProviderFamily(c.Provider)
 		for _, p := range playable {
 			if p.norm == "" {
 				continue
@@ -150,13 +321,23 @@ func SyncTrendingCatalog(
 			if p.norm == cNorm || (cAltNorm != "" && p.norm == cAltNorm) ||
 				(len(p.norm) >= 6 && len(cNorm) >= 6 && p.format == cFmt && (containsWord(cNorm, p.norm) || containsWord(p.norm, cNorm))) {
 				prev, ok := bestMatch[p.id]
-				if !ok || c.Score > prev.Score {
-					bestMatch[p.id] = c
+				if !ok {
+					provs := make(map[string]bool, 2)
+					if fam != "" {
+						provs[fam] = true
+					}
+					bestMatch[p.id] = &candidateMatch{cand: c, providers: provs}
+				} else {
+					if fam != "" {
+						prev.providers[fam] = true
+					}
+					prev.cand = MergeTrendingCandidate(prev.cand, c)
 				}
 			}
 		}
 	}
 
+	engagementCounts := loadRecentEngagementCounts(ctx, pool)
 	seenTitles := make(map[string]bool)
 	if ShouldDecayTrendingScores(ctx, store, len(bestMatch)) {
 		_, _ = pool.Exec(ctx, `
@@ -168,7 +349,9 @@ func SyncTrendingCatalog(
 			WHERE is_active = TRUE AND admin_disabled = FALSE AND trending_score > 0
 		`)
 	}
-	for id, c := range bestMatch {
+	for id, match := range bestMatch {
+		c := match.cand
+		finalScore := ComputeConsensusTrendingScore(c.Score, len(match.providers), engagementCounts[id])
 		_, err := pool.Exec(ctx, `
 			UPDATE media_items SET
 				trending_score = $2,
@@ -181,9 +364,11 @@ func SyncTrendingCatalog(
 				trakt_id = CASE WHEN $9 > 0 THEN $9 ELSE trakt_id END,
 				imdb_id = CASE WHEN $10 <> '' THEN $10 ELSE imdb_id END,
 				tvdb_id = CASE WHEN $11 > 0 THEN $11 ELSE tvdb_id END,
+				is_african = CASE WHEN $12 THEN TRUE ELSE is_african END,
+				origin_country = CASE WHEN $13 <> '' AND ($12 OR origin_country = '' OR origin_country = 'Africa') THEN $13 ELSE origin_country END,
 				updated_at = NOW()
 			WHERE id = $1
-		`, id, ComputeTrendingBoostScore(c.Score), c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID)
+		`, id, finalScore, c.PosterURL, c.BackdropURL, c.AniListID, c.MALID, c.TVMazeID, c.TMDBID, c.TraktID, c.IMDBID, c.TVDBID, c.IsRegionalAfrican, c.OriginCountry)
 		if err == nil {
 			report.MatchedCount++
 			if !seenTitles[c.Title] {

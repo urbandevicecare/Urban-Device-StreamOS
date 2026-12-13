@@ -171,9 +171,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS trakt_refresh_token TEXT NOT NULL DEF
 ALTER TABLE users ADD COLUMN IF NOT EXISTS trakt_token_expires_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS trakt_connected_at TIMESTAMPTZ;
 
--- Trakt Cross-ID Bridge, User Ratings & Recommendation Dismissals
+-- Trakt Cross-ID Bridge, Regional Tags, User Ratings & Recommendation Dismissals
 ALTER TABLE media_items ADD COLUMN IF NOT EXISTS imdb_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE media_items ADD COLUMN IF NOT EXISTS tvdb_id INT NOT NULL DEFAULT 0;
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS is_african BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE media_items ADD COLUMN IF NOT EXISTS origin_country TEXT NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS user_ratings (
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

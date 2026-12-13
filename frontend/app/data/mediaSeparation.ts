@@ -75,30 +75,73 @@ export function deduplicateCatalogItems<T extends ApiMediaItem>(items: readonly 
   return out
 }
 
+function normalizeLooseCatalogKey(normKey: string): string {
+  if (normKey.startsWith('the') && normKey.length > 6) {
+    return normKey.slice(3)
+  }
+  return normKey
+}
+
+interface ReferenceScoreLookup {
+  exact: Map<string, number>
+  loose: Map<string, number>
+}
+
+function buildReferenceScoreLookup(refItems: readonly TitleItem[]): ReferenceScoreLookup {
+  const exact = new Map<string, number>()
+  const loose = new Map<string, number>()
+  refItems.forEach((t, idx) => {
+    const key = normalizeCatalogTitle(t.title)
+    if (!key) return
+    const api = t as ApiMediaItem
+    const rawTrending = api.trendingScore ?? 0
+    // Score primarily by actual trending/consensus score + freshness/local tags;
+    // list position serves only as a minor tiebreaker rather than overriding scores.
+    const trendingBoost = rawTrending > 0 ? Math.round(rawTrending * 100) : Math.max(0, 200 - idx)
+    const popTag = api.priorityTags?.includes('popular_today') ? 500 : 0
+    const latestTag = api.priorityTags?.includes('latest_release') ? 250 : 0
+    const localTag = isAfricanSpotlightItem(t) ? 350 : 0
+    const posTiebreak = Math.max(0, 100 - idx)
+    const score = trendingBoost + popTag + latestTag + localTag + posTiebreak
+
+    const prevExact = exact.get(key)
+    if (prevExact === undefined || score > prevExact) {
+      exact.set(key, score)
+    }
+    const looseKey = normalizeLooseCatalogKey(key)
+    if (looseKey && looseKey !== key) {
+      const prevLoose = loose.get(looseKey)
+      if (prevLoose === undefined || score > prevLoose) {
+        loose.set(looseKey, score)
+      }
+    }
+  })
+  return { exact, loose }
+}
+
+function lookupReferenceScore(title: string, lookup: ReferenceScoreLookup): number {
+  const key = normalizeCatalogTitle(title)
+  if (!key) return -1
+  const exactScore = lookup.exact.get(key)
+  if (exactScore !== undefined) return exactScore
+  const looseKey = normalizeLooseCatalogKey(key)
+  const looseScore = lookup.loose.get(looseKey)
+  return looseScore !== undefined ? Math.max(0, looseScore - 150) : -1
+}
+
 export function selectPopularConnectedForHome(
   realReferenceCatalog: TitleItem[],
   privateVod: TitleItem[],
 ): { popularMovies: TitleItem[]; popularSeries: TitleItem[]; heroCandidate?: TitleItem } {
   const dedupedPrivate = deduplicateCatalogItems(privateVod as ApiMediaItem[])
   const traktRef = realReferenceCatalog.filter((item) => !isAnimeItem(item) && !isPrivateAccountItem(item))
-  const scoreMap = new Map<string, number>()
-  traktRef.forEach((t, idx) => {
-    const key = normalizeCatalogTitle(t.title)
-    if (!key) return
-    const trendingBoost = Math.round(((t as CatalogItemLike).trendingScore ?? 0) * 10)
-    const popTag = (t as ApiMediaItem).priorityTags?.includes('popular_today') ? 500 : 0
-    const score = 10000 - idx + trendingBoost + popTag
-    const prev = scoreMap.get(key)
-    if (prev === undefined || score > prev) {
-      scoreMap.set(key, score)
-    }
-  })
+  const scoreLookup = buildReferenceScoreLookup(traktRef)
 
   const rankByTraktPopularity = (items: TitleItem[]) => {
     const scored = items.map((item, idx) => ({
       item,
       idx,
-      score: scoreMap.get(normalizeCatalogTitle(item.title)) ?? -1,
+      score: lookupReferenceScore(item.title, scoreLookup),
     }))
     const matches = scored.filter((x) => x.score >= 0).sort((a, b) => b.score - a.score)
     const fallback = scored.filter((x) => x.score < 0).sort((a, b) => a.idx - b.idx)
@@ -112,7 +155,7 @@ export function selectPopularConnectedForHome(
   const combined = [...popularSeries, ...popularMovies]
     .map((item) => ({
       item,
-      score: scoreMap.get(normalizeCatalogTitle(item.title)) ?? -1,
+      score: lookupReferenceScore(item.title, scoreLookup),
       hasArt: Boolean(item.backdrop || item.poster) ? 1 : 0,
     }))
     .sort((a, b) => {
@@ -128,23 +171,13 @@ export function selectPopularConnectedForHome(
 }
 
 export function prioritizePrivateItemsByTrakt(privateItems: TitleItem[], traktRef: TitleItem[]): TitleItem[] {
-  const rankMap = new Map<string, number>()
-  traktRef.forEach((t, idx) => {
-    const key = normalizeCatalogTitle(t.title)
-    if (!key) return
-    const trendingBoost = Math.round(((t as CatalogItemLike).trendingScore ?? 0) * 10)
-    const score = 10000 - idx + trendingBoost
-    const prev = rankMap.get(key)
-    if (prev === undefined || score > prev) {
-      rankMap.set(key, score)
-    }
-  })
+  const rankLookup = buildReferenceScoreLookup(traktRef)
 
   return privateItems
     .map((item, idx) => ({
       item,
       idx,
-      score: rankMap.get(normalizeCatalogTitle(item.title)) ?? -1,
+      score: lookupReferenceScore(item.title, rankLookup),
     }))
     .sort((a, b) => {
       if (b.score !== a.score) return b.score - a.score

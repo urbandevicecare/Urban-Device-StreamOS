@@ -112,7 +112,7 @@ func FetchAniListTrending(ctx context.Context) ([]TrendingCandidate, error) {
 	}
 
 	var out []TrendingCandidate
-	appendMedia := func(list []anilistMedia, prov string) {
+	appendMedia := func(list []anilistMedia, prov string, baseScore float64) {
 		for i, m := range list {
 			t := m.Title.English
 			if t == "" {
@@ -128,14 +128,14 @@ func FetchAniListTrending(ctx context.Context) ([]TrendingCandidate, error) {
 				Origin:      "anime",
 				PosterURL:   m.CoverImage.Large,
 				BackdropURL: m.BannerImage,
-				Score:       float64(100 - i*2),
+				Score:       baseScore - float64(i*2),
 				Provider:    prov,
 				AniListID:   m.ID,
 			})
 		}
 	}
-	appendMedia(parsed.Data.Anime.Media, "anilist:jp")
-	appendMedia(parsed.Data.Donghua.Media, "anilist:cn")
+	appendMedia(parsed.Data.Anime.Media, "anilist:jp", 100)
+	appendMedia(parsed.Data.Donghua.Media, "anilist:cn", 94)
 	return out, nil
 }
 
@@ -376,7 +376,10 @@ func fetchTMDBList(
 		}
 		countryTag := originCountry
 		if len(r.OriginCountry) > 0 && strings.TrimSpace(r.OriginCountry[0]) != "" {
-			countryTag = strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
+			code := strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
+			if originCountry == "" || code == "KE" || code == "ZA" || code == "NG" || code == "GH" {
+				countryTag = code
+			}
 		}
 		out = append(out, TrendingCandidate{
 			Title:             t,
@@ -403,8 +406,8 @@ func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate,
 	return fetchTMDBList(ctx, u, "", 100, "", false)
 }
 
-// FetchTMDBAfricanTrending discovers popular & trending African series and movies,
-// prioritizing Kenya (KE) and South Africa (ZA) followed by Nigeria/Ghana (NG|GH).
+// FetchTMDBAfricanTrending discovers popular & trending series and movies in Kenya (KE) and South Africa (ZA)
+// (combining origin productions and local watch_region charts), plus Nigeria/Ghana (NG|GH).
 func FetchTMDBAfricanTrending(ctx context.Context, apiKey string) ([]TrendingCandidate, error) {
 	key := strings.TrimSpace(apiKey)
 	if key == "" {
@@ -417,27 +420,51 @@ func FetchTMDBAfricanTrending(ctx context.Context, apiKey string) ([]TrendingCan
 		originCountry string
 	}{
 		{
-			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=1", tmdbAPIBase, key),
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=5", tmdbAPIBase, key),
 			cat:           "series",
-			baseScore:     98,
+			baseScore:     99,
 			originCountry: "KE/ZA",
 		},
 		{
-			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=1", tmdbAPIBase, key),
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=5", tmdbAPIBase, key),
 			cat:           "movies",
-			baseScore:     98,
+			baseScore:     99,
 			originCountry: "KE/ZA",
 		},
 		{
-			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=2", tmdbAPIBase, key),
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&watch_region=KE&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
 			cat:           "series",
-			baseScore:     93,
+			baseScore:     96,
+			originCountry: "KE",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&watch_region=KE&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
+			cat:           "movies",
+			baseScore:     96,
+			originCountry: "KE",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&watch_region=ZA&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
+			cat:           "series",
+			baseScore:     95,
+			originCountry: "ZA",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&watch_region=ZA&sort_by=popularity.desc&vote_count.gte=15", tmdbAPIBase, key),
+			cat:           "movies",
+			baseScore:     95,
+			originCountry: "ZA",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=3", tmdbAPIBase, key),
+			cat:           "series",
+			baseScore:     92,
 			originCountry: "Africa",
 		},
 		{
-			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=2", tmdbAPIBase, key),
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=3", tmdbAPIBase, key),
 			cat:           "movies",
-			baseScore:     93,
+			baseScore:     92,
 			originCountry: "Africa",
 		},
 	}
@@ -450,8 +477,10 @@ func FetchTMDBAfricanTrending(ctx context.Context, apiKey string) ([]TrendingCan
 		}
 		for _, cand := range list {
 			k := cand.Category + ":" + NormalizeTitle(cand.Title)
-			if existing, ok := dedup[k]; !ok || cand.Score > existing.Score {
+			if existing, ok := dedup[k]; !ok {
 				dedup[k] = cand
+			} else {
+				dedup[k] = MergeTrendingCandidate(existing, cand)
 			}
 		}
 	}

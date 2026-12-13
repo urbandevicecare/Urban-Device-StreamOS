@@ -103,6 +103,8 @@ type MediaItemDTO struct {
 	PriorityTags    []string         `json:"priorityTags,omitempty"`
 	LatestEpisode   int              `json:"latestEpisode,omitempty"`
 	LatestReleaseAt string           `json:"latestReleaseAt,omitempty"`
+	IsAfrican       bool             `json:"isAfrican,omitempty"`
+	OriginCountry   string           `json:"originCountry,omitempty"`
 	Sources         []MediaSourceDTO `json:"sources"`
 }
 
@@ -457,7 +459,8 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		SELECT m.id, m.title, m.type, m.category, m.format, m.origin, m.provider, m.detail_url,
 		       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
 		       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
-		       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at
+		       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at,
+		       COALESCE(m.is_african, FALSE), COALESCE(m.origin_country, '')
 		FROM media_items m
 		WHERE m.is_active = TRUE
 		  AND m.admin_disabled = FALSE
@@ -491,6 +494,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 			&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 			&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 			&it.PriorityTags, &it.LatestEpisode, &relAt,
+			&it.IsAfrican, &it.OriginCountry,
 		); err != nil {
 			continue
 		}
@@ -545,7 +549,7 @@ func animeProviderBucket(it MediaItemDTO) string {
 	return ""
 }
 
-// BalanceAnimeProviders enforces a 60/40 (AnimeHeaven / LuciferDonghua) cadence across anime positions
+// BalanceAnimeProviders enforces a 75/25 (3:1 AnimeHeaven / LuciferDonghua) cadence across anime positions
 // while preserving each provider's internal ranking and keeping non-provider titles in place.
 func BalanceAnimeProviders(items []MediaItemDTO) []MediaItemDTO {
 	if len(items) <= 1 {
@@ -564,7 +568,7 @@ func BalanceAnimeProviders(items []MediaItemDTO) []MediaItemDTO {
 		return items
 	}
 
-	pattern := [5]string{"ah", "ah", "ld", "ah", "ld"}
+	pattern := [4]string{"ah", "ah", "ah", "ld"}
 	ahIdx, ldIdx, patIdx := 0, 0, 0
 	out := make([]MediaItemDTO, len(items))
 	for i, it := range items {
@@ -606,7 +610,8 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		SELECT id, title, type, category, format, origin, provider, detail_url,
 		       badge, genres, rating, year, seasons_count, episodes_count, duration,
 		       studio, quality, description, poster_url, backdrop_url, ambient_color, trending_score,
-		       priority_tags, COALESCE(latest_episode, 0), latest_release_at, COALESCE(trakt_id, 0)
+		       priority_tags, COALESCE(latest_episode, 0), latest_release_at, COALESCE(trakt_id, 0),
+		       COALESCE(is_african, FALSE), COALESCE(origin_country, '')
 		FROM media_items
 		WHERE id = $1
 		  AND ($2 = TRUE OR (is_active = TRUE AND admin_disabled = FALSE))
@@ -615,6 +620,7 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 		&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 		&it.PriorityTags, &it.LatestEpisode, &relAt, &traktID,
+		&it.IsAfrican, &it.OriginCountry,
 	)
 	if err != nil {
 		var resolved bool
@@ -1083,7 +1089,8 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 			SELECT m.id, m.title, m.type, m.category, m.format, m.origin, m.provider, m.detail_url,
 			       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
 			       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
-			       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at
+			       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at,
+		       COALESCE(m.is_african, FALSE), COALESCE(m.origin_country, '')
 			FROM media_items m
 			WHERE m.id = ANY($1)
 			  AND m.is_active = TRUE
@@ -1100,6 +1107,7 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 					&it.Badge, &it.Genres, &it.Rating, &it.Year, &it.SeasonsCount, &it.EpisodesCount, &it.Duration,
 					&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 					&it.PriorityTags, &it.LatestEpisode, &relAt,
+			&it.IsAfrican, &it.OriginCountry,
 				); err == nil {
 					if relAt != nil {
 						it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)

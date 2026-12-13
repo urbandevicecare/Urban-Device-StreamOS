@@ -178,4 +178,40 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(homePick.popularMovies[0].id, 'viu_movie_3')
     assert.equal(homePick.heroCandidate?.id, 'viu_movie_3')
   })
+
+  it('ranks connected items by actual trendingScore instead of reference array index and matches leading article variants', () => {
+    const lowerEarlierRef = mkItem({
+      id: 'trakt_older',
+      title: 'Alien: Romulus',
+      format: 'movie',
+      origin: 'real',
+      trendingScore: 60,
+    })
+    const higherLaterRef = mkItem({
+      id: 'trakt_hotter',
+      title: 'The Gladiator II',
+      format: 'movie',
+      origin: 'real',
+      trendingScore: 98,
+    })
+    const privateLower = mkItem({
+      id: 'viu_older',
+      title: 'Alien: Romulus',
+      format: 'movie',
+      provider: 'iptv',
+    })
+    const privateHigher = mkItem({
+      id: 'viu_hotter',
+      title: 'Gladiator II',
+      format: 'movie',
+      provider: 'iptv',
+    })
+
+    const homePick = selectPopularConnectedForHome([lowerEarlierRef, higherLaterRef], [privateLower, privateHigher])
+    assert.deepEqual(
+      homePick.popularMovies.map((m) => m.id),
+      ['viu_hotter', 'viu_older'],
+    )
+    assert.equal(homePick.heroCandidate?.id, 'viu_hotter')
+  })
 })

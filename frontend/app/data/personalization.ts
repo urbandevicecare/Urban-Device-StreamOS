@@ -133,7 +133,7 @@ export type ScorableTitle = TitleItem & {
   latestEpisode?: number
 }
 
-const ANIME_BALANCE_CADENCE: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ld', 'ah', 'ld']
+const ANIME_BALANCE_CADENCE: ReadonlyArray<'ah' | 'ld'> = ['ah', 'ah', 'ah', 'ld']
 
 export function resolveAnimeProviderBucket(item: { provider?: string; studio?: string }): 'ah' | 'ld' | null {
   const p = (item.provider ?? '').trim().toLowerCase()
@@ -146,7 +146,7 @@ export function resolveAnimeProviderBucket(item: { provider?: string; studio?: s
 }
 
 /**
- * Interleaves AnimeHeaven ('ah') and LuciferDonghua ('ld') titles at a 60/40 ratio (3:2 cadence)
+ * Interleaves AnimeHeaven ('ah') and LuciferDonghua ('ld') titles at a 75/25 ratio (3:1 cadence)
  * while preserving each provider's internal ranking and keeping non-anime titles in place.
  */
 export function balanceAnimeProviders<T extends { provider?: string; studio?: string }>(items: readonly T[]): T[] {

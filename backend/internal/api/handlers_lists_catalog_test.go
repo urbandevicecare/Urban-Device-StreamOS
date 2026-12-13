@@ -9,13 +9,12 @@ import (
 	"streamflix-api/internal/auth"
 )
 
-func TestBalanceAnimeProviders6040RatioAndPreservesNonAnimePositions(t *testing.T) {
+func TestBalanceAnimeProviders7525RatioAndPreservesNonAnimePositions(t *testing.T) {
 	items := []MediaItemDTO{
 		{ID: "tmdb_1", Origin: "real", Provider: "tmdb"},
 		{ID: "ld_1", Origin: "anime", Provider: "ld"},
 		{ID: "ld_2", Origin: "anime", Provider: "ld"},
 		{ID: "ld_3", Origin: "anime", Provider: "ld"},
-		{ID: "ld_4", Origin: "anime", Provider: "ld"},
 		{ID: "tmdb_2", Origin: "real", Provider: "tmdb"},
 		{ID: "ah_1", Origin: "anime", Provider: "ah"},
 		{ID: "ah_2", Origin: "anime", Provider: "ah"},
@@ -23,14 +22,17 @@ func TestBalanceAnimeProviders6040RatioAndPreservesNonAnimePositions(t *testing.
 		{ID: "ah_4", Origin: "anime", Provider: "ah"},
 		{ID: "ah_5", Origin: "anime", Provider: "ah"},
 		{ID: "ah_6", Origin: "anime", Provider: "ah"},
+		{ID: "ah_7", Origin: "anime", Provider: "ah"},
+		{ID: "ah_8", Origin: "anime", Provider: "ah"},
+		{ID: "ah_9", Origin: "anime", Provider: "ah"},
 	}
 
 	balanced := BalanceAnimeProviders(items)
 	if len(balanced) != len(items) {
 		t.Fatalf("expected length %d, got %d", len(items), len(balanced))
 	}
-	if balanced[0].ID != "tmdb_1" || balanced[5].ID != "tmdb_2" {
-		t.Fatalf("expected non-anime positions preserved, got index0=%s index5=%s", balanced[0].ID, balanced[5].ID)
+	if balanced[0].ID != "tmdb_1" || balanced[4].ID != "tmdb_2" {
+		t.Fatalf("expected non-anime positions preserved, got index0=%s index4=%s", balanced[0].ID, balanced[4].ID)
 	}
 
 	var animeOrder []string
@@ -44,16 +46,17 @@ func TestBalanceAnimeProviders6040RatioAndPreservesNonAnimePositions(t *testing.
 			ldCount++
 		}
 	}
-	if ahCount != 6 || ldCount != 4 {
-		t.Fatalf("expected 6 ah and 4 ld items preserved, got ah=%d ld=%d", ahCount, ldCount)
+	if ahCount != 9 || ldCount != 3 {
+		t.Fatalf("expected 9 ah and 3 ld items preserved, got ah=%d ld=%d", ahCount, ldCount)
 	}
 
 	wantOrder := []string{
-		"ah_1", "ah_2", "ld_1", "ah_3", "ld_2",
-		"ah_4", "ah_5", "ld_3", "ah_6", "ld_4",
+		"ah_1", "ah_2", "ah_3", "ld_1",
+		"ah_4", "ah_5", "ah_6", "ld_2",
+		"ah_7", "ah_8", "ah_9", "ld_3",
 	}
 	if strings.Join(animeOrder, ",") != strings.Join(wantOrder, ",") {
-		t.Fatalf("expected 60/40 order %v, got %v", wantOrder, animeOrder)
+		t.Fatalf("expected 75/25 order %v, got %v", wantOrder, animeOrder)
 	}
 }
 

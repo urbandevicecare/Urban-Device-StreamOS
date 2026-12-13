@@ -57,7 +57,7 @@ describe('Rotating spotlight carousel & Kenyan/South African regional picks', ()
       provider: 'trakt_preview',
       isAfrican: true,
       originCountry: 'KE',
-      badge: 'POPULAR IN KENYA & SA',
+      badge: 'POPULAR LOCALLY',
       genres: ['African', 'Kenya & SA'],
     })
     const playableZa = makeItem('viu_series_101', 'Blood & Water', {

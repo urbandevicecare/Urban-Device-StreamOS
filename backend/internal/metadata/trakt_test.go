@@ -356,10 +356,15 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 	tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		origCountry := r.URL.Query().Get("with_origin_country")
+		watchRegion := r.URL.Query().Get("watch_region")
 		switch r.URL.Path {
 		case "/discover/tv":
 			if origCountry == "KE|ZA" {
 				_, _ = w.Write([]byte(`{"results":[{"id":301,"name":"Blood & Water","poster_path":"/bw.jpg","backdrop_path":"/bw-bg.jpg","overview":"Cape Town drama","origin_country":["ZA"]}]}`))
+			} else if watchRegion == "KE" {
+				_, _ = w.Write([]byte(`{"results":[{"id":303,"name":"Severance","poster_path":"/sev.jpg","backdrop_path":"/sev-bg.jpg","overview":"Popular in Kenya","origin_country":["US"]}]}`))
+			} else if watchRegion == "ZA" {
+				_, _ = w.Write([]byte(`{"results":[]}`))
 			} else {
 				_, _ = w.Write([]byte(`{"results":[{"id":302,"name":"Anikulapo: Rise of the Spectre","poster_path":"/ak.jpg","backdrop_path":"/ak-bg.jpg","overview":"Nigerian epic","origin_country":["NG"]}]}`))
 			}
@@ -402,7 +407,16 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchTMDBAfricanTrending error: %v", err)
 	}
-	if len(tmdbAfrica) != 3 {
-		t.Fatalf("expected 3 TMDB African items, got %d: %+v", len(tmdbAfrica), tmdbAfrica)
+	if len(tmdbAfrica) != 4 {
+		t.Fatalf("expected 4 TMDB local/African items, got %d: %+v", len(tmdbAfrica), tmdbAfrica)
+	}
+	foundWatchKE := false
+	for _, c := range tmdbAfrica {
+		if c.Title == "Severance" && c.IsRegionalAfrican && c.OriginCountry == "KE" {
+			foundWatchKE = true
+		}
+	}
+	if !foundWatchKE {
+		t.Fatalf("expected watch_region=KE hit to retain OriginCountry=KE and IsRegionalAfrican=true, got %+v", tmdbAfrica)
 	}
 }

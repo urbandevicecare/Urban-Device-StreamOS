@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1323,7 +1322,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v2"
+	const cacheKey = "trakt:trending:preview:v3"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1334,80 +1333,56 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 	}
 
 	cfg := s.EffectiveConfig()
-	candidates, err := metadata.FetchTraktTrending(r.Context(), cfg.TraktClientID)
-	if err != nil || len(candidates) == 0 {
-		if tmdbCands, tErr := metadata.FetchTMDBTrending(r.Context(), cfg.TMDBAPIKey); tErr == nil {
-			candidates = tmdbCands
-		}
+	var (
+		mu             sync.Mutex
+		combinedInput  []metadata.TrendingCandidate
+		fetchWG        sync.WaitGroup
+	)
+	addFetch := func(fn func() ([]metadata.TrendingCandidate, error)) {
+		fetchWG.Add(1)
+		go func() {
+			defer fetchWG.Done()
+			if list, err := fn(); err == nil && len(list) > 0 {
+				mu.Lock()
+				combinedInput = append(combinedInput, list...)
+				mu.Unlock()
+			}
+		}()
 	}
-
-	var africanCands []metadata.TrendingCandidate
 	if cfg.TraktClientID != "" {
-		if list, aErr := metadata.FetchTraktRegionalTrending(r.Context(), cfg.TraktClientID, "ke,za,ng,gh"); aErr == nil {
-			africanCands = append(africanCands, list...)
-		}
+		addFetch(func() ([]metadata.TrendingCandidate, error) {
+			return metadata.FetchTraktTrending(r.Context(), cfg.TraktClientID)
+		})
+		addFetch(func() ([]metadata.TrendingCandidate, error) {
+			return metadata.FetchTraktRegionalTrending(r.Context(), cfg.TraktClientID, "ke,za,ng,gh")
+		})
 	}
 	if cfg.TMDBAPIKey != "" {
-		if list, aErr := metadata.FetchTMDBAfricanTrending(r.Context(), cfg.TMDBAPIKey); aErr == nil {
-			africanCands = append(africanCands, list...)
-		}
+		addFetch(func() ([]metadata.TrendingCandidate, error) {
+			return metadata.FetchTMDBTrending(r.Context(), cfg.TMDBAPIKey)
+		})
+		addFetch(func() ([]metadata.TrendingCandidate, error) {
+			return metadata.FetchTMDBAfricanTrending(r.Context(), cfg.TMDBAPIKey)
+		})
 	}
+	fetchWG.Wait()
 
-	mergeCandidates := make(map[string]metadata.TrendingCandidate)
-	addCand := func(c metadata.TrendingCandidate) {
-		k := c.Category + ":" + metadata.NormalizeTitle(c.Title)
-		if existing, ok := mergeCandidates[k]; !ok {
-			mergeCandidates[k] = c
-		} else {
-			if existing.IsRegionalAfrican || c.IsRegionalAfrican {
-				existing.IsRegionalAfrican = true
-				if c.OriginCountry != "" {
-					existing.OriginCountry = c.OriginCountry
-				}
-			}
-			if existing.PosterURL == "" && c.PosterURL != "" {
-				existing.PosterURL = c.PosterURL
-			}
-			if existing.BackdropURL == "" && c.BackdropURL != "" {
-				existing.BackdropURL = c.BackdropURL
-			}
-			if existing.Overview == "" && c.Overview != "" {
-				existing.Overview = c.Overview
-			}
-			if c.Score > existing.Score {
-				existing.Score = c.Score
-			}
-			mergeCandidates[k] = existing
-		}
-	}
-	for _, c := range candidates {
-		addCand(c)
-	}
-	for _, c := range africanCands {
-		addCand(c)
-	}
+	allMerged := metadata.RankConsensusCandidates(combinedInput)
 
-	allMerged := make([]metadata.TrendingCandidate, 0, len(mergeCandidates))
-	for _, c := range mergeCandidates {
-		allMerged = append(allMerged, c)
-	}
-	sort.SliceStable(allMerged, func(i, j int) bool {
-		return allMerged[i].Score > allMerged[j].Score
-	})
-
+	// Enrich a slightly wider pool per bucket BEFORE dropping empty posters so quotas backfill cleanly.
 	var picked []metadata.TrendingCandidate
 	globalMovieCnt, globalSeriesCnt := 0, 0
 	africaMovieCnt, africaSeriesCnt := 0, 0
 	for _, c := range allMerged {
 		if c.IsRegionalAfrican {
 			if c.Category == "movies" {
-				if africaMovieCnt >= 10 {
+				if africaMovieCnt >= 16 {
 					continue
 				}
 				africaMovieCnt++
 				picked = append(picked, c)
 			} else if c.Category == "series" {
-				if africaSeriesCnt >= 10 {
+				if africaSeriesCnt >= 16 {
 					continue
 				}
 				africaSeriesCnt++
@@ -1416,13 +1391,13 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			continue
 		}
 		if c.Category == "movies" {
-			if globalMovieCnt >= 14 {
+			if globalMovieCnt >= 22 {
 				continue
 			}
 			globalMovieCnt++
 			picked = append(picked, c)
 		} else if c.Category == "series" {
-			if globalSeriesCnt >= 14 {
+			if globalSeriesCnt >= 22 {
 				continue
 			}
 			globalSeriesCnt++
@@ -1486,11 +1461,37 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 
 	curYear := time.Now().UTC().Year()
 	out := make([]map[string]any, 0, len(results))
+	outGlobalM, outGlobalS, outAfricaM, outAfricaS := 0, 0, 0, 0
 	for i, res := range results {
 		if hasAnyPoster && res.poster == "" {
 			continue
 		}
 		c := res.cand
+		if c.IsRegionalAfrican {
+			if c.Category == "movies" {
+				if outAfricaM >= 10 {
+					continue
+				}
+				outAfricaM++
+			} else {
+				if outAfricaS >= 10 {
+					continue
+				}
+				outAfricaS++
+			}
+		} else {
+			if c.Category == "movies" {
+				if outGlobalM >= 14 {
+					continue
+				}
+				outGlobalM++
+			} else {
+				if outGlobalS >= 14 {
+					continue
+				}
+				outGlobalS++
+			}
+		}
 		format := "series"
 		typeLabel := "Series"
 		cat := "series"
@@ -1510,12 +1511,12 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			if c.OriginCountry != "" && c.OriginCountry != "KE/ZA" {
 				regionLabel = c.OriginCountry + " • Africa"
 			}
-			badge = "POPULAR IN KENYA & SA"
-			studio = "African Spotlight • " + regionLabel
+			badge = "POPULAR LOCALLY"
+			studio = "Local Spotlight • " + regionLabel
 			if c.Category == "movies" {
-				genres = []string{"African", "Kenya & SA", "Drama", "Trending"}
+				genres = []string{"African", "Popular Locally", "Drama", "Trending"}
 			} else {
-				genres = []string{"African", "Kenya & SA", "Series", "Trending"}
+				genres = []string{"African", "Popular Locally", "Series", "Trending"}
 			}
 		}
 		idNum := c.TraktID

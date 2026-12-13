@@ -33,12 +33,10 @@ function makeAnimeTitle(
   }
 }
 
-test('balanceAnimeProviders interleaves AnimeHeaven and LuciferDonghua at a 60/40 ratio', () => {
+test('balanceAnimeProviders interleaves AnimeHeaven and LuciferDonghua at a 75/25 ratio', () => {
   const input = [
     makeAnimeTitle('ld_1', 'ld', 151),
     makeAnimeTitle('ld_2', 'ld', 150),
-    makeAnimeTitle('ld_3', 'ld', 149),
-    makeAnimeTitle('ld_4', 'ld', 148),
     makeAnimeTitle('ah_1', 'ah', 147),
     makeAnimeTitle('ah_2', 'ah', 146),
     makeAnimeTitle('ah_3', 'ah', 145),
@@ -50,13 +48,13 @@ test('balanceAnimeProviders interleaves AnimeHeaven and LuciferDonghua at a 60/4
   const balanced = balanceAnimeProviders(input)
   assert.deepEqual(
     balanced.map((x) => x.id),
-    ['ah_1', 'ah_2', 'ld_1', 'ah_3', 'ld_2', 'ah_4', 'ah_5', 'ld_3', 'ah_6', 'ld_4'],
+    ['ah_1', 'ah_2', 'ah_3', 'ld_1', 'ah_4', 'ah_5', 'ah_6', 'ld_2'],
   )
 
-  const top10Ah = balanced.slice(0, 10).filter((x) => x.provider === 'ah').length
-  const top10Ld = balanced.slice(0, 10).filter((x) => x.provider === 'ld').length
-  assert.equal(top10Ah, 6)
-  assert.equal(top10Ld, 4)
+  const top8Ah = balanced.slice(0, 8).filter((x) => x.provider === 'ah').length
+  const top8Ld = balanced.slice(0, 8).filter((x) => x.provider === 'ld').length
+  assert.equal(top8Ah, 6)
+  assert.equal(top8Ld, 2)
 })
 
 test('balanceAnimeProviders keeps non-anime positions intact while balancing anime slots', () => {
@@ -75,11 +73,11 @@ test('balanceAnimeProviders keeps non-anime positions intact while balancing ani
   assert.equal(balanced[3].id, 'real_2')
   assert.deepEqual(
     balanced.filter((x) => x.origin === 'anime').map((x) => x.id),
-    ['ah_1', 'ah_2', 'ld_1', 'ah_3', 'ld_2'],
+    ['ah_1', 'ah_2', 'ah_3', 'ld_1', 'ld_2'],
   )
 })
 
-test('rankTitlesByTaste preserves 60/40 provider balance instead of letting double-tagged LD dominate top slots', () => {
+test('rankTitlesByTaste preserves 75/25 provider balance instead of letting double-tagged LD dominate top slots', () => {
   const input = [
     makeAnimeTitle('ld_1', 'ld', 151, ['popular_today', 'latest_release']),
     makeAnimeTitle('ld_2', 'ld', 150, ['popular_today', 'latest_release']),
@@ -96,8 +94,8 @@ test('rankTitlesByTaste preserves 60/40 provider balance instead of letting doub
     preferredOrigin: null,
   })
   assert.deepEqual(
-    ranked.slice(0, 5).map((x) => x.id),
-    ['ah_2', 'ah_3', 'ld_1', 'ah_1', 'ld_2'],
+    ranked.slice(0, 4).map((x) => x.id),
+    ['ah_2', 'ah_3', 'ah_1', 'ld_1'],
   )
   assert.equal(emptyWatchPrefs().genreCounts && ranked.length, 6)
 })
