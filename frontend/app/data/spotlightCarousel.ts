@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'hono/jsx'
+import { useEffect, useRef, useState } from 'hono/jsx'
 import { normalizeCatalogTitle } from './mediaSeparation.ts'
 
 export interface SpotlightCandidateLike {
@@ -98,7 +98,24 @@ export function isFocusLeavingSpotlight(e: FocusEvent): boolean {
 }
 
 /**
- * Drives automatic rotation across a spotlight pool while pausing cleanly on hover/focus.
+ * Guards auto-rotation against timer bursts/throttling (e.g., WebView wakeups or rapid re-renders)
+ * by requiring at least 90% of `intervalMs` to have elapsed since the previous transition.
+ */
+export function computeRemainingSpotlightDelayMs(
+  lastAdvanceAtMs: number,
+  nowMs: number,
+  intervalMs: number,
+): number {
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) return 0
+  if (!Number.isFinite(lastAdvanceAtMs) || lastAdvanceAtMs <= 0) return intervalMs
+  const elapsed = Math.max(0, nowMs - lastAdvanceAtMs)
+  const remaining = intervalMs - elapsed
+  return remaining > 120 ? remaining : 0
+}
+
+/**
+ * Drives automatic rotation across a spotlight pool while pausing cleanly on hover/focus
+ * and enforcing strict per-slide duration via chained `setTimeout` + monotonic timestamp guards.
  */
 export function useRotatingSpotlight<T>(
   items: readonly T[],
@@ -115,6 +132,8 @@ export function useRotatingSpotlight<T>(
 } {
   const [index, setIndex] = useState<number>(0)
   const [paused, setPaused] = useState<boolean>(false)
+  const [docHidden, setDocHidden] = useState<boolean>(false)
+  const lastAdvanceAtRef = useRef<number>(Date.now())
   const total = items.length
   const safeIndex = total > 0 ? index % total : 0
 
@@ -125,21 +144,69 @@ export function useRotatingSpotlight<T>(
   }, [index, total])
 
   useEffect(() => {
-    if (total <= 1 || paused || intervalMs <= 0 || typeof window === 'undefined') return
-    const timer = window.setInterval(() => {
-      setIndex((curr) => stepSpotlightIndex(curr, total, 1))
-    }, intervalMs)
-    return () => window.clearInterval(timer)
-  }, [total, paused, intervalMs])
+    if (typeof document === 'undefined') return
+    const syncVisibility = () => {
+      const hidden = Boolean(document.hidden)
+      setDocHidden(hidden)
+      if (!hidden) {
+        lastAdvanceAtRef.current = Date.now()
+      }
+    }
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
+    return () => document.removeEventListener('visibilitychange', syncVisibility)
+  }, [])
+
+  useEffect(() => {
+    if (total <= 1 || paused || docHidden || intervalMs <= 0 || typeof window === 'undefined') return
+    let cancelled = false
+    let timerId = 0
+
+    const scheduleNext = () => {
+      if (cancelled) return
+      const now = Date.now()
+      const delay = computeRemainingSpotlightDelayMs(lastAdvanceAtRef.current, now, intervalMs)
+      const waitMs = delay > 0 ? delay : intervalMs
+      timerId = window.setTimeout(() => {
+        if (cancelled) return
+        const fireNow = Date.now()
+        if (computeRemainingSpotlightDelayMs(lastAdvanceAtRef.current, fireNow, intervalMs) > 0) {
+          scheduleNext()
+          return
+        }
+        lastAdvanceAtRef.current = fireNow
+        setIndex((curr) => stepSpotlightIndex(curr, total, 1))
+        scheduleNext()
+      }, waitMs)
+    }
+
+    scheduleNext()
+    return () => {
+      cancelled = true
+      if (timerId) window.clearTimeout(timerId)
+    }
+  }, [total, paused, docHidden, intervalMs])
 
   return {
     activeItem: items[safeIndex],
     activeIndex: safeIndex,
     total,
-    next: () => setIndex((curr) => stepSpotlightIndex(curr, total, 1)),
-    prev: () => setIndex((curr) => stepSpotlightIndex(curr, total, -1)),
-    goTo: (idx: number) => setIndex(stepSpotlightIndex(idx, total, 0)),
+    next: () => {
+      lastAdvanceAtRef.current = Date.now()
+      setIndex((curr) => stepSpotlightIndex(curr, total, 1))
+    },
+    prev: () => {
+      lastAdvanceAtRef.current = Date.now()
+      setIndex((curr) => stepSpotlightIndex(curr, total, -1))
+    },
+    goTo: (idx: number) => {
+      lastAdvanceAtRef.current = Date.now()
+      setIndex(stepSpotlightIndex(idx, total, 0))
+    },
     pause: () => setPaused(true),
-    resume: () => setPaused(false),
+    resume: () => {
+      lastAdvanceAtRef.current = Date.now()
+      setPaused(false)
+    },
   }
 }

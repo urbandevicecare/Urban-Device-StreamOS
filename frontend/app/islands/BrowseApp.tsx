@@ -1818,7 +1818,7 @@ export default function BrowseApp({
       </header>
       )}
 
-      <main class="view-container">
+      <main class={`view-container${!isTvUi && !activeWatch && (nav !== 'all' || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
         {activeWatch ? (
           <WatchPlayerView
             initial={activeWatch}

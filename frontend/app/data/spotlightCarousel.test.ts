@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { isAfricanSpotlightItem, selectAfricanItemsForHome } from './mediaSeparation.ts'
-import { buildRotatingSpotlightPool, getRotationEpoch, rotateWindowSlice, stepSpotlightIndex } from './spotlightCarousel.ts'
+import {
+  buildRotatingSpotlightPool,
+  computeRemainingSpotlightDelayMs,
+  getRotationEpoch,
+  rotateWindowSlice,
+  stepSpotlightIndex,
+} from './spotlightCarousel.ts'
 import type { ApiMediaItem } from './apiClient.ts'
 
 function makeItem(id: string, title: string, overrides: Partial<ApiMediaItem> = {}): ApiMediaItem {
@@ -88,5 +94,12 @@ describe('Rotating spotlight carousel & Kenyan/South African regional picks', ()
     assert.deepEqual(rotateWindowSlice(items, 1, 2, 2, 6), ['t1', 't2', 't5', 't6', 't3', 't4', 't7', 't8'])
     assert.deepEqual(rotateWindowSlice(items, 1, 0, 3, 6), ['t4', 't5', 't6', 't1', 't2', 't3', 't7', 't8'])
     assert.equal(getRotationEpoch(12 * 60 * 60 * 1000, 6 * 60 * 60 * 1000), 2)
+  })
+
+  it('enforces full spotlight slide interval before advancing again', () => {
+    assert.equal(computeRemainingSpotlightDelayMs(10000, 12000, 7500), 5500)
+    assert.equal(computeRemainingSpotlightDelayMs(10000, 17450, 7500), 0)
+    assert.equal(computeRemainingSpotlightDelayMs(10000, 19000, 7500), 0)
+    assert.equal(computeRemainingSpotlightDelayMs(0, 19000, 7500), 7500)
   })
 })
