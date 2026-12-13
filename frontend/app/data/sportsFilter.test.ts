@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { isFixtureLiveOrStartingSoon, isMajorEuropeanLeagueName, type MatchFixtureDTO } from './apiClient.ts'
+import { formatCompactMatchTitle, isFixtureLiveOrStartingSoon, isMajorEuropeanLeagueName, type MatchFixtureDTO } from './apiClient.ts'
 
 function makeFixture(partial: Partial<MatchFixtureDTO>): MatchFixtureDTO {
   return {
@@ -76,6 +76,17 @@ describe('isMajorEuropeanLeagueName & isFixtureLiveOrStartingSoon', () => {
     assert.equal(
       isFixtureLiveOrStartingSoon(makeFixture({ competition: 'Israel B League', isLive: true, matchTime: nowSec }), nowMs),
       false,
+    )
+  })
+
+  it('compacts verbose highlight and replay titles without losing team names', () => {
+    assert.equal(
+      formatCompactMatchTitle('Arsenal vs Chelsea - Extended Highlights | Premier League'),
+      'Arsenal vs Chelsea',
+    )
+    assert.equal(
+      formatCompactMatchTitle('Real Madrid vs Bayern Munich Full Match Replay'),
+      'Real Madrid vs Bayern Munich',
     )
   })
 })

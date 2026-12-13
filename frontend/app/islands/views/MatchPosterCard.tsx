@@ -36,7 +36,7 @@ export default function MatchPosterCard({
   onLeave,
 }: MatchPosterCardProps) {
   const hasCrests = Boolean(homeLogo || awayLogo)
-  const hasMediaArt = Boolean(coverUrl || hasCrests || competitionLogo)
+  const resolvedCover = coverUrl ? sanitizeImageUrl(coverUrl) : '/static/football-poster.jpg'
 
   return (
     <button
@@ -48,19 +48,22 @@ export default function MatchPosterCard({
       onFocus={onHover}
       onClick={onClick}
     >
-      {coverUrl && (
-        <img
-          src={sanitizeImageUrl(coverUrl)}
-          alt=""
-          class="match-poster-bg"
-          loading="lazy"
-          decoding="async"
-          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-          onError={(e: Event) => {
-            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-          }}
-        />
-      )}
+      <img
+        src={resolvedCover}
+        alt=""
+        class="match-poster-bg"
+        loading="lazy"
+        decoding="async"
+        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+        onError={(e: Event) => {
+          const img = e.currentTarget as HTMLImageElement
+          if (!img.src.endsWith('/static/football-poster.jpg')) {
+            img.src = '/static/football-poster.jpg'
+          } else {
+            img.style.display = 'none'
+          }
+        }}
+      />
       <div class="match-poster-scrim" aria-hidden="true" />
 
       <div class="match-poster-content">
@@ -71,55 +74,57 @@ export default function MatchPosterCard({
           {rightBadge && <span class="sport-score-chip">{rightBadge}</span>}
         </div>
 
-        {hasMediaArt && (
-          <div class="match-crest-stage" aria-hidden="true">
-            {homeLogo ? (
-              <img
-                src={sanitizeImageUrl(homeLogo)}
-                alt=""
-                class="match-crest-img"
-                loading="lazy"
-                decoding="async"
-                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                onError={(e: Event) => {
-                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                }}
-              />
-            ) : competitionLogo ? (
-              <img
-                src={sanitizeImageUrl(competitionLogo)}
-                alt=""
-                class="match-crest-img"
-                loading="lazy"
-                decoding="async"
-                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                onError={(e: Event) => {
-                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                }}
-              />
-            ) : null}
+        <div class="match-poster-bottom">
+          {(hasCrests || competitionLogo) && (
+            <div class="match-crest-stage" aria-hidden="true">
+              {homeLogo ? (
+                <img
+                  src={sanitizeImageUrl(homeLogo)}
+                  alt=""
+                  class="match-crest-img"
+                  loading="lazy"
+                  decoding="async"
+                  onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                  onError={(e: Event) => {
+                    ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                  }}
+                />
+              ) : competitionLogo ? (
+                <img
+                  src={sanitizeImageUrl(competitionLogo)}
+                  alt=""
+                  class="match-crest-img"
+                  loading="lazy"
+                  decoding="async"
+                  onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                  onError={(e: Event) => {
+                    ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                  }}
+                />
+              ) : null}
 
-            {hasCrests && <span class="match-crest-vs">VS</span>}
+              {hasCrests && <span class="match-crest-vs">VS</span>}
 
-            {awayLogo && (
-              <img
-                src={sanitizeImageUrl(awayLogo)}
-                alt=""
-                class="match-crest-img"
-                loading="lazy"
-                decoding="async"
-                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                onError={(e: Event) => {
-                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                }}
-              />
-            )}
-          </div>
-        )}
+              {awayLogo && (
+                <img
+                  src={sanitizeImageUrl(awayLogo)}
+                  alt=""
+                  class="match-crest-img"
+                  loading="lazy"
+                  decoding="async"
+                  onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                  onError={(e: Event) => {
+                    ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                  }}
+                />
+              )}
+            </div>
+          )}
 
-        <div class="sport-title">{title}</div>
-        <div class="sport-sub">{subtitle}</div>
-        {footerText && <div class="sport-channel-foot">{footerText}</div>}
+          <div class="sport-title">{title}</div>
+          <div class="sport-sub">{subtitle}</div>
+          {footerText && <div class="sport-channel-foot">{footerText}</div>}
+        </div>
       </div>
     </button>
   )

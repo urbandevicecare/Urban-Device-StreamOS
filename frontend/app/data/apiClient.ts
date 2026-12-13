@@ -421,6 +421,22 @@ export function isFixtureLiveOrStartingSoon(fx: MatchFixtureDTO, nowMs: number =
   return diffSec >= -900 && diffSec <= 900
 }
 
+/**
+ * Condenses verbose replay/highlight titles (stripping redundant suffix clutter)
+ * so MatchPosterCard cards stay readable without text filling the poster box.
+ */
+export function formatCompactMatchTitle(rawTitle = ''): string {
+  let s = (rawTitle || '').replace(/\s+/g, ' ').trim()
+  if (!s) return ''
+  s = s
+    .replace(/\s*[-–|:]\s*(?:full\s+match\s+replay|extended\s+highlights?|match\s+highlights?|highlights?|full\s+match|replay).*$/i, '')
+    .replace(/\b(?:extended\s+highlights?|full\s+match\s+replay|match\s+highlights?|highlights?|full\s+match)\b/gi, '')
+    .replace(/\s*\|\s*[^|]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return s || rawTitle.trim()
+}
+
 export interface SportsStreamPartDTO {
   label: string
   streamType: 'direct_url' | 'hls' | 'iframe'

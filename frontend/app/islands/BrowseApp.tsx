@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Child } from 'hono/jsx'
 import {
   ApiClient,
+  formatCompactMatchTitle,
   isFixtureLiveOrStartingSoon,
   isMajorEuropeanLeagueName,
   type ApiMediaItem,
@@ -2352,30 +2353,32 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Major European Live & Starting Soon Football (Hidden completely when 0 games live or starting <=15m) */}
-        {activeHomeFixtures.length > 0 && nav === 'all' && !q && (
+        {/* Merged Football Row: Live & Starting Soon Football prioritized first, then European Replays & Highlights */}
+        {(activeHomeFixtures.length > 0 || europeanHighlights.length > 0 || europeanReplays.length > 0) && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
-                <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • MAJOR EUROPEAN LEAGUES</div>
-                <h2 class="section-title">Live &amp; Starting Soon Football</h2>
+                <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
+                <h2 class="section-title">Live Football, Replays &amp; Highlights</h2>
               </div>
               <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
                 All Sports →
               </button>
             </div>
-            <ScrollableRow label="Live & Starting Soon Football">
-              {activeHomeFixtures.slice(0, 8).map((fx, idx) => (
+            <ScrollableRow label="Live Football, Replays and Highlights">
+              {[...activeHomeFixtures]
+                .sort((a, b) => Number(b.isLive) - Number(a.isLive))
+                .slice(0, 8)
+                .map((fx, idx) => (
                 <MatchPosterCard
                   key={fx.id}
                   wide={false}
-                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                  title={formatCompactMatchTitle(fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title)}
+                  subtitle={`${fx.competition} • ${fx.isLive ? 'Live' : fx.timeLabel}`}
                   statusText={fx.statusText}
                   statusTone={fx.isLive ? 'live' : 'upcoming'}
                   rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                  footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
-                  coverUrl={fx.coverUrl}
+                  coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
                   homeLogo={fx.homeLogo}
                   awayLogo={fx.awayLogo}
                   competitionLogo={fx.competitionLogo}
@@ -2386,7 +2389,7 @@ export default function BrowseApp({
                     openPlayer({
                       title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
                       subtitle: `${fx.competition} • ${fx.statusText}`,
-                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '/static/football-poster.jpg',
                       progress: 0,
                       timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
                       league: fx.competition,
@@ -2399,34 +2402,16 @@ export default function BrowseApp({
                   }
                 />
               ))}
-            </ScrollableRow>
-          </section>
-        )}
-
-        {/* Major European Replays & Extended Highlights */}
-        {(europeanHighlights.length > 0 || europeanReplays.length > 0) && nav === 'all' && !q && (
-          <section class="content-section">
-            <div class="section-header">
-              <div>
-                <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
-                <h2 class="section-title">European Replays &amp; Highlights</h2>
-              </div>
-              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
-                All Sports →
-              </button>
-            </div>
-            <ScrollableRow label="European Replays & Highlights">
-              {europeanHighlights.slice(0, 4).map((hl, idx) => (
+              {europeanHighlights.slice(0, 5).map((hl, idx) => (
                 <MatchPosterCard
                   key={`home_hl_${hl.id}`}
                   wide={false}
-                  title={hl.title}
-                  subtitle={`${hl.league} • ${hl.channel}`}
+                  title={formatCompactMatchTitle(hl.title)}
+                  subtitle={`${hl.league} • ${hl.dateLabel}`}
                   statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
                   statusTone={hl.isExtended ? 'live' : 'upcoming'}
-                  rightBadge={hl.dateLabel}
-                  footerText={`${hl.mirrors?.length ?? 1} ${(hl.mirrors?.length ?? 1) === 1 ? 'Server' : 'Servers'} • Highlights`}
-                  coverUrl={hl.thumbnail}
+                  rightBadge={hl.isEpl ? 'EPL' : hl.isUcl ? 'UCL' : 'HD'}
+                  coverUrl={hl.thumbnail || '/static/football-poster.jpg'}
                   homeLogo={hl.homeLogo}
                   awayLogo={hl.awayLogo}
                   competitionLogo={hl.competitionLogo}
@@ -2436,8 +2421,8 @@ export default function BrowseApp({
                   onClick={() =>
                     openPlayer({
                       title: hl.title,
-                      subtitle: `${hl.league} • ${hl.channel} • ${hl.dateLabel}`,
-                      backdrop: hl.thumbnail || hl.homeLogo || '',
+                      subtitle: `${hl.league} • ${hl.dateLabel}`,
+                      backdrop: hl.thumbnail || hl.homeLogo || '/static/football-poster.jpg',
                       progress: 0,
                       timeText: hl.dateLabel,
                       league: hl.league,
@@ -2456,13 +2441,12 @@ export default function BrowseApp({
                 <MatchPosterCard
                   key={`home_rp_${rp.id}`}
                   wide={false}
-                  title={rp.title}
+                  title={formatCompactMatchTitle(rp.title)}
                   subtitle={`${rp.league} • ${rp.dateLabel}`}
                   statusText="REPLAY"
                   statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
-                  rightBadge={rp.languages.slice(0, 2).map((l) => l.toUpperCase()).join(' · ') || 'HD'}
-                  footerText={`${rp.mirrors.length} Servers • Full Match`}
-                  coverUrl={rp.coverUrl}
+                  rightBadge={rp.languages.slice(0, 1).map((l) => l.toUpperCase()).join('') || 'HD'}
+                  coverUrl={rp.coverUrl || '/static/football-poster.jpg'}
                   homeLogo={rp.homeLogo}
                   awayLogo={rp.awayLogo}
                   competitionLogo={rp.competitionLogo}
@@ -2472,8 +2456,8 @@ export default function BrowseApp({
                   onClick={() =>
                     openPlayer({
                       title: rp.title,
-                      subtitle: `${rp.league} • ${rp.dateLabel} • Full Match Replay`,
-                      backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '',
+                      subtitle: `${rp.league} • ${rp.dateLabel}`,
+                      backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '/static/football-poster.jpg',
                       progress: 0,
                       timeText: rp.dateLabel,
                       league: rp.league,
