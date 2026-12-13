@@ -39,6 +39,7 @@ import {
   normalizeCatalogTitle,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
+  selectPinnedHomeChannels,
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
@@ -947,17 +948,7 @@ export default function BrowseApp({
     ? selectPopularConnectedForHome(realReferenceCatalog, resolvedPrivateVod, tasteProfile)
     : null
 
-  const homeChannels = (() => {
-    const popularFirst = [...mergedLiveChannels].sort(
-      (a, b) => (b.popularityScore ?? (b.popular ? 80 : 40)) - (a.popularityScore ?? (a.popular ? 80 : 40)),
-    )
-    if (pinnedChannelIds.length === 0) return popularFirst.slice(0, 7)
-    const pinned = pinnedChannelIds
-      .map((id) => popularFirst.find((c) => c.id === id))
-      .filter((c): c is LiveChannelDTO => Boolean(c))
-    const rest = popularFirst.filter((c) => !pinnedChannelIds.includes(c.id))
-    return [...pinned, ...rest].slice(0, 7)
-  })()
+  const homeChannels = selectPinnedHomeChannels(mergedLiveChannels, pinnedChannelIds)
 
   const homeOnNowItems = (() => {
     const channelById = new Map(mergedLiveChannels.map((c) => [c.id, c]))
@@ -1733,42 +1724,53 @@ export default function BrowseApp({
         onFocusCapture={() => setTopbarVisible(true)}
       >
         <nav class="nav-group" aria-label="Primary navigation">
-          <button
-            type="button"
-            class="icon-btn"
-            aria-label="Search titles"
-            onClick={() => {
-              if (searchOpen) setSearchQuery('')
-              setSearchOpen(!searchOpen)
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-          </button>
-
-          {searchOpen && (
-            <div class="search-wrap">
-              <input
-                ref={searchInputRef}
-                type="search"
-                class="search-input"
-                placeholder={
-                  nav === 'channels'
-                    ? 'Search all live channels (Viu & IPTV)…'
-                    : searchScope === 'vod'
-                      ? 'Search full VOD library…'
-                      : 'Search full catalog & channels...'
+          <div class={`search-morph${searchOpen ? ' is-open' : ''}`}>
+            <button
+              type="button"
+              class="search-morph-btn"
+              aria-label={searchOpen ? 'Close search' : 'Search titles'}
+              aria-expanded={searchOpen}
+              onClick={() => {
+                if (searchOpen) {
+                  setSearchQuery('')
+                  setSearchOpen(false)
+                } else {
+                  setSearchOpen(true)
                 }
-                value={searchQuery}
-                onInput={(e) => {
-                  setSearchLimit(30)
-                  setSearchQuery((e.target as HTMLInputElement).value)
-                }}
-              />
-            </div>
-          )}
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+            </button>
+            <input
+              ref={searchInputRef}
+              type="search"
+              tabIndex={searchOpen ? 0 : -1}
+              aria-hidden={!searchOpen}
+              class="search-morph-input"
+              placeholder={
+                nav === 'channels'
+                  ? 'Search all live channels (Viu & IPTV)…'
+                  : searchScope === 'vod'
+                    ? 'Search full VOD library…'
+                    : 'Search full catalog & channels...'
+              }
+              value={searchQuery}
+              onInput={(e) => {
+                setSearchLimit(30)
+                setSearchQuery((e.target as HTMLInputElement).value)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setSearchQuery('')
+                  setSearchOpen(false)
+                }
+              }}
+            />
+          </div>
 
           <div class="nav-pills" role="tablist">
             {navTabs.map(([key, label]) => (
@@ -2168,13 +2170,13 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* My Channels & Live TV */}
-        {nav === 'all' && !q && (
+        {/* My Channels & Live TV (Hidden until user pins/favourites at least one channel) */}
+        {homeChannels.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">My Channels &amp; Live TV</h2>
             </div>
-            <div class="channels-row">
+            <ScrollableRow label="My Channels and Live TV">
               <button type="button" tabIndex={0} class="channel-tile" onClick={() => channelDialogRef.current?.showModal()}>
                 <div class="channel-box add-tile">+</div>
                 <div class="ch-name">Add Channel</div>
@@ -2221,7 +2223,7 @@ export default function BrowseApp({
                   <div class="ch-name">{ch.name}</div>
                 </button>
               ))}
-            </div>
+            </ScrollableRow>
             <div class="home-guide-strip">
               {activeHomeFixtures.slice(0, 6).map((fx) => (
                   <button

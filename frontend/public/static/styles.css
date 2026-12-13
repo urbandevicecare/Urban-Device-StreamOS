@@ -125,9 +125,68 @@ input:focus-visible,
   color: #ffffff;
 }
 
-.search-wrap {
-  display: flex;
+.search-morph {
+  display: inline-flex;
   align-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), background 0.22s ease, border-color 0.22s ease;
+}
+
+.search-morph:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.search-morph.is-open {
+  width: clamp(220px, 24vw, 300px);
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+  padding-right: 10px;
+}
+
+.search-morph-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(255, 255, 255, 0.82);
+  transition: color 0.2s ease;
+}
+
+.search-morph-btn:hover {
+  color: #ffffff;
+}
+
+.search-morph-input {
+  width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13.5px;
+  opacity: 0;
+  padding: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.search-morph.is-open .search-morph-input {
+  opacity: 1;
+  padding: 6px 4px 6px 2px;
+  pointer-events: auto;
+}
+
+.search-morph-input::placeholder {
+  color: rgba(255, 255, 255, 0.45);
 }
 
 .search-input {
@@ -683,7 +742,14 @@ input:focus-visible,
   display: flex;
   align-items: flex-start;
   gap: 16px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 6px;
+}
+
+.channels-row::-webkit-scrollbar {
+  display: none;
 }
 
 .channel-tile {

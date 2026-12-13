@@ -7,6 +7,7 @@ import {
   normalizeCatalogTitle,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
+  selectPinnedHomeChannels,
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
@@ -306,5 +307,19 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     const homePick = selectPopularConnectedForHome([traktHit], [rawConnected])
     assert.equal(homePick.popularMovies[0].desc, traktHit.desc)
     assert.deepEqual(homePick.popularMovies[0].genres, ['Sci-Fi', 'Adventure'])
+  })
+
+  it('hides homepage My Channels when user has no pinned channels and preserves all pinned items for horizontal scroll', () => {
+    const channels = Array.from({ length: 12 }, (_, idx) => ({ id: `ch_${idx + 1}`, name: `Channel ${idx + 1}` }))
+    assert.deepEqual(selectPinnedHomeChannels(channels, []), [])
+    assert.deepEqual(selectPinnedHomeChannels(channels, ['missing_ch']), [])
+
+    const tenPinned = channels.slice(0, 10).map((c) => c.id)
+    const selected = selectPinnedHomeChannels(channels, tenPinned)
+    assert.equal(selected.length, 10)
+    assert.deepEqual(
+      selected.map((c) => c.id),
+      tenPinned,
+    )
   })
 })

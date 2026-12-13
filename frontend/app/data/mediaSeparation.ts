@@ -496,3 +496,35 @@ export function selectNetflixTopRatedForHome(
     })
     .slice(0, maxItems)
 }
+
+/**
+ * Resolves user-pinned / favourited Live TV channels for the homepage shelf.
+ * Returns an empty list when no channels are pinned so the section stays hidden,
+ * and returns all pinned channels without truncation for horizontal scrolling.
+ */
+export function selectPinnedHomeChannels<T extends { id: string }>(
+  channels: readonly T[],
+  pinnedChannelIds: readonly string[],
+): T[] {
+  if (!pinnedChannelIds || pinnedChannelIds.length === 0 || channels.length === 0) {
+    return []
+  }
+  const byId = new Map<string, T>()
+  for (const ch of channels) {
+    if (ch?.id && !byId.has(ch.id)) {
+      byId.set(ch.id, ch)
+    }
+  }
+  const pinned: T[] = []
+  const seen = new Set<string>()
+  for (const rawId of pinnedChannelIds) {
+    const id = (rawId ?? '').trim()
+    if (!id || seen.has(id)) continue
+    const match = byId.get(id)
+    if (match) {
+      seen.add(id)
+      pinned.push(match)
+    }
+  }
+  return pinned
+}
