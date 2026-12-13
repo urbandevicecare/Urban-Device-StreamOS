@@ -682,4 +682,18 @@ func TestSearchedViuItemCachingAndSyntheticTitleGuard(t *testing.T) {
 	if epResp.Episode.EpisodeTitle != "" || epResp.Episode.EpisodeOverview != "" || epResp.Episode.ShowOverview != "" {
 		t.Fatalf("expected empty episode metadata for synthetic placeholder title, got %+v", epResp.Episode)
 	}
+
+	pool := []PrivateIPTVItemDTO{
+		{ID: "viu_series_101", Name: "From Pole to Pole", Format: "series", Kind: "vod", Provider: "viu"},
+		{ID: "viu_movie_202", Name: "The Polygamist", Format: "movie", Kind: "vod", Provider: "viu"},
+		{ID: "viu_series_38379", Name: "KE - Polygamist (2024)", Format: "series", Kind: "vod", Provider: "viu"},
+	}
+	best := bestPrivateVODMatchForTitle("The Polygamist", "series", pool)
+	if best == nil || best.ID != "viu_series_38379" {
+		t.Fatalf("expected KE - Polygamist (2024) series match, got %+v", best)
+	}
+	noHit := bestPrivateVODMatchForTitle("Completely Different Show", "series", pool)
+	if noHit != nil {
+		t.Fatalf("expected nil for unrelated title, got %+v", noHit)
+	}
 }

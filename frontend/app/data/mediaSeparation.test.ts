@@ -373,6 +373,7 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
   it('normalizes leading "The " and picks matching playable private VOD hits for Trakt cards', () => {
     assert.equal(normalizeCatalogTitle('The Polygamist'), 'polygamist')
     assert.equal(normalizeCatalogTitle('Polygamist (2024)'), 'polygamist')
+    assert.equal(normalizeCatalogTitle('KE - The Polygamist (2024)'), 'polygamist')
 
     const deduped = deduplicateCatalogItems<ApiMediaItem>([
       mkItem({ id: 'trakt_series_1', title: 'The Polygamist', format: 'series', provider: 'trakt_preview' }) as ApiMediaItem,

@@ -49,6 +49,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("GET /api/v1/user/iptv/playlist", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserIPTVPlaylist)))
 	mux.Handle("GET /api/v1/user/iptv/epg", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserIPTVEPG)))
 	mux.Handle("GET /api/v1/user/iptv/search", auth.RequireAuth(http.HandlerFunc(s.HandleUserIPTVSearch)))
+	mux.Handle("POST /api/v1/user/iptv/resolve-titles", auth.RequireAuth(http.HandlerFunc(s.HandleUserIPTVResolveTitles)))
 	mux.HandleFunc("GET /api/v1/user/iptv/stream", s.HandleUserIPTVStream)
 	mux.Handle("GET /api/v1/user/viu/play", auth.RequireAuth(http.HandlerFunc(s.HandleViuPlayResolve)))
 	mux.Handle("GET /api/v1/user/viu/seasons/{code}", auth.RequireAuth(http.HandlerFunc(s.HandleViuSeriesSeasons)))

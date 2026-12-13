@@ -9,7 +9,7 @@ import (
 
 var (
 	nonAlnum          = regexp.MustCompile(`[^a-z0-9]+`)
-	cleanPrefixTagRe  = regexp.MustCompile(`(?i)^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top)\s*[-|:]\s*`)
+	cleanPrefixTagRe  = regexp.MustCompile(`(?i)^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top|ke|za|sa|ng|gh|af|nollywood|showmax)\s*[-|:]\s*`)
 	cleanBracketTagRe = regexp.MustCompile(`(?i)[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|eng|us|uk|en|19\d{2}|20\d{2})[^\]\)]*[\])]`)
 	cleanQualityRe    = regexp.MustCompile(`(?i)\b(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|hevc|x265|x264|bluray|webrip|cam|ts|extended|unrated|remastered|multi)\b`)
 	cleanYearRe           = regexp.MustCompile(`\b(19\d{2}|20\d{2})\b`)

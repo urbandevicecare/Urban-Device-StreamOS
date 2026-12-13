@@ -34,6 +34,7 @@ import {
 import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
+  enrichItemWithReference,
   findBestPlayableSearchMatch,
   interleaveAllSources,
   isAfricanSpotlightItem,
@@ -240,6 +241,10 @@ export default function BrowseApp({
   const [resolvedDescsById, setResolvedDescsById] = useState<Record<string, string>>({})
   const [previewResolveNotice, setPreviewResolveNotice] = useState<string | null>(null)
   const resolvingPreviewRef = useRef<Set<string>>(new Set())
+  const [iptvSourceCount, setIptvSourceCount] = useState<number>(0)
+  const [verifiedUnmatchedTraktIds, setVerifiedUnmatchedTraktIds] = useState<Set<string>>(() => new Set())
+  const [traktResolveCompleted, setTraktResolveCompleted] = useState<boolean>(false)
+  const batchResolvedKeysRef = useRef<Set<string>>(new Set())
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const genreFilterListRef = useRef<HTMLDivElement | null>(null)
@@ -487,6 +492,7 @@ export default function BrowseApp({
 
   const applyPrivateSourceStatuses = (sourceStatuses?: UserIPTVSourceHealthDTO[]) => {
     if (!Array.isArray(sourceStatuses)) return
+    setIptvSourceCount(sourceStatuses.length)
     const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
     setProviderAlerts(broken)
     setProviderAlertDismissed(broken.length > 0 && isProviderAlertDismissed(broken))
@@ -806,6 +812,82 @@ export default function BrowseApp({
     window.addEventListener('scroll', onScroll, { passive: true })
     return () => window.removeEventListener('scroll', onScroll)
   }, [isTvUi, searchOpen, activeWatch])
+
+  useEffect(() => {
+    if (!isLoggedIn || !isApproved) return
+    const hasConnectedSources = remoteIptvVod.length > 0 || remoteIptvLive.length > 0 || iptvSourceCount > 0
+    if (!hasConnectedSources || remoteCatalogItems.length === 0) return
+
+    const previewPool = remoteCatalogItems.filter(
+      (it) =>
+        it.provider === 'trakt_preview' &&
+        !findBestPlayableSearchMatch(
+          it.title,
+          it.format,
+          remoteIptvVod.map((v) => ({ id: v.id, name: v.title, format: v.format })),
+        ),
+    )
+    if (previewPool.length === 0) {
+      setTraktResolveCompleted(true)
+      return
+    }
+    const prioritized = [
+      ...previewPool.filter((i) => isAfricanSpotlightItem(i)),
+      ...previewPool.filter((i) => !isAfricanSpotlightItem(i) && (i.isNetflixTopRated || i.isNetflix)),
+      ...previewPool.filter((i) => !isAfricanSpotlightItem(i) && !i.isNetflixTopRated && !i.isNetflix),
+    ]
+    const seenIds = new Set<string>()
+    const refById = new Map<string, ApiMediaItem>()
+    const pending: Array<{ id: string; title: string; format?: string }> = []
+    for (const it of prioritized) {
+      if (!it.id || !it.title || seenIds.has(it.id)) continue
+      seenIds.add(it.id)
+      const batchKey = `${iptvSourceCount}:${it.id}`
+      if (batchResolvedKeysRef.current.has(batchKey)) continue
+      batchResolvedKeysRef.current.add(batchKey)
+      refById.set(it.id, it)
+      pending.push({ id: it.id, title: cleanDisplayTitle(it.title) || it.title, format: it.format })
+      if (pending.length >= 60) break
+    }
+    if (pending.length === 0) {
+      setTraktResolveCompleted(true)
+      return
+    }
+
+    let cancelled = false
+    void ApiClient.resolveUserIPTVTitles(pending)
+      .then((res) => {
+        if (cancelled || !res?.ok) return
+        const resolvedEntries = Object.entries(res.resolved ?? {})
+        if (resolvedEntries.length > 0) {
+          const upgraded = resolvedEntries.map(([traktId, dto]) => {
+            const mapped = mapPrivateItemToMedia(dto)
+            const refItem = refById.get(traktId)
+            return enrichItemWithReference(mapped, refItem)
+          })
+          setPrivateIptvVod((prev) => deduplicateCatalogItems([...prev, ...upgraded]))
+        }
+        if (Array.isArray(res.unmatchedIds) && res.unmatchedIds.length > 0) {
+          setVerifiedUnmatchedTraktIds((prev) => {
+            const next = new Set(prev)
+            for (const uid of res.unmatchedIds ?? []) {
+              next.add(uid)
+            }
+            return next
+          })
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) {
+          setTraktResolveCompleted(true)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [isLoggedIn, isApproved, iptvSourceCount, remoteCatalogItems, remoteIptvLive.length])
 
   useEffect(() => {
     if (searchOpen && searchInputRef.current) {
@@ -1201,29 +1283,42 @@ export default function BrowseApp({
     ...filteredSeriesRaw.slice(0, 5).map((i) => `${i.format || 'series'}:${normalizeCatalogTitle(i.title)}`),
     ...filteredMoviesRaw.slice(0, 5).map((i) => `${i.format || 'movie'}:${normalizeCatalogTitle(i.title)}`),
   ])
-  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30, globalTop5Keys, tasteProfile)
+  const isUnplayableVerifiedPreview = (item: TitleItem): boolean => {
+    const api = item as ApiMediaItem
+    if (api.provider !== 'trakt_preview') return false
+    if (verifiedUnmatchedTraktIds.has(api.id)) return true
+    return hasPrivateVodAccount && traktResolveCompleted
+  }
+
+  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30, globalTop5Keys, tasteProfile).filter(
+    (i) => !isUnplayableVerifiedPreview(i),
+  )
   const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, adaptivePinFirst, 3, 30).slice(0, 20)
 
-  const netflixRaw = selectNetflixTopRatedForHome(effectiveCatalog, 24, tasteProfile)
+  const netflixRaw = selectNetflixTopRatedForHome(effectiveCatalog, 24, tasteProfile).filter(
+    (i) => !isUnplayableVerifiedPreview(i),
+  )
   const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
 
+  const heroFilterConnected = (items: ApiMediaItem[]) =>
+    hasPrivateVodAccount ? items.filter((i) => i.provider !== 'trakt_preview') : items
   const heroPoolSources: ApiMediaItem[][] =
     tasteProfile.preferredOrigin === 'anime'
       ? [
           rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
           rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-          rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 1, 2, 20),
-          rotateWindowSlice(netflixRaw as ApiMediaItem[], rotationEpoch, 0, 2, 16),
+          rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
+          rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 0, 2, 16),
           rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-          rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+          rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
         ]
       : [
           rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
-          rotateWindowSlice(africanRaw as ApiMediaItem[], rotationEpoch, 1, 2, 20),
-          rotateWindowSlice(netflixRaw as ApiMediaItem[], rotationEpoch, 1, 2, 16),
+          rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
+          rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 16),
           rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
           rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-          rotateWindowSlice((curatedSpotlight?.items ?? []) as ApiMediaItem[], rotationEpoch, 0, 2, 20),
+          rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
         ]
   const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(heroPoolSources, 7)
   const fallbackHero = balancedCatalog[0] ?? byId('berserk')
@@ -1278,7 +1373,7 @@ export default function BrowseApp({
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
   const genreItems = rotateWindowSlice(
-    interleaveAllSources(effectiveCatalog.filter(currentGenre.match)),
+    interleaveAllSources(effectiveCatalog.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
     rotationEpoch,
     2,
     3,
@@ -1321,9 +1416,10 @@ export default function BrowseApp({
     }
   }
 
-  const openOrResolveTraktPreview = async (item: TitleItem, autoplay = false) => {
-    if (!hasPrivateVodAccount) {
-      setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
+  const openOrResolveTraktPreview = async (item: TitleItem, autoplay = true) => {
+    const hasConnectedAccount = hasPrivateVodAccount || remoteIptvLive.length > 0 || iptvSourceCount > 0
+    if (!isLoggedIn) {
+      setLoginPrompt('Sign in and connect your Viu or SkyCast account in Settings to stream real movies and series.')
       switchNav('account')
       return
     }
@@ -1363,6 +1459,11 @@ export default function BrowseApp({
       }
       if (matched) {
         launchId(matched.id)
+        return
+      }
+      if (!hasConnectedAccount) {
+        setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
+        switchNav('account')
         return
       }
       setPreviewResolveNotice(`"${item.title}" is not currently available on your connected Viu/SkyCast account.`)
@@ -1517,7 +1618,7 @@ export default function BrowseApp({
           isTraktPreview
             ? (e) => {
                 e.preventDefault()
-                void openOrResolveTraktPreview(item, false)
+                void openOrResolveTraktPreview(item, true)
               }
             : undefined
         }
@@ -2837,7 +2938,13 @@ export default function BrowseApp({
             hasPrivateAccount={hasPrivateVodAccount}
             continueWatching={activeCW}
             profile={tasteProfile}
-            onConnectAccount={() => switchNav('account')}
+            onConnectAccount={(item) =>
+              item
+                ? void openOrResolveTraktPreview(item, true)
+                : hasPrivateVodAccount || remoteIptvLive.length > 0 || iptvSourceCount > 0
+                  ? switchNav('all')
+                  : switchNav('account')
+            }
             onPlay={openPlayer}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
             renderCard={(item, opts) => renderPosterCard(item, opts)}
@@ -2853,7 +2960,13 @@ export default function BrowseApp({
             isLoggedIn={isLoggedIn}
             myList={myList}
             onToggleMyList={toggleMyList}
-            onConnectAccount={() => switchNav('account')}
+            onConnectAccount={(item) =>
+              item
+                ? void openOrResolveTraktPreview(item, true)
+                : hasPrivateVodAccount || remoteIptvLive.length > 0 || iptvSourceCount > 0
+                  ? switchNav('all')
+                  : switchNav('account')
+            }
             onPlay={openPlayer}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
             renderCard={(item, opts) => renderPosterCard(item, opts)}

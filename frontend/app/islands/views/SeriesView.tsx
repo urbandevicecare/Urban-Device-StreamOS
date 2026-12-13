@@ -16,7 +16,7 @@ interface SeriesViewProps {
   hasPrivateAccount?: boolean
   continueWatching: ContinueWatchingItem[]
   profile: TasteProfile
-  onConnectAccount?: () => void
+  onConnectAccount?: (item?: TitleItem) => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient: (color: string) => void
   renderCard: (item: TitleItem, opts: { frameClass: string; showSeriesOverlay?: boolean }) => Child
@@ -85,7 +85,7 @@ export default function SeriesView({
             </p>
           </div>
           {onConnectAccount && (
-            <button type="button" class="btn-primary" onClick={onConnectAccount}>
+            <button type="button" class="btn-primary" onClick={() => onConnectAccount?.()}>
               Connect Viu / SkyCast Account
             </button>
           )}
@@ -151,8 +151,8 @@ export default function SeriesView({
                 PLAY EPISODE 1
               </button>
               {(featured as { provider?: string }).provider === 'trakt_preview' ? (
-                <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.()}>
-                  Connect Account
+                <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.(featured)}>
+                  {hasPrivateAccount ? 'Watch / Details' : 'Connect Account'}
                 </button>
               ) : (
                 <a href={`/title/${featured.id}`} class="btn-ghost">

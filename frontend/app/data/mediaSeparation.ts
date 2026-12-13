@@ -24,7 +24,7 @@ export function normalizeCatalogTitle(title = ''): string {
   let prev = ''
   while (s !== prev) {
     prev = s
-    s = s.replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top)\s*[-|:]\s*/i, '').trim()
+    s = s.replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top|ke|za|sa|ng|gh|af|nollywood|showmax)\s*[-|:]\s*/i, '').trim()
   }
   s = s
     .replace(/[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|multi-?sub|eng|us|uk|en|19\d{2}|20\d{2})[^\]\)]*[\])]/gi, ' ')
@@ -80,7 +80,7 @@ export function findBestPlayableSearchMatch<T extends SearchablePrivateVodCandid
 export function cleanDisplayTitle(title = ''): string {
   const safe = title || ''
   const cleaned = safe
-    .replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top)\s*[-|:]\s*/i, '')
+    .replace(/^(?:4k-nf|4k-top|8k|4k|uhd|fhd|hd|uk|us|usa|ir|en|nf|amz|vip|top|ke|za|sa|ng|gh|af|nollywood|showmax)\s*[-|:]\s*/i, '')
     .replace(/[\[(][^\]\)]*(?:4k|uhd|fhd|hd|sd|1080p|720p|2160p|8k|dub|sub|eng|us|uk|en)[^\]\)]*[\])]/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim()

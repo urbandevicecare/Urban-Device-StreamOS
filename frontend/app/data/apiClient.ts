@@ -1069,6 +1069,14 @@ export const ApiClient = {
       `/api/v1/user/iptv/search?${params.toString()}`,
     )
   },
+  resolveUserIPTVTitles: (items: Array<{ id: string; title: string; format?: string }>) =>
+    apiFetch<{ ok: boolean; resolved: Record<string, PrivateIPTVItemDTO>; unmatchedIds?: string[] }>(
+      '/api/v1/user/iptv/resolve-titles',
+      {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      },
+    ),
   resolveViuPlay: (playPath: string) => {
     const sep = playPath.includes('?') ? '&' : '?'
     return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)

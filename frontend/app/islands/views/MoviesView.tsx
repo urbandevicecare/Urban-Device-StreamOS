@@ -18,7 +18,7 @@ interface MoviesViewProps {
   isLoggedIn?: boolean
   myList: string[]
   onToggleMyList: (id: string) => void
-  onConnectAccount?: () => void
+  onConnectAccount?: (item?: TitleItem) => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient: (color: string) => void
   renderCard: (item: TitleItem, opts: { frameClass: string }) => Child
@@ -86,7 +86,7 @@ export default function MoviesView({
             </p>
           </div>
           {onConnectAccount && (
-            <button type="button" class="btn-primary" onClick={onConnectAccount}>
+            <button type="button" class="btn-primary" onClick={() => onConnectAccount?.()}>
               Connect Viu / SkyCast Account
             </button>
           )}
@@ -123,7 +123,7 @@ export default function MoviesView({
               (marquee as { provider?: string }).provider === 'trakt_preview'
                 ? (e) => {
                     e.preventDefault()
-                    onConnectAccount?.()
+                    onConnectAccount?.(marquee)
                   }
                 : undefined
             }
@@ -169,8 +169,8 @@ export default function MoviesView({
                 </button>
               )}
               {(marquee as { provider?: string }).provider === 'trakt_preview' ? (
-                <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.()}>
-                  Connect Account
+                <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.(marquee)}>
+                  {hasPrivateAccount ? 'Watch / Details' : 'Connect Account'}
                 </button>
               ) : (
                 <a href={`/title/${marquee.id}`} class="btn-ghost">
