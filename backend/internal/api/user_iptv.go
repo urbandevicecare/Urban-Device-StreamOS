@@ -1378,6 +1378,8 @@ func (s *Server) invalidateUserIPTVCache(ctx context.Context, userID string) {
 	s.Cache.Delete(ctx, "user:iptv:health:v1:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":direct")
 }
 
 type savedIPTVRow struct {
@@ -2062,7 +2064,7 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:full:v1:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:full:v2:" + userID + ":" + modeSuffix
 	if s.Cache != nil {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached struct {
@@ -2222,7 +2224,7 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 			}
 			if matchesQuery(it.Name, it.GroupTitle, "") {
 				rawMatchedVod = append(rawMatchedVod, it)
-				if len(rawMatchedVod) >= 220 {
+				if len(rawMatchedVod) >= 500 {
 					break
 				}
 			}
@@ -2273,7 +2275,7 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 
 	matchedVod := []PrivateIPTVItemDTO{}
 	if scope != "live" && len(rawMatchedVod) > 0 {
-		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 140)
+		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 250)
 	}
 	if scope != "vod" && len(matchedLive) > 0 {
 		matchedLive, _ = s.enrichPrivateChannelsWithEPG(r.Context(), matchedLive, false)

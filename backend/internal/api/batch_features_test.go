@@ -428,3 +428,42 @@ func TestClassifyProviderFailureProvidesActionableMessage(t *testing.T) {
 		t.Fatalf("expected actionable Xtream failure message, got %+v", xtFail)
 	}
 }
+
+func TestSearchViuCatalogTriesMultipleEndpointsAndWrappedPayloads(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/api/4/search/spider/"):
+			// Simulate path-based GET returning empty 200 so fallback attempts continue
+			_, _ = w.Write([]byte(`[]`))
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/api/4/search/"):
+			_, _ = w.Write([]byte(`{"data":{"vod":[
+				{"code":101,"title":"Spider-Man","is_series":0},
+				{"code":102,"title":"Spider-Man 2","is_series":0},
+				{"code":103,"title":"Spider-Man 3","is_series":0},
+				{"code":104,"title":"The Amazing Spider-Man","is_series":0},
+				{"code":105,"title":"The Amazing Spider-Man 2","is_series":0},
+				{"code":106,"title":"Spider-Man: Homecoming","is_series":0},
+				{"code":107,"title":"Spider-Man: Far From Home","is_series":0},
+				{"code":108,"title":"Spider-Man: No Way Home","is_series":0},
+				{"code":109,"title":"Spider-Man: Into the Spider-Verse","is_series":0},
+				{"code":110,"title":"Spider-Man: Across the Spider-Verse","is_series":0},
+				{"code":111,"name":"Spider-Man Unlimited","is_series":1}
+			]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	origBase := viuAPIBase
+	viuAPIBase = srv.URL
+	defer func() { viuAPIBase = origBase }()
+
+	hits := SearchViuCatalog(context.Background(), "tok_test", "spider")
+	if len(hits) != 11 {
+		t.Fatalf("expected all 11 Spider results decoded from nested data.vod fallback, got %d: %+v", len(hits), hits)
+	}
+	if hits[10].ID != "viu_series_111" || hits[10].Format != "series" {
+		t.Fatalf("expected last hit mapped as viu_series_111, got %+v", hits[10])
+	}
+}

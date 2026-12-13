@@ -16,7 +16,7 @@ import (
 	"streamflix-api/internal/auth"
 )
 
-const (
+var (
 	viuAPIBase   = "https://api.viu.rs"
 	viuUserAgent = "viutvapp/1.12 LH"
 )
@@ -24,11 +24,65 @@ const (
 type viuHomeVideo struct {
 	Code       json.RawMessage `json:"code"`
 	Title      string          `json:"title"`
+	Name       string          `json:"name"`
 	Cover      string          `json:"cover"`
+	Poster     string          `json:"poster"`
 	Background string          `json:"background"`
 	IsLive     json.RawMessage `json:"is_live"`
 	IsSeries   json.RawMessage `json:"is_series"`
 	Year       string          `json:"year"`
+}
+
+func (v viuHomeVideo) displayTitle() string {
+	if s := strings.TrimSpace(v.Title); s != "" {
+		return s
+	}
+	return strings.TrimSpace(v.Name)
+}
+
+func (v viuHomeVideo) posterURL() string {
+	for _, c := range []string{v.Cover, v.Poster, v.Background} {
+		if s := strings.TrimSpace(c); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func decodeViuVideoList(raw []byte) []viuHomeVideo {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var items []viuHomeVideo
+	if json.Unmarshal(trimmed, &items) == nil && len(items) > 0 {
+		return items
+	}
+	var wrapped struct {
+		Items   []viuHomeVideo `json:"items"`
+		Results []viuHomeVideo `json:"results"`
+		Movies  []viuHomeVideo `json:"movies"`
+		Series  []viuHomeVideo `json:"series"`
+		Videos  []viuHomeVideo `json:"videos"`
+		Vod     []viuHomeVideo `json:"vod"`
+		Rows    []viuHomeVideo `json:"rows"`
+		List    []viuHomeVideo `json:"list"`
+		Data    json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(trimmed, &wrapped) == nil {
+		items = append(items, wrapped.Items...)
+		items = append(items, wrapped.Results...)
+		items = append(items, wrapped.Movies...)
+		items = append(items, wrapped.Series...)
+		items = append(items, wrapped.Videos...)
+		items = append(items, wrapped.Vod...)
+		items = append(items, wrapped.Rows...)
+		items = append(items, wrapped.List...)
+		if len(items) == 0 && len(wrapped.Data) > 0 {
+			return decodeViuVideoList(wrapped.Data)
+		}
+	}
+	return items
 }
 
 type viuHomeRow struct {
@@ -45,16 +99,33 @@ type viuEPGItem struct {
 }
 
 func doViuRequest(ctx context.Context, method, targetURL string, bodyPayload any) ([]byte, error) {
-	reqCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+	return doViuRequestWithLimits(ctx, method, targetURL, bodyPayload, 8*1024*1024, 18*time.Second)
+}
+
+func doViuRequestWithLimits(
+	ctx context.Context,
+	method, targetURL string,
+	bodyPayload any,
+	maxBytes int64,
+	timeout time.Duration,
+) ([]byte, error) {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	var bodyReader io.Reader
-	if bodyPayload != nil {
+	var contentType string
+	switch v := bodyPayload.(type) {
+	case nil:
+	case url.Values:
+		bodyReader = strings.NewReader(v.Encode())
+		contentType = "application/x-www-form-urlencoded"
+	default:
 		rawBody, err := json.Marshal(bodyPayload)
 		if err != nil {
 			return nil, err
 		}
 		bodyReader = bytes.NewReader(rawBody)
+		contentType = "application/json"
 	}
 
 	req, err := http.NewRequestWithContext(reqCtx, method, targetURL, bodyReader)
@@ -63,8 +134,8 @@ func doViuRequest(ctx context.Context, method, targetURL string, bodyPayload any
 	}
 	req.Header.Set("User-Agent", viuUserAgent)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
-	if bodyPayload != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 
 	resp, err := userIPTVClient.Do(req)
@@ -76,7 +147,7 @@ func doViuRequest(ctx context.Context, method, targetURL string, bodyPayload any
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("viu upstream returned HTTP %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 8*1024*1024))
+	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 }
 
 // BuildViuEndpoint constructs canonical api.viu.rs REST endpoints verified from the official Viu client.
@@ -207,17 +278,17 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 
 	go func() {
 		defer wg.Done()
-		raw, err := doViuRequest(ctx, http.MethodGet, fmt.Sprintf("%s/api/4/list/movies/%s", viuAPIBase, url.PathEscape(tok)), nil)
+		raw, err := doViuRequestWithLimits(ctx, http.MethodGet, fmt.Sprintf("%s/api/4/list/movies/%s", viuAPIBase, url.PathEscape(tok)), nil, 64*1024*1024, 45*time.Second)
 		if err == nil {
-			_ = json.Unmarshal(raw, &extraMovies)
+			extraMovies = decodeViuVideoList(raw)
 		}
 	}()
 
 	go func() {
 		defer wg.Done()
-		raw, err := doViuRequest(ctx, http.MethodGet, fmt.Sprintf("%s/api/4/list/series/%s", viuAPIBase, url.PathEscape(tok)), nil)
+		raw, err := doViuRequestWithLimits(ctx, http.MethodGet, fmt.Sprintf("%s/api/4/list/series/%s", viuAPIBase, url.PathEscape(tok)), nil, 64*1024*1024, 45*time.Second)
 		if err == nil {
-			_ = json.Unmarshal(raw, &extraSeries)
+			extraSeries = decodeViuVideoList(raw)
 		}
 	}()
 	wg.Wait()
@@ -265,7 +336,7 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 
 	addViuItem := func(item viuHomeVideo, header string, forceSeries *bool) {
 		code := parseFlexInt(item.Code)
-		title := strings.TrimSpace(item.Title)
+		title := item.displayTitle()
 		if code <= 0 || title == "" {
 			return
 		}
@@ -275,10 +346,7 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 			isSeries = *forceSeries
 			isLive = false
 		}
-		poster := strings.TrimSpace(item.Cover)
-		if poster == "" {
-			poster = strings.TrimSpace(item.Background)
-		}
+		poster := item.posterURL()
 		backdrop := strings.TrimSpace(item.Background)
 		if backdrop == "" {
 			backdrop = poster
@@ -722,53 +790,59 @@ func FetchViuSeriesDetail(ctx context.Context, token string, code int, mediaID s
 	return groups, allSources
 }
 
-// SearchViuCatalog queries /api/4/search on Viu for additional movies/series matching the search string.
+// SearchViuCatalog queries /api/4/search on Viu across GET path, JSON POST, query-param GET, and form POST
+// until a non-empty list is returned (avoiding early bailout when an endpoint returns HTTP 200 with [] or an error body).
 func SearchViuCatalog(ctx context.Context, token, query string) []PrivateIPTVItemDTO {
 	q := strings.TrimSpace(query)
 	tok := strings.TrimSpace(token)
 	if q == "" || tok == "" {
 		return nil
 	}
-	searchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	searchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := doViuRequest(searchCtx, http.MethodPost, fmt.Sprintf("%s/api/4/search/%s", viuAPIBase, url.PathEscape(tok)), map[string]string{
-		"keyword": q,
-		"search":  q,
-	})
-	if err != nil {
-		raw, err = doViuRequest(searchCtx, http.MethodGet, fmt.Sprintf("%s/api/4/search/%s/%s", viuAPIBase, url.PathEscape(q), url.PathEscape(tok)), nil)
-		if err != nil {
-			return nil
-		}
+
+	tokEsc := url.PathEscape(tok)
+	qEsc := url.PathEscape(q)
+	formVals := url.Values{}
+	formVals.Set("keyword", q)
+	formVals.Set("search", q)
+	formVals.Set("query", q)
+
+	attempts := []struct {
+		method string
+		url    string
+		body   any
+	}{
+		{http.MethodGet, fmt.Sprintf("%s/api/4/search/%s/%s", viuAPIBase, qEsc, tokEsc), nil},
+		{http.MethodPost, fmt.Sprintf("%s/api/4/search/%s", viuAPIBase, tokEsc), map[string]string{"keyword": q, "search": q, "query": q, "term": q}},
+		{http.MethodGet, fmt.Sprintf("%s/api/4/search/%s?keyword=%s&search=%s", viuAPIBase, tokEsc, url.QueryEscape(q), url.QueryEscape(q)), nil},
+		{http.MethodPost, fmt.Sprintf("%s/api/4/search/%s", viuAPIBase, tokEsc), formVals},
 	}
+
 	var items []viuHomeVideo
-	if json.Unmarshal(raw, &items) != nil {
-		var wrapped struct {
-			Items   []viuHomeVideo `json:"items"`
-			Results []viuHomeVideo `json:"results"`
-			Movies  []viuHomeVideo `json:"movies"`
-			Series  []viuHomeVideo `json:"series"`
-		}
-		if json.Unmarshal(raw, &wrapped) == nil {
-			items = append(items, wrapped.Items...)
-			items = append(items, wrapped.Results...)
-			items = append(items, wrapped.Movies...)
-			items = append(items, wrapped.Series...)
-		}
-	}
-	var out []PrivateIPTVItemDTO
-	for _, it := range items {
-		code := parseFlexInt(it.Code)
-		title := strings.TrimSpace(it.Title)
-		if code <= 0 || title == "" {
+	for _, a := range attempts {
+		raw, err := doViuRequestWithLimits(searchCtx, a.method, a.url, a.body, 16*1024*1024, 6*time.Second)
+		if err != nil {
 			continue
 		}
+		if decoded := decodeViuVideoList(raw); len(decoded) > 0 {
+			items = decoded
+			break
+		}
+	}
+
+	var out []PrivateIPTVItemDTO
+	seenCodes := make(map[int]bool, len(items))
+	for _, it := range items {
+		code := parseFlexInt(it.Code)
+		title := it.displayTitle()
+		if code <= 0 || title == "" || seenCodes[code] {
+			continue
+		}
+		seenCodes[code] = true
 		isLive := parseFlexInt(it.IsLive) == 1
 		isSeries := parseFlexInt(it.IsSeries) == 1
-		poster := strings.TrimSpace(it.Cover)
-		if poster == "" {
-			poster = strings.TrimSpace(it.Background)
-		}
+		poster := it.posterURL()
 		backdrop := strings.TrimSpace(it.Background)
 		if backdrop == "" {
 			backdrop = poster
