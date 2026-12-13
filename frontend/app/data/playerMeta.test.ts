@@ -118,4 +118,21 @@ test('resolveVodHudMetadata handles movie overview and next suggested movie', ()
   assert.equal(meta.description, 'Paul Atreides leads nomadic tribes in a battle for Arrakis.')
   assert.equal(meta.nextUp?.meta, '2024')
   assert.equal(meta.nextUp?.title, 'Dune: Part Two')
+
+  const recoveredMovieMeta = resolveVodHudMetadata({
+    item: {
+      id: 'viu_movie_55',
+      title: 'Interstellar',
+      format: 'movie',
+      desc: 'Interstellar — Private Library',
+    },
+    fallbackTitle: 'Interstellar',
+    fetchedEpisodeMeta: {
+      episodeTitle: 'Interstellar',
+      episodeOverview: 'Explorers travel through a wormhole in space to save humanity.',
+      stillUrl: 'https://img.example/interstellar.jpg',
+    },
+  })
+  assert.equal(recoveredMovieMeta.description, 'Explorers travel through a wormhole in space to save humanity.')
+  assert.equal(recoveredMovieMeta.thumbnail, 'https://img.example/interstellar.jpg')
 })

@@ -6,6 +6,7 @@ import type {
   TraktNextEpisodeDTO,
 } from '../../data/apiClient'
 import { CATALOG, getTitleById } from '../../data/catalog'
+import { rankSimilarDetailTitles } from '../../data/personalization'
 import DetailApp from '../../islands/DetailApp'
 
 export default createRoute(async (c) => {
@@ -79,14 +80,18 @@ export default createRoute(async (c) => {
     }
     if (catRes.ok) {
       const catData = (await catRes.json()) as { ok?: boolean; items?: ApiMediaItem[] }
-      if (catData.ok && catData.items) {
+      if (catData.ok && catData.items && item) {
         const seen = new Set([
           id,
-          ...(item?.id ? [item.id] : []),
+          item.id,
           ...initialSeasons.map((s) => s.mediaItemId),
           ...traktRelated.map((r) => r.id),
         ])
-        suggestions = [...traktRelated, ...catData.items.filter((s) => !seen.has(s.id))].slice(0, 10)
+        const remaining = rankSimilarDetailTitles(
+          item,
+          catData.items.filter((s) => !seen.has(s.id)),
+        )
+        suggestions = [...traktRelated, ...remaining].slice(0, 10)
       }
     }
   } catch {

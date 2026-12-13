@@ -49,6 +49,7 @@ var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
 type EpisodeMetadataResult struct {
 	EpisodeTitle    string `json:"episodeTitle,omitempty"`
 	EpisodeOverview string `json:"episodeOverview,omitempty"`
+	ShowOverview    string `json:"showOverview,omitempty"`
 	StillURL        string `json:"stillUrl,omitempty"`
 	AirDate         string `json:"airDate,omitempty"`
 	NextSeason      int    `json:"nextSeason,omitempty"`

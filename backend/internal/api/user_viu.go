@@ -22,15 +22,29 @@ var (
 )
 
 type viuHomeVideo struct {
-	Code       json.RawMessage `json:"code"`
-	Title      string          `json:"title"`
-	Name       string          `json:"name"`
-	Cover      string          `json:"cover"`
-	Poster     string          `json:"poster"`
-	Background string          `json:"background"`
-	IsLive     json.RawMessage `json:"is_live"`
-	IsSeries   json.RawMessage `json:"is_series"`
-	Year       string          `json:"year"`
+	Code        json.RawMessage `json:"code"`
+	Title       string          `json:"title"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Synopsis    string          `json:"synopsis"`
+	Overview    string          `json:"overview"`
+	Plot        string          `json:"plot"`
+	Story       string          `json:"story"`
+	Cover       string          `json:"cover"`
+	Poster      string          `json:"poster"`
+	Background  string          `json:"background"`
+	IsLive      json.RawMessage `json:"is_live"`
+	IsSeries    json.RawMessage `json:"is_series"`
+	Year        string          `json:"year"`
+}
+
+func (v viuHomeVideo) overviewText() string {
+	for _, c := range []string{v.Description, v.Synopsis, v.Overview, v.Plot, v.Story} {
+		if s := strings.TrimSpace(c); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func (v viuHomeVideo) displayTitle() string {
@@ -388,16 +402,17 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 				group = "Series • " + header
 			}
 			vod = append(vod, PrivateIPTVItemDTO{
-				ID:         id,
-				Name:       title,
-				GroupTitle: group,
-				LogoURL:    poster,
-				Backdrop:   backdrop,
-				StreamURL:  fmt.Sprintf("/api/v1/user/viu/play?kind=series&code=%d&season=1&episode=1", code),
-				SourceType: "direct_url",
-				Kind:       "vod",
-				Format:     "series",
-				Provider:   "viu",
+				ID:          id,
+				Name:        title,
+				GroupTitle:  group,
+				LogoURL:     poster,
+				Backdrop:    backdrop,
+				Description: item.overviewText(),
+				StreamURL:   fmt.Sprintf("/api/v1/user/viu/play?kind=series&code=%d&season=1&episode=1", code),
+				SourceType:  "direct_url",
+				Kind:        "vod",
+				Format:      "series",
+				Provider:    "viu",
 			})
 			return
 		}
@@ -412,16 +427,17 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 			group = "Viu Movies"
 		}
 		vod = append(vod, PrivateIPTVItemDTO{
-			ID:         id,
-			Name:       title,
-			GroupTitle: group,
-			LogoURL:    poster,
-			Backdrop:   backdrop,
-			StreamURL:  fmt.Sprintf("/api/v1/user/viu/play?kind=movie&code=%d", code),
-			SourceType: "direct_url",
-			Kind:       "vod",
-			Format:     "movie",
-			Provider:   "viu",
+			ID:          id,
+			Name:        title,
+			GroupTitle:  group,
+			LogoURL:     poster,
+			Backdrop:    backdrop,
+			Description: item.overviewText(),
+			StreamURL:   fmt.Sprintf("/api/v1/user/viu/play?kind=movie&code=%d", code),
+			SourceType:  "direct_url",
+			Kind:        "vod",
+			Format:      "movie",
+			Provider:    "viu",
 		})
 	}
 
@@ -633,6 +649,8 @@ func FetchViuSeriesDetail(ctx context.Context, token string, code int, mediaID s
 		Name        string          `json:"name"`
 		Synopsis    string          `json:"synopsis"`
 		Description string          `json:"description"`
+		Overview    string          `json:"overview"`
+		Plot        string          `json:"plot"`
 	}
 	type rawViuSeason struct {
 		ID           json.RawMessage `json:"id"`
@@ -726,10 +744,7 @@ func FetchViuSeriesDetail(ctx context.Context, token string, code int, mediaID s
 				if epTitle == "" {
 					epTitle = fmt.Sprintf("Episode %d", eNum)
 				}
-				epDesc := strings.TrimSpace(ep.Synopsis)
-				if epDesc == "" {
-					epDesc = strings.TrimSpace(ep.Description)
-				}
+				epDesc := firstNonEmptyString(ep.Overview, ep.Synopsis, ep.Description, ep.Plot)
 				src := MediaSourceDTO{
 					ID:           fmt.Sprintf("%s_s%d_e%d", mediaID, sNum, eNum),
 					MediaItemID:  mediaID,
@@ -865,29 +880,31 @@ func SearchViuCatalog(ctx context.Context, token, query string) []PrivateIPTVIte
 			})
 		} else if isSeries {
 			out = append(out, PrivateIPTVItemDTO{
-				ID:         fmt.Sprintf("viu_series_%d", code),
-				Name:       title,
-				GroupTitle: "Viu Series",
-				LogoURL:    poster,
-				Backdrop:   backdrop,
-				StreamURL:  fmt.Sprintf("/api/v1/user/viu/play?kind=series&code=%d&season=1&episode=1", code),
-				SourceType: "direct_url",
-				Kind:       "vod",
-				Format:     "series",
-				Provider:   "viu",
+				ID:          fmt.Sprintf("viu_series_%d", code),
+				Name:        title,
+				GroupTitle:  "Viu Series",
+				LogoURL:     poster,
+				Backdrop:    backdrop,
+				Description: it.overviewText(),
+				StreamURL:   fmt.Sprintf("/api/v1/user/viu/play?kind=series&code=%d&season=1&episode=1", code),
+				SourceType:  "direct_url",
+				Kind:        "vod",
+				Format:      "series",
+				Provider:    "viu",
 			})
 		} else {
 			out = append(out, PrivateIPTVItemDTO{
-				ID:         fmt.Sprintf("viu_movie_%d", code),
-				Name:       title,
-				GroupTitle: "Viu Movies",
-				LogoURL:    poster,
-				Backdrop:   backdrop,
-				StreamURL:  fmt.Sprintf("/api/v1/user/viu/play?kind=movie&code=%d", code),
-				SourceType: "direct_url",
-				Kind:       "vod",
-				Format:     "movie",
-				Provider:   "viu",
+				ID:          fmt.Sprintf("viu_movie_%d", code),
+				Name:        title,
+				GroupTitle:  "Viu Movies",
+				LogoURL:     poster,
+				Backdrop:    backdrop,
+				Description: it.overviewText(),
+				StreamURL:   fmt.Sprintf("/api/v1/user/viu/play?kind=movie&code=%d", code),
+				SourceType:  "direct_url",
+				Kind:        "vod",
+				Format:      "movie",
+				Provider:    "viu",
 			})
 		}
 	}

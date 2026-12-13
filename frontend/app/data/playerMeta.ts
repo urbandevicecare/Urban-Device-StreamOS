@@ -16,6 +16,7 @@ export interface PlayerHudMetadata {
 export interface EpisodeMetaResponseDTO {
   episodeTitle?: string
   episodeOverview?: string
+  showOverview?: string
   stillUrl?: string
   airDate?: string
   nextSeason?: number
@@ -106,14 +107,19 @@ export function formatEpisodeBadge(season: number, episode: number): string {
   return `S${s} E${epStr}`
 }
 
+export function isPlaceholderDescription(value?: string): boolean {
+  const trimmed = (value ?? '').replace(/\s+/g, ' ').trim()
+  if (!trimmed) return true
+  const norm = trimmed.toLowerCase()
+  if (norm === 'live broadcast' || norm === 'no description available.') return true
+  return /—\s*private\s*library\s*$/i.test(trimmed)
+}
+
 function cleanDistinctEpisodeDesc(candidate?: string, blanketSeriesDesc?: string): string {
   const trimmed = (candidate ?? '').replace(/\s+/g, ' ').trim()
-  if (!trimmed) return ''
+  if (!trimmed || isPlaceholderDescription(trimmed)) return ''
   const normCand = normalizeText(trimmed)
-  if (normCand === 'live broadcast' || normCand === 'no description available.') {
-    return ''
-  }
-  const normSeries = normalizeText(blanketSeriesDesc)
+  const normSeries = isPlaceholderDescription(blanketSeriesDesc) ? '' : normalizeText(blanketSeriesDesc)
   if (normSeries && normCand === normSeries) {
     return ''
   }
@@ -217,12 +223,21 @@ export function resolveVodHudMetadata(params: {
 
   const isMovie = item?.format === 'movie'
   if (isMovie && item) {
+    const rawDesc = isPlaceholderDescription(item.desc) ? '' : (item.desc ?? '').replace(/\s+/g, ' ').trim()
+    const resolvedMovieDesc =
+      rawDesc ||
+      (!isPlaceholderDescription(fetchedEpisodeMeta?.episodeOverview)
+        ? (fetchedEpisodeMeta?.episodeOverview ?? '').replace(/\s+/g, ' ').trim()
+        : '') ||
+      (!isPlaceholderDescription(fetchedEpisodeMeta?.showOverview)
+        ? (fetchedEpisodeMeta?.showOverview ?? '').replace(/\s+/g, ' ').trim()
+        : '')
     return {
-      thumbnail: item.poster || item.backdrop || fallbackBackdrop || '',
+      thumbnail: fetchedEpisodeMeta?.stillUrl?.trim() || item.poster || item.backdrop || fallbackBackdrop || '',
       badge: 'MOVIE',
       badgeLive: false,
       title: item.title,
-      description: (item.desc ?? '').replace(/\s+/g, ' ').trim(),
+      description: resolvedMovieDesc,
       nextUp: nextSuggestedItem
         ? {
             label: 'Coming up next',

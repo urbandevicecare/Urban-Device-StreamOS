@@ -317,6 +317,93 @@ export function rankTitlesByTaste<T extends ScorableTitle>(items: T[], profile: 
   return balanceAnimeProviders(sorted, profile.donghuaAffinity)
 }
 
+const GENERIC_DETAIL_GENRES = new Set([
+  'iptv',
+  'viu',
+  'skycast',
+  'series',
+  'movie',
+  'movies',
+  'vod',
+  'live',
+  'hd',
+  'fhd',
+  'uhd',
+  '4k',
+  'uk',
+  'us',
+  'en',
+  'eng',
+  'viu movies',
+  'viu series',
+  'private iptv',
+  'my iptv',
+])
+
+function extractGenreTokens(item: Pick<TitleItem, 'genres' | 'badge'>): Set<string> {
+  const tokens = new Set<string>()
+  const add = (raw?: string) => {
+    if (!raw) return
+    for (const part of raw.split(/[,•|/\-&]/)) {
+      const tok = part.trim().toLowerCase()
+      if (tok.length >= 2 && !GENERIC_DETAIL_GENRES.has(tok)) {
+        tokens.add(tok)
+      }
+    }
+  }
+  for (const g of item.genres ?? []) add(g)
+  add(item.badge)
+  return tokens
+}
+
+/**
+ * Ranks "More Like This" candidates for a target title by combining structural similarity
+ * (shared meaningful genres, format, origin, optional Trakt server priority) with the
+ * homepage user-taste scoring algorithm (`computePersonalTasteBonus` + `scoreTitleForTaste`).
+ */
+export function rankSimilarDetailTitles<T extends ScorableTitle>(
+  target: ScorableTitle,
+  candidates: readonly T[],
+  profile?: TasteProfile | null,
+  pinnedPriorityIds: readonly string[] = [],
+): T[] {
+  if (candidates.length <= 1) return [...candidates]
+  const targetTokens = extractGenreTokens(target)
+  const pinnedRank = new Map<string, number>()
+  pinnedPriorityIds.forEach((id, idx) => pinnedRank.set(id, idx))
+
+  const scored = candidates.map((cand) => {
+    let score = 0
+    const pinIdx = pinnedRank.get(cand.id)
+    if (pinIdx !== undefined) {
+      score += 400 - pinIdx * 12
+    }
+    const candTokens = extractGenreTokens(cand)
+    let genreOverlap = 0
+    for (const tok of candTokens) {
+      if (targetTokens.has(tok)) genreOverlap += 1
+    }
+    score += genreOverlap * 95
+    if (target.format && cand.format === target.format) score += 45
+    if (target.origin && cand.origin === target.origin) score += 40
+    else if (target.origin === 'anime' && cand.origin !== 'anime') score -= 60
+
+    if (profile) {
+      score += computePersonalTasteBonus(cand, profile) * 0.45
+      score += scoreTitleForTaste(cand, profile) * 4
+    } else if (typeof cand.trendingScore === 'number' && cand.trendingScore > 0) {
+      score += Math.min(25, cand.trendingScore * 0.16)
+    }
+    return { cand, score }
+  })
+
+  scored.sort((a, b) => b.score - a.score)
+  return balanceAnimeProviders(
+    scored.map((s) => s.cand),
+    profile?.donghuaAffinity,
+  )
+}
+
 export function rankChannelsByPopularityAndTaste(channels: ChannelItem[], profile: TasteProfile): ChannelItem[] {
   return [...channels].sort((a, b) => {
     const aWatched = profile.topChannels.indexOf(a.id)

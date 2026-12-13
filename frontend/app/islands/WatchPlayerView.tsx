@@ -4,7 +4,12 @@ import type { Episode } from '../data/catalog'
 import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
-import { resolveLiveHudMetadata, resolveVodHudMetadata, type EpisodeMetaResponseDTO } from '../data/playerMeta'
+import {
+  isPlaceholderDescription,
+  resolveLiveHudMetadata,
+  resolveVodHudMetadata,
+  type EpisodeMetaResponseDTO,
+} from '../data/playerMeta'
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
@@ -705,22 +710,26 @@ export default function WatchPlayerView({
   useEffect(() => {
     setSkipIntervals([])
     setFetchedEpMeta(null)
-    if (isLive || !mediaItem || mediaItem.format === 'movie') return
+    if (isLive || !mediaItem) return
+    const isMovieMissingDesc = mediaItem.format === 'movie'
+    if (isMovieMissingDesc && !isPlaceholderDescription(mediaItem.desc)) return
     let cancelled = false
-    void ApiClient.getAnimeSkipTimes({
-      mediaId: mediaItem.id,
-      title: mediaItem.title,
-      format: mediaItem.format,
-      origin: mediaItem.origin,
-      season: activeSeasonNum,
-      episode: activeEpNum,
-    })
-      .then((res) => {
-        if (!cancelled && res?.ok && Array.isArray(res.intervals)) {
-          setSkipIntervals(res.intervals)
-        }
+    if (!isMovieMissingDesc) {
+      void ApiClient.getAnimeSkipTimes({
+        mediaId: mediaItem.id,
+        title: mediaItem.title,
+        format: mediaItem.format,
+        origin: mediaItem.origin,
+        season: activeSeasonNum,
+        episode: activeEpNum,
       })
-      .catch(() => {})
+        .then((res) => {
+          if (!cancelled && res?.ok && Array.isArray(res.intervals)) {
+            setSkipIntervals(res.intervals)
+          }
+        })
+        .catch(() => {})
+    }
     void ApiClient.getEpisodeMetadata({
       mediaId: mediaItem.id,
       title: mediaItem.title,
@@ -738,7 +747,7 @@ export default function WatchPlayerView({
     return () => {
       cancelled = true
     }
-  }, [isLive, mediaItem?.id, mediaItem?.title, mediaItem?.format, mediaItem?.origin, activeSeasonNum, activeEpNum])
+  }, [isLive, mediaItem?.id, mediaItem?.title, mediaItem?.format, mediaItem?.origin, mediaItem?.desc, activeSeasonNum, activeEpNum])
 
   const prevChannel =
     isLive && playableChannels.length > 1 && curChannelIdx >= 0

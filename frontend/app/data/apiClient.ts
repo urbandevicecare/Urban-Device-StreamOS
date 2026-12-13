@@ -35,6 +35,7 @@ export interface PrivateIPTVItemDTO {
   groupTitle: string
   logoUrl: string
   backdrop?: string
+  description?: string
   streamUrl: string
   sourceType: 'hls' | 'direct_url' | 'video'
   kind: 'live' | 'vod'
@@ -996,6 +997,7 @@ export const ApiClient = {
       episode?: {
         episodeTitle?: string
         episodeOverview?: string
+        showOverview?: string
         stillUrl?: string
         airDate?: string
         nextSeason?: number

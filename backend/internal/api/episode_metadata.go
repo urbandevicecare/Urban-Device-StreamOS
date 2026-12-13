@@ -63,12 +63,20 @@ func (s *Server) resolveMediaRefs(
 		}
 	}
 
+	searchTitle, parsedYear := metadata.CleanSearchTitleAndYear(refs.Title)
+	if searchTitle == "" {
+		searchTitle = refs.Title
+	}
+	if refs.Year <= 0 && parsedYear > 0 {
+		refs.Year = parsedYear
+	}
+
 	// For season 1, DB mal_id applies directly; for sequel seasons (S2+), resolve the season-specific MAL ID
 	// so AniSkip queries the right season cour rather than Season 1.
 	refs.MALID = dbSeasonMAL
-	if wantMAL && refs.Title != "" && s.AnimeEngine != nil && (refs.MALID <= 0 || seasonNum > 1) && (refs.Origin == "" || refs.Origin == "anime") {
+	if wantMAL && searchTitle != "" && s.AnimeEngine != nil && (refs.MALID <= 0 || seasonNum > 1) && (refs.Origin == "" || refs.Origin == "anime") {
 		lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		resolvedMAL := s.AnimeEngine.ResolveAniListMALID(lookupCtx, refs.Title, max(1, seasonNum))
+		resolvedMAL := s.AnimeEngine.ResolveAniListMALID(lookupCtx, searchTitle, max(1, seasonNum))
 		cancel()
 		if resolvedMAL > 0 {
 			refs.MALID = resolvedMAL
@@ -79,10 +87,10 @@ func (s *Server) resolveMediaRefs(
 	}
 
 	traktClientID, _, _ := s.GetTraktCreds()
-	if (wantTMDB || refs.TraktID <= 0) && refs.TMDBID <= 0 && refs.Title != "" {
+	if (wantTMDB || refs.TraktID <= 0) && refs.TMDBID <= 0 && searchTitle != "" {
 		if traktClientID != "" {
 			tCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			if ids, err := metadata.ResolveTraktMediaByTitle(tCtx, traktClientID, refs.Format, refs.Title, refs.Year); err == nil && ids != nil {
+			if ids, err := metadata.ResolveTraktMediaByTitle(tCtx, traktClientID, refs.Format, searchTitle, refs.Year); err == nil && ids != nil {
 				if refs.TraktID <= 0 && ids.Trakt > 0 {
 					refs.TraktID = ids.Trakt
 				}
@@ -94,7 +102,7 @@ func (s *Server) resolveMediaRefs(
 		}
 		if refs.TMDBID <= 0 && strings.TrimSpace(s.Cfg.TMDBAPIKey) != "" {
 			mCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-			if id, err := metadata.ResolveTMDBID(mCtx, s.Cfg.TMDBAPIKey, refs.Format, refs.Title, refs.Year); err == nil && id > 0 {
+			if id, err := metadata.ResolveTMDBID(mCtx, s.Cfg.TMDBAPIKey, refs.Format, searchTitle, refs.Year); err == nil && id > 0 {
 				refs.TMDBID = id
 			}
 			cancel()
@@ -110,6 +118,59 @@ func (s *Server) resolveMediaRefs(
 	}
 
 	return refs
+}
+
+// resolveVodOverview fetches movie or show-level synopsis & artwork from TMDB/Trakt with cache.
+func (s *Server) resolveVodOverview(ctx context.Context, refs resolvedMediaRefs) (string, string, int) {
+	if refs.TMDBID <= 0 && refs.TraktID <= 0 {
+		refs = s.resolveMediaRefs(ctx, refs.MediaID, refs.Title, refs.Format, refs.Origin, 1, false, true)
+	}
+	cleanTitle, parsedYear := metadata.CleanSearchTitleAndYear(refs.Title)
+	cacheKey := fmt.Sprintf("vod:overview:v1:%s:%s:t%d:m%d", refs.Format, metadata.NormalizeTitle(cleanTitle), refs.TraktID, refs.TMDBID)
+	type cachedOverview struct {
+		Overview string `json:"overview"`
+		StillURL string `json:"stillUrl,omitempty"`
+		Year     int    `json:"year,omitempty"`
+	}
+	if s.Cache != nil {
+		if raw, ok := s.Cache.Get(ctx, cacheKey); ok && raw != "" {
+			var c cachedOverview
+			if json.Unmarshal([]byte(raw), &c) == nil && (c.Overview != "" || c.Year > 0) {
+				return c.Overview, c.StillURL, c.Year
+			}
+		}
+	}
+
+	var overview, stillURL string
+	year := parsedYear
+	if refs.TMDBID > 0 && strings.TrimSpace(s.Cfg.TMDBAPIKey) != "" {
+		tCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		if _, backdrop, ov, err := metadata.FetchTMDBArtworkByID(tCtx, s.Cfg.TMDBAPIKey, refs.Format, refs.TMDBID); err == nil {
+			overview = strings.TrimSpace(ov)
+			stillURL = strings.TrimSpace(backdrop)
+		}
+		cancel()
+	}
+	if overview == "" && refs.TraktID > 0 {
+		traktClientID, _, _ := s.GetTraktCreds()
+		if traktClientID != "" {
+			tCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			if ov, tYear, err := metadata.FetchTraktMediaOverview(tCtx, traktClientID, refs.Format, refs.TraktID); err == nil {
+				overview = strings.TrimSpace(ov)
+				if year <= 0 && tYear > 0 {
+					year = tYear
+				}
+			}
+			cancel()
+		}
+	}
+
+	if s.Cache != nil && (overview != "" || year > 0) {
+		if b, err := json.Marshal(cachedOverview{Overview: overview, StillURL: stillURL, Year: year}); err == nil {
+			s.Cache.Set(ctx, cacheKey, string(b), 12*time.Hour)
+		}
+	}
+	return overview, stillURL, year
 }
 
 // HandleMediaEpisodeInfo serves fresh per-episode descriptions, still thumbnails, and next-episode titles
@@ -154,7 +215,16 @@ func (s *Server) HandleMediaEpisodeInfo(w http.ResponseWriter, r *http.Request) 
 	}
 
 	var result metadata.EpisodeMetadataResult
-	if refs.Format != "movie" {
+	cleanTitle, _ := metadata.CleanSearchTitleAndYear(refs.Title)
+	if cleanTitle == "" {
+		cleanTitle = refs.Title
+	}
+	if refs.Format == "movie" {
+		ov, stillURL, _ := s.resolveVodOverview(r.Context(), refs)
+		result.EpisodeTitle = cleanTitle
+		result.EpisodeOverview = ov
+		result.StillURL = stillURL
+	} else {
 		if refs.TMDBID > 0 && strings.TrimSpace(s.Cfg.TMDBAPIKey) != "" {
 			seasonCacheKey := fmt.Sprintf("episode:tmdb:season:v1:%d:s%d", refs.TMDBID, seasonNum)
 			var seasonMap map[int]metadata.EpisodeMetadataResult
@@ -204,9 +274,9 @@ func (s *Server) HandleMediaEpisodeInfo(w http.ResponseWriter, r *http.Request) 
 			cancel()
 		}
 
-		if result.EpisodeOverview == "" && (refs.TVMazeID > 0 || refs.Title != "") {
+		if result.EpisodeOverview == "" && (refs.TVMazeID > 0 || cleanTitle != "") {
 			ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
-			if ep, resolvedMazeID, err := metadata.FetchTVMazeEpisodeDetails(ctx, refs.TVMazeID, refs.Title, seasonNum, epNum); err == nil && ep != nil {
+			if ep, resolvedMazeID, err := metadata.FetchTVMazeEpisodeDetails(ctx, refs.TVMazeID, cleanTitle, seasonNum, epNum); err == nil && ep != nil {
 				if result.EpisodeTitle == "" {
 					result.EpisodeTitle = ep.EpisodeTitle
 				}
@@ -241,11 +311,15 @@ func (s *Server) HandleMediaEpisodeInfo(w http.ResponseWriter, r *http.Request) 
 			}
 			cancel()
 		}
+
+		if ov, _, _ := s.resolveVodOverview(r.Context(), refs); ov != "" {
+			result.ShowOverview = ov
+		}
 	}
 
 	if s.Cache != nil {
 		ttl := 15 * time.Minute
-		if result.EpisodeOverview != "" || result.EpisodeTitle != "" {
+		if result.EpisodeOverview != "" || result.EpisodeTitle != "" || result.ShowOverview != "" {
 			ttl = 12 * time.Hour
 		}
 		if b, err := json.Marshal(result); err == nil {

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -669,10 +670,23 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		if !resolved && ok && claims.UserID != "" && (strings.HasPrefix(id, "viu_") || strings.HasPrefix(id, "iptv_")) {
 			allowDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
-			if privItem, privSeasons, pOk := s.loadPrivateCatalogDetail(r.Context(), claims.UserID, id, allowDirect); pOk {
+			if privItem, privSeasons, privPool, tmdbHint, pOk := s.loadPrivateCatalogDetail(r.Context(), claims.UserID, id, allowDirect); pOk {
 				resp := map[string]any{"ok": true, "item": privItem}
 				if len(privSeasons) > 0 {
 					resp["seasons"] = privSeasons
+				}
+				allActive := s.loadActiveCatalogItemsForFranchise(r.Context())
+				relMovies, mergedRelated, nextEp := s.buildPersonalizedDetailRelations(
+					r.Context(), claims.UserID, privItem, 0, tmdbHint, map[string]bool{privItem.ID: true}, nil, append(privPool, allActive...),
+				)
+				if len(relMovies) > 0 {
+					resp["relatedMovies"] = relMovies
+				}
+				if len(mergedRelated) > 0 {
+					resp["relatedItems"] = mergedRelated
+				}
+				if nextEp != nil {
+					resp["nextEpisode"] = nextEp
 				}
 				auth.WriteJSON(w, http.StatusOK, resp)
 				return
@@ -736,32 +750,42 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		it.Sources = filteredSources
 	}
 
-	allActive := s.loadActiveCatalogItemsForFranchise(r.Context())
-	relatedMovies, sisterTitles := BuildFranchiseRelations(it, seasonMemberIDs, allActive)
-	if len(relatedMovies) > 0 {
-		resp["relatedMovies"] = relatedMovies
-	}
-
-	traktRelated, nextEp := s.fetchCachedDetailTraktExtras(r.Context(), it.ID, it.Format, traktID)
-	var mergedRelated []MediaItemDTO
-	seenRelated := map[string]bool{it.ID: true}
-	for _, st := range sisterTitles {
-		if !seenRelated[st.ID] && !seasonMemberIDs[st.ID] {
-			seenRelated[st.ID] = true
-			mergedRelated = append(mergedRelated, st)
-			if len(mergedRelated) >= 12 {
-				break
+	if strings.TrimSpace(it.Desc) == "" {
+		if ov, still, ovYear := s.resolveVodOverview(r.Context(), resolvedMediaRefs{
+			MediaID: it.ID,
+			Title:   it.Title,
+			Format:  it.Format,
+			Origin:  it.Origin,
+			Year:    it.Year,
+			TraktID: traktID,
+		}); ov != "" {
+			it.Desc = ov
+			if strings.TrimSpace(it.Backdrop) == "" && still != "" {
+				it.Backdrop = still
+			}
+			if it.Year <= 0 && ovYear > 0 {
+				it.Year = ovYear
+			}
+			if s.Pool != nil {
+				_, _ = s.Pool.Exec(r.Context(), `UPDATE media_items SET description = $2 WHERE id = $1 AND COALESCE(description, '') = ''`, it.ID, ov)
 			}
 		}
 	}
-	for _, tr := range traktRelated {
-		if len(mergedRelated) >= 12 {
-			break
-		}
-		if !seenRelated[tr.ID] && !seasonMemberIDs[tr.ID] {
-			seenRelated[tr.ID] = true
-			mergedRelated = append(mergedRelated, tr)
-		}
+
+	allActive := s.loadActiveCatalogItemsForFranchise(r.Context())
+	relatedMovies, sisterTitles := BuildFranchiseRelations(it, seasonMemberIDs, allActive)
+	userID := ""
+	if ok {
+		userID = claims.UserID
+	}
+	relMovies, mergedRelated, nextEp := s.buildPersonalizedDetailRelations(
+		r.Context(), userID, it, traktID, 0, seasonMemberIDs, sisterTitles, allActive,
+	)
+	if len(relatedMovies) == 0 && len(relMovies) > 0 {
+		relatedMovies = relMovies
+	}
+	if len(relatedMovies) > 0 {
+		resp["relatedMovies"] = relatedMovies
 	}
 	if len(mergedRelated) > 0 {
 		resp["relatedItems"] = mergedRelated
@@ -1218,6 +1242,425 @@ func (s *Server) HandleListsToggle(w http.ResponseWriter, r *http.Request) {
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "added": !exists, "myList": myList, "favorites": favorites})
 }
 
+type userTasteSignals struct {
+	GenreWeights   map[string]int
+	TopGenres      []string
+	TraktSet       map[string]bool
+	TraktRecSet    map[string]bool
+	CompletedSet   map[string]bool
+	DismissedSet   map[string]bool
+	LikedGenres    map[string]bool
+	DislikedGenres map[string]bool
+}
+
+var genericDetailGenreStopwords = map[string]bool{
+	"iptv": true, "viu": true, "skycast": true, "series": true, "movie": true, "movies": true,
+	"vod": true, "live": true, "hd": true, "fhd": true, "uhd": true, "4k": true,
+	"uk": true, "us": true, "usa": true, "en": true, "eng": true, "all": true,
+	"private iptv": true, "viu movies": true, "viu series": true, "my iptv": true,
+}
+
+func extractMeaningfulGenreTokens(genres []string, badge string) map[string]bool {
+	tokens := make(map[string]bool)
+	addRaw := func(raw string) {
+		for _, part := range strings.FieldsFunc(raw, func(r rune) bool {
+			return r == ',' || r == '•' || r == '|' || r == '/' || r == '&' || r == '-'
+		}) {
+			t := strings.ToLower(strings.TrimSpace(part))
+			if len(t) < 2 || genericDetailGenreStopwords[t] {
+				continue
+			}
+			tokens[t] = true
+		}
+	}
+	for _, g := range genres {
+		addRaw(g)
+	}
+	if badge != "" {
+		addRaw(badge)
+	}
+	return tokens
+}
+
+func (s *Server) loadUserTasteSignals(ctx context.Context, userID string) userTasteSignals {
+	sig := userTasteSignals{
+		GenreWeights:   make(map[string]int),
+		TraktSet:       make(map[string]bool),
+		TraktRecSet:    make(map[string]bool),
+		CompletedSet:   make(map[string]bool),
+		DismissedSet:   make(map[string]bool),
+		LikedGenres:    make(map[string]bool),
+		DislikedGenres: make(map[string]bool),
+	}
+	if strings.TrimSpace(userID) == "" || s.Pool == nil {
+		return sig
+	}
+
+	if rows, err := s.Pool.Query(ctx, `
+		SELECT m.genres, h.watch_count
+		FROM watch_history h
+		JOIN media_items m ON m.id = h.media_item_id
+		WHERE h.user_id::text = $1
+	`, userID); err == nil {
+		for rows.Next() {
+			var gs []string
+			var wc int
+			if rows.Scan(&gs, &wc) == nil {
+				for _, g := range gs {
+					for tok := range extractMeaningfulGenreTokens([]string{g}, "") {
+						sig.GenreWeights[tok] += max(1, wc)
+					}
+					sig.GenreWeights[g] += max(1, wc)
+				}
+			}
+		}
+		rows.Close()
+	}
+
+	if listRows, lErr := s.Pool.Query(ctx, `
+		SELECT m.genres
+		FROM user_lists l
+		JOIN media_items m ON m.id = l.media_item_id
+		WHERE l.user_id::text = $1
+	`, userID); lErr == nil {
+		for listRows.Next() {
+			var gs []string
+			if listRows.Scan(&gs) == nil {
+				for _, g := range gs {
+					sig.GenreWeights[g] += 2
+					for tok := range extractMeaningfulGenreTokens([]string{g}, "") {
+						sig.GenreWeights[tok] += 2
+					}
+				}
+			}
+		}
+		listRows.Close()
+	}
+
+	traktID, _, _ := s.GetTraktCreds()
+	var traktUser string
+	_ = s.Pool.QueryRow(ctx, `SELECT COALESCE(trakt_username, '') FROM users WHERE id::text = $1`, userID).Scan(&traktUser)
+	if traktID != "" {
+		if accessTok, _, connected := s.getUserTraktToken(ctx, userID); connected {
+			recsNorm, wlNorm := s.fetchCachedTraktPersonalSignals(ctx, traktID, accessTok, userID)
+			for k := range recsNorm {
+				sig.TraktRecSet[k] = true
+			}
+			for k := range wlNorm {
+				sig.TraktSet[k] = true
+			}
+		} else if traktUser != "" {
+			for _, t := range s.fetchCachedTraktPublicWatchlist(ctx, traktID, traktUser) {
+				sig.TraktSet[t] = true
+			}
+		}
+	}
+
+	if compRows, cErr := s.Pool.Query(ctx, `
+		SELECT media_item_id FROM watch_history WHERE user_id::text = $1 AND completed = TRUE
+	`, userID); cErr == nil {
+		for compRows.Next() {
+			var mid string
+			if compRows.Scan(&mid) == nil {
+				sig.CompletedSet[mid] = true
+			}
+		}
+		compRows.Close()
+	}
+
+	if disRows, dErr := s.Pool.Query(ctx, `
+		SELECT media_item_id FROM user_dismissed_recs WHERE user_id::text = $1
+	`, userID); dErr == nil {
+		for disRows.Next() {
+			var mid string
+			if disRows.Scan(&mid) == nil {
+				sig.DismissedSet[mid] = true
+			}
+		}
+		disRows.Close()
+	}
+
+	if ratRows, rErr := s.Pool.Query(ctx, `
+		SELECT r.rating, m.genres
+		FROM user_ratings r
+		JOIN media_items m ON m.id = r.media_item_id
+		WHERE r.user_id::text = $1
+	`, userID); rErr == nil {
+		for ratRows.Next() {
+			var rating int
+			var gs []string
+			if ratRows.Scan(&rating, &gs) == nil {
+				for _, g := range gs {
+					if rating >= 8 {
+						sig.LikedGenres[g] = true
+						sig.LikedGenres[strings.ToLower(strings.TrimSpace(g))] = true
+					} else if rating <= 4 {
+						sig.DislikedGenres[g] = true
+						sig.DislikedGenres[strings.ToLower(strings.TrimSpace(g))] = true
+					}
+				}
+			}
+		}
+		ratRows.Close()
+	}
+
+	for g := range sig.GenreWeights {
+		if len(sig.TopGenres) >= 4 {
+			break
+		}
+		sig.TopGenres = append(sig.TopGenres, g)
+	}
+	return sig
+}
+
+func scorePersonalCandidateBonus(it MediaItemDTO, sig userTasteSignals) float64 {
+	bonus := 0.0
+	seenTokens := make(map[string]bool)
+	for _, g := range it.Genres {
+		if w := sig.GenreWeights[g]; w > 0 {
+			bonus += float64(w) * 4.0
+		}
+		for tok := range extractMeaningfulGenreTokens([]string{g}, "") {
+			if !seenTokens[tok] {
+				seenTokens[tok] = true
+				if w := sig.GenreWeights[tok]; w > 0 {
+					bonus += float64(w) * 3.0
+				}
+			}
+		}
+	}
+	likedHit, dislikedHit := false, false
+	for _, g := range it.Genres {
+		if sig.LikedGenres[g] || sig.LikedGenres[strings.ToLower(strings.TrimSpace(g))] {
+			likedHit = true
+		}
+		if sig.DislikedGenres[g] || sig.DislikedGenres[strings.ToLower(strings.TrimSpace(g))] {
+			dislikedHit = true
+		}
+	}
+	if likedHit {
+		bonus += 12.0
+	}
+	if dislikedHit {
+		bonus -= 6.0
+	}
+	for _, tag := range it.PriorityTags {
+		switch tag {
+		case "popular_today":
+			bonus += 18.0
+		case "latest_release":
+			bonus += 16.0
+		case "new_series":
+			bonus += 8.0
+		}
+	}
+	normTitle := db.NormalizeTitle(it.Title)
+	if cleanTitle, _ := metadata.CleanSearchTitleAndYear(it.Title); cleanTitle != "" {
+		normClean := metadata.NormalizeTitle(cleanTitle)
+		if sig.TraktRecSet[normClean] || sig.TraktRecSet[normTitle] {
+			bonus += 28.0
+		} else if sig.TraktSet[normClean] || sig.TraktSet[normTitle] {
+			bonus += 25.0
+		}
+	} else if sig.TraktRecSet[normTitle] {
+		bonus += 28.0
+	} else if sig.TraktSet[normTitle] {
+		bonus += 25.0
+	}
+	return bonus
+}
+
+// rankSimilarCandidates scores a pool of catalog/VOD items against a target item using
+// Trakt real-world relations, shared genres/format/origin, franchise ties, and user taste.
+func rankSimilarCandidates(
+	target MediaItemDTO,
+	seasonMemberIDs map[string]bool,
+	sisterIDs map[string]bool,
+	traktRankByNorm map[string]int,
+	pool []MediaItemDTO,
+	taste userTasteSignals,
+	limit int,
+) []MediaItemDTO {
+	if limit <= 0 {
+		limit = 12
+	}
+	targetGenres := extractMeaningfulGenreTokens(target.Genres, target.Badge)
+	targetClean, _ := metadata.CleanSearchTitleAndYear(target.Title)
+	targetNorm := metadata.NormalizeTitle(targetClean)
+	if targetNorm == "" {
+		targetNorm = metadata.NormalizeTitle(target.Title)
+	}
+
+	type scoredItem struct {
+		item  MediaItemDTO
+		score float64
+	}
+	dedup := make(map[string]bool, len(pool))
+	seenTitle := make(map[string]bool, len(pool))
+	if targetNorm != "" {
+		seenTitle[targetNorm] = true
+	}
+
+	scored := make([]scoredItem, 0, len(pool))
+	for _, cand := range pool {
+		if cand.ID == "" || cand.ID == target.ID || seasonMemberIDs[cand.ID] || dedup[cand.ID] {
+			continue
+		}
+		if taste.DismissedSet[cand.ID] || (cand.Format == "movie" && taste.CompletedSet[cand.ID]) {
+			continue
+		}
+		candClean, _ := metadata.CleanSearchTitleAndYear(cand.Title)
+		candNorm := metadata.NormalizeTitle(candClean)
+		if candNorm == "" {
+			candNorm = metadata.NormalizeTitle(cand.Title)
+		}
+		if candNorm != "" && seenTitle[candNorm] {
+			continue
+		}
+
+		score := 0.0
+		isSister := sisterIDs[cand.ID]
+		rankIdx, isTraktHit := traktRankByNorm[candNorm]
+		if isSister {
+			score += 220.0
+		}
+		if isTraktHit {
+			score += float64(150 - rankIdx*6)
+		}
+
+		candGenres := extractMeaningfulGenreTokens(cand.Genres, cand.Badge)
+		genreOverlap := 0
+		for tok := range candGenres {
+			if targetGenres[tok] {
+				genreOverlap++
+			}
+		}
+		score += float64(genreOverlap) * 28.0
+
+		sameFormat := target.Format != "" && cand.Format == target.Format
+		sameOrigin := target.Origin != "" && cand.Origin == target.Origin
+		hasDirectSignal := isSister || isTraktHit || genreOverlap > 0 || (len(targetGenres) == 0 && sameFormat && sameOrigin)
+		if !hasDirectSignal {
+			continue
+		}
+
+		if sameOrigin {
+			score += 18.0
+		} else if target.Origin == "anime" && cand.Origin != "anime" {
+			score -= 30.0
+		}
+		if sameFormat {
+			score += 20.0
+		}
+
+		if tasteBoost := scorePersonalCandidateBonus(cand, taste); tasteBoost != 0 {
+			score += minFloat(tasteBoost, 110.0)
+		}
+		if cand.TrendingScore > 0 {
+			score += minFloat(cand.TrendingScore*0.08, 16.0)
+		}
+		if score <= 10.0 {
+			continue
+		}
+		dedup[cand.ID] = true
+		if candNorm != "" {
+			seenTitle[candNorm] = true
+		}
+		scored = append(scored, scoredItem{item: cand, score: score})
+	}
+
+	sort.SliceStable(scored, func(i, j int) bool {
+		return scored[i].score > scored[j].score
+	})
+	if len(scored) > limit {
+		scored = scored[:limit]
+	}
+	out := make([]MediaItemDTO, len(scored))
+	for i, s := range scored {
+		out[i] = s.item
+	}
+	return out
+}
+
+func minFloat(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func (s *Server) buildPersonalizedDetailRelations(
+	ctx context.Context,
+	userID string,
+	it MediaItemDTO,
+	traktID int,
+	tmdbID int,
+	seasonMemberIDs map[string]bool,
+	sisterTitles []MediaItemDTO,
+	candidatePool []MediaItemDTO,
+) ([]MediaItemDTO, []MediaItemDTO, *metadata.TraktNextEpisode) {
+	refs := resolvedMediaRefs{
+		MediaID: it.ID,
+		Title:   it.Title,
+		Format:  it.Format,
+		Origin:  it.Origin,
+		Year:    it.Year,
+		TraktID: traktID,
+		TMDBID:  tmdbID,
+	}
+	if refs.TraktID <= 0 {
+		refs = s.resolveMediaRefs(ctx, it.ID, it.Title, it.Format, it.Origin, 1, false, true)
+	}
+
+	var nextEp *metadata.TraktNextEpisode
+	traktRankByNorm := make(map[string]int)
+	clientID, _, _ := s.GetTraktCreds()
+	if clientID != "" && refs.TraktID > 0 {
+		relCacheKey := fmt.Sprintf("trakt:related:v2:%s:%d", it.Format, refs.TraktID)
+		var refsList []metadata.TraktRef
+		var cached bool
+		if s.Cache != nil {
+			if raw, ok := s.Cache.Get(ctx, relCacheKey); ok && raw != "" {
+				if json.Unmarshal([]byte(raw), &refsList) == nil {
+					cached = true
+				}
+			}
+		}
+		if !cached {
+			tCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			if fetched, err := metadata.FetchTraktRelated(tCtx, clientID, it.Format, refs.TraktID); err == nil {
+				refsList = fetched
+				if s.Cache != nil {
+					if raw, mErr := json.Marshal(fetched); mErr == nil {
+						s.Cache.Set(ctx, relCacheKey, string(raw), 6*time.Hour)
+					}
+				}
+			}
+			cancel()
+		}
+		for idx, ref := range refsList {
+			if ref.NormTitle != "" {
+				traktRankByNorm[ref.NormTitle] = idx
+			}
+		}
+		if it.Format != "movie" {
+			_, nextEp = s.fetchCachedDetailTraktExtras(ctx, it.ID, it.Format, refs.TraktID)
+		}
+	}
+
+	sisterIDs := make(map[string]bool, len(sisterTitles))
+	combinedPool := make([]MediaItemDTO, 0, len(sisterTitles)+len(candidatePool))
+	for _, st := range sisterTitles {
+		sisterIDs[st.ID] = true
+		combinedPool = append(combinedPool, st)
+	}
+	combinedPool = append(combinedPool, candidatePool...)
+
+	taste := s.loadUserTasteSignals(ctx, userID)
+	ranked := rankSimilarCandidates(it, seasonMemberIDs, sisterIDs, traktRankByNorm, combinedPool, taste, 12)
+	return nil, ranked, nextEp
+}
+
 func (s *Server) HandleRecommendations(w http.ResponseWriter, r *http.Request) {
 	items, err := s.queryCatalog(r.Context(), "", "", "", true)
 	if err != nil {
@@ -1226,151 +1669,21 @@ func (s *Server) HandleRecommendations(w http.ResponseWriter, r *http.Request) {
 	}
 	topGenres := []string{}
 	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
-		genreWeights := make(map[string]int)
-		rows, err := s.Pool.Query(r.Context(), `
-			SELECT m.genres, h.watch_count
-			FROM watch_history h
-			JOIN media_items m ON m.id = h.media_item_id
-			WHERE h.user_id::text = $1
-		`, claims.UserID)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var gs []string
-				var wc int
-				if err := rows.Scan(&gs, &wc); err == nil {
-					for _, g := range gs {
-						genreWeights[g] += max(1, wc)
-					}
-				}
-			}
-		}
-
-		// Boost with user's Trakt watchlist (public username cache) + OAuth personal recommendations/watchlist
-		traktID, _, _ := s.GetTraktCreds()
-		var traktUser string
-		_ = s.Pool.QueryRow(r.Context(), `SELECT trakt_username FROM users WHERE id::text = $1`, claims.UserID).Scan(&traktUser)
-		traktSet := make(map[string]bool)
-		traktRecSet := make(map[string]bool)
-		if traktID != "" {
-			if accessTok, _, connected := s.getUserTraktToken(r.Context(), claims.UserID); connected {
-				recsNorm, wlNorm := s.fetchCachedTraktPersonalSignals(r.Context(), traktID, accessTok, claims.UserID)
-				for k := range recsNorm {
-					traktRecSet[k] = true
-				}
-				for k := range wlNorm {
-					traktSet[k] = true
-				}
-			} else if traktUser != "" {
-				for _, t := range s.fetchCachedTraktPublicWatchlist(r.Context(), traktID, traktUser) {
-					traktSet[t] = true
-				}
-			}
-		}
-
-		// Exclude completed movies + dismissed recommendations, factor ratings & Trakt signals
-		completedSet := make(map[string]bool)
-		if compRows, cErr := s.Pool.Query(r.Context(), `
-			SELECT media_item_id FROM watch_history WHERE user_id::text = $1 AND completed = TRUE
-		`, claims.UserID); cErr == nil {
-			for compRows.Next() {
-				var mid string
-				if compRows.Scan(&mid) == nil {
-					completedSet[mid] = true
-				}
-			}
-			compRows.Close()
-		}
-
-		dismissedSet := make(map[string]bool)
-		if disRows, dErr := s.Pool.Query(r.Context(), `
-			SELECT media_item_id FROM user_dismissed_recs WHERE user_id::text = $1
-		`, claims.UserID); dErr == nil {
-			for disRows.Next() {
-				var mid string
-				if disRows.Scan(&mid) == nil {
-					dismissedSet[mid] = true
-				}
-			}
-			disRows.Close()
-		}
-
-		likedGenres := make(map[string]bool)
-		dislikedGenres := make(map[string]bool)
-		if ratRows, rErr := s.Pool.Query(r.Context(), `
-			SELECT r.rating, m.genres
-			FROM user_ratings r
-			JOIN media_items m ON m.id = r.media_item_id
-			WHERE r.user_id::text = $1
-		`, claims.UserID); rErr == nil {
-			for ratRows.Next() {
-				var rating int
-				var gs []string
-				if ratRows.Scan(&rating, &gs) == nil {
-					for _, g := range gs {
-						if rating >= 8 {
-							likedGenres[g] = true
-						} else if rating <= 4 {
-							dislikedGenres[g] = true
-						}
-					}
-				}
-			}
-			ratRows.Close()
-		}
+		taste := s.loadUserTasteSignals(r.Context(), claims.UserID)
+		topGenres = taste.TopGenres
 
 		filtered := make([]MediaItemDTO, 0, len(items))
 		for _, it := range items {
-			if (completedSet[it.ID] && it.Format == "movie") || dismissedSet[it.ID] {
+			if (taste.CompletedSet[it.ID] && it.Format == "movie") || taste.DismissedSet[it.ID] {
 				continue
 			}
-			bonus := 0.0
-			for _, g := range it.Genres {
-				bonus += float64(genreWeights[g]) * 4.0
-			}
-			likedHit, dislikedHit := false, false
-			for _, g := range it.Genres {
-				if likedGenres[g] {
-					likedHit = true
-				}
-				if dislikedGenres[g] {
-					dislikedHit = true
-				}
-			}
-			if likedHit {
-				bonus += 12.0
-			}
-			if dislikedHit {
-				bonus -= 6.0
-			}
-			for _, tag := range it.PriorityTags {
-				switch tag {
-				case "popular_today":
-					bonus += 18.0
-				case "latest_release":
-					bonus += 16.0
-				case "new_series":
-					bonus += 8.0
-				}
-			}
-			if traktRecSet[db.NormalizeTitle(it.Title)] {
-				bonus += 28.0
-			} else if traktSet[db.NormalizeTitle(it.Title)] {
-				bonus += 25.0
-			}
-			it.TrendingScore += bonus
+			it.TrendingScore += scorePersonalCandidateBonus(it, taste)
 			filtered = append(filtered, it)
 		}
 		items = filtered
 		for i := 1; i < len(items); i++ {
 			for j := i; j > 0 && items[j].TrendingScore > items[j-1].TrendingScore; j-- {
 				items[j], items[j-1] = items[j-1], items[j]
-			}
-		}
-		for g := range genreWeights {
-			topGenres = append(topGenres, g)
-			if len(topGenres) >= 4 {
-				break
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import {
   balanceAnimeProviders,
   computeTasteProfile,
   emptyWatchPrefs,
+  rankSimilarDetailTitles,
   rankTitlesByTaste,
   recordTitleWatch,
   resolveAdaptiveAnimeCadence,
@@ -160,4 +161,34 @@ test('smooth movie age decay allows top-trending matched 2022 hit to outrank wea
     signalStrength: 8,
   })
   assert.equal(ranked[0].id, 'mov_2022')
+})
+
+test('rankSimilarDetailTitles prioritizes matching genres, format, and learned taste', () => {
+  const target: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('viu_series_1', 'tmdb', 90),
+    provider: 'viu',
+    format: 'series',
+    origin: 'real',
+    genres: ['Thriller', 'Sci-Fi'],
+  }
+  const mismatch: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('doc_1', 'tmdb', 150, ['popular_today']),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Romance'],
+  }
+  const exactMatch: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('ser_match', 'tmdb', 110),
+    format: 'series',
+    origin: 'real',
+    genres: ['Sci-Fi', 'Thriller'],
+  }
+  const ranked = rankSimilarDetailTitles(target, [mismatch, exactMatch], {
+    topGenres: ['Sci-Fi'],
+    topChannels: [],
+    topLeagues: [],
+    preferredOrigin: 'real',
+    signalStrength: 8,
+  })
+  assert.equal(ranked[0].id, 'ser_match')
 })

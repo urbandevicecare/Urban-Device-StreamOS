@@ -377,7 +377,7 @@ export default function BrowseApp({
       duration: isSeries ? 'Series' : 'Movie',
       studio: v.provider === 'viu' ? 'Viu' : v.provider === 'xtream' ? 'SkyCast' : 'My IPTV',
       quality: has4kMirror ? '4K' : 'HD',
-      desc: `${cleanDisplayTitle(v.name)} — Private Library`,
+      desc: (v.description ?? '').trim(),
       poster: v.logoUrl || '',
       backdrop: v.backdrop || v.logoUrl || '',
       ambient: 'rgba(64, 112, 184, 0.28)',

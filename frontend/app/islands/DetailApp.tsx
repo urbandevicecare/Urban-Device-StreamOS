@@ -30,7 +30,12 @@ import {
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
-import { resolveVodHudMetadata, type EpisodeMetaResponseDTO } from '../data/playerMeta'
+import {
+  isPlaceholderDescription,
+  resolveVodHudMetadata,
+  type EpisodeMetaResponseDTO,
+} from '../data/playerMeta'
+import { computeTasteProfile, loadWatchPrefs, rankSimilarDetailTitles } from '../data/personalization'
 import {
   buildPreloadKey,
   consumePreloadedEpisode,
@@ -115,6 +120,10 @@ export default function DetailApp({
   const [skipIntervals, setSkipIntervals] = useState<SkipIntervalDTO[]>([])
   const [autoSkipEnabled, setAutoSkipEnabled] = useState<boolean>(() => loadAutoSkipPref())
   const [fetchedEpMeta, setFetchedEpMeta] = useState<EpisodeMetaResponseDTO | null>(null)
+  const [resolvedItemDesc, setResolvedItemDesc] = useState<string>(() =>
+    isPlaceholderDescription(item.desc) ? '' : (item.desc ?? ''),
+  )
+  const [rankedSuggestions, setRankedSuggestions] = useState<ApiMediaItem[]>(suggestions)
   const epMetaReqRef = useRef<string>('')
   const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const autoplayPendingRef = useRef<boolean>(false)
@@ -157,6 +166,13 @@ export default function DetailApp({
       }
     }
     setAmbient(item.ambient || 'rgba(88, 108, 148, 0.28)')
+    const prefs = loadWatchPrefs()
+    if (suggestions.length > 1) {
+      const localProfile = computeTasteProfile(suggestions, prefs, [], [], [])
+      setRankedSuggestions(rankSimilarDetailTitles(item, suggestions, localProfile))
+    } else {
+      setRankedSuggestions(suggestions)
+    }
     const localRec = getLocalShowRecord(item.id)
     if (localRec) {
       setShowProgressMap(mergeShowProgressMaps(localRec))
@@ -177,8 +193,14 @@ export default function DetailApp({
           ApiClient.getRating(item.id),
         ])
         if (listsRes.status === 'fulfilled' && listsRes.value) {
-          if (listsRes.value.myList) setInMyList(listsRes.value.myList.includes(item.id))
-          if (listsRes.value.favorites) setIsFavorite(listsRes.value.favorites.includes(item.id))
+          const myListIds = listsRes.value.myList ?? []
+          const favIds = listsRes.value.favorites ?? []
+          if (listsRes.value.myList) setInMyList(myListIds.includes(item.id))
+          if (listsRes.value.favorites) setIsFavorite(favIds.includes(item.id))
+          if (suggestions.length > 1) {
+            const enrichedProfile = computeTasteProfile(suggestions, prefs, [], myListIds, favIds)
+            setRankedSuggestions(rankSimilarDetailTitles(item, suggestions, enrichedProfile))
+          }
         }
         if (progRes.status === 'fulfilled' && progRes.value) {
           const mergedMap = mergeShowProgressMaps(getLocalShowRecord(item.id), progRes.value.episodes ?? [])
@@ -222,6 +244,38 @@ export default function DetailApp({
         .catch(() => {})
     }
   }, [item.id, item.ambient, item.provider, item.detailUrl])
+
+  useEffect(() => {
+    const cleanInitialDesc = isPlaceholderDescription(item.desc) ? '' : (item.desc ?? '')
+    setResolvedItemDesc(cleanInitialDesc)
+    if (cleanInitialDesc) return
+    let cancelled = false
+    void ApiClient.getEpisodeMetadata({
+      mediaId: item.id,
+      title: item.title,
+      format: item.format,
+      origin: item.origin,
+      season: 1,
+      episode: 1,
+    })
+      .then((res) => {
+        if (cancelled || !res?.ok || !res.episode) return
+        const candidateDesc =
+          item.format === 'movie'
+            ? res.episode.episodeOverview || res.episode.showOverview || ''
+            : res.episode.showOverview || ''
+        if (candidateDesc && !isPlaceholderDescription(candidateDesc)) {
+          setResolvedItemDesc(candidateDesc.trim())
+        }
+        if (item.format === 'movie') {
+          setFetchedEpMeta((prev) => prev ?? res.episode ?? null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [item.id, item.title, item.format, item.origin, item.desc])
 
   const loadSeasonGroupEpisodes = async (group: SeasonAccordionGroup) => {
     if (group.episodes.length > 0) return
@@ -443,8 +497,8 @@ export default function DetailApp({
       mirrors: undefined,
     })
 
+    const epReqKey = `${epMediaId}:${epSeason}:${epNum}`
     if (item.format !== 'movie') {
-      const epReqKey = `${epMediaId}:${epSeason}:${epNum}`
       epMetaReqRef.current = epReqKey
       void ApiClient.getAnimeSkipTimes({
         mediaId: epMediaId,
@@ -467,6 +521,22 @@ export default function DetailApp({
         origin: item.origin,
         season: epSeason,
         episode: epNum,
+      })
+        .then((res) => {
+          if (epMetaReqRef.current === epReqKey && res?.ok && res.episode) {
+            setFetchedEpMeta(res.episode)
+          }
+        })
+        .catch(() => {})
+    } else if (!resolvedItemDesc) {
+      epMetaReqRef.current = epReqKey
+      void ApiClient.getEpisodeMetadata({
+        mediaId: epMediaId,
+        title: epShowTitle,
+        format: item.format,
+        origin: item.origin,
+        season: 1,
+        episode: 1,
       })
         .then((res) => {
           if (epMetaReqRef.current === epReqKey && res?.ok && res.episode) {
@@ -775,10 +845,14 @@ export default function DetailApp({
   }
 
   const isPlayingInline = Boolean(playerState)
+  const effectiveItem = useMemo(
+    () => (resolvedItemDesc ? { ...item, desc: resolvedItemDesc } : item),
+    [item, resolvedItemDesc],
+  )
   const enrichedPlayerState = useMemo<ActivePlayerPayload | null>(() => {
     if (!playerState) return null
     const hud = resolveVodHudMetadata({
-      item,
+      item: effectiveItem,
       fallbackTitle: playerState.title,
       fallbackBackdrop: playerState.backdrop,
       season: activeEpSeason,
@@ -787,7 +861,7 @@ export default function DetailApp({
       nextEpisode: nextEp,
       fetchedEpisodeMeta: fetchedEpMeta,
       traktNextEpisode: nextEpisode,
-      nextSuggestedItem: nextSuggestion ?? relatedMovies[0] ?? suggestions[0] ?? null,
+      nextSuggestedItem: nextSuggestion ?? relatedMovies[0] ?? rankedSuggestions[0] ?? null,
     })
     return {
       ...playerState,
@@ -798,7 +872,7 @@ export default function DetailApp({
       description: hud.description,
       nextUp: hud.nextUp,
     }
-  }, [playerState, item, activeEpSeason, activeEpNum, activePlayEpMeta, nextEp, fetchedEpMeta, nextEpisode, nextSuggestion, relatedMovies, suggestions])
+  }, [playerState, effectiveItem, activeEpSeason, activeEpNum, activePlayEpMeta, nextEp, fetchedEpMeta, nextEpisode, nextSuggestion, relatedMovies, rankedSuggestions])
 
   return (
     <main class="detail-view" aria-label="Title details">
@@ -828,7 +902,7 @@ export default function DetailApp({
                 {item.title}
               </h1>
               <div class="hero-meta">{metaParts.join('  •  ')}</div>
-              <p class="detail-desc">{item.desc}</p>
+              {resolvedItemDesc && <p class="detail-desc">{resolvedItemDesc}</p>}
 
               <div class="detail-extra-meta">
                 <span>
@@ -1344,7 +1418,7 @@ export default function DetailApp({
           <h2 class="section-title">More Like This</h2>
         </div>
         <div class="suggestions-grid">
-          {suggestions.map((sug) => {
+          {rankedSuggestions.map((sug) => {
             const detailText = sug.episodesCount > 1 ? `${sug.episodesCount} Episodes` : sug.duration || sug.type
             return (
               <a

@@ -467,3 +467,72 @@ func TestSearchViuCatalogTriesMultipleEndpointsAndWrappedPayloads(t *testing.T) 
 		t.Fatalf("expected last hit mapped as viu_series_111, got %+v", hits[10])
 	}
 }
+
+func TestPrivateItemToMediaDTOPreservesUpstreamDescriptionWithoutPlaceholder(t *testing.T) {
+	withPlot := privateItemToMediaDTO(PrivateIPTVItemDTO{
+		ID:          "viu_movie_42",
+		Name:        "UK - Inside Out 2 (2024) [4K]",
+		GroupTitle:  "Animation",
+		Description: "Joy and Anxiety compete inside Riley's mind.",
+		Format:      "movie",
+		Provider:    "viu",
+	})
+	if withPlot.Title != "Inside Out 2" || withPlot.Year != 2024 {
+		t.Fatalf("expected cleaned title Inside Out 2 (2024), got %q (%d)", withPlot.Title, withPlot.Year)
+	}
+	if withPlot.Desc != "Joy and Anxiety compete inside Riley's mind." {
+		t.Fatalf("expected upstream description preserved, got %q", withPlot.Desc)
+	}
+
+	withoutPlot := privateItemToMediaDTO(PrivateIPTVItemDTO{
+		ID:       "iptv_vod_xt_7",
+		Name:     "Unknown Film",
+		Format:   "movie",
+		Provider: "xtream",
+	})
+	if strings.Contains(withoutPlot.Desc, "Private Library") {
+		t.Fatalf("expected no placeholder Private Library description, got %q", withoutPlot.Desc)
+	}
+}
+
+func TestRankSimilarCandidatesUsesTraktGenresAndTasteProfile(t *testing.T) {
+	target := MediaItemDTO{
+		ID:     "viu_movie_1",
+		Title:  "Spider-Man: Homecoming (2017)",
+		Format: "movie",
+		Origin: "real",
+		Genres: []string{"Action", "Sci-Fi"},
+		Badge:  "Superhero",
+	}
+	pool := []MediaItemDTO{
+		{ID: "doc_1", Title: "World Cooking Tour", Format: "series", Origin: "real", Genres: []string{"Documentary"}, TrendingScore: 90},
+		{ID: "trakt_hit", Title: "Doctor Strange", Format: "movie", Origin: "real", Genres: []string{"Action", "Fantasy"}},
+		{ID: "taste_hit", Title: "The Batman", Format: "movie", Origin: "real", Genres: []string{"Action", "Crime"}},
+		{ID: "dismissed_hit", Title: "Morbius", Format: "movie", Origin: "real", Genres: []string{"Action", "Sci-Fi"}},
+	}
+	taste := userTasteSignals{
+		GenreWeights: map[string]int{"action": 4, "crime": 5},
+		DismissedSet: map[string]bool{"dismissed_hit": true},
+		TraktRecSet:  map[string]bool{"doctor strange": true},
+	}
+	ranked := rankSimilarCandidates(
+		target,
+		map[string]bool{target.ID: true},
+		nil,
+		map[string]int{"doctor strange": 0},
+		pool,
+		taste,
+		12,
+	)
+	if len(ranked) < 2 {
+		t.Fatalf("expected at least 2 similar items, got %d", len(ranked))
+	}
+	if ranked[0].ID != "trakt_hit" {
+		t.Fatalf("expected Trakt-related item ranked first, got %q", ranked[0].ID)
+	}
+	for _, r := range ranked {
+		if r.ID == "dismissed_hit" || r.ID == "doc_1" {
+			t.Fatalf("did not expect dismissed or unrelated item %q in recommendations", r.ID)
+		}
+	}
+}

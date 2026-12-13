@@ -1332,3 +1332,31 @@ func FetchTraktSeasonEpisodes(ctx context.Context, clientID string, traktID, sea
 	}
 	return out, nil
 }
+
+// FetchTraktMediaOverview fetches the main movie or series overview and release year from Trakt.
+func FetchTraktMediaOverview(ctx context.Context, clientID, format string, traktID int) (string, int, error) {
+	if strings.TrimSpace(clientID) == "" || traktID <= 0 {
+		return "", 0, nil
+	}
+	seg := "shows"
+	if format == "movie" {
+		seg = "movies"
+	}
+	path := fmt.Sprintf("/%s/%d?extended=full", seg, traktID)
+	resp, err := traktRequest(ctx, http.MethodGet, path, clientID, "", nil)
+	if err != nil {
+		return "", 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", 0, fmt.Errorf("trakt summary status %d", resp.StatusCode)
+	}
+	var obj struct {
+		Overview string `json:"overview"`
+		Year     int    `json:"year"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&obj); err != nil {
+		return "", 0, err
+	}
+	return strings.TrimSpace(obj.Overview), obj.Year, nil
+}

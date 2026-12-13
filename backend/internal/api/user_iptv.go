@@ -18,6 +18,7 @@ import (
 
 	"streamflix-api/internal/auth"
 	"streamflix-api/internal/iptv"
+	"streamflix-api/internal/metadata"
 	"streamflix-api/internal/sportsengine"
 )
 
@@ -55,6 +56,7 @@ type PrivateIPTVItemDTO struct {
 	GroupTitle      string                 `json:"groupTitle"`
 	LogoURL         string                 `json:"logoUrl"`
 	Backdrop        string                 `json:"backdrop,omitempty"`
+	Description     string                 `json:"description,omitempty"`
 	StreamURL       string                 `json:"streamUrl"`
 	SourceType      string                 `json:"sourceType"`
 	Kind            string                 `json:"kind"` // "live" | "vod"
@@ -69,6 +71,15 @@ type PrivateIPTVItemDTO struct {
 	NowProgressPct  int                    `json:"nowProgressPct,omitempty"`
 	NextUp          string                 `json:"nextUp,omitempty"`
 	Mirrors         []PrivateIPTVMirrorDTO `json:"mirrors,omitempty"`
+}
+
+func firstNonEmptyString(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 var (
@@ -463,11 +474,17 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 		StreamIcon         string          `json:"stream_icon"`
 		IsAdult            json.RawMessage `json:"is_adult"`
 		ContainerExtension string          `json:"container_extension"`
+		Plot               string          `json:"plot"`
+		Description        string          `json:"description"`
+		Overview           string          `json:"overview"`
 	}
 	type rawSeriesRow struct {
-		Name     string          `json:"name"`
-		SeriesID json.RawMessage `json:"series_id"`
-		Cover    string          `json:"cover"`
+		Name        string          `json:"name"`
+		SeriesID    json.RawMessage `json:"series_id"`
+		Cover       string          `json:"cover"`
+		Plot        string          `json:"plot"`
+		Description string          `json:"description"`
+		Overview    string          `json:"overview"`
 	}
 
 	liveBuckets := make([][]PrivateIPTVItemDTO, len(selLiveCats))
@@ -549,16 +566,17 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 				}
 				streamURL := fmt.Sprintf("%s/movie/%s/%s/%d.%s", baseHost, url.PathEscape(u), url.PathEscape(p), sid, url.PathEscape(ext))
 				bucket = append(bucket, PrivateIPTVItemDTO{
-					ID:         fmt.Sprintf("iptv_vod_xt_%d", sid),
-					Name:       name,
-					GroupTitle: strings.TrimSpace(c.CategoryName),
-					LogoURL:    strings.TrimSpace(r.StreamIcon),
-					Backdrop:   strings.TrimSpace(r.StreamIcon),
-					StreamURL:  streamURL,
-					SourceType: sourceType,
-					Kind:       "vod",
-					Format:     "movie",
-					Provider:   "xtream",
+					ID:          fmt.Sprintf("iptv_vod_xt_%d", sid),
+					Name:        name,
+					GroupTitle:  strings.TrimSpace(c.CategoryName),
+					LogoURL:     strings.TrimSpace(r.StreamIcon),
+					Backdrop:    strings.TrimSpace(r.StreamIcon),
+					Description: firstNonEmptyString(r.Plot, r.Description, r.Overview),
+					StreamURL:   streamURL,
+					SourceType:  sourceType,
+					Kind:        "vod",
+					Format:      "movie",
+					Provider:    "xtream",
 				})
 			}
 			vodBuckets[idx] = bucket
@@ -593,16 +611,17 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 					group = "Series • " + group
 				}
 				bucket = append(bucket, PrivateIPTVItemDTO{
-					ID:         fmt.Sprintf("iptv_series_xt_%d", sid),
-					Name:       name,
-					GroupTitle: group,
-					LogoURL:    strings.TrimSpace(r.Cover),
-					Backdrop:   strings.TrimSpace(r.Cover),
-					StreamURL:  fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
-					SourceType: "direct_url",
-					Kind:       "vod",
-					Format:     "series",
-					Provider:   "xtream",
+					ID:          fmt.Sprintf("iptv_series_xt_%d", sid),
+					Name:        name,
+					GroupTitle:  group,
+					LogoURL:     strings.TrimSpace(r.Cover),
+					Backdrop:    strings.TrimSpace(r.Cover),
+					Description: firstNonEmptyString(r.Plot, r.Description, r.Overview),
+					StreamURL:   fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
+					SourceType:  "direct_url",
+					Kind:        "vod",
+					Format:      "series",
+					Provider:    "xtream",
 				})
 			}
 			seriesBuckets[idx] = bucket
@@ -735,12 +754,18 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 		CategoryID         string          `json:"category_id"`
 		IsAdult            json.RawMessage `json:"is_adult"`
 		ContainerExtension string          `json:"container_extension"`
+		Plot               string          `json:"plot"`
+		Description        string          `json:"description"`
+		Overview           string          `json:"overview"`
 	}
 	type rawSeriesRow struct {
-		Name       string          `json:"name"`
-		SeriesID   json.RawMessage `json:"series_id"`
-		Cover      string          `json:"cover"`
-		CategoryID string          `json:"category_id"`
+		Name        string          `json:"name"`
+		SeriesID    json.RawMessage `json:"series_id"`
+		Cover       string          `json:"cover"`
+		CategoryID  string          `json:"category_id"`
+		Plot        string          `json:"plot"`
+		Description string          `json:"description"`
+		Overview    string          `json:"overview"`
 	}
 
 	const maxFullBytes = 48 * 1024 * 1024
@@ -928,16 +953,17 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 		}
 		streamURL := fmt.Sprintf("%s/movie/%s/%s/%d.%s", baseHost, url.PathEscape(u), url.PathEscape(p), sid, url.PathEscape(ext))
 		allVod = append(allVod, PrivateIPTVItemDTO{
-			ID:         id,
-			Name:       name,
-			GroupTitle: group,
-			LogoURL:    strings.TrimSpace(r.StreamIcon),
-			Backdrop:   strings.TrimSpace(r.StreamIcon),
-			StreamURL:  streamURL,
-			SourceType: sourceType,
-			Kind:       "vod",
-			Format:     "movie",
-			Provider:   "xtream",
+			ID:          id,
+			Name:        name,
+			GroupTitle:  group,
+			LogoURL:     strings.TrimSpace(r.StreamIcon),
+			Backdrop:    strings.TrimSpace(r.StreamIcon),
+			Description: firstNonEmptyString(r.Plot, r.Description, r.Overview),
+			StreamURL:   streamURL,
+			SourceType:  sourceType,
+			Kind:        "vod",
+			Format:      "movie",
+			Provider:    "xtream",
 		})
 	}
 
@@ -960,16 +986,17 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 			group = "Series • " + group
 		}
 		allVod = append(allVod, PrivateIPTVItemDTO{
-			ID:         id,
-			Name:       name,
-			GroupTitle: group,
-			LogoURL:    strings.TrimSpace(r.Cover),
-			Backdrop:   strings.TrimSpace(r.Cover),
-			StreamURL:  fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
-			SourceType: "direct_url",
-			Kind:       "vod",
-			Format:     "series",
-			Provider:   "xtream",
+			ID:          id,
+			Name:        name,
+			GroupTitle:  group,
+			LogoURL:     strings.TrimSpace(r.Cover),
+			Backdrop:    strings.TrimSpace(r.Cover),
+			Description: firstNonEmptyString(r.Plot, r.Description, r.Overview),
+			StreamURL:   fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
+			SourceType:  "direct_url",
+			Kind:        "vod",
+			Format:      "series",
+			Provider:    "xtream",
 		})
 	}
 
@@ -2307,7 +2334,59 @@ func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItem
 	return nil
 }
 
-func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string, allowNativeDirect bool) (MediaItemDTO, []SeasonGroupDTO, bool) {
+func privateItemToMediaDTO(v PrivateIPTVItemDTO) MediaItemDTO {
+	isSeries := v.Format == "series" || strings.HasPrefix(v.ID, "viu_series_") || strings.HasPrefix(v.ID, "iptv_series_xt_")
+	format := "movie"
+	typeLabel := "Movie"
+	cat := "movies"
+	if isSeries {
+		format = "series"
+		typeLabel = "Series"
+		cat = "series"
+	}
+	studio := "Private IPTV"
+	if strings.EqualFold(v.Provider, "viu") {
+		studio = "Viu"
+	} else if strings.EqualFold(v.Provider, "xtream") {
+		studio = "SkyCast"
+	}
+	cleanTitle, year := metadata.CleanSearchTitleAndYear(v.Name)
+	if cleanTitle == "" {
+		cleanTitle = v.Name
+	}
+	if year <= 0 {
+		year = 2025
+	}
+	poster := v.LogoURL
+	backdrop := v.Backdrop
+	if backdrop == "" {
+		backdrop = poster
+	}
+	return MediaItemDTO{
+		ID:            v.ID,
+		Title:         cleanTitle,
+		Type:          typeLabel,
+		Category:      cat,
+		Format:        format,
+		Origin:        "real",
+		Provider:      "iptv",
+		Badge:         v.GroupTitle,
+		Genres:        []string{v.GroupTitle, typeLabel},
+		Rating:        "HD",
+		Year:          year,
+		SeasonsCount:  1,
+		EpisodesCount: 1,
+		Duration:      typeLabel,
+		Studio:        studio,
+		Quality:       "HD",
+		Desc:          strings.TrimSpace(v.Description),
+		Poster:        poster,
+		Backdrop:      backdrop,
+		Ambient:       "rgba(64, 112, 184, 0.28)",
+	}
+}
+
+func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string, allowNativeDirect bool) (MediaItemDTO, []SeasonGroupDTO, []MediaItemDTO, int, bool) {
 	_, allVod, _, _, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
 	var matched *PrivateIPTVItemDTO
 	if err == nil {
@@ -2370,17 +2449,13 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 	}
 
 	if matched == nil {
-		return MediaItemDTO{}, nil, false
+		return MediaItemDTO{}, nil, nil, 0, false
 	}
 
 	isSeries := matched.Format == "series" || strings.HasPrefix(matched.ID, "viu_series_") || strings.HasPrefix(matched.ID, "iptv_series_xt_")
 	format := "movie"
-	typeLabel := "Movie"
-	cat := "movies"
 	if isSeries {
 		format = "series"
-		typeLabel = "Series"
-		cat = "series"
 	}
 
 	sources := make([]MediaSourceDTO, 0, len(matched.Mirrors))
@@ -2416,6 +2491,8 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 	}
 
 	var seasons []SeasonGroupDTO
+	upstreamDesc := strings.TrimSpace(matched.Description)
+	var tmdbHint int
 	if isSeries {
 		if strings.HasPrefix(matched.ID, "viu_series_") {
 			code, _ := strconv.Atoi(strings.TrimPrefix(matched.ID, "viu_series_"))
@@ -2437,9 +2514,34 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 					infoURL := BuildXtreamPlayerAPIURL(baseHost, row.xUser, row.xPass, "get_series_info", "") + "&series_id=" + strconv.Itoa(sid)
 					if raw, xErr := fetchXtreamJSONBytes(ctx, infoURL, 8*1024*1024); xErr == nil {
 						var payload struct {
+							Info struct {
+								Name        string          `json:"name"`
+								Plot        string          `json:"plot"`
+								Description string          `json:"description"`
+								Overview    string          `json:"overview"`
+								Tmdb        json.RawMessage `json:"tmdb"`
+								TmdbID      json.RawMessage `json:"tmdb_id"`
+								Cover       string          `json:"cover"`
+							} `json:"info"`
 							Episodes map[string][]xtreamEpisodeRow `json:"episodes"`
 						}
-						if json.Unmarshal(raw, &payload) == nil && len(payload.Episodes) > 0 {
+						if json.Unmarshal(raw, &payload) == nil {
+							if pDesc := firstNonEmptyString(payload.Info.Plot, payload.Info.Description, payload.Info.Overview); pDesc != "" && upstreamDesc == "" {
+								upstreamDesc = pDesc
+							}
+							if tid := parseFlexInt(payload.Info.Tmdb); tid > 0 {
+								tmdbHint = tid
+							} else if tid := parseFlexInt(payload.Info.TmdbID); tid > 0 {
+								tmdbHint = tid
+							}
+							if strings.TrimSpace(payload.Info.Name) != "" && strings.HasPrefix(matched.Name, "SkyCast Series #") {
+								matched.Name = strings.TrimSpace(payload.Info.Name)
+							}
+							if strings.TrimSpace(payload.Info.Cover) != "" && matched.LogoURL == "" {
+								matched.LogoURL = strings.TrimSpace(payload.Info.Cover)
+							}
+						}
+						if len(payload.Episodes) > 0 {
 							keys := make([]int, 0, len(payload.Episodes))
 							for k := range payload.Episodes {
 								if n, nErr := strconv.Atoi(strings.TrimSpace(k)); nErr == nil && n > 0 {
@@ -2470,7 +2572,7 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 									if epTitle == "" {
 										epTitle = fmt.Sprintf("Episode %d", eNum)
 									}
-									epPlot := strings.TrimSpace(ep.Info.Plot)
+									epPlot := firstNonEmptyString(ep.Info.Plot, ep.Info.Overview, ep.Info.Description)
 									src := MediaSourceDTO{
 										ID:           fmt.Sprintf("%s_s%d_e%d", matched.ID, sNum, eNum),
 										MediaItemID:  matched.ID,
@@ -2510,6 +2612,40 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 				}
 			}
 		}
+	} else if strings.HasPrefix(matched.ID, "iptv_vod_xt_") {
+		vid, _ := strconv.Atoi(strings.TrimPrefix(matched.ID, "iptv_vod_xt_"))
+		if vid > 0 {
+			for _, row := range savedRows {
+				if strings.EqualFold(row.kind, "xtream") {
+					baseHost := normalizeXtreamBaseHost(row.xHost)
+					infoURL := BuildXtreamPlayerAPIURL(baseHost, row.xUser, row.xPass, "get_vod_info", "") + "&vod_id=" + strconv.Itoa(vid)
+					if raw, xErr := fetchXtreamJSONBytes(ctx, infoURL, 2*1024*1024); xErr == nil {
+						var payload struct {
+							Info struct {
+								Plot        string          `json:"plot"`
+								Description string          `json:"description"`
+								Overview    string          `json:"overview"`
+								TmdbID      json.RawMessage `json:"tmdb_id"`
+								MovieImage  string          `json:"movie_image"`
+								CoverBig    string          `json:"cover_big"`
+							} `json:"info"`
+						}
+						if json.Unmarshal(raw, &payload) == nil {
+							if pDesc := firstNonEmptyString(payload.Info.Plot, payload.Info.Description, payload.Info.Overview); pDesc != "" && upstreamDesc == "" {
+								upstreamDesc = pDesc
+							}
+							if tid := parseFlexInt(payload.Info.TmdbID); tid > 0 {
+								tmdbHint = tid
+							}
+							if bg := firstNonEmptyString(payload.Info.CoverBig, payload.Info.MovieImage); bg != "" && matched.Backdrop == "" {
+								matched.Backdrop = bg
+							}
+						}
+					}
+					break
+				}
+			}
+		}
 	}
 
 	epCount := len(sources)
@@ -2526,35 +2662,56 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 	} else if strings.EqualFold(matched.Provider, "xtream") {
 		studio = "SkyCast"
 	}
+	cleanDisplayName, year := metadata.CleanSearchTitleAndYear(matched.Name)
+	if cleanDisplayName == "" {
+		cleanDisplayName = matched.Name
+	}
+	if upstreamDesc == "" || tmdbHint <= 0 {
+		ov, still, ovYear := s.resolveVodOverview(ctx, resolvedMediaRefs{
+			MediaID: matched.ID,
+			Title:   matched.Name,
+			Format:  format,
+			Origin:  "real",
+			Year:    year,
+			TMDBID:  tmdbHint,
+		})
+		if upstreamDesc == "" && ov != "" {
+			upstreamDesc = ov
+		}
+		if matched.Backdrop == "" && still != "" {
+			matched.Backdrop = still
+		}
+		if year <= 0 && ovYear > 0 {
+			year = ovYear
+		}
+	}
+	if year <= 0 {
+		year = 2025
+	}
 	poster := matched.LogoURL
 	backdrop := matched.Backdrop
 	if backdrop == "" {
 		backdrop = poster
 	}
-	item := MediaItemDTO{
-		ID:            matched.ID,
-		Title:         matched.Name,
-		Type:          typeLabel,
-		Category:      cat,
-		Format:        format,
-		Origin:        "real",
-		Provider:      "iptv",
-		Badge:         matched.GroupTitle,
-		Genres:        []string{matched.GroupTitle, typeLabel},
-		Rating:        "HD",
-		Year:          2025,
-		SeasonsCount:  scCount,
-		EpisodesCount: epCount,
-		Duration:      typeLabel,
-		Studio:        studio,
-		Quality:       "HD",
-		Desc:          matched.Name + " — Private Library",
-		Poster:        poster,
-		Backdrop:      backdrop,
-		Ambient:       "rgba(64, 112, 184, 0.28)",
-		Sources:       sources,
+	item := privateItemToMediaDTO(*matched)
+	item.Title = cleanDisplayName
+	item.SeasonsCount = scCount
+	item.EpisodesCount = epCount
+	item.Studio = studio
+	item.Year = year
+	item.Desc = upstreamDesc
+	item.Poster = poster
+	item.Backdrop = backdrop
+	item.Sources = sources
+
+	privatePool := make([]MediaItemDTO, 0, len(allVod))
+	for _, cand := range allVod {
+		if cand.Kind == "live" || cand.ID == matched.ID {
+			continue
+		}
+		privatePool = append(privatePool, privateItemToMediaDTO(cand))
 	}
-	return item, seasons, true
+	return item, seasons, privatePool, tmdbHint, true
 }
 
 func selectUpstreamIPTVUserAgent(upstreamURL string) string {
@@ -2695,7 +2852,9 @@ type xtreamEpisodeRow struct {
 	Title              string          `json:"title"`
 	ContainerExtension string          `json:"container_extension"`
 	Info               struct {
-		Plot string `json:"plot"`
+		Plot        string `json:"plot"`
+		Overview    string `json:"overview"`
+		Description string `json:"description"`
 	} `json:"info"`
 }
 
