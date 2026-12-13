@@ -173,8 +173,9 @@ func ParseTVGuideUSJSON(raw []byte, windowStart, windowEnd time.Time) ([]guideSc
 
 func FetchTVGuideUSListings(ctx context.Context, client *http.Client, now, windowStart, windowEnd time.Time) []guideScheduleEntry {
 	startUnix := (now.Add(-30*time.Minute).Unix() / 1800) * 1800
-	url := fmt.Sprintf("%s?start=%d&duration=480", tvGuideUSProviderURL, startUnix)
-	body, err := fetchGuideBody(ctx, client, url, 8*1024*1024)
+	// duration=720 covers ~12h so full 6h+ timelines never truncate early
+	url := fmt.Sprintf("%s?start=%d&duration=720", tvGuideUSProviderURL, startUnix)
+	body, err := fetchGuideBody(ctx, client, url, 10*1024*1024)
 	if err != nil {
 		log.Printf("[epg/tvguide.com] fetch warning: %v", err)
 		return nil
@@ -493,7 +494,7 @@ func FetchRadioTimesUKListings(
 		}
 		seenKey[norm] = true
 		targets = append(targets, ch)
-		if len(targets) >= 28 {
+		if len(targets) >= 120 {
 			break
 		}
 	}
@@ -501,9 +502,13 @@ func FetchRadioTimesUKListings(
 		return nil
 	}
 
+	reqEnd := windowEnd
+	if minHorizon := windowStart.Add(12 * time.Hour); reqEnd.Before(minHorizon) {
+		reqEnd = minHorizon
+	}
 	fromStr := url.QueryEscape(windowStart.UTC().Format(time.RFC3339))
-	toStr := url.QueryEscape(windowEnd.UTC().Format(time.RFC3339))
-	sem := make(chan struct{}, 4)
+	toStr := url.QueryEscape(reqEnd.UTC().Format(time.RFC3339))
+	sem := make(chan struct{}, 8)
 	var mu sync.Mutex
 	var out []guideScheduleEntry
 	var wg sync.WaitGroup
@@ -646,11 +651,14 @@ func ParseTVMazeScheduleJSON(raw []byte, windowStart, windowEnd time.Time) ([]gu
 
 func FetchTVMazeListings(ctx context.Context, client *http.Client, now, windowStart, windowEnd time.Time) []guideScheduleEntry {
 	countries := []string{"US", "GB", "CA", "AU", "ZA"}
-	dates := []string{now.UTC().Format("2006-01-02")}
-	if now.UTC().Hour() >= 18 {
-		dates = append(dates, now.UTC().Add(24*time.Hour).Format("2006-01-02"))
+	// Fetch yesterday, today, and tomorrow UTC dates so US/CA evening primetime (UTC+0 next day)
+	// and AU/NZ/ZA early morning schedules are always included inside the 6h+ window.
+	dates := []string{
+		now.UTC().Add(-24 * time.Hour).Format("2006-01-02"),
+		now.UTC().Format("2006-01-02"),
+		now.UTC().Add(24 * time.Hour).Format("2006-01-02"),
 	}
-	sem := make(chan struct{}, 3)
+	sem := make(chan struct{}, 4)
 	var mu sync.Mutex
 	var out []guideScheduleEntry
 	var wg sync.WaitGroup
@@ -794,6 +802,57 @@ func EnrichEPGRecordsWithSecondaryMetadata(primary []epgProgramRecord, secondary
 		}
 	}
 	return primary
+}
+
+// ExtendChannelSchedulesByPriority merges ordered guide buckets for a single channel:
+// higher-priority sources keep their covered time windows verbatim, while lower-priority
+// sources backfill missing metadata AND extend the timeline across gaps or past the primary horizon.
+func ExtendChannelSchedulesByPriority(buckets [][]epgProgramRecord) []epgProgramRecord {
+	var merged []epgProgramRecord
+	for _, b := range buckets {
+		cleanBucket := ResolveNonOverlappingEPGRecords(b)
+		if len(cleanBucket) == 0 {
+			continue
+		}
+		if len(merged) == 0 {
+			merged = cleanBucket
+			continue
+		}
+		merged = EnrichEPGRecordsWithSecondaryMetadata(merged, cleanBucket)
+		var additions []epgProgramRecord
+		for _, cand := range cleanBucket {
+			// Skip candidates whose start is already inside or nearly inside an existing program,
+			// OR trim/admit only uncovered segments >= 5 minutes (gap-fill or tail extension).
+			cStart := cand.StartTime
+			cEnd := cand.EndTime
+			blocked := false
+			for _, ex := range merged {
+				if !cStart.Before(ex.EndTime) || !cEnd.After(ex.StartTime) {
+					continue
+				}
+				// Candidate starts before existing ends and ends after existing starts
+				if !cStart.Before(ex.StartTime) && !cEnd.After(ex.EndTime) {
+					blocked = true
+					break
+				}
+				if cStart.Before(ex.EndTime) && cEnd.After(ex.EndTime) && ex.StartTime.Before(cStart) {
+					cStart = ex.EndTime
+				} else if cStart.Before(ex.StartTime) && cEnd.After(ex.StartTime) {
+					cEnd = ex.StartTime
+				}
+			}
+			if blocked || cEnd.Sub(cStart) < 5*time.Minute {
+				continue
+			}
+			cand.StartTime = cStart
+			cand.EndTime = cEnd
+			additions = append(additions, cand)
+		}
+		if len(additions) > 0 {
+			merged = ResolveNonOverlappingEPGRecords(append(merged, additions...))
+		}
+	}
+	return merged
 }
 
 // NormalizeNonOverlappingSlots clamps overlapping EPGSlotDTO intervals cleanly before serving to clients.

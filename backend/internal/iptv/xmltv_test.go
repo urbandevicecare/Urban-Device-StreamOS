@@ -1,6 +1,7 @@
 package iptv
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"testing"
@@ -152,6 +153,54 @@ func TestGuideParsersAndZeroOverlapEnrichment(t *testing.T) {
 	}
 	if resolved[0].Description != "Breaking briefing." || resolved[0].IconURL != "https://tvmaze.img/nn.jpg" {
 		t.Fatalf("expected TVMaze metadata enrichment on primary slot, got %+v", resolved[0])
+	}
+}
+
+func TestSixHourExtensionAndDenseSlots(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+
+	// Bucket 0 (e.g. tvguide.co.uk) only covers 0h..3h; Bucket 1 (radiotimes.com) covers 0h..8h.
+	// Expect primary wins 0..3h, secondary extends 3h..8h with zero overlap.
+	bucket0 := []epgProgramRecord{
+		{ChannelID: "bbc1", Title: "Primary Hour 1-3", StartTime: now, EndTime: now.Add(3 * time.Hour)},
+	}
+	bucket1 := []epgProgramRecord{
+		{ChannelID: "bbc1", Title: "Secondary Overlap", StartTime: now, EndTime: now.Add(3 * time.Hour)},
+		{ChannelID: "bbc1", Title: "Secondary Extension 3-6", StartTime: now.Add(2*time.Hour + 45*time.Minute), EndTime: now.Add(6 * time.Hour)},
+		{ChannelID: "bbc1", Title: "Secondary Extension 6-8", StartTime: now.Add(6 * time.Hour), EndTime: now.Add(8 * time.Hour)},
+	}
+	merged := ExtendChannelSchedulesByPriority([][]epgProgramRecord{bucket0, bucket1})
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 merged blocks covering 8h, got %d: %+v", len(merged), merged)
+	}
+	if merged[0].Title != "Primary Hour 1-3" || !merged[1].StartTime.Equal(now.Add(3*time.Hour)) {
+		t.Fatalf("expected primary preserved and secondary trimmed/extended from 3h, got %+v", merged)
+	}
+	if !merged[len(merged)-1].EndTime.Equal(now.Add(8 * time.Hour)) {
+		t.Fatalf("expected horizon extended to +8h, got %v", merged[len(merged)-1].EndTime)
+	}
+
+	// Verify LookupPopularOnlineEPG serves >12 slots cleanly across all 6 hours (e.g. 18 x 20-min news bulletins)
+	var dense []struct {
+		Title, Description, Category, IconURL string
+		StartTime, EndTime                    time.Time
+	}
+	for i := 0; i < 18; i++ {
+		st := now.Add(time.Duration(i*20) * time.Minute)
+		dense = append(dense, struct {
+			Title, Description, Category, IconURL string
+			StartTime, EndTime                    time.Time
+		}{
+			Title:     "Bulletin",
+			Category:  "News",
+			StartTime: st,
+			EndTime:   st.Add(20 * time.Minute),
+		})
+	}
+	StorePopularOnlineEPGForTest("UK: BBC News HD", dense)
+	slots := LookupPopularOnlineEPG(context.Background(), "ch_bbcnews", "UK: BBC News HD", "News", "", now)
+	if len(slots) != 18 {
+		t.Fatalf("expected all 18 slots (6 full hours), got %d", len(slots))
 	}
 }
 

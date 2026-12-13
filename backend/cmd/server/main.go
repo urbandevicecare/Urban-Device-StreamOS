@@ -94,16 +94,14 @@ func main() {
 	}()
 
 	go func() {
-		var activeEpg int
-		_ = pool.QueryRow(context.Background(), `SELECT COUNT(*) FROM epg_programs WHERE end_time > NOW()`).Scan(&activeEpg)
-		if activeEpg < 10 {
-			epgCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-			defer cancel()
-			if rep, err := iptv.SyncXMLTVEPG(epgCtx, pool); err != nil {
-				log.Printf("[epg/xmltv] warmup error: %v", err)
-			} else {
-				log.Printf("[epg/xmltv] warmed %d feeds, %d matched channels, %d programs", rep.FeedsFetched, rep.MatchedChannels, rep.ProgramsStored)
-			}
+		// Always warm XMLTV + web guide schedules (tvguide.com, tvguide.co.uk, radiotimes, tvmaze, KE1/ZA1)
+		// on startup so both Postgres and the in-memory popularEPGByNormKey index stay populated.
+		epgCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if rep, err := iptv.SyncXMLTVEPG(epgCtx, pool); err != nil {
+			log.Printf("[epg/xmltv] warmup error: %v", err)
+		} else {
+			log.Printf("[epg/xmltv] warmed %d feeds, %d matched channels, %d programs", rep.FeedsFetched, rep.MatchedChannels, rep.ProgramsStored)
 		}
 	}()
 
@@ -130,7 +128,7 @@ func main() {
 		chTicker := time.NewTicker(30 * time.Minute)
 		sportsTicker := time.NewTicker(15 * time.Minute)
 		animeTicker := time.NewTicker(1 * time.Hour)
-		epgTicker := time.NewTicker(4 * time.Hour)
+		epgTicker := time.NewTicker(2 * time.Hour)
 		defer chTicker.Stop()
 		defer sportsTicker.Stop()
 		defer animeTicker.Stop()

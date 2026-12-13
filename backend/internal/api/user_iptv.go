@@ -1812,7 +1812,7 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 			JOIN live_channels c ON c.id = p.channel_id
 			WHERE p.end_time > $1 AND p.start_time < $2
 			ORDER BY p.start_time ASC
-			LIMIT 2500
+			LIMIT 25000
 		`, now, winEnd)
 		if err == nil {
 			defer rows.Close()
@@ -1843,8 +1843,8 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 			}
 			for k, list := range slotsByChannelKey {
 				clean := iptv.NormalizeNonOverlappingSlots(list)
-				if len(clean) > 12 {
-					clean = clean[:12]
+				if len(clean) > 48 {
+					clean = clean[:48]
 				}
 				slotsByChannelKey[k] = clean
 			}
@@ -1856,9 +1856,27 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 		ch := &channels[i]
 		ckey := CanonicalChannelKey(ch.Name)
 		slots := slotsByChannelKey[ckey]
-		if len(slots) == 0 {
+		needsMoreHorizon := len(slots) == 0
+		if !needsMoreHorizon {
+			lastEnd, err := time.Parse(time.RFC3339, slots[len(slots)-1].EndTime)
+			if err == nil && lastEnd.Before(winEnd.Add(-30*time.Minute)) {
+				needsMoreHorizon = true
+			}
+		}
+		if needsMoreHorizon {
 			if onlineSlots := iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.GroupTitle, ch.LogoURL, now); len(onlineSlots) > 0 {
-				slots = onlineSlots
+				if len(slots) == 0 {
+					slots = onlineSlots
+				} else {
+					lastEnd, _ := time.Parse(time.RFC3339, slots[len(slots)-1].EndTime)
+					for _, os := range onlineSlots {
+						oStart, _ := time.Parse(time.RFC3339, os.StartTime)
+						if !oStart.Before(lastEnd) {
+							slots = append(slots, os)
+						}
+					}
+					slots = iptv.NormalizeNonOverlappingSlots(slots)
+				}
 			}
 		}
 		if len(slots) > 0 {

@@ -293,7 +293,7 @@ func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDT
 		FROM epg_programs
 		WHERE channel_id = $1 AND end_time > $2 AND start_time < $3
 		ORDER BY start_time ASC
-		LIMIT 24
+		LIMIT 64
 	`, ch.ID, now, winEnd)
 	if err != nil {
 		return []EPGSlotDTO{}

@@ -18,12 +18,14 @@ import (
 )
 
 var DefaultXMLTVFeeds = []string{
+	"https://epgshare01.online/epgshare01/epg_ripper_KE1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz",
+	"https://epgshare01.online/epgshare01/epg_ripper_NG1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_US1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_CA1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
-	"https://epgshare01.online/epgshare01/epg_ripper_ZA1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PLEX1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_PL1.xml.gz",
 	"https://epgshare01.online/epgshare01/epg_ripper_IN4.xml.gz",
@@ -82,6 +84,7 @@ var channelAliases = map[string]string{
 	"bbcnewschannel":          "bbcnews",
 	"itv":                     "itv1",
 	"itv1":                    "itv1",
+	"itvplus1":                "itv1plus1",
 	"stv":                     "itv1",
 	"ch4":                     "channel4",
 	"4":                       "channel4",
@@ -130,9 +133,14 @@ var channelAliases = map[string]string{
 	"citizentvkenya":          "citizentv",
 	"citizen":                 "citizentv",
 	"ntvkenya":                "ntv",
-	"ktnkenya":                "ktnhome",
-	"ktn":                     "ktnhome",
+	"ktnkenya":                "ktn",
+	"ktnhome":                 "ktn",
+	"ktn":                     "ktn",
 	"kbcchannel1":             "kbc",
+	"kbctv":                   "kbc",
+	"k24tv":                   "k24",
+	"supersportpl":            "supersportpremierleague",
+	"supersportf1":            "supersportmotorsport",
 }
 
 var popularEPGAllowKeys = map[string]bool{
@@ -250,7 +258,7 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 
 	if emptyOrStale && !isWarming {
 		go func() {
-			bgCtx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+			bgCtx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
 			defer cancel()
 			_, _ = SyncXMLTVEPG(bgCtx, nil)
 		}()
@@ -306,7 +314,7 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 			p.EndTime,
 			now,
 		))
-		if len(out) >= 12 {
+		if len(out) >= 48 {
 			break
 		}
 	}
@@ -723,41 +731,36 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 	tvMazeRecs := expandGuideEntries(tvMazeE)
 	buckets = append(buckets, feedBucket{tag: "guide:tvmaze.com", recs: tvMazeRecs})
 
-	// Pick one authoritative winning source per ChannelID (prevents overlapping cross-region schedules)
-	type feedOwner struct {
-		bucketIdx int
-		xmlID     string
-	}
-	ownerByChannel := make(map[string]feedOwner)
-	byChannelRecords := make(map[string][]epgProgramRecord)
+	// Group per-channel schedules by priority bucket so higher-priority guides win overlapping windows
+	// while secondary sources (e.g. RadioTimes 12h, XMLTV 24h, TVMaze) extend the tail to cover 6-24h cleanly.
+	byChannelBuckets := make(map[string][][]epgProgramRecord)
+	byChannelPrimaryXMLID := make(map[string]map[int]string)
 	matchedSet := make(map[string]bool)
+	numBuckets := len(buckets)
 	for bIdx, b := range buckets {
 		for _, rec := range b.recs {
-			owner, claimed := ownerByChannel[rec.ChannelID]
-			if !claimed {
-				ownerByChannel[rec.ChannelID] = feedOwner{bucketIdx: bIdx, xmlID: rec.XMLTVChannelID}
-			} else if owner.bucketIdx != bIdx || owner.xmlID != rec.XMLTVChannelID {
+			if _, ok := byChannelBuckets[rec.ChannelID]; !ok {
+				byChannelBuckets[rec.ChannelID] = make([][]epgProgramRecord, numBuckets)
+				byChannelPrimaryXMLID[rec.ChannelID] = make(map[int]string)
+			}
+			// Within the same bucket, keep the first matched affiliate/feed ID per ChannelID
+			// so regional clones (e.g. WABC vs KABC) never interleave inside the same source bucket.
+			firstXML, seenBucket := byChannelPrimaryXMLID[rec.ChannelID][bIdx]
+			if !seenBucket {
+				byChannelPrimaryXMLID[rec.ChannelID][bIdx] = rec.XMLTVChannelID
+			} else if firstXML != rec.XMLTVChannelID {
 				continue
 			}
-			byChannelRecords[rec.ChannelID] = append(byChannelRecords[rec.ChannelID], rec)
+			byChannelBuckets[rec.ChannelID][bIdx] = append(byChannelBuckets[rec.ChannelID][bIdx], rec)
 			matchedSet[rec.ChannelID] = true
 		}
 	}
 
-	// Enrich primary records with missing descriptions/artwork from TVMaze without adding overlapping blocks,
-	// and clamp every channel's timeline cleanly with ResolveNonOverlappingEPGRecords.
-	var primaryAll []epgProgramRecord
-	for _, list := range byChannelRecords {
-		primaryAll = append(primaryAll, list...)
-	}
-	primaryAll = EnrichEPGRecordsWithSecondaryMetadata(primaryAll, tvMazeRecs)
-
-	resolvedByChannel := make(map[string][]epgProgramRecord, len(byChannelRecords))
-	for _, rec := range primaryAll {
-		resolvedByChannel[rec.ChannelID] = append(resolvedByChannel[rec.ChannelID], rec)
-	}
-	for chID, list := range resolvedByChannel {
-		resolvedByChannel[chID] = ResolveNonOverlappingEPGRecords(list)
+	resolvedByChannel := make(map[string][]epgProgramRecord, len(byChannelBuckets))
+	for chID, chBuckets := range byChannelBuckets {
+		merged := ExtendChannelSchedulesByPriority(chBuckets)
+		merged = EnrichEPGRecordsWithSecondaryMetadata(merged, tvMazeRecs)
+		resolvedByChannel[chID] = ResolveNonOverlappingEPGRecords(merged)
 	}
 
 	popularNext := make(map[string][]cachedEPGProgram)
