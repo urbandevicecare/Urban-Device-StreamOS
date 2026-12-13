@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   computeCenteredScrollTarget,
+  computeHorizontalCenterScrollLeft,
   findNextSpatialTarget,
   shouldKeepTopScrollVisible,
   type SpatialNode,
@@ -190,4 +191,13 @@ test('Netflix-style TV side rail accepts Left from carousels/hero, steps Up/Down
   assert.equal(findNextSpatialTarget(railAndContent[1], railAndContent, 'up', 1280)?.el, 'rail-search')
   assert.equal(findNextSpatialTarget(railAndContent[1], railAndContent, 'right', 1280)?.el, 'hero-play')
   assert.equal(findNextSpatialTarget(railAndContent[3], railAndContent, 'down', 1280)?.el, 'row1-card1')
+})
+
+test('computeHorizontalCenterScrollLeft keeps active genre pill scrolled cleanly into view', () => {
+  // Leading item stays pinned to 0
+  assert.equal(computeHorizontalCenterScrollLeft(320, 0, 960, 200, 204, 130), 0)
+  // Mid item scrolled partially off-screen right centers within the scrollable pill track
+  assert.equal(computeHorizontalCenterScrollLeft(320, 0, 960, 200, 620, 140), 330)
+  // Trailing item clamps at maxScroll (960 - 320 = 640)
+  assert.equal(computeHorizontalCenterScrollLeft(320, 120, 960, 200, 900, 140), 640)
 })

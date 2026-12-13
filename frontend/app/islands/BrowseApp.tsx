@@ -24,7 +24,7 @@ import {
   tvScrollBehavior,
 } from '../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
-import { focusInitialTvTarget } from '../data/tvSpatialNav'
+import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import {
   clearDismissedProviderAlerts,
@@ -238,6 +238,7 @@ export default function BrowseApp({
   const [resolvedDescsById, setResolvedDescsById] = useState<Record<string, string>>({})
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
+  const genreFilterListRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const searchMorphRef = useRef<HTMLDivElement | null>(null)
   const searchQueryRef = useRef<string>(searchQuery)
@@ -253,6 +254,32 @@ export default function BrowseApp({
   favoriteIdsRef.current = favorites
   currentUserRef.current = currentUser
   searchQueryRef.current = searchQuery
+
+  const scrollGenreOptionIntoView = (targetBtn?: HTMLElement | null) => {
+    const list = genreFilterListRef.current
+    if (!list || list.scrollWidth <= list.clientWidth) return
+    const btn = targetBtn ?? (list.querySelector('[aria-selected="true"]') as HTMLElement | null)
+    if (!btn) return
+    const listRect = list.getBoundingClientRect()
+    const btnRect = btn.getBoundingClientRect()
+    const targetLeft = computeHorizontalCenterScrollLeft(
+      list.clientWidth,
+      list.scrollLeft,
+      list.scrollWidth,
+      listRect.left,
+      btnRect.left,
+      btnRect.width,
+    )
+    if (Math.abs(list.scrollLeft - targetLeft) > 2) {
+      list.scrollTo({ left: targetLeft, behavior: isTvUi ? 'auto' : 'smooth' })
+    }
+  }
+
+  useEffect(() => {
+    if (nav === 'all' && !searchQuery.trim()) {
+      scrollGenreOptionIntoView()
+    }
+  }, [activeGenreIdx, nav, searchQuery])
 
   const handleSearchInputBlur = (e: FocusEvent) => {
     const next = e.relatedTarget as Node | null
@@ -2546,7 +2573,7 @@ export default function BrowseApp({
         {/* Explore by Genre Row (with Genre Pills + Cycle Controls) */}
         {nav === 'all' && !q && (
           <section class="content-section">
-            <div class="section-header">
+            <div class="section-header explore-genre-header">
               <h2 class="section-title">Explore by Genre</h2>
               <div class="genre-filter-group">
                 <button
@@ -2562,7 +2589,7 @@ export default function BrowseApp({
                     <path d="m15 18-6-6 6-6" />
                   </svg>
                 </button>
-                <div class="filter-pill" role="tablist" aria-label="Genre filter">
+                <div ref={genreFilterListRef} class="filter-pill" role="tablist" aria-label="Genre filter">
                   {genreBuckets.map((g, idx) => (
                     <button
                       key={g.label}
@@ -2570,6 +2597,7 @@ export default function BrowseApp({
                       role="tab"
                       aria-selected={idx === activeGenreIdx}
                       class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
+                      onFocus={(e) => scrollGenreOptionIntoView(e.currentTarget as HTMLElement)}
                       onClick={() => {
                         setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
                         setActiveGenreIdx(idx)

@@ -665,10 +665,22 @@ input:focus-visible,
   font-weight: 600;
 }
 
+.section-header.explore-genre-header {
+  flex-wrap: nowrap;
+  gap: clamp(8px, 1.4vw, 14px);
+}
+
+.section-header.explore-genre-header .section-title {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .genre-filter-group {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 0 1 440px;
+  min-width: 0;
   max-width: 100%;
   padding: 5px 8px;
   border-radius: 999px;
@@ -686,11 +698,33 @@ input:focus-visible,
   border: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  -webkit-overflow-scrolling: touch;
 }
 
 .genre-filter-group .filter-btn {
   padding: 8px 14px;
   font-size: 13.5px;
+}
+
+@media (max-width: 560px) {
+  .section-header.explore-genre-header .section-title {
+    font-size: 17px;
+  }
+
+  .genre-filter-group {
+    padding: 3px 5px;
+    gap: 4px;
+  }
+
+  .genre-filter-group .genre-cycle-btn {
+    width: 28px;
+    height: 28px;
+  }
+
+  .genre-filter-group .filter-btn {
+    padding: 6px 10px;
+    font-size: 12.5px;
+  }
 }
 
 /* Continue Watching */
