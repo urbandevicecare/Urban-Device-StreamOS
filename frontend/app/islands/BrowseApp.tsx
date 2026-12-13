@@ -1861,7 +1861,7 @@ export default function BrowseApp({
       </header>
       )}
 
-      <main class={`view-container${!isTvUi && !activeWatch && (nav !== 'all' || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
+      <main class={`view-container${!isTvUi && !activeWatch && ((nav !== 'all' && nav !== 'channels') || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
         {activeWatch ? (
           <WatchPlayerView
             initial={activeWatch}
@@ -1962,7 +1962,7 @@ export default function BrowseApp({
             </div>
           </div>
         )}
-        {nav !== 'all' && !q && pageBackdrop && (
+        {nav !== 'all' && nav !== 'channels' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
             <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
           </div>

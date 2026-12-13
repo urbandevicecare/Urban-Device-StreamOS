@@ -6014,83 +6014,43 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   line-height: 1.4;
 }
 
-/* Hulu Live TV Style Hero + Underline Category Tabs + ON NOW Mint EPG Grid */
+/* Full-Bleed Edge Backdrop Hero (Home-style) for Live TV + Underline Category Tabs + ON NOW Mint EPG Grid */
 .hulu-live-hero {
   position: relative;
-  min-height: 360px;
-  border-radius: 18px;
-  overflow: hidden;
-  background: #14171f;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  height: 490px;
+  min-height: 490px;
+  border-radius: 0;
+  overflow: visible;
+  background: transparent;
+  border: none;
   display: flex;
   align-items: flex-end;
-  padding: 34px 38px 30px;
+  padding: 82px 0 28px;
 }
 
-.hulu-live-hero-art {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.hulu-live-hero-art img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: right center;
-}
-
-.hulu-live-hero-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background:
-    linear-gradient(90deg, rgba(19, 22, 29, 0.98) 0%, rgba(19, 22, 29, 0.88) 42%, rgba(19, 22, 29, 0.28) 78%, rgba(19, 22, 29, 0.45) 100%),
-    linear-gradient(180deg, rgba(19, 22, 29, 0.12) 0%, rgba(19, 22, 29, 0.72) 100%);
-  pointer-events: none;
+.hulu-live-hero-art img.is-station-logo-art {
+  object-fit: contain;
+  padding: 68px 110px;
+  opacity: 0.5;
 }
 
 .hulu-live-hero-copy {
-  position: relative;
-  z-index: 2;
-  max-width: 560px;
+  max-width: 620px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.hulu-hero-time {
-  font-size: 11.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.76);
-}
-
 .hulu-hero-title {
-  margin: 0;
-  font-size: clamp(28px, 3.2vw, 44px);
-  font-weight: 800;
-  line-height: 1.08;
-  color: #ffffff;
+  margin: 0 0 6px;
 }
 
 .hulu-hero-meta {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.84);
+  margin-bottom: 4px;
 }
 
 .hulu-hero-desc {
-  margin: 2px 0 8px;
-  font-size: 14px;
-  line-height: 1.48;
-  color: rgba(255, 255, 255, 0.78);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  margin-bottom: 14px;
 }
 
 .hulu-hero-progress-track {
@@ -6099,7 +6059,7 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.24);
   overflow: hidden;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 
 .hulu-hero-progress-fill {
@@ -6119,8 +6079,10 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  background: transparent !important;
-  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   padding: 6px 16px 6px 6px !important;
   border-radius: 999px !important;
   color: #ffffff !important;
@@ -6182,30 +6144,31 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   background: #1ce783;
 }
 
-.hulu-hero-network-badge {
-  position: absolute;
-  right: 28px;
-  bottom: 24px;
-  z-index: 2;
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: rgba(12, 14, 20, 0.72);
+.hulu-hero-network-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(9, 10, 13, 0.52);
   border: 1px solid rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
 }
 
 .hulu-hero-network-logo {
-  height: 28px;
+  height: 18px;
   width: auto;
-  max-width: 96px;
+  max-width: 76px;
   object-fit: contain;
   display: block;
 }
 
 .hulu-hero-network-text {
-  font-size: 13px;
-  font-weight: 800;
-  color: #ffffff;
-  letter-spacing: 0.04em;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.9);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .hulu-tabs-bar {
@@ -6333,7 +6296,8 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 
 @media (max-width: 760px) {
   .hulu-live-hero {
-    min-height: 290px;
-    padding: 22px 18px 20px;
+    min-height: 410px;
+    height: auto;
+    padding: 84px 0 22px;
   }
 }

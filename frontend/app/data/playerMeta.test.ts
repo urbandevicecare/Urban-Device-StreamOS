@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   formatLiveTimeWindowLabel,
   formatMinutesLeftLabel,
+  resolveLiveBackdropArt,
   resolveLiveHudMetadata,
   resolveVodHudMetadata,
 } from './playerMeta.ts'
@@ -135,4 +136,33 @@ test('resolveVodHudMetadata handles movie overview and next suggested movie', ()
   })
   assert.equal(recoveredMovieMeta.description, 'Explorers travel through a wormhole in space to save humanity.')
   assert.equal(recoveredMovieMeta.thumbnail, 'https://img.example/interstellar.jpg')
+})
+
+test('resolveLiveBackdropArt prioritizes broadcast stills, sports posters, and flags logo-only stations', () => {
+  assert.deepEqual(
+    resolveLiveBackdropArt({
+      slotBackdrop: 'https://img.example/show.jpg',
+      channelLogoUrl: 'https://img.example/logo.png',
+    }),
+    { url: 'https://img.example/show.jpg', isLogoOnly: false },
+  )
+
+  assert.deepEqual(
+    resolveLiveBackdropArt({
+      slotBackdrop: 'https://img.example/logo.png',
+      channelLogoUrl: 'https://img.example/logo.png',
+      channelCategory: 'Sports',
+      fallbackPoster: '/static/football-poster.jpg',
+    }),
+    { url: '/static/football-poster.jpg', isLogoOnly: false },
+  )
+
+  assert.deepEqual(
+    resolveLiveBackdropArt({
+      channelLogoUrl: 'https://img.example/cnn-logo.png',
+      channelCategory: 'News',
+      fallbackPoster: '/static/football-poster.jpg',
+    }),
+    { url: 'https://img.example/cnn-logo.png', isLogoOnly: true },
+  )
 })

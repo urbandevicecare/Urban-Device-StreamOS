@@ -304,3 +304,39 @@ export function resolveVodHudMetadata(params: {
     nextUp,
   }
 }
+
+/**
+ * Resolves full-bleed backdrop artwork for a highlighted Live TV station/slot
+ * while flagging station-logo-only URLs so they are framed cleanly instead of stretched.
+ */
+export function resolveLiveBackdropArt(params: {
+  slotBackdrop?: string
+  channelNowIcon?: string
+  channelLogoUrl?: string
+  channelCategory?: string
+  fallbackPoster?: string
+}): { url: string; isLogoOnly: boolean } {
+  const logo = params.channelLogoUrl?.trim() || ''
+  const slotArt = params.slotBackdrop?.trim() || ''
+  const nowArt = params.channelNowIcon?.trim() || ''
+
+  if (slotArt && slotArt !== logo) {
+    return { url: slotArt, isLogoOnly: false }
+  }
+  if (nowArt && nowArt !== logo) {
+    return { url: nowArt, isLogoOnly: false }
+  }
+  if (params.channelCategory?.trim().toLowerCase() === 'sports' && params.fallbackPoster?.trim()) {
+    return { url: params.fallbackPoster.trim(), isLogoOnly: false }
+  }
+  if (slotArt) {
+    return { url: slotArt, isLogoOnly: slotArt === logo }
+  }
+  if (logo) {
+    return { url: logo, isLogoOnly: true }
+  }
+  if (params.fallbackPoster?.trim()) {
+    return { url: params.fallbackPoster.trim(), isLogoOnly: false }
+  }
+  return { url: '', isLogoOnly: false }
+}

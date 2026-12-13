@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import { isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
-import { formatLiveTimeWindowLabel, formatMinutesLeftLabel } from '../../data/playerMeta'
+import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
@@ -52,6 +52,7 @@ interface LiveSpotlightSlide {
   description: string
   progressPct: number
   backdrop: string
+  isLogoBackdrop?: boolean
   channelName: string
   channelLogo?: string
   ambient: string
@@ -87,6 +88,7 @@ export default function LiveTvView({
   const [visibleCount, setVisibleCount] = useState<number>(initialChannelBatch)
   const [showAllEpg, setShowAllEpg] = useState<boolean>(false)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
+  const [highlightedSlide, setHighlightedSlide] = useState<LiveSpotlightSlide | null>(null)
   const FIXED_CYCLES = isTvEnv ? 1 : 2
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
@@ -169,42 +171,84 @@ export default function LiveTvView({
     return slots.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase()))
   })
 
-  // Featured Live Spotlight slides (matches Hulu Live TV hero banner)
+  const sportsHeroFallback = activeFixtures[0]?.coverUrl || '/static/football-poster.jpg'
+
+  const buildChannelSpotlightSlide = (
+    ch: LiveChannelDTO,
+    slot?: EpgRowDTO['slots'][number],
+  ): LiveSpotlightSlide => {
+    const progTitle = slot?.title || ch.nowPlaying || `${ch.name} Live`
+    const art = resolveLiveBackdropArt({
+      slotBackdrop: slot?.backdrop,
+      channelNowIcon: ch.nowIcon,
+      channelLogoUrl: ch.logoUrl,
+      channelCategory: ch.category || slot?.category,
+      fallbackPoster: sportsHeroFallback,
+    })
+    return {
+      id: slot?.id ? `ch-${ch.id}-${slot.id}` : `ch-${ch.id}`,
+      timeWindowLabel: slot
+        ? formatLiveTimeWindowLabel(slot.startTime, slot.endTime)
+        : 'ON NOW • LIVE BROADCAST',
+      title: progTitle,
+      metaLine: `${ch.name} • ${slot?.category || ch.category || 'Live TV'}`,
+      description: slot?.description || ch.nowDescription || `Streaming live now on ${ch.name}.`,
+      progressPct: slot?.progressPct ?? ch.nowProgressPct ?? 35,
+      backdrop: art.url,
+      isLogoBackdrop: art.isLogoOnly,
+      channelName: ch.name,
+      channelLogo: ch.logoUrl,
+      ambient: slot?.ambient || 'rgba(28, 231, 131, 0.25)',
+      launch: () => openStation(ch.id, ch.name, progTitle, art.url || ch.logoUrl),
+    }
+  }
+
+  const buildFixtureSpotlightSlide = (fx: MatchFixtureDTO, idx = 0): LiveSpotlightSlide => {
+    const label = fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title
+    const coverArt = fx.coverUrl || '/static/football-poster.jpg'
+    return {
+      id: `fx-${fx.id}`,
+      timeWindowLabel: fx.isLive ? `ON NOW • ${fx.statusText}` : `UPCOMING • ${fx.timeLabel}`,
+      title: label,
+      metaLine: `${fx.competition} • ${fx.dateLabel}`,
+      description: `Live ${fx.competition} coverage featuring ${fx.homeTeam} vs ${fx.awayTeam} with multi-server HD streaming.`,
+      progressPct: fx.isLive ? 45 : 10,
+      backdrop: coverArt,
+      isLogoBackdrop: false,
+      channelName: fx.competition,
+      channelLogo: fx.competitionLogo || fx.homeLogo,
+      ambient: fx.isEpl
+        ? 'rgba(65, 22, 130, 0.36)'
+        : fx.isUcl || idx % 2 === 0
+          ? 'rgba(16, 135, 92, 0.32)'
+          : 'rgba(37, 99, 235, 0.32)',
+      launch: () =>
+        onPlay({
+          title: label,
+          subtitle: `${fx.competition} • ${fx.statusText}`,
+          backdrop: coverArt,
+          progress: 0,
+          timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+          league: fx.competition,
+          sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+            label: m.label,
+            url: m.url,
+            embedUrl: m.embedUrl,
+          })),
+        }),
+    }
+  }
+
+  // Featured Live Spotlight slides (matches Home Page unboxed backdrop hero)
   const spotlightSlides = useMemo<LiveSpotlightSlide[]>(() => {
     const slides: LiveSpotlightSlide[] = []
     const seenIds = new Set<string>()
 
-    for (const fx of activeFixtures.slice(0, 4)) {
-      if (seenIds.has(fx.id)) continue
+    activeFixtures.slice(0, 4).forEach((fx, idx) => {
+      if (seenIds.has(fx.id)) return
       seenIds.add(fx.id)
-      const label = fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title
-      slides.push({
-        id: `fx-${fx.id}`,
-        timeWindowLabel: fx.isLive ? `ON NOW • ${fx.statusText}` : `UPCOMING • ${fx.timeLabel}`,
-        title: label,
-        metaLine: `${fx.competition} • ${fx.dateLabel}`,
-        description: `Live ${fx.competition} coverage featuring ${fx.homeTeam} vs ${fx.awayTeam} with multi-server HD streaming.`,
-        progressPct: fx.isLive ? 45 : 10,
-        backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
-        channelName: fx.competition,
-        channelLogo: fx.competitionLogo || fx.homeLogo,
-        ambient: fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)',
-        launch: () =>
-          onPlay({
-            title: label,
-            subtitle: `${fx.competition} • ${fx.statusText}`,
-            backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
-            progress: 0,
-            timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
-            league: fx.competition,
-            sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
-              label: m.label,
-              url: m.url,
-              embedUrl: m.embedUrl,
-            })),
-          }),
-      })
-    }
+      slides.push(buildFixtureSpotlightSlide(fx, idx))
+    })
 
     for (const row of combinedGuideRows) {
       const ch = row.channel
@@ -214,19 +258,7 @@ export default function LiveTvView({
       if (isGeneric && slides.length >= 2) continue
       if (seenIds.has(ch.id)) continue
       seenIds.add(ch.id)
-      slides.push({
-        id: `ch-${ch.id}`,
-        timeWindowLabel: formatLiveTimeWindowLabel(slot.startTime, slot.endTime),
-        title: slot.title || ch.nowPlaying || ch.name,
-        metaLine: `${ch.name} • ${slot.category || ch.category || 'Live TV'}`,
-        description: slot.description || ch.nowDescription || `Streaming live now on ${ch.name}.`,
-        progressPct: slot.progressPct || ch.nowProgressPct || 35,
-        backdrop: slot.backdrop || ch.nowIcon || ch.logoUrl || '',
-        channelName: ch.name,
-        channelLogo: ch.logoUrl,
-        ambient: slot.ambient || 'rgba(28, 231, 131, 0.25)',
-        launch: () => openStation(ch.id, ch.name, slot.title || ch.nowPlaying, slot.backdrop || ch.nowIcon || ch.logoUrl),
-      })
+      slides.push(buildChannelSpotlightSlide(ch, slot))
       if (slides.length >= 8) break
     }
     return slides
@@ -234,6 +266,18 @@ export default function LiveTvView({
 
   const heroSpotlight = useRotatingSpotlight(spotlightSlides, 8000)
   const activeSlide = heroSpotlight.activeItem ?? spotlightSlides[0] ?? null
+  const displaySlide = highlightedSlide ?? activeSlide
+
+  const highlightStation = (slide: LiveSpotlightSlide) => {
+    setHighlightedSlide(slide)
+    onHoverAmbient(slide.ambient)
+    heroSpotlight.pause()
+  }
+
+  const findPrimarySlotForChannel = (channelId: string) => {
+    const row = combinedGuideRows.find((r) => r.channel.id === channelId)
+    return (row?.slots ?? []).find((s) => s.isLiveNow) ?? (row?.slots ?? [])[0]
+  }
 
   const scrollTimeline = (dir: -1 | 1) => {
     const el = timelineScrollRef.current
@@ -345,13 +389,13 @@ export default function LiveTvView({
 
   return (
     <div class="page-stack hulu-live-page">
-      {/* 1. Hulu Live TV Featured Spotlight Hero */}
-      {activeSlide && (
+      {/* 1. Home-style Full-Bleed Backdrop Hero for Highlighted Channel/Station */}
+      {displaySlide && (
         <section
-          class="hulu-live-hero"
+          class="hero hulu-live-hero"
           aria-label="Featured Live Broadcast"
           onMouseEnter={() => {
-            onHoverAmbient(activeSlide.ambient)
+            onHoverAmbient(displaySlide.ambient)
             heroSpotlight.pause()
           }}
           onMouseLeave={() => {
@@ -363,11 +407,12 @@ export default function LiveTvView({
             if (isFocusLeavingSpotlight(e)) heroSpotlight.resume()
           }}
         >
-          {activeSlide.backdrop && (
-            <div key={`hulu-bg-${activeSlide.id}`} class="hulu-live-hero-art spotlight-fade-stage" aria-hidden="true">
+          {displaySlide.backdrop && (
+            <div key={`hulu-bg-${displaySlide.id}`} class="hero-art hulu-live-hero-art spotlight-fade-stage" aria-hidden="true">
               <img
-                src={sanitizeImageUrl(activeSlide.backdrop)}
+                src={sanitizeImageUrl(displaySlide.backdrop)}
                 alt=""
+                class={displaySlide.isLogoBackdrop ? 'is-station-logo-art' : ''}
                 decoding="async"
                 onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
                 onError={(e: Event) => {
@@ -376,23 +421,31 @@ export default function LiveTvView({
               />
             </div>
           )}
-          <div class="hulu-live-hero-scrim" aria-hidden="true" />
 
-          <div key={`hulu-copy-${activeSlide.id}`} class="hulu-live-hero-copy spotlight-fade-stage">
-            <div class="hulu-hero-time">{activeSlide.timeWindowLabel}</div>
-            <h1 class="hulu-hero-title">{activeSlide.title}</h1>
-            <div class="hulu-hero-meta">{activeSlide.metaLine}</div>
-            <p class="hulu-hero-desc">{activeSlide.description}</p>
+          <div key={`hulu-copy-${displaySlide.id}`} class="hero-content hulu-live-hero-copy spotlight-fade-stage">
+            <div class="hero-badge-row">
+              <span class="badge-tag">{displaySlide.timeWindowLabel}</span>
+              <div class="hulu-hero-network-pill">
+                {displaySlide.channelLogo ? (
+                  <img src={sanitizeImageUrl(displaySlide.channelLogo)} alt={displaySlide.channelName} class="hulu-hero-network-logo" />
+                ) : (
+                  <span class="hulu-hero-network-text">{displaySlide.channelName}</span>
+                )}
+              </div>
+            </div>
+            <h1 class="hero-title hulu-hero-title">{displaySlide.title}</h1>
+            <div class="hero-meta hulu-hero-meta">{displaySlide.metaLine}</div>
+            <p class="hero-desc hulu-hero-desc">{displaySlide.description}</p>
 
             <div class="hulu-hero-progress-track" aria-hidden="true">
               <div
                 class="hulu-hero-progress-fill"
-                style={`width: ${Math.max(8, Math.min(100, activeSlide.progressPct))}%`}
+                style={`width: ${Math.max(8, Math.min(100, displaySlide.progressPct))}%`}
               />
             </div>
 
-            <div class="hulu-hero-actions">
-              <button type="button" class="btn-primary hulu-watch-live-btn" onClick={activeSlide.launch}>
+            <div class="hero-actions hulu-hero-actions">
+              <button type="button" class="btn-primary hulu-watch-live-btn" onClick={displaySlide.launch}>
                 <span class="hulu-play-circle" aria-hidden="true">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
                     <polygon points="5 3 19 12 5 21 5 3" />
@@ -403,7 +456,15 @@ export default function LiveTvView({
 
               {heroSpotlight.total > 1 && (
                 <div class="hulu-hero-switcher" role="group" aria-label="Switch featured live show">
-                  <button type="button" class="hulu-switch-arrow" aria-label="Previous live show" onClick={heroSpotlight.prev}>
+                  <button
+                    type="button"
+                    class="hulu-switch-arrow"
+                    aria-label="Previous live show"
+                    onClick={() => {
+                      setHighlightedSlide(null)
+                      heroSpotlight.prev()
+                    }}
+                  >
                     ‹
                   </button>
                   <div class="hulu-switch-dots">
@@ -411,26 +472,29 @@ export default function LiveTvView({
                       <button
                         key={`hd-${idx}`}
                         type="button"
-                        class={`hulu-switch-dot${idx === heroSpotlight.activeIndex % Math.min(4, heroSpotlight.total) ? ' active' : ''}`}
+                        class={`hulu-switch-dot${!highlightedSlide && idx === heroSpotlight.activeIndex % Math.min(4, heroSpotlight.total) ? ' active' : ''}`}
                         aria-label={`Show slide ${idx + 1}`}
-                        onClick={() => heroSpotlight.goTo(idx)}
+                        onClick={() => {
+                          setHighlightedSlide(null)
+                          heroSpotlight.goTo(idx)
+                        }}
                       />
                     ))}
                   </div>
-                  <button type="button" class="hulu-switch-arrow" aria-label="Next live show" onClick={heroSpotlight.next}>
+                  <button
+                    type="button"
+                    class="hulu-switch-arrow"
+                    aria-label="Next live show"
+                    onClick={() => {
+                      setHighlightedSlide(null)
+                      heroSpotlight.next()
+                    }}
+                  >
                     ›
                   </button>
                 </div>
               )}
             </div>
-          </div>
-
-          <div class="hulu-hero-network-badge">
-            {activeSlide.channelLogo ? (
-              <img src={sanitizeImageUrl(activeSlide.channelLogo)} alt={activeSlide.channelName} class="hulu-hero-network-logo" />
-            ) : (
-              <span class="hulu-hero-network-text">{activeSlide.channelName}</span>
-            )}
           </div>
         </section>
       )}
@@ -489,6 +553,9 @@ export default function LiveTvView({
                     type="button"
                     tabIndex={0}
                     class="epg-channel-cell hulu-channel-cell interactive-card"
+                    onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(channel, findPrimarySlotForChannel(channel.id)))}
+                    onMouseLeave={() => heroSpotlight.resume()}
+                    onFocus={() => highlightStation(buildChannelSpotlightSlide(channel, findPrimarySlotForChannel(channel.id)))}
                     onClick={() => openStation(channel.id, channel.name, channel.nowPlaying, channel.nowIcon || channel.logoUrl)}
                   >
                     <div class="hulu-ch-circle">
@@ -558,9 +625,12 @@ export default function LiveTvView({
                             class={`epg-program-block hulu-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
                             style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
                             title={slot.description || slot.title}
-                            onMouseEnter={() => onHoverAmbient(slot.ambient)}
-                            onMouseLeave={() => onHoverAmbient('')}
-                            onFocus={() => onHoverAmbient(slot.ambient)}
+                            onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
+                            onMouseLeave={() => {
+                              onHoverAmbient('')
+                              heroSpotlight.resume()
+                            }}
+                            onFocus={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
                             onClick={() => openStation(channel.id, channel.name, slot.title, slot.backdrop)}
                           >
                             <div class="epg-prog-top">
@@ -619,8 +689,11 @@ export default function LiveTvView({
                   awayLogo={fx.awayLogo}
                   competitionLogo={fx.competitionLogo}
                   variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
-                  onHover={() => onHoverAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
-                  onLeave={() => onHoverAmbient('')}
+                  onHover={() => highlightStation(buildFixtureSpotlightSlide(fx, idx))}
+                  onLeave={() => {
+                    onHoverAmbient('')
+                    heroSpotlight.resume()
+                  }}
                   onClick={() =>
                     onPlay({
                       title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
@@ -645,9 +718,12 @@ export default function LiveTvView({
                     type="button"
                     tabIndex={0}
                     class={`sport-card live-merged-card interactive-card ${['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}`}
-                    onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
-                    onMouseLeave={() => onHoverAmbient('')}
-                    onFocus={() => onHoverAmbient('rgba(16, 135, 92, 0.3)')}
+                    onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
+                    onMouseLeave={() => {
+                      onHoverAmbient('')
+                      heroSpotlight.resume()
+                    }}
+                    onFocus={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
                     onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                   >
                     <div class="sport-card-top-row">
@@ -664,9 +740,41 @@ export default function LiveTvView({
                     type="button"
                     tabIndex={0}
                     class="guide-card live-merged-guide interactive-card"
-                    onMouseEnter={() => onHoverAmbient(prog.ambient)}
-                    onMouseLeave={() => onHoverAmbient('')}
-                    onFocus={() => onHoverAmbient(prog.ambient)}
+                    onMouseEnter={() => {
+                      const matched = effectiveChannels.find((c) => c.id === prog.channelId)
+                      if (matched) {
+                        highlightStation(
+                          buildChannelSpotlightSlide(matched, {
+                            id: prog.id,
+                            title: prog.title,
+                            description: prog.description,
+                            category: prog.category,
+                            startOffsetMins: 0,
+                            durationMins: 60,
+                            startTime: new Date(windowStartMs).toISOString(),
+                            endTime: new Date(windowStartMs + 60 * 60000).toISOString(),
+                            progressPct: matched.nowProgressPct ?? 35,
+                            isLiveNow: Boolean(prog.isLiveNow),
+                            backdrop: prog.backdrop,
+                            ambient: prog.ambient,
+                          }),
+                        )
+                      } else {
+                        onHoverAmbient(prog.ambient)
+                      }
+                    }}
+                    onMouseLeave={() => {
+                      onHoverAmbient('')
+                      heroSpotlight.resume()
+                    }}
+                    onFocus={() => {
+                      const matched = effectiveChannels.find((c) => c.id === prog.channelId)
+                      if (matched) {
+                        highlightStation(buildChannelSpotlightSlide(matched, findPrimarySlotForChannel(matched.id)))
+                      } else {
+                        onHoverAmbient(prog.ambient)
+                      }
+                    }}
                     onClick={() => openStation(prog.channelId, prog.channelName, prog.title, prog.backdrop)}
                   >
                     <div class={`guide-card-bg${prog.backdrop ? '' : ' no-art'}`}>
@@ -727,6 +835,8 @@ export default function LiveTvView({
                     type="button"
                     tabIndex={0}
                     class="channel-tile"
+                    onFocus={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
+                    onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
                     onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                   >
                     <div class="channel-box">
@@ -769,14 +879,23 @@ export default function LiveTvView({
                     <div
                       key={tileKey}
                       class={`channel-tile-slot${isFlipped ? ' flip-left' : ''}`}
-                      onMouseEnter={(e) => updateFlipDirection(tileKey, e.currentTarget as HTMLElement)}
-                      onMouseLeave={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
+                      onMouseEnter={(e) => {
+                        updateFlipDirection(tileKey, e.currentTarget as HTMLElement)
+                        highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                      }}
+                      onMouseLeave={() => {
+                        setFlipLeftKey((curr) => (curr === tileKey ? null : curr))
+                        heroSpotlight.resume()
+                      }}
                     >
                       <button
                         type="button"
                         tabIndex={0}
                         class="channel-tile-expandable interactive-card"
-                        onFocus={(e) => updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))}
+                        onFocus={(e) => {
+                          updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))
+                          highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                        }}
                         onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
                         onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                       >
