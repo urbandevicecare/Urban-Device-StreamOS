@@ -68,7 +68,6 @@ import {
   saveLocalEpisodeProgress,
 } from '../data/watchHistory'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
-import FilterSelect from './FilterSelect'
 import WatchPlayerView from './WatchPlayerView'
 import AccountView from './views/AccountView'
 import AnimeView from './views/AnimeView'
@@ -218,9 +217,6 @@ export default function BrowseApp({
   const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
   const [remoteIptvLive, setRemoteIptvLive] = useState<LiveChannelDTO[]>([])
   const [remoteLiveChannels, setRemoteLiveChannels] = useState<LiveChannelDTO[]>([])
-  const [trendingFilter, setTrendingFilter] = useState<'all' | 'series' | 'movie'>('all')
-  const [seriesFilter, setSeriesFilter] = useState<'all' | '4k'>('all')
-  const [moviesFilter, setMoviesFilter] = useState<'all' | '4k'>('all')
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(initialContinueWatching)
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
   const [myList, setMyList] = useState<string[]>(initialMyList)
@@ -231,8 +227,6 @@ export default function BrowseApp({
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [clock, setClock] = useState('8:14 PM')
-  const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
-  const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
   const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
@@ -1096,9 +1090,7 @@ export default function BrowseApp({
 
   const adaptivePinFirst = (tasteProfile.signalStrength ?? 0) >= 6 ? 5 : 2
   const hasTasteHistory = (tasteProfile.signalStrength ?? 0) >= 3
-  const trendingFiltered = effectiveCatalog.filter(
-    (item) => item.origin === 'anime' && (trendingFilter === 'all' || item.format === trendingFilter),
-  )
+  const trendingFiltered = effectiveCatalog.filter((item) => item.origin === 'anime')
   const trendingRaw = hasTasteHistory
     ? rankTitlesByTaste(trendingFiltered, tasteProfile)
     : balanceAnimeProviders(trendingFiltered, tasteProfile.donghuaAffinity)
@@ -1107,33 +1099,19 @@ export default function BrowseApp({
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
     : selectRealSeriesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
-  const filteredSeriesRaw = (
+  const filteredSeriesRaw =
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
       : rankTitlesByTaste(homeSeriesSelection.items, tasteProfile)
-  ).filter((item) => {
-    if (seriesFilter === 'all') return true
-    const has4kSrc = (item as ApiMediaItem).sources?.some(
-      (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-    )
-    return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-  })
   const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
 
   const homeMoviesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
     : selectRealMoviesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
-  const filteredMoviesRaw = (
+  const filteredMoviesRaw =
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
       : rankTitlesByTaste(homeMoviesSelection.items, tasteProfile)
-  ).filter((item) => {
-    if (moviesFilter === 'all') return true
-    const has4kSrc = (item as ApiMediaItem).sources?.some(
-      (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-    )
-    return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-  })
   const movieItems = rotateWindowSlice(filteredMoviesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
 
   const globalTop5Keys = new Set<string>([
@@ -1215,7 +1193,7 @@ export default function BrowseApp({
     { label: 'Romance & Drama', match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
     { label: 'All Sources Featured', match: () => true },
   ]
-  const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
+  const currentGenre = genreBuckets[0]
   const genreItems = rotateWindowSlice(
     interleaveAllSources(effectiveCatalog.filter(currentGenre.match)),
     rotationEpoch,
@@ -2361,9 +2339,6 @@ export default function BrowseApp({
                 <div class="eyebrow-tag">PREMIER LEAGUE • CHAMPIONS LEAGUE • TOP EUROPEAN LEAGUES</div>
                 <h2 class="section-title">Live Football, Replays &amp; Highlights</h2>
               </div>
-              <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
-                All Sports →
-              </button>
             </div>
             <ScrollableRow label="Live Football, Replays and Highlights">
               {[...activeHomeFixtures]
@@ -2533,15 +2508,6 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Series</h2>
-              <FilterSelect
-                label="Filter Series"
-                value={seriesFilter}
-                options={[
-                  { value: 'all', label: 'All' },
-                  { value: '4k', label: '4K UHD' },
-                ]}
-                onChange={(val) => setSeriesFilter(val as 'all' | '4k')}
-              />
             </div>
             <ScrollableRow label="Series">
               {seriesItems.map((item) =>
@@ -2556,15 +2522,6 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Movies</h2>
-              <FilterSelect
-                label="Filter Movies"
-                value={moviesFilter}
-                options={[
-                  { value: 'all', label: 'All' },
-                  { value: '4k', label: '4K UHD' },
-                ]}
-                onChange={(val) => setMoviesFilter(val as 'all' | '4k')}
-              />
             </div>
             <ScrollableRow label="Movies">
               {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
@@ -2577,16 +2534,6 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Trending Anime &amp; Donghua</h2>
-              <FilterSelect
-                label="Filter Trending Anime"
-                value={trendingFilter}
-                options={[
-                  { value: 'all', label: 'All' },
-                  { value: 'series', label: 'Series' },
-                  { value: 'movie', label: 'Movies' },
-                ]}
-                onChange={(val) => setTrendingFilter(val as 'all' | 'series' | 'movie')}
-              />
             </div>
             <ScrollableRow label="Trending Anime and Donghua">
               {trendingItems.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
@@ -2594,25 +2541,13 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Explore by Genre Row (Dropdown Filter for effortless TV navigation) */}
+        {/* Explore by Genre Row */}
         {nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Explore by Genre</h2>
-              <FilterSelect
-                label="Explore by Genre"
-                value={String(activeGenreIdx)}
-                options={genreBuckets.map((g, idx) => ({ value: String(idx), label: g.label }))}
-                onChange={(val) => {
-                  const nextIdx = Number(val)
-                  if (Number.isFinite(nextIdx)) {
-                    setGenreDir(nextIdx >= activeGenreIdx ? 'next' : 'prev')
-                    setActiveGenreIdx(nextIdx)
-                  }
-                }}
-              />
             </div>
-            <div key={currentGenre.label} class={genreDir === 'next' ? 'genre-stage-next' : 'genre-stage-prev'}>
+            <div key={currentGenre.label} class="genre-stage-next">
               <ScrollableRow label={currentGenre.label}>
                 {genreItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
               </ScrollableRow>
