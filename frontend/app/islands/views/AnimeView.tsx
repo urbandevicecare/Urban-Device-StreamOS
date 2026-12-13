@@ -205,7 +205,7 @@ export default function AnimeView({
         </div>
 
         <div class="poster-grid">
-          {filtered.slice(0, visibleLimit).map((item, idx) => renderCard(item, { frameClass: 'poster-frame', isSpotlight: idx === 0 }))}
+          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'poster-frame' }))}
         </div>
         {filtered.length > visibleLimit && (
           <div class="grid-load-more-wrap">

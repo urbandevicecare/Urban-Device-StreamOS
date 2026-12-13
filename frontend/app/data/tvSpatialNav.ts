@@ -312,6 +312,14 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
   return nodes
 }
 
+export function shouldKeepTopScrollVisible(
+  rectBottom: number,
+  currentScrollY: number,
+  viewportHeight: number,
+): boolean {
+  return rectBottom + Math.max(0, currentScrollY) <= Math.max(0, viewportHeight - 12)
+}
+
 export function computeCenteredScrollTarget(
   rect: Pick<SpatialRect, 'top' | 'bottom' | 'height'>,
   viewportHeight: number,
@@ -359,6 +367,15 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
 
   const cardContainer = (target.closest('.cw-card, .poster-card, .channel-tile, .saved-card-wrap') as HTMLElement | null) ?? target
   const rect = cardContainer.getBoundingClientRect()
+  if (
+    target.closest('.hero, .series-showcase-banner, .sports-hero-banner, .anime-spotlight-split, .cinema-marquee') &&
+    shouldKeepTopScrollVisible(rect.bottom, window.scrollY, window.innerHeight)
+  ) {
+    if (window.scrollY > 0) {
+      window.scrollTo({ top: 0, behavior: 'auto' })
+    }
+    return
+  }
   const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
   const targetY = computeCenteredScrollTarget(rect, window.innerHeight, window.scrollY, maxScrollY)
   if (Math.abs(targetY - window.scrollY) > 1) {

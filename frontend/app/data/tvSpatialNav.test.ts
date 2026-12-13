@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { computeCenteredScrollTarget, findNextSpatialTarget, type SpatialNode } from './tvSpatialNav.ts'
+import {
+  computeCenteredScrollTarget,
+  findNextSpatialTarget,
+  shouldKeepTopScrollVisible,
+  type SpatialNode,
+} from './tvSpatialNav.ts'
 
 function makeNode(
   id: string,
@@ -160,4 +165,10 @@ test('YouTube HUD transport controls step horizontally onto right-aligned qualit
   assert.equal(findNextSpatialTarget(hudNodes[6], hudNodes, 'left', 1280)?.el, 'quality-chip')
   assert.equal(findNextSpatialTarget(hudNodes[5], hudNodes, 'left', 1280)?.el, 'mute')
   assert.equal(findNextSpatialTarget(hudNodes[6], hudNodes, 'up', 1280)?.el, 'scrubber')
+})
+
+test('shouldKeepTopScrollVisible keeps scrollY=0 when initial hero Play target fits in viewport', () => {
+  assert.equal(shouldKeepTopScrollVisible(480, 0, 720), true)
+  assert.equal(shouldKeepTopScrollVisible(380, 120, 720), true)
+  assert.equal(shouldKeepTopScrollVisible(760, 0, 720), false)
 })

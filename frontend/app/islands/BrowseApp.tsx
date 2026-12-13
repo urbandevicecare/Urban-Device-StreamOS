@@ -214,7 +214,6 @@ export default function BrowseApp({
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [clock, setClock] = useState('8:14 PM')
-  const [activeTrendingId, setActiveTrendingId] = useState<string>('')
   const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
   const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
   const [searchLimit, setSearchLimit] = useState<number>(30)
@@ -2076,12 +2075,7 @@ export default function BrowseApp({
               </div>
             </div>
             <ScrollableRow label="Trending in Kenya, South Africa and Africa">
-              {africanItems.map((item) =>
-                renderPosterCard(item, {
-                  frameClass: item.format === 'series' ? 'series-wide-frame' : 'movie-tall-frame',
-                  showSeriesOverlay: item.format === 'series',
-                }),
-              )}
+              {africanItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>
         )}
@@ -2147,16 +2141,7 @@ export default function BrowseApp({
               />
             </div>
             <ScrollableRow label="Trending Anime and Donghua">
-              {trendingItems.map((item, idx) => {
-                const isActive = trendingItems.some((t) => t.id === activeTrendingId)
-                  ? item.id === activeTrendingId
-                  : idx === 0
-                return renderPosterCard(item, {
-                  frameClass: 'poster-frame',
-                  isSpotlight: isActive,
-                  onHighlight: () => setActiveTrendingId(item.id),
-                })
-              })}
+              {trendingItems.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
               </ScrollableRow>
             </section>
           )}
