@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
@@ -764,8 +765,8 @@ class MainActivity : Activity() {
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.useWideViewPort = false
         settings.loadWithOverviewMode = false
-        settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.setSupportMultipleWindows(false)
+        settings.javaScriptCanOpenWindowsAutomatically = false
+        settings.setSupportMultipleWindows(true)
 
         settings.offscreenPreRaster = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
@@ -852,6 +853,17 @@ class MainActivity : Activity() {
                 return true
             }
 
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val targetUrl = view?.hitTestResult?.extra.orEmpty()
+                Log.d(TAG, "Blocked popup / new-tab window request (gesture=$isUserGesture): $targetUrl")
+                return false
+            }
+
             override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
                 result?.confirm()
                 return true
@@ -893,8 +905,17 @@ class MainActivity : Activity() {
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val targetUri = request?.url
+                if (AdBlockEngine.isBlockedNavigationScheme(targetUri?.scheme)) {
+                    Log.d(TAG, "Blocked non-web scheme navigation: $targetUri")
+                    return true
+                }
+                val host = targetUri?.host?.lowercase().orEmpty()
+                val path = targetUri?.path?.lowercase().orEmpty()
+                if (AdBlockEngine.isBlockedAdUrl(host, path)) {
+                    Log.d(TAG, "Blocked ad navigation target: $targetUri")
+                    return true
+                }
                 if (request?.isForMainFrame == true && isAnimeHubUrl(view?.url)) {
-                    val host = targetUri?.host?.lowercase().orEmpty()
                     val targetStr = targetUri?.toString().orEmpty()
                     val isAllowedMainNav = isAnimeHubUrl(targetStr) ||
                         host == APP_ASSETS_HOST ||

@@ -8,12 +8,13 @@ function makeNode(
   top: number,
   width: number,
   height: number,
-  opts?: { rowTrackId?: string; columnContainerId?: string },
+  opts?: { rowTrackId?: string; trackKind?: 'carousel' | 'epg'; columnContainerId?: string },
 ): SpatialNode<string> {
   return {
     el: id,
     rect: { left, top, right: left + width, bottom: top + height, width, height },
     rowTrackId: opts?.rowTrackId ?? null,
+    trackKind: opts?.trackKind,
     columnContainerId: opts?.columnContainerId ?? null,
   }
 }
@@ -116,4 +117,47 @@ test('wrapped multi-line grids step row-by-row without skipping middle rows', ()
   assert.equal(findNextSpatialTarget(wrappedChannels[0], wrappedChannels, 'down', 1280)?.el, 'ch-r2-1')
   assert.equal(findNextSpatialTarget(wrappedChannels[2], wrappedChannels, 'down', 1280)?.el, 'ch-r3-1')
   assert.equal(findNextSpatialTarget(wrappedChannels[4], wrappedChannels, 'up', 1280)?.el, 'ch-r2-1')
+})
+
+test('split-hero tall poster does not swallow adjacent carousel rows and EPG Left returns to channel cell', () => {
+  const nodes: SpatialNode<string>[] = [
+    makeNode('hero-play', 48, 360, 120, 44),
+    makeNode('hero-list', 180, 360, 120, 44),
+    makeNode('hero-tall-poster', 820, 120, 320, 340),
+    makeNode('row1-card1', 48, 440, 200, 260, { rowTrackId: 'trending', trackKind: 'carousel' }),
+    makeNode('row1-card2', 268, 440, 200, 260, { rowTrackId: 'trending', trackKind: 'carousel' }),
+    makeNode('row2-card1', 48, 740, 200, 260, { rowTrackId: 'movies', trackKind: 'carousel' }),
+  ]
+
+  assert.equal(findNextSpatialTarget(nodes[0], nodes, 'down', 1280)?.el, 'row1-card1')
+  assert.equal(findNextSpatialTarget(nodes[2], nodes, 'down', 1280)?.el, 'row1-card2')
+  assert.equal(findNextSpatialTarget(nodes[3], nodes, 'down', 1280)?.el, 'row2-card1')
+
+  const epgNodes: SpatialNode<string>[] = [
+    makeNode('epg-ch-1', 24, 200, 200, 70, { columnContainerId: 'epg-col' }),
+    makeNode('epg-prog-1', 240, 206, 240, 58, { rowTrackId: 'epg-row-1', trackKind: 'epg' }),
+    makeNode('epg-prog-2', 490, 206, 240, 58, { rowTrackId: 'epg-row-1', trackKind: 'epg' }),
+  ]
+
+  assert.equal(findNextSpatialTarget(epgNodes[0], epgNodes, 'right', 1280)?.el, 'epg-prog-1')
+  assert.equal(findNextSpatialTarget(epgNodes[1], epgNodes, 'right', 1280)?.el, 'epg-prog-2')
+  assert.equal(findNextSpatialTarget(epgNodes[1], epgNodes, 'left', 1280)?.el, 'epg-ch-1')
+})
+
+test('YouTube HUD transport controls step horizontally onto right-aligned quality and server chips', () => {
+  const hudNodes: SpatialNode<string>[] = [
+    makeNode('scrubber', 36, 610, 1208, 22),
+    makeNode('prev', 480, 650, 44, 44),
+    makeNode('play', 538, 647, 50, 50),
+    makeNode('next', 602, 650, 44, 44),
+    makeNode('mute', 660, 650, 44, 44),
+    makeNode('quality-chip', 1120, 655, 58, 34),
+    makeNode('server-chip', 1186, 655, 58, 34),
+  ]
+
+  assert.equal(findNextSpatialTarget(hudNodes[4], hudNodes, 'right', 1280)?.el, 'quality-chip')
+  assert.equal(findNextSpatialTarget(hudNodes[5], hudNodes, 'right', 1280)?.el, 'server-chip')
+  assert.equal(findNextSpatialTarget(hudNodes[6], hudNodes, 'left', 1280)?.el, 'quality-chip')
+  assert.equal(findNextSpatialTarget(hudNodes[5], hudNodes, 'left', 1280)?.el, 'mute')
+  assert.equal(findNextSpatialTarget(hudNodes[6], hudNodes, 'up', 1280)?.el, 'scrubber')
 })

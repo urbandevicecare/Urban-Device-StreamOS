@@ -203,6 +203,10 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(enhanced.includes('mute=0'))
     assert.ok(enhanced.includes('controls=0'))
     assert.ok(enhanced.includes('api=postMessage'))
+
+    // Popups attempted via window.open inside injected embeds remain permanently blocked
+    assert.equal(typeof sandboxWindow.open, 'function')
+    assert.equal((sandboxWindow.open as (url: string) => unknown)('https://ad.example/pop'), null)
   })
 
   it('never sandboxes anime, donghua, movie, series, or Lulustream iframes', () => {

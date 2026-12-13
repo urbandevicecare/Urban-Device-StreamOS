@@ -108,11 +108,16 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
 
   class MockMediaElement {
     private _vol = 1
+    public setCalls = 0
     get volume(): number {
       return this._vol
     }
     set volume(v: number) {
+      this.setCalls++
       this._vol = Number(v)
+    }
+    captureStream(): Record<string, unknown> {
+      return {}
     }
     canPlayType(): string {
       return 'probably'
@@ -188,12 +193,17 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
 
   vm.runInNewContext(scriptSource, sandbox)
 
-  // 1. HTMLMediaElement.prototype.volume clamps fractional loudness ducking to 1, while allowing 0 mute
+  // 1. HTMLMediaElement.prototype.volume clamps fractional loudness ducking to 1 without redundant sets when already 1
   const media = new MockMediaElement()
   media.volume = 0.22
   assert.equal(media.volume, 1)
+  const callsAfterFirst = media.setCalls
+  media.volume = 0.45
+  assert.equal(media.volume, 1)
+  assert.equal(media.setCalls, callsAfterFirst)
   media.volume = 0
   assert.equal(media.volume, 0)
+  assert.equal('captureStream' in MockMediaElement.prototype, false)
 
   // 2. WebAudio createMediaElementSource is removed (Cobalt 22 parity) and compressor is forced to 1:1 unity
   assert.equal('createMediaElementSource' in MockAudioContext.prototype, false)
@@ -300,6 +310,14 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
                 url: 'https://rr1.googlevideo.com/videoplayback?itag=140&lang=en',
                 audioTrack: { id: 'en.3', displayName: 'English', audioIsDefault: false },
               },
+              {
+                itag: 140,
+                mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+                bitrate: 128000,
+                isDrc: true,
+                url: 'https://rr1.googlevideo.com/videoplayback?itag=140&lang=en&xtags=CgUKA2RyYxIBMQ',
+                audioTrack: { id: 'en.10', displayName: 'English', audioIsDefault: false },
+              },
             ],
           },
         },
@@ -329,9 +347,11 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
   assert.equal('trackAbsoluteLoudnessLkfs' in jaTrack, false)
   assert.equal(enTrack.audioTrack?.audioIsDefault, false)
 
-  // 5. Outgoing InnerTube request body disables drcEnabled
+  // 5. Outgoing InnerTube request body disables drcEnabled, enableDrc, and stableVolumeEnabled
   assert.equal(
-    hooks.disableOutgoingDrcFlag('{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true}}}'),
-    '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false}}}',
+    hooks.disableOutgoingDrcFlag(
+      '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true,"enableDrc": true,"stableVolumeEnabled": true}}}',
+    ),
+    '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false,"enableDrc":false,"stableVolumeEnabled":false}}}',
   )
 })

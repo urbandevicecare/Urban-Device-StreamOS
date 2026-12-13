@@ -181,7 +181,9 @@ class KeyHandler(
                 return true
             }
 
-            KeyEvent.KEYCODE_ENTER -> {
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }

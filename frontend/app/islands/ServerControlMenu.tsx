@@ -30,6 +30,7 @@ export default function ServerControlMenu({
   const [open, setOpen] = useState(false)
   const [alignLeft, setAlignLeft] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
 
   const togglePopover = () => {
     setOpen((prev) => {
@@ -37,6 +38,12 @@ export default function ServerControlMenu({
       if (next && rootRef.current && typeof window !== 'undefined') {
         const rect = rootRef.current.getBoundingClientRect()
         setAlignLeft(rect.left < 240)
+        window.requestAnimationFrame(() => {
+          const item = rootRef.current?.querySelector<HTMLElement>(
+            '.cinema-server-item.active, .cinema-server-item, .cinema-server-lock-btn',
+          )
+          item?.focus({ preventScroll: true })
+        })
       }
       return next
     })
@@ -53,6 +60,7 @@ export default function ServerControlMenu({
       if (e.key === 'Escape') {
         e.stopPropagation()
         setOpen(false)
+        window.requestAnimationFrame(() => triggerRef.current?.focus({ preventScroll: true }))
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -72,6 +80,7 @@ export default function ServerControlMenu({
   return (
     <div ref={rootRef} class="cinema-server-wrap">
       <button
+        ref={triggerRef}
         type="button"
         class={`btn-secondary compact-btn cinema-server-trigger${serverLocked ? ' is-locked' : ''}${open ? ' is-open' : ''}`}
         aria-haspopup="menu"

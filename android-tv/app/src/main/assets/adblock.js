@@ -105,6 +105,9 @@
                     set: function (val) {
                         const num = Number(val);
                         if (isYouTubeTvPage() && Number.isFinite(num) && num > 0 && num < 1) {
+                            if (volDesc.get.call(this) === 1) {
+                                return 1;
+                            }
                             return volDesc.set.call(this, 1);
                         }
                         return volDesc.set.call(this, val);
@@ -155,6 +158,17 @@
                 try {
                     delete window.MediaElementAudioSourceNode;
                 } catch (e) {
+                }
+            }
+            if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
+                const captureProps = ['captureStream', 'mozCaptureStream', 'webkitCaptureStream'];
+                for (let c = 0; c < captureProps.length; c++) {
+                    if (captureProps[c] in HTMLMediaElement.prototype) {
+                        try {
+                            delete HTMLMediaElement.prototype[captureProps[c]];
+                        } catch (e) {
+                        }
+                    }
                 }
             }
         } catch (e) {
@@ -859,7 +873,7 @@
                 let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
                 while (b64.length % 4 !== 0) b64 += '=';
                 const bin = atob(b64);
-                if (/acont[\x00-\x20]{1,4}drc/i.test(bin) || /\x03drc\x12\x011/i.test(bin)) {
+                if (/acont[\x00-\x20]{1,8}drc/i.test(bin) || /[\x02-\x06]drc(?:\x12|\x00|$)/i.test(bin)) {
                     return true;
                 }
             } catch (e) {
@@ -899,7 +913,11 @@
             if (typeof f.audioTrack.displayName === 'string' && /(?:\bdrc\b|stable\s*volume)/i.test(f.audioTrack.displayName)) {
                 return true;
             }
+            if (typeof f.audioTrack.audioTrackType === 'string' && /drc/i.test(f.audioTrack.audioTrackType)) {
+                return true;
+            }
         }
+        if (hasDrcUrlOrCipherHint(f.xtags)) return true;
         if (hasDrcUrlOrCipherHint(f.url)) return true;
         if (hasDrcUrlOrCipherHint(f.signatureCipher)) return true;
         if (hasDrcUrlOrCipherHint(f.cipher)) return true;
@@ -917,6 +935,12 @@
             }
         }
         return 'default';
+    }
+
+    function getAudioBaseLanguageKey(grp) {
+        if (!grp || grp === 'default') return 'default';
+        const m = String(grp).match(/^([a-z]{2,3}(?:-[a-z0-9]{2,4})?)(?:[.:_-].*)?$/i);
+        return m && m[1] ? m[1].toLowerCase() : grp;
     }
 
     function scoreAudioCandidate(f) {
@@ -939,6 +963,8 @@
         delete cfg.loudnessDb;
         delete cfg.perceptualLoudnessDb;
         delete cfg.trackAbsoluteLoudnessLkfs;
+        delete cfg.loudnessTargetLkfs;
+        delete cfg.relativeLoudnessDb;
         delete cfg.loudnessNormalizationConfig;
     }
 
@@ -975,19 +1001,24 @@
 
     function selectStabilizedAudioFormats(formats, predicate, onKeepMime) {
         const defaultGroups = new Set();
+        const defaultBaseLangs = new Set();
         const nonDrcGroups = new Set();
+        const nonDrcBaseLangs = new Set();
         let hasAnyNonDrc = false;
 
         for (let i = 0; i < formats.length; i++) {
             const f = formats[i];
             if (!f || typeof f.mimeType !== 'string' || !f.mimeType.toLowerCase().startsWith('audio/')) continue;
             const grp = getAudioTrackGroupKey(f);
+            const baseLang = getAudioBaseLanguageKey(grp);
             if (f.audioTrack && f.audioTrack.audioIsDefault === true) {
                 defaultGroups.add(grp);
+                defaultBaseLangs.add(baseLang);
             }
             if (!predicate(f)) continue;
             if (!isDrcAudioFormat(f)) {
                 nonDrcGroups.add(grp);
+                nonDrcBaseLangs.add(baseLang);
                 hasAnyNonDrc = true;
             }
         }
@@ -1000,8 +1031,9 @@
             if (!f || typeof f.mimeType !== 'string' || !f.mimeType.toLowerCase().startsWith('audio/')) continue;
             if (!predicate(f)) continue;
             const grp = getAudioTrackGroupKey(f);
+            const baseLang = getAudioBaseLanguageKey(grp);
             const isDrc = isDrcAudioFormat(f);
-            if (isDrc && (nonDrcGroups.has(grp) || (grp === 'default' && hasAnyNonDrc))) {
+            if (isDrc && (nonDrcGroups.has(grp) || nonDrcBaseLangs.has(baseLang) || (grp === 'default' && hasAnyNonDrc))) {
                 continue;
             }
             const score = scoreAudioCandidate(f) + (isDrc ? 0 : 1000000000);
@@ -1023,12 +1055,14 @@
             }
             if (!chosenSet.has(f)) continue;
             const grp = getAudioTrackGroupKey(f);
-            if (defaultGroups.has(grp) && f.audioTrack && typeof f.audioTrack === 'object') {
+            const baseLang = getAudioBaseLanguageKey(grp);
+            if ((defaultGroups.has(grp) || defaultBaseLangs.has(baseLang)) && f.audioTrack && typeof f.audioTrack === 'object') {
                 f.audioTrack.audioIsDefault = true;
             }
             delete f.loudnessDb;
             delete f.trackAbsoluteLoudnessLkfs;
             delete f.isDrc;
+            delete f.drc;
             if (onKeepMime) onKeepMime(m);
             filtered.push(f);
         }
@@ -1131,10 +1165,35 @@
     }
 
     function disableOutgoingDrcFlag(body) {
-        if (typeof body !== 'string' || body.indexOf('drcEnabled') === -1) {
+        if (typeof body !== 'string') {
             return body;
         }
-        return body.replace(/"drcEnabled"\s*:\s*true/g, '"drcEnabled":false');
+        if (body.indexOf('drcEnabled') === -1 && body.indexOf('enableDrc') === -1 && body.indexOf('stableVolumeEnabled') === -1) {
+            return body;
+        }
+        return body
+            .replace(/"drcEnabled"\s*:\s*true/g, '"drcEnabled":false')
+            .replace(/"enableDrc"\s*:\s*true/g, '"enableDrc":false')
+            .replace(/"stableVolumeEnabled"\s*:\s*true/g, '"stableVolumeEnabled":false');
+    }
+
+    function stripOutgoingDrcBinaryBody(body) {
+        if (!body || typeof TextDecoder !== 'function' || typeof TextEncoder !== 'function') {
+            return body;
+        }
+        try {
+            const view = body instanceof Uint8Array
+                ? body
+                : (typeof ArrayBuffer !== 'undefined' && body instanceof ArrayBuffer ? new Uint8Array(body) : null);
+            if (!view) return body;
+            const decoded = new TextDecoder().decode(view);
+            const cleaned = disableOutgoingDrcFlag(decoded);
+            if (cleaned !== decoded) {
+                return new TextEncoder().encode(cleaned);
+            }
+        } catch (e) {
+        }
+        return body;
     }
 
     const THUMB_SKIP_KEYS = new Set([
@@ -1472,6 +1531,61 @@
     };
 
     // 2. Hook Fetch API synchronously (zero Promise overhead for googlevideo.com media chunks)
+    function sanitizePayloadForFetch(data, isGuideEndpoint) {
+        if (!data || typeof data !== 'object') return data;
+        if (isGuideEndpoint) {
+            injectStreamOsGuideItems(data);
+        } else {
+            if (hasAnyAdKeys(data)) {
+                pruneAdsFromObject(data, 0);
+            }
+            sanitizeStreamingAudio(data);
+            upgradeThumbnailsInObject(data, 0);
+        }
+        return data;
+    }
+
+    function wrapSanitizedFetchResponse(response, isGuideEndpoint) {
+        if (!response || typeof response !== 'object') return response;
+        if (typeof response.clone === 'function') {
+            const origClone = response.clone;
+            response.clone = function() {
+                return wrapSanitizedFetchResponse(origClone.call(this), isGuideEndpoint);
+            };
+        }
+        if (typeof response.json === 'function') {
+            const originalJson = response.json;
+            response.json = async function() {
+                const data = await originalJson.apply(this);
+                return sanitizePayloadForFetch(data, isGuideEndpoint);
+            };
+        }
+        if (typeof response.text === 'function') {
+            const originalText = response.text;
+            response.text = async function() {
+                const text = await originalText.apply(this);
+                if (typeof text !== 'string' || !text) return text;
+                const needsAd = !isGuideEndpoint && hasAdStringHint(text);
+                const needsAudio = !isGuideEndpoint && hasStreamingAudioHint(text);
+                const needsThumb = !isGuideEndpoint && hasThumbStringHint(text);
+                const needsGuide = isGuideEndpoint || hasGuideStringHint(text);
+                if (!needsAd && !needsAudio && !needsThumb && !needsGuide) {
+                    return text;
+                }
+                try {
+                    const parsed = originalJsonParse(text);
+                    sanitizePayloadForFetch(parsed, isGuideEndpoint);
+                    const sanitized = JSON.stringify(parsed);
+                    rememberSanitizedXhrText(sanitized);
+                    return sanitized;
+                } catch (e) {
+                    return text;
+                }
+            };
+        }
+        return response;
+    }
+
     const originalFetch = window.fetch;
     if (typeof originalFetch === 'function') {
         window.fetch = function(resource, init) {
@@ -1488,31 +1602,28 @@
             if (!isTargetEndpoint) {
                 return originalFetch.apply(this, arguments);
             }
-            let fetchArgs = arguments;
-            if (isPlayerEndpoint && init && typeof init.body === 'string' && init.body.indexOf('drcEnabled') !== -1) {
-                fetchArgs = [resource, Object.assign({}, init, { body: disableOutgoingDrcFlag(init.body) })];
-            }
-            return originalFetch.apply(this, fetchArgs).then((response) => {
-                if (response && typeof response.json === 'function') {
-                    const originalJson = response.json;
-                    response.json = async function() {
-                        const data = await originalJson.apply(this);
-                        if (data && typeof data === 'object') {
-                            if (isGuideEndpoint) {
-                                injectStreamOsGuideItems(data);
-                            } else {
-                                if (hasAnyAdKeys(data)) {
-                                    pruneAdsFromObject(data, 0);
-                                }
-                                sanitizeStreamingAudio(data);
-                                upgradeThumbnailsInObject(data, 0);
-                            }
-                        }
-                        return data;
-                    };
+            if (isPlayerEndpoint && init && init.body !== undefined) {
+                let cleanedBody = init.body;
+                if (typeof init.body === 'string') {
+                    cleanedBody = disableOutgoingDrcFlag(init.body);
+                } else {
+                    cleanedBody = stripOutgoingDrcBinaryBody(init.body);
                 }
-                return response;
-            });
+                if (cleanedBody !== init.body) {
+                    return originalFetch.call(this, resource, Object.assign({}, init, { body: cleanedBody }))
+                        .then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
+                }
+            } else if (isPlayerEndpoint && !init && typeof Request !== 'undefined' && resource instanceof Request && typeof resource.clone === 'function' && typeof resource.text === 'function') {
+                const method = String(resource.method || 'GET').toUpperCase();
+                if (method === 'POST' || method === 'PUT') {
+                    return resource.clone().text().then((bodyText) => {
+                        const cleanedBody = disableOutgoingDrcFlag(bodyText);
+                        const nextReq = cleanedBody !== bodyText ? new Request(resource, { body: cleanedBody }) : resource;
+                        return originalFetch.call(this, nextReq);
+                    }).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
+                }
+            }
+            return originalFetch.apply(this, arguments).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
         };
     }
 
@@ -1528,10 +1639,15 @@
     const originalSend = XMLHttpRequest.prototype.send;
     if (typeof originalSend === 'function') {
         XMLHttpRequest.prototype.send = function(body) {
-            if (typeof body === 'string' && body.indexOf('drcEnabled') !== -1 &&
-                typeof this.__url === 'string' &&
+            if (typeof this.__url === 'string' &&
                 (this.__url.includes('/player') || this.__url.includes('/get_watch') || this.__url.includes('/reel'))) {
-                return originalSend.call(this, disableOutgoingDrcFlag(body));
+                if (typeof body === 'string') {
+                    const cleaned = disableOutgoingDrcFlag(body);
+                    if (cleaned !== body) return originalSend.call(this, cleaned);
+                } else if (body) {
+                    const cleanedBin = stripOutgoingDrcBinaryBody(body);
+                    if (cleanedBin !== body) return originalSend.call(this, cleanedBin);
+                }
             }
             return originalSend.apply(this, arguments);
         };

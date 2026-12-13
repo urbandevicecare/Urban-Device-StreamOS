@@ -3705,7 +3705,7 @@ input:focus-visible,
 
 /* 1:1 YouTube Minimal TV Player Overlay */
 .player-iframe-tv-locked {
-  pointer-events: none;
+  pointer-events: none !important;
 }
 
 .cinema-topbar.tv-hud-overlay {
@@ -4375,7 +4375,10 @@ html.tv-mode .yt-tv-icon-btn:hover,
 html.tv-mode .yt-tv-icon-btn:focus-visible,
 html.tv-mode .yt-tv-icon-btn:focus,
 html.tv-mode .player-tv-btn:hover,
-html.tv-mode .player-tv-btn:focus-visible,
+html.tv-mode .player-tv-btn:focus-visible {
+  transform: none !important;
+}
+
 html.tv-mode .cinema-topbar.tv-hud-overlay.is-hidden,
 html.tv-mode .player-tv-hud.is-hidden {
   transform: none !important;
@@ -4468,6 +4471,18 @@ html.tv-mode .yt-tv-server-chip:focus-visible,
 html.tv-mode .yt-tv-server-chip:focus,
 html.tv-mode .yt-tv-server-dropup-item:focus-visible,
 html.tv-mode .yt-tv-server-dropup-item:focus,
+html.tv-mode .cinema-server-trigger:focus-visible,
+html.tv-mode .cinema-server-trigger:focus,
+html.tv-mode .cinema-server-item:focus-visible,
+html.tv-mode .cinema-server-item:focus,
+html.tv-mode .cinema-server-lock-btn:focus-visible,
+html.tv-mode .cinema-server-lock-btn:focus,
+html.tv-mode .cinema-server-reload-btn:focus-visible,
+html.tv-mode .cinema-server-reload-btn:focus,
+html.tv-mode .skip-oped-btn:focus-visible,
+html.tv-mode .skip-oped-btn:focus,
+html.tv-mode .skip-auto-chip:focus-visible,
+html.tv-mode .skip-auto-chip:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
 html.tv-mode .filter-btn:focus-visible,
@@ -4488,7 +4503,11 @@ html.tv-mode .season-accordion-trigger:focus *,
 html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-title,
 html.tv-mode .cinema-ep-btn:focus .cinema-ep-title,
 html.tv-mode .home-guide-pill:focus-visible *,
-html.tv-mode .home-guide-pill:focus * {
+html.tv-mode .home-guide-pill:focus *,
+html.tv-mode .cinema-server-item:focus-visible *,
+html.tv-mode .cinema-server-item:focus *,
+html.tv-mode .cinema-server-lock-btn:focus-visible *,
+html.tv-mode .cinema-server-lock-btn:focus * {
   color: #0f0f0f !important;
 }
 
@@ -5064,34 +5083,73 @@ html.tv-mode .match-poster-card:focus * {
 
 /* 10-Foot TV APK D-Pad & Overscan Enhancements for Auth, Waitlist, Settings & Admin */
 html.tv-mode .login-gate-main {
-  padding: 28px 48px;
+  min-height: 100vh;
+  padding: 16px 32px;
 }
 
 html.tv-mode .auth-shell {
-  padding: 24px 0;
+  padding: 12px 0;
 }
 
 html.tv-mode .auth-card {
-  width: min(540px, 100%);
-  padding: 36px 40px;
+  width: min(390px, 88vw);
+  padding: 20px 24px;
+  gap: 10px;
+  border-radius: 16px;
+}
+
+html.tv-mode .auth-card-head {
+  gap: 4px;
 }
 
 html.tv-mode .auth-title {
-  font-size: 30px;
+  font-size: 21px;
 }
 
 html.tv-mode .auth-subtitle {
-  font-size: 15px;
+  font-size: 12.5px;
+  line-height: 1.38;
 }
 
-html.tv-mode .auth-full-input,
+html.tv-mode .auth-input-stack {
+  gap: 9px;
+}
+
+html.tv-mode .auth-field {
+  gap: 4px;
+}
+
+html.tv-mode .auth-field-label {
+  font-size: 11.5px;
+}
+
+html.tv-mode .auth-full-input {
+  width: 100% !important;
+  min-height: 36px;
+  padding: 7px 12px;
+  font-size: 13px;
+}
+
 html.tv-mode .auth-submit-btn,
-html.tv-mode .auth-social-btn,
+html.tv-mode .auth-social-btn {
+  min-height: 36px;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+
+html.tv-mode .auth-divider {
+  font-size: 10.5px;
+}
+
+html.tv-mode .auth-social-grid {
+  gap: 8px;
+}
+
 html.tv-mode .settings-tab,
 html.tv-mode .admin-input,
 html.tv-mode .account-input {
-  min-height: 46px;
-  font-size: 14.5px;
+  min-height: 44px;
+  font-size: 14px;
 }
 
 html.tv-mode .settings-tab:focus,

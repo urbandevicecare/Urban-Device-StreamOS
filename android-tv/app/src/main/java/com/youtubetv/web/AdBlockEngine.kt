@@ -161,6 +161,37 @@ class AdBlockEngine(private val context: Context) {
                 host.contains("imasdk.googleapis.com") ||
                 host.contains("adtrafficquality.google") ||
                 host.contains("fundingchoicesmessages.google.com") ||
+                host.contains("popads.net") ||
+                host.contains("popcash.net") ||
+                host.contains("propellerads") ||
+                host.contains("adsterra") ||
+                host.contains("highperformanceformat.com") ||
+                host.contains("topcreativeformat.com") ||
+                host.contains("effectivegatecpm.com") ||
+                host.contains("exoclick.com") ||
+                host.contains("realsrv.com") ||
+                host.contains("juicyads.com") ||
+                host.contains("trafficjunky") ||
+                host.contains("hilltopads") ||
+                host.contains("onclkds") ||
+                host.contains("clickadu") ||
+                host.contains("monetag") ||
+                host.contains("adtng.com") ||
+                host.contains("adnxs.com") ||
+                host.contains("criteo.") ||
+                host.contains("taboola.com") ||
+                host.contains("outbrain.com") ||
+                host.contains("mgid.com") ||
+                host.contains("rubiconproject.com") ||
+                host.contains("pubmatic.com") ||
+                host.contains("openx.net") ||
+                host.contains("adform.net") ||
+                host.contains("bidswitch.net") ||
+                host.contains("smartadserver.com") ||
+                host.contains("casalemedia.com") ||
+                host.contains("3lift.com") ||
+                host.contains("sharethrough.com") ||
+                host.contains("yandexadexchange") ||
                 host.contains("sxlzbz.com") ||
                 host.contains("sarlykghatti.com") ||
                 host.contains("olykoeklarkers.com") ||
@@ -184,10 +215,23 @@ class AdBlockEngine(private val context: Context) {
                 path.contains("/ptracking") ||
                 path.contains("/get_midroll_info") ||
                 path.contains("/youtubei/v1/player/ad_break") ||
+                path.contains("/popunder") ||
+                path.contains("/prebid") ||
+                path.contains("/vast/") ||
+                path.endsWith("/vast.xml") ||
+                path.endsWith("/pop.js") ||
+                path.endsWith("/afr.php") ||
+                path.endsWith("/apu.php") ||
                 path.endsWith("/xads.js") ||
                 path.endsWith("/ads/ad.js")
 
             return isAdHost || isAdPath
+        }
+
+        fun isBlockedNavigationScheme(schemeRaw: String?): Boolean {
+            val scheme = schemeRaw?.trim()?.lowercase().orEmpty()
+            if (scheme.isEmpty()) return false
+            return scheme != "http" && scheme != "https" && scheme != "about" && scheme != "data" && scheme != "blob"
         }
     }
 }

@@ -40,6 +40,19 @@ class AdBlockEngineTest {
     }
 
     @Test
+    fun blocksPopunderVastAndExternalAdSchemes() {
+        assertTrue(AdBlockEngine.isBlockedAdUrl("cdn.popads.net", "/pop.js"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("syndication.exoclick.com", "/splash.php"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("www.topcreativeformat.com", "/afr.php"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("player.example.com", "/assets/popunder/v1.js"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("player.example.com", "/ads/vast.xml"))
+        assertTrue(AdBlockEngine.isBlockedNavigationScheme("intent"))
+        assertTrue(AdBlockEngine.isBlockedNavigationScheme("market"))
+        assertFalse(AdBlockEngine.isBlockedNavigationScheme("https"))
+        assertFalse(AdBlockEngine.isBlockedNavigationScheme("http"))
+    }
+
+    @Test
     fun handlesEmptyAndCaseInsensitiveInputs() {
         assertFalse(AdBlockEngine.isBlockedAdUrl("", ""))
         assertTrue(AdBlockEngine.isBlockedAdUrl("DOUBLECLICK.NET", "/PageAd/id"))

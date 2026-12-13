@@ -168,8 +168,21 @@ export default function MediaPlayerStage({
   const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
   const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
   const [serverDropupOpen, setServerDropupOpen] = useState<boolean>(false)
+  const [qualityDropupOpen, setQualityDropupOpen] = useState<boolean>(false)
+  const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; label: string }>>([])
+  const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
+  const [skipShieldActive, setSkipShieldActive] = useState<boolean>(false)
   const abrAttemptedRef = useRef<string>('')
   const serverDropupRef = useRef<HTMLDivElement | null>(null)
+  const qualityDropupRef = useRef<HTMLDivElement | null>(null)
+  const serverChipRef = useRef<HTMLButtonElement | null>(null)
+  const qualityChipRef = useRef<HTMLButtonElement | null>(null)
+  const serverDropupOpenRef = useRef<boolean>(false)
+  serverDropupOpenRef.current = serverDropupOpen
+  const qualityDropupOpenRef = useRef<boolean>(false)
+  qualityDropupOpenRef.current = qualityDropupOpen
+  const hlsInstanceRef = useRef<{ currentLevel: number; levels?: Array<{ height?: number; bitrate?: number }> } | null>(null)
+  const skipShieldTimerRef = useRef<number | null>(null)
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
@@ -248,7 +261,10 @@ export default function MediaPlayerStage({
 
   const updateHudVisible = (visible: boolean) => {
     setHudVisible(visible)
-    if (!visible) setServerDropupOpen(false)
+    if (!visible) {
+      setServerDropupOpen(false)
+      setQualityDropupOpen(false)
+    }
     onTvHudVisibilityChange?.(visible)
   }
 
@@ -260,18 +276,49 @@ export default function MediaPlayerStage({
     }
     if (autoHide) {
       hudTimerRef.current = window.setTimeout(() => {
+        const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+        const menuBusy =
+          serverDropupOpenRef.current ||
+          qualityDropupOpenRef.current ||
+          Boolean(active?.closest('.yt-tv-server-dropup, .cinema-server-popover'))
+        if (menuBusy) {
+          bumpTvHud(true)
+          return
+        }
         const iframePlaying = Boolean(telemetryRef.current?.ready && !telemetryRef.current.paused)
         const v = videoRef.current
         const videoPlaying = Boolean(v && v.readyState >= 1 && !v.paused && !v.ended)
         if (iframePlaying || videoPlaying) {
           updateHudVisible(false)
-          const active = document.activeElement as HTMLElement | null
           if (active && active.closest('.player-tv-controls-row')) {
             tvScrubberRef.current?.focus()
           }
         }
       }, 3800)
     }
+  }
+
+  const focusHudControl = (target: HTMLElement | null) => {
+    bumpTvHud(true)
+    if (!target) return
+    target.focus({ preventScroll: true })
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        target.focus({ preventScroll: true })
+      })
+    }
+  }
+
+  const armSkipClickShield = () => {
+    setSkipShieldActive(true)
+    if (typeof window === 'undefined') return
+    if (skipShieldTimerRef.current !== null) {
+      window.clearTimeout(skipShieldTimerRef.current)
+    }
+    skipShieldTimerRef.current = window.setTimeout(() => {
+      skipShieldTimerRef.current = null
+      setSkipShieldActive(false)
+    }, 500)
   }
 
   const flashSeekBadge = (deltaSec: number) => {
@@ -721,16 +768,24 @@ export default function MediaPlayerStage({
         onNext()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
-        bumpTvHud(true)
-        tvPlayBtnRef.current?.focus()
+        focusHudControl(tvPlayBtnRef.current)
       } else if (e.key === 'ArrowUp') {
         bumpTvHud(true)
       }
     }
 
+    const onHudFocusIn = (e: FocusEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target && target.closest('.player-tv-hud, .skip-oped-bar, .cinema-topbar')) {
+        bumpTvHud(true)
+      }
+    }
+
+    document.addEventListener('focusin', onHudFocusIn)
     window.addEventListener('keydown', onWindowKeyDown)
     return () => {
       window.clearTimeout(focusTimer)
+      document.removeEventListener('focusin', onHudFocusIn)
       window.removeEventListener('keydown', onWindowKeyDown)
     }
   }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext, inlineFocusScope, isFullscreen])
@@ -791,6 +846,9 @@ export default function MediaPlayerStage({
     document.addEventListener('visibilitychange', onVisibility)
 
     reportedRef.current = null
+    setHlsLevels([])
+    setSelectedHlsLevel(-1)
+    hlsInstanceRef.current = null
     let hlsInstance: { destroy: () => void } | null = null
     let retryTimer: number | null = null
     let cancelled = false
@@ -820,9 +878,26 @@ export default function MediaPlayerStage({
             let networkRecoveries = 0
             let mediaRecoveries = 0
             hlsManagedRef.current = true
+            hlsInstanceRef.current = hls
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              const rawLevels = Array.isArray(hls.levels) ? hls.levels : []
+              const seenHeights = new Set<number>()
+              const parsedLevels: Array<{ index: number; label: string; sortKey: number }> = []
+              rawLevels.forEach((lvl: { height?: number; bitrate?: number }, idx: number) => {
+                const h = Number(lvl?.height || 0)
+                if (h > 0) {
+                  if (seenHeights.has(h)) return
+                  seenHeights.add(h)
+                  parsedLevels.push({ index: idx, label: `${h}p`, sortKey: h })
+                } else {
+                  const kbps = Math.round((Number(lvl?.bitrate || 0) || 0) / 1000)
+                  parsedLevels.push({ index: idx, label: kbps > 0 ? `${kbps}k` : `L${idx + 1}`, sortKey: kbps })
+                }
+              })
+              parsedLevels.sort((a, b) => b.sortKey - a.sortKey)
+              setHlsLevels(parsedLevels.length > 1 ? parsedLevels.map(({ index, label }) => ({ index, label })) : [])
               tryApplyResumeSeek()
               void video.play().catch(() => {})
             })
@@ -964,6 +1039,12 @@ export default function MediaPlayerStage({
       window.removeEventListener('pagehide', flushVideoOnLeave)
       document.removeEventListener('visibilitychange', onVisibility)
       hlsInstance?.destroy()
+      hlsInstanceRef.current = null
+      setHlsLevels([])
+      if (skipShieldTimerRef.current !== null) {
+        window.clearTimeout(skipShieldTimerRef.current)
+        skipShieldTimerRef.current = null
+      }
       if (video) {
         video.pause()
         video.removeAttribute('src')
@@ -975,12 +1056,30 @@ export default function MediaPlayerStage({
   const renderSkipOverlay = (curSec: number, onSkipTo: (targetSec: number, label: string) => void) => {
     const activeSkip = findActiveSkipInterval(curSec, skipIntervals)
     if (!activeSkip) return null
+    const swallowSkipPointer = (e: Event) => {
+      e.preventDefault()
+      e.stopPropagation()
+      armSkipClickShield()
+    }
     return (
-      <div class="skip-oped-bar">
+      <div
+        class="skip-oped-bar"
+        onPointerDown={swallowSkipPointer}
+        onMouseDown={swallowSkipPointer}
+        onTouchStart={swallowSkipPointer}
+      >
         <button
           type="button"
           class="skip-oped-btn interactive-card"
-          onClick={() => onSkipTo(activeSkip.endTime, activeSkip.label)}
+          onPointerDown={swallowSkipPointer}
+          onMouseDown={swallowSkipPointer}
+          onTouchStart={swallowSkipPointer}
+          onClick={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            armSkipClickShield()
+            onSkipTo(activeSkip.endTime, activeSkip.label)
+          }}
         >
           {activeSkip.label} →
         </button>
@@ -989,7 +1088,15 @@ export default function MediaPlayerStage({
             type="button"
             class={`skip-auto-chip${autoSkipEnabled ? ' active' : ''}`}
             title="Toggle automatic intro and outro skipping"
-            onClick={onToggleAutoSkip}
+            onPointerDown={swallowSkipPointer}
+            onMouseDown={swallowSkipPointer}
+            onTouchStart={swallowSkipPointer}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              armSkipClickShield()
+              onToggleAutoSkip()
+            }}
           >
             Auto {autoSkipEnabled ? 'ON' : 'OFF'}
           </button>
@@ -1061,7 +1168,10 @@ export default function MediaPlayerStage({
           </div>
         )}
 
-        <div class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}>
+        <div
+          class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}
+          onFocusCapture={() => bumpTvHud(true)}
+        >
           <div class="player-tv-hud-top">
             <span class="player-tv-clock">
               {opts.isLive && <span class="yt-live-dot">● </span>}
@@ -1096,8 +1206,16 @@ export default function MediaPlayerStage({
               } else if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 e.stopPropagation()
-                bumpTvHud(true)
-                tvPlayBtnRef.current?.focus()
+                focusHudControl(tvPlayBtnRef.current)
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                e.stopPropagation()
+                const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
+                const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+                const topbarTarget =
+                  stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
+                  null
+                focusHudControl(skipBtn ?? topbarTarget)
               }
             }}
           >
@@ -1111,9 +1229,10 @@ export default function MediaPlayerStage({
           <div
             ref={tvControlsRowRef}
             class="player-tv-controls-row yt-controls-row"
+            onFocusCapture={() => bumpTvHud(true)}
             onKeyDown={(e) => {
               bumpTvHud(true)
-              if (e.key === 'ArrowUp') {
+              if (e.key === 'ArrowUp' && !serverDropupOpenRef.current && !qualityDropupOpenRef.current) {
                 e.preventDefault()
                 e.stopPropagation()
                 tvScrubberRef.current?.focus()
@@ -1190,14 +1309,102 @@ export default function MediaPlayerStage({
             {(() => {
               const inTvApp = isTvEnvironment()
               const compactChips =
-                inTvApp && mirrors.length > 1 && onSelectMirror
+                (tvMode || inTvApp) && mirrors.length > 1 && onSelectMirror
                   ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
                   : []
               const activeChip = compactChips[activeMirrorIdx] ?? compactChips[0] ?? 'S1'
+              const hasHlsQuality = hlsLevels.length > 1 && hlsInstanceRef.current !== null
+              const activeQualityLabel =
+                selectedHlsLevel === -1
+                  ? 'Auto'
+                  : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
               const showFullscreenBtn = Boolean(onToggleFullscreen && !inTvApp)
-              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0) return null
+              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0 && !hasHlsQuality) return null
               return (
                 <div class="yt-controls-right">
+                  {hasHlsQuality && (
+                    <div
+                      ref={qualityDropupRef}
+                      class="yt-tv-server-dropup"
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setQualityDropupOpen(false)
+                          focusHudControl(qualityChipRef.current)
+                        }
+                      }}
+                    >
+                      {qualityDropupOpen && (
+                        <div class="yt-tv-server-dropup-menu" role="menu" aria-label="Select stream quality">
+                          <button
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selectedHlsLevel === -1}
+                            class={`yt-tv-server-dropup-item${selectedHlsLevel === -1 ? ' active' : ''}`}
+                            onClick={() => {
+                              if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
+                              setSelectedHlsLevel(-1)
+                              setQualityDropupOpen(false)
+                              flashCustomToast('Quality: Auto')
+                              focusHudControl(qualityChipRef.current)
+                            }}
+                          >
+                            <span>Auto</span>
+                            {selectedHlsLevel === -1 && <span aria-hidden="true">✓</span>}
+                          </button>
+                          {hlsLevels.map((lvl) => (
+                            <button
+                              key={`q-${lvl.index}`}
+                              type="button"
+                              role="menuitemradio"
+                              aria-checked={selectedHlsLevel === lvl.index}
+                              class={`yt-tv-server-dropup-item${selectedHlsLevel === lvl.index ? ' active' : ''}`}
+                              onClick={() => {
+                                if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
+                                setSelectedHlsLevel(lvl.index)
+                                setQualityDropupOpen(false)
+                                flashCustomToast(`Quality: ${lvl.label}`)
+                                focusHudControl(qualityChipRef.current)
+                              }}
+                            >
+                              <span>{lvl.label}</span>
+                              {selectedHlsLevel === lvl.index && <span aria-hidden="true">✓</span>}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        ref={qualityChipRef}
+                        type="button"
+                        class={`yt-tv-server-chip${selectedHlsLevel !== -1 ? ' active' : ''}${qualityDropupOpen ? ' is-open' : ''}`}
+                        aria-haspopup="menu"
+                        aria-expanded={qualityDropupOpen}
+                        aria-label={`Stream quality: ${activeQualityLabel}`}
+                        onClick={() => {
+                          setServerDropupOpen(false)
+                          setQualityDropupOpen((prev) => {
+                            const next = !prev
+                            bumpTvHud(true)
+                            if (next && typeof window !== 'undefined') {
+                              window.requestAnimationFrame(() => {
+                                const target = qualityDropupRef.current?.querySelector<HTMLButtonElement>(
+                                  '.yt-tv-server-dropup-item.active, .yt-tv-server-dropup-item',
+                                )
+                                target?.focus({ preventScroll: true })
+                              })
+                            }
+                            return next
+                          })
+                        }}
+                      >
+                        <span>{activeQualityLabel}</span>
+                        <span class="yt-tv-server-caret" aria-hidden="true">
+                          {qualityDropupOpen ? '▾' : '▴'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                   {compactChips.length > 0 && (
                     <div
                       ref={serverDropupRef}
@@ -1207,7 +1414,7 @@ export default function MediaPlayerStage({
                           e.preventDefault()
                           e.stopPropagation()
                           setServerDropupOpen(false)
-                          bumpTvHud(true)
+                          focusHudControl(serverChipRef.current)
                         }
                       }}
                     >
@@ -1222,7 +1429,7 @@ export default function MediaPlayerStage({
                               class={`yt-tv-server-dropup-item${idx === activeMirrorIdx ? ' active' : ''}`}
                               onClick={() => {
                                 setServerDropupOpen(false)
-                                bumpTvHud(true)
+                                focusHudControl(serverChipRef.current)
                                 onSelectMirror?.(idx)
                               }}
                             >
@@ -1233,21 +1440,23 @@ export default function MediaPlayerStage({
                         </div>
                       )}
                       <button
+                        ref={serverChipRef}
                         type="button"
                         class={`yt-tv-server-chip active${serverDropupOpen ? ' is-open' : ''}`}
                         aria-haspopup="menu"
                         aria-expanded={serverDropupOpen}
                         aria-label={`Stream server: ${activeChip}`}
                         onClick={() => {
+                          setQualityDropupOpen(false)
                           setServerDropupOpen((prev) => {
                             const next = !prev
-                            bumpTvHud(!next)
+                            bumpTvHud(true)
                             if (next && typeof window !== 'undefined') {
                               window.requestAnimationFrame(() => {
                                 const target = serverDropupRef.current?.querySelector<HTMLButtonElement>(
                                   '.yt-tv-server-dropup-item.active, .yt-tv-server-dropup-item',
                                 )
-                                target?.focus()
+                                target?.focus({ preventScroll: true })
                               })
                             }
                             return next
@@ -1320,7 +1529,7 @@ export default function MediaPlayerStage({
           src={effectiveIframeUrl}
           title={playerData.title}
           tabIndex={tvMode && !passthroughMode ? -1 : undefined}
-          class={tvMode && !passthroughMode ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
+          class={(tvMode && !passthroughMode) || skipShieldActive ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
           referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}

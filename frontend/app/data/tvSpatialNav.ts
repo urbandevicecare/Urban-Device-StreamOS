@@ -15,6 +15,7 @@ export interface SpatialNode<T = HTMLElement> {
   el: T
   rect: SpatialRect
   rowTrackId?: string | null
+  trackKind?: 'carousel' | 'epg'
   columnContainerId?: string | null
 }
 
@@ -22,6 +23,8 @@ interface VisualRow<T> {
   minTop: number
   maxBottom: number
   cy: number
+  rowTrackId: string | null
+  trackKind?: 'carousel' | 'epg'
   nodes: SpatialNode<T>[]
 }
 
@@ -66,15 +69,23 @@ export function groupNodesIntoRows<T>(nodes: ReadonlyArray<SpatialNode<T>>): Vis
     let matchedRow: VisualRow<T> | undefined
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i]
+      const sameTrack = Boolean(node.rowTrackId) && row.rowTrackId === node.rowTrackId
+      if (!sameTrack) {
+        if (node.rowTrackId && row.rowTrackId) {
+          continue
+        }
+        // Keep horizontal carousels separate from surrounding buttons/posters; only merge EPG cells with their EPG track row.
+        if ((node.rowTrackId && node.trackKind !== 'epg') || (row.rowTrackId && row.trackKind !== 'epg')) {
+          continue
+        }
+      }
       const rowHeight = Math.max(1, row.maxBottom - row.minTop)
       const minH = Math.min(rowHeight, node.rect.height)
       const overlap = Math.max(0, Math.min(row.maxBottom, node.rect.bottom) - Math.max(row.minTop, node.rect.top))
-      const sameTrack =
-        Boolean(node.rowTrackId) && row.nodes.some((n) => n.rowTrackId === node.rowTrackId)
       if (
         sameTrack ||
-        overlap >= Math.max(1, minH * 0.4) ||
-        Math.abs(nodeCy - row.cy) <= Math.max(20, minH * 0.5)
+        overlap >= Math.max(1, minH * 0.5) ||
+        Math.abs(nodeCy - row.cy) <= Math.max(16, minH * 0.45)
       ) {
         matchedRow = row
         break
@@ -83,8 +94,15 @@ export function groupNodesIntoRows<T>(nodes: ReadonlyArray<SpatialNode<T>>): Vis
 
     if (matchedRow) {
       matchedRow.nodes.push(node)
-      matchedRow.minTop = Math.min(matchedRow.minTop, node.rect.top)
-      matchedRow.maxBottom = Math.max(matchedRow.maxBottom, node.rect.bottom)
+      if (!matchedRow.rowTrackId && node.rowTrackId) {
+        matchedRow.rowTrackId = node.rowTrackId
+        matchedRow.trackKind = node.trackKind
+      }
+      // Do not let a single tall split-hero poster expand the row bounding box into sections below it.
+      if (node.rect.height <= Math.max(240, (matchedRow.maxBottom - matchedRow.minTop) * 1.8)) {
+        matchedRow.minTop = Math.min(matchedRow.minTop, node.rect.top)
+        matchedRow.maxBottom = Math.max(matchedRow.maxBottom, node.rect.bottom)
+      }
       matchedRow.cy =
         matchedRow.nodes.reduce((sum, n) => sum + centerY(n.rect), 0) / matchedRow.nodes.length
     } else {
@@ -92,6 +110,8 @@ export function groupNodesIntoRows<T>(nodes: ReadonlyArray<SpatialNode<T>>): Vis
         minTop: node.rect.top,
         maxBottom: node.rect.bottom,
         cy: nodeCy,
+        rowTrackId: node.rowTrackId ?? null,
+        trackKind: node.trackKind,
         nodes: [node],
       })
     }
@@ -135,7 +155,10 @@ export function findNextSpatialTarget<T>(
         if (nextIdx >= 0 && nextIdx < sameTrack.length) {
           return sameTrack[nextIdx]
         }
-        return null
+        // Allow pressing Left from the first EPG program block to return to its channel cell
+        if (!(current.trackKind === 'epg' && direction === 'left')) {
+          return null
+        }
       }
     }
 
@@ -185,8 +208,12 @@ export function findNextSpatialTarget<T>(
   if (curRowIdx === -1) return null
 
   const targetRow = isDown
-    ? rows.slice(curRowIdx + 1).find((r) => r.cy > curCy + 6 && r.nodes.some((n) => n.el !== current.el))
-    : [...rows.slice(0, curRowIdx)].reverse().find((r) => r.cy < curCy - 6 && r.nodes.some((n) => n.el !== current.el))
+    ? rows
+        .slice(curRowIdx + 1)
+        .find((r) => r.nodes.some((n) => n.el !== current.el) && (r.cy > curCy + 4 || r.maxBottom > current.rect.bottom + 8))
+    : [...rows.slice(0, curRowIdx)]
+        .reverse()
+        .find((r) => r.nodes.some((n) => n.el !== current.el) && (r.cy < curCy - 4 || r.minTop < current.rect.top - 8))
 
   if (!targetRow) return null
 
@@ -239,7 +266,7 @@ function isElementFocusableVisible(el: HTMLElement): boolean {
   if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
     return false
   }
-  if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky') {
+  if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && !el.closest('.watch-tv-fullscreen, dialog[open]')) {
     return false
   }
   const rect = el.getBoundingClientRect()
@@ -255,6 +282,13 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
   for (const el of raw) {
     if (!isElementFocusableVisible(el)) continue
     const r = el.getBoundingClientRect()
+    const rowTrackId = getContainerTag(
+      el,
+      '.row-track, .epg-track-row, .home-guide-strip',
+      'track',
+      trackMap,
+    )
+    const trackKind = el.closest('.epg-track-row') ? 'epg' : rowTrackId ? 'carousel' : undefined
     nodes.push({
       el,
       rect: {
@@ -265,12 +299,8 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
         width: r.width,
         height: r.height,
       },
-      rowTrackId: getContainerTag(
-        el,
-        '.row-track, .epg-track-row',
-        'track',
-        trackMap,
-      ),
+      rowTrackId,
+      trackKind,
       columnContainerId: getContainerTag(
         el,
         '.season-accordion-list, .epg-channels-col',
@@ -301,8 +331,8 @@ export function computeCenteredScrollTarget(
 }
 
 export function scrollFocusedTargetIntoView(target: HTMLElement): void {
-  // 1. Horizontal scroll within row carousel or EPG timeline
-  const hTrack = target.closest('.row-track, .epg-timeline-scroll') as HTMLElement | null
+  // 1. Horizontal scroll within row carousel, home guide strip, or EPG timeline
+  const hTrack = target.closest('.row-track, .epg-timeline-scroll, .home-guide-strip') as HTMLElement | null
   if (hTrack && hTrack.scrollWidth > hTrack.clientWidth) {
     const tr = hTrack.getBoundingClientRect()
     const er = target.getBoundingClientRect()
@@ -405,13 +435,18 @@ function recoverLostFocus(): boolean {
 
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const openDialog = document.querySelector('dialog[open]')
-  const scope: Document | Element = openDialog ?? document
+  const active = document.activeElement as HTMLElement | null
+  const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .cinema-server-popover') ?? null
+  const scope: Document | Element = openPlayerMenu ?? openDialog ?? document
   const nodes = collectFocusableNodes(scope)
   if (nodes.length === 0) return false
 
-  const active = document.activeElement as HTMLElement | null
   const currentNode = active ? nodes.find((n) => n.el === active) : undefined
   if (!currentNode) {
+    if (openPlayerMenu) {
+      nodes[0].el.focus({ preventScroll: true })
+      return true
+    }
     return recoverLostFocus()
   }
 
@@ -424,7 +459,7 @@ function handleSpatialArrowKey(dir: SpatialDirection): boolean {
     }
     return true
   }
-  return false
+  return Boolean(openPlayerMenu)
 }
 
 /**
@@ -477,7 +512,9 @@ export function installTvSpatialNav(): void {
     if (active.closest('.player-tv-scrubber, .player-tv-shield')) return true
     if (
       document.querySelector('.watch-tv-fullscreen, .player-stage') &&
-      !active.closest('.cinema-topbar, .player-tv-controls-row, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row')
+      !active.closest(
+        '.cinema-topbar, .player-tv-controls-row, .skip-oped-bar, .yt-tv-server-dropup-menu, .cinema-server-popover, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row',
+      )
     ) {
       return true
     }
@@ -527,10 +564,11 @@ export function installTvSpatialNav(): void {
       return 'none'
     }
     if (
-      active.tagName === 'INPUT' ||
       active.tagName === 'SELECT' ||
       active.tagName === 'TEXTAREA' ||
-      active.isContentEditable
+      active.isContentEditable ||
+      (active.tagName === 'INPUT' &&
+        !['checkbox', 'radio', 'button', 'submit', 'reset'].includes((active as HTMLInputElement).type.toLowerCase()))
     ) {
       return 'native'
     }

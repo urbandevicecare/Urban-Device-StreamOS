@@ -16,12 +16,92 @@
     }
   }
 
-  // Block popunder / popup ad windows inside third-party video embeds
+  // Block popunder / popup ad windows & target="_blank" redirects inside third-party video embeds
+  const AD_POPUP_HOST_RE =
+    /(?:popads|popcash|propellerads|adsterra|highperformanceformat|topcreativeformat|effectivegatecpm|exoclick|realsrv|juicyads|trafficjunky|hilltopads|onclkds|clickadu|monetag|adtng|doubleclick|googlesyndication|tsyndicate|acscdn|rokavitynagejy|xadsmart)/i;
+  const BLOCKED_SCHEME_RE = /^(?:intent|market|tel|sms|mailto):/i;
+
+  function isPopupOrAdTarget(href, target) {
+    if (String(target || '').toLowerCase() === '_blank') return true;
+    const urlStr = String(href || '').trim();
+    if (!urlStr) return false;
+    if (BLOCKED_SCHEME_RE.test(urlStr)) return true;
+    return AD_POPUP_HOST_RE.test(urlStr);
+  }
+
+  function noopWindowOpen() {
+    return null;
+  }
+
   try {
-    window.open = function () {
-      return null;
-    };
+    Object.defineProperty(window, 'open', {
+      value: noopWindowOpen,
+      writable: false,
+      configurable: false,
+    });
+  } catch (_) {
+    try {
+      window.open = noopWindowOpen;
+    } catch (_) {}
+  }
+
+  try {
+    if (typeof Window !== 'undefined' && Window.prototype) {
+      Object.defineProperty(Window.prototype, 'open', {
+        value: noopWindowOpen,
+        writable: false,
+        configurable: false,
+      });
+    }
   } catch (_) {}
+
+  try {
+    if (typeof HTMLAnchorElement !== 'undefined' && HTMLAnchorElement.prototype && HTMLAnchorElement.prototype.click) {
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () {
+        if (isPopupOrAdTarget(this.href || this.getAttribute('href'), this.target)) {
+          return;
+        }
+        return origAnchorClick.apply(this, arguments);
+      };
+    }
+    if (typeof HTMLFormElement !== 'undefined' && HTMLFormElement.prototype && HTMLFormElement.prototype.submit) {
+      const origFormSubmit = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function () {
+        if (isPopupOrAdTarget(this.action || this.getAttribute('action'), this.target)) {
+          return;
+        }
+        return origFormSubmit.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    const blockBlankNavigation = function (ev) {
+      try {
+        let node = ev && ev.target;
+        while (node && node.nodeType === 1) {
+          if (node.tagName === 'A') {
+            if (isPopupOrAdTarget(node.href || node.getAttribute('href'), node.target)) {
+              ev.preventDefault();
+              if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+              return;
+            }
+          } else if (node.tagName === 'FORM') {
+            if (isPopupOrAdTarget(node.action || node.getAttribute('action'), node.target)) {
+              ev.preventDefault();
+              if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+              return;
+            }
+          }
+          node = node.parentElement;
+        }
+      } catch (_) {}
+    };
+    document.addEventListener('click', blockBlankNavigation, true);
+    document.addEventListener('auxclick', blockBlankNavigation, true);
+    document.addEventListener('submit', blockBlankNavigation, true);
+  }
 
   const trackedVideos = new Set();
   const shadowRoots = new Set();
@@ -39,6 +119,7 @@
     '.dmp_Controls,.dmp_TopBar,.dmp_StartScreen,.audio_player_controls,' +
     '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
     '.ytp-ad-preview-container,.ytp-ad-skip-button-container,' +
+    'ins.adsbygoogle,[class*="popunder"],[id*="popunder"],a[target="_blank"][style*="fixed"],a[target="_blank"][style*="absolute"],' +
     '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
     'body,html{cursor:none!important;}';
 
@@ -60,11 +141,19 @@
       }
       // Remove invisible click-hijack popunder overlay traps & ad banners injected by video hosts
       const traps = document.querySelectorAll(
-        'body > div[style*="214748364"], body > a[style*="214748364"], .adsbox, .player-msg, [class*="ad-overlay"], [id*="ads"]'
+        'body > div[style*="214748364"], body > a[style*="214748364"], a[target="_blank"], .adsbox, ins.adsbygoogle, .player-msg, [class*="ad-overlay"], [class*="popunder"], [id*="popunder"], [id*="ads"]'
       );
       for (let i = 0; i < traps.length; i++) {
         const el = traps[i];
-        if (el && !el.querySelector('video, iframe') && el.parentNode) {
+        if (!el) continue;
+        if (el.tagName === 'A' && typeof el.removeAttribute === 'function') {
+          el.removeAttribute('target');
+          if (!el.querySelector('video, iframe') && el.parentNode && AD_POPUP_HOST_RE.test(el.href || '')) {
+            el.parentNode.removeChild(el);
+            continue;
+          }
+        }
+        if (!el.querySelector('video, iframe') && el.parentNode) {
           el.parentNode.removeChild(el);
         }
       }
@@ -167,7 +256,12 @@
     for (let i = 0; i < selectors.length; i++) {
       try {
         const btn = document.querySelector(selectors[i]);
-        if (btn && typeof btn.click === 'function') {
+        if (
+          btn &&
+          btn.tagName !== 'A' &&
+          (typeof btn.closest !== 'function' || !btn.closest('a[href], [target="_blank"]')) &&
+          typeof btn.click === 'function'
+        ) {
           clickedStartOverlay = true;
           btn.click();
           return true;
