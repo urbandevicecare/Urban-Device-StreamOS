@@ -4,6 +4,7 @@ import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
+import { isPlaceholderDescription } from '../../data/playerMeta'
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
@@ -130,7 +131,7 @@ export default function AnimeView({
               {spotlight.format === 'series' && spotlightEp > 1 ? `Episode ${spotlightEp} • ` : ''}
               {spotlight.quality}
             </div>
-            <p class="hero-desc">{spotlight.desc}</p>
+            {!isPlaceholderDescription(spotlight.desc) && <p class="hero-desc">{spotlight.desc}</p>}
             <div class="hero-actions">
               <button
                 type="button"

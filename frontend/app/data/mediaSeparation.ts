@@ -2,6 +2,7 @@ import type { ApiMediaItem } from './apiClient'
 import type { TitleItem } from './catalog'
 import type { TasteProfile } from './personalization.ts'
 import { computePersonalTasteBonus } from './personalization.ts'
+import { isPlaceholderDescription } from './playerMeta.ts'
 
 type CatalogItemLike = TitleItem & {
   provider?: string
@@ -96,14 +97,19 @@ function normalizeLooseCatalogKey(normKey: string): string {
   return normKey
 }
 
+interface ReferenceScoreEntry {
+  score: number
+  refItem: TitleItem
+}
+
 interface ReferenceScoreLookup {
-  exact: Map<string, number>
-  loose: Map<string, number>
+  exact: Map<string, ReferenceScoreEntry>
+  loose: Map<string, ReferenceScoreEntry>
 }
 
 function buildReferenceScoreLookup(refItems: readonly TitleItem[]): ReferenceScoreLookup {
-  const exact = new Map<string, number>()
-  const loose = new Map<string, number>()
+  const exact = new Map<string, ReferenceScoreEntry>()
+  const loose = new Map<string, ReferenceScoreEntry>()
   refItems.forEach((t, idx) => {
     const key = normalizeCatalogTitle(t.title)
     if (!key) return
@@ -119,28 +125,69 @@ function buildReferenceScoreLookup(refItems: readonly TitleItem[]): ReferenceSco
     const score = normalizedBase + popTag + localTag + latestTag + posTiebreak
 
     const prevExact = exact.get(key)
-    if (prevExact === undefined || score > prevExact) {
-      exact.set(key, score)
+    if (!prevExact || score > prevExact.score) {
+      exact.set(key, { score, refItem: t })
+    } else if (!prevExact.refItem.desc && t.desc) {
+      exact.set(key, { score: prevExact.score, refItem: { ...prevExact.refItem, desc: t.desc } })
     }
     const looseKey = normalizeLooseCatalogKey(key)
     if (looseKey && looseKey !== key) {
       const prevLoose = loose.get(looseKey)
-      if (prevLoose === undefined || score > prevLoose) {
-        loose.set(looseKey, score)
+      if (!prevLoose || score > prevLoose.score) {
+        loose.set(looseKey, { score, refItem: t })
+      } else if (!prevLoose.refItem.desc && t.desc) {
+        loose.set(looseKey, { score: prevLoose.score, refItem: { ...prevLoose.refItem, desc: t.desc } })
       }
     }
   })
   return { exact, loose }
 }
 
-function lookupReferenceScore(title: string, lookup: ReferenceScoreLookup): number {
+function lookupReferenceMatch(title: string, lookup: ReferenceScoreLookup): { score: number; refItem?: TitleItem } {
   const key = normalizeCatalogTitle(title)
-  if (!key) return -1
-  const exactScore = lookup.exact.get(key)
-  if (exactScore !== undefined) return exactScore
+  if (!key) return { score: -1 }
+  const exactEntry = lookup.exact.get(key)
+  if (exactEntry) return exactEntry
   const looseKey = normalizeLooseCatalogKey(key)
-  const looseScore = lookup.loose.get(looseKey)
-  return looseScore !== undefined ? Math.max(0, looseScore - 150) : -1
+  const looseEntry = lookup.loose.get(looseKey)
+  return looseEntry ? { score: Math.max(0, looseEntry.score - 150), refItem: looseEntry.refItem } : { score: -1 }
+}
+
+const GENERIC_VOD_GENRES = new Set(['iptv', 'movie', 'movies', 'series', 'viu', 'viu movies', 'viu series', 'skycast', 'top movies'])
+
+export function enrichItemWithReference<T extends TitleItem>(item: T, refItem?: TitleItem): T {
+  if (!refItem || refItem.id === item.id) return item
+  const cleanItemDesc = isPlaceholderDescription(item.desc) ? '' : (item.desc ?? '').trim()
+  const cleanRefDesc = isPlaceholderDescription(refItem.desc) ? '' : (refItem.desc ?? '').trim()
+  const hasRealGenres = (item.genres ?? []).some((g) => {
+    const t = g.trim().toLowerCase()
+    return t.length >= 2 && !GENERIC_VOD_GENRES.has(t)
+  })
+  const mergedDesc = cleanItemDesc || cleanRefDesc
+  if (
+    mergedDesc === (item.desc ?? '') &&
+    (hasRealGenres || !(refItem.genres ?? []).length) &&
+    Boolean(item.backdrop)
+  ) {
+    return item
+  }
+  const refApi = refItem as ApiMediaItem
+  const curApi = item as ApiMediaItem
+  return {
+    ...item,
+    desc: mergedDesc,
+    backdrop: item.backdrop || refItem.backdrop || refItem.poster || '',
+    poster: item.poster || refItem.poster || '',
+    genres: hasRealGenres ? item.genres : refItem.genres?.length ? refItem.genres : item.genres,
+    year: item.year > 1900 && item.year !== 2025 ? item.year : refItem.year > 1900 ? refItem.year : item.year,
+    rating: item.rating && item.rating !== 'HD' ? item.rating : refItem.rating || item.rating,
+    trendingScore: Math.max(curApi.trendingScore ?? 0, refApi.trendingScore ?? 0) || undefined,
+    isAfrican: Boolean(curApi.isAfrican || refApi.isAfrican),
+    isLocalOrigin: Boolean(curApi.isLocalOrigin || refApi.isLocalOrigin),
+    originCountry: curApi.originCountry || refApi.originCountry,
+    isNetflix: Boolean(curApi.isNetflix || refApi.isNetflix),
+    isNetflixTopRated: Boolean(curApi.isNetflixTopRated || refApi.isNetflixTopRated),
+  }
 }
 
 export function selectPopularConnectedForHome(
@@ -153,17 +200,19 @@ export function selectPopularConnectedForHome(
   const scoreLookup = buildReferenceScoreLookup(traktRef)
 
   const scoreItem = (item: TitleItem) => {
-    const refScore = lookupReferenceScore(item.title, scoreLookup)
-    const tasteBonus = computePersonalTasteBonus(item, tasteProfile)
-    if (refScore < 0) {
-      return tasteBonus > 0 ? { matched: false, refScore: -1, rankScore: tasteBonus } : { matched: false, refScore: -1, rankScore: -1 }
+    const match = lookupReferenceMatch(item.title, scoreLookup)
+    const enriched = enrichItemWithReference(item, match.refItem)
+    const tasteBonus = computePersonalTasteBonus(enriched, tasteProfile)
+    if (match.score < 0) {
+      return tasteBonus > 0
+        ? { item: enriched, matched: false, refScore: -1, rankScore: tasteBonus }
+        : { item: enriched, matched: false, refScore: -1, rankScore: -1 }
     }
-    return { matched: true, refScore, rankScore: refScore + tasteBonus }
+    return { item: enriched, matched: true, refScore: match.score, rankScore: match.score + tasteBonus }
   }
 
   const rankByTraktPopularity = (items: TitleItem[]) => {
     const scored = items.map((item, idx) => ({
-      item,
       idx,
       ...scoreItem(item),
     }))
@@ -182,9 +231,9 @@ export function selectPopularConnectedForHome(
     .map((item) => {
       const s = scoreItem(item)
       return {
-        item,
+        item: s.item,
         score: s.matched ? s.rankScore : -1,
-        hasArt: Boolean(item.backdrop || item.poster) ? 1 : 0,
+        hasArt: Boolean(s.item.backdrop || s.item.poster) ? 1 : 0,
       }
     })
     .sort((a, b) => {
@@ -208,13 +257,14 @@ export function prioritizePrivateItemsByTrakt(
 
   return privateItems
     .map((item, idx) => {
-      const refScore = lookupReferenceScore(item.title, rankLookup)
-      const tasteBonus = computePersonalTasteBonus(item, tasteProfile)
+      const match = lookupReferenceMatch(item.title, rankLookup)
+      const enriched = enrichItemWithReference(item, match.refItem)
+      const tasteBonus = computePersonalTasteBonus(enriched, tasteProfile)
       return {
-        item,
+        item: enriched,
         idx,
-        matched: refScore >= 0,
-        score: (refScore >= 0 ? refScore : 0) + tasteBonus,
+        matched: match.score >= 0,
+        score: (match.score >= 0 ? match.score : 0) + tasteBonus,
       }
     })
     .sort((a, b) => {

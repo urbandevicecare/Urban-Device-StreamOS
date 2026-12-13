@@ -13,7 +13,7 @@ function makeNode(
   top: number,
   width: number,
   height: number,
-  opts?: { rowTrackId?: string; trackKind?: 'carousel' | 'epg'; columnContainerId?: string },
+  opts?: { rowTrackId?: string; trackKind?: 'carousel' | 'epg'; columnContainerId?: string; columnKind?: 'rail' },
 ): SpatialNode<string> {
   return {
     el: id,
@@ -21,6 +21,7 @@ function makeNode(
     rowTrackId: opts?.rowTrackId ?? null,
     trackKind: opts?.trackKind,
     columnContainerId: opts?.columnContainerId ?? null,
+    columnKind: opts?.columnKind,
   }
 }
 
@@ -171,4 +172,22 @@ test('shouldKeepTopScrollVisible keeps scrollY=0 when initial hero Play target f
   assert.equal(shouldKeepTopScrollVisible(480, 0, 720), true)
   assert.equal(shouldKeepTopScrollVisible(380, 120, 720), true)
   assert.equal(shouldKeepTopScrollVisible(760, 0, 720), false)
+})
+
+test('Netflix-style TV side rail accepts Left from carousels/hero, steps Up/Down inside rail, and returns Right', () => {
+  const railAndContent: SpatialNode<string>[] = [
+    makeNode('rail-search', 0, 120, 64, 48, { columnContainerId: 'rail-1', columnKind: 'rail' }),
+    makeNode('rail-home', 0, 176, 64, 48, { columnContainerId: 'rail-1', columnKind: 'rail' }),
+    makeNode('rail-tv', 0, 232, 64, 48, { columnContainerId: 'rail-1', columnKind: 'rail' }),
+    makeNode('hero-play', 100, 178, 120, 44),
+    makeNode('row1-card1', 100, 420, 180, 260, { rowTrackId: 'track-1', trackKind: 'carousel' }),
+    makeNode('row1-card2', 296, 420, 180, 260, { rowTrackId: 'track-1', trackKind: 'carousel' }),
+  ]
+
+  assert.equal(findNextSpatialTarget(railAndContent[3], railAndContent, 'left', 1280)?.el, 'rail-home')
+  assert.equal(findNextSpatialTarget(railAndContent[4], railAndContent, 'left', 1280)?.el, 'rail-tv')
+  assert.equal(findNextSpatialTarget(railAndContent[1], railAndContent, 'down', 1280)?.el, 'rail-tv')
+  assert.equal(findNextSpatialTarget(railAndContent[1], railAndContent, 'up', 1280)?.el, 'rail-search')
+  assert.equal(findNextSpatialTarget(railAndContent[1], railAndContent, 'right', 1280)?.el, 'hero-play')
+  assert.equal(findNextSpatialTarget(railAndContent[3], railAndContent, 'down', 1280)?.el, 'row1-card1')
 })

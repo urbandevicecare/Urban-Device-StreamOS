@@ -5,6 +5,7 @@ import { isAfricanSpotlightItem, selectRealSeriesForView } from '../../data/medi
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import { isPlaceholderDescription } from '../../data/playerMeta'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
@@ -126,7 +127,7 @@ export default function SeriesView({
               {featured.seasonsCount ?? 1} Season{(featured.seasonsCount ?? 1) > 1 ? 's' : ''} &nbsp;•&nbsp;{' '}
               {featured.episodesCount} Episodes &nbsp;•&nbsp; {featured.studio}
             </div>
-            <p class="hero-desc">{featured.desc}</p>
+            {!isPlaceholderDescription(featured.desc) && <p class="hero-desc">{featured.desc}</p>}
             <div class="hero-actions">
               <button
                 type="button"

@@ -285,4 +285,26 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       ['viu_series_99', 'trakt_movie_602'],
     )
   })
+
+  it('enriches connected Viu and SkyCast items with Trakt reference descriptions and genres', () => {
+    const traktHit = mkItem({
+      id: 'trakt_dune',
+      title: 'Dune: Part Two',
+      format: 'movie',
+      genres: ['Sci-Fi', 'Adventure'],
+      desc: 'Paul Atreides unites with Chani and the Fremen while seeking revenge.',
+      trendingScore: 99,
+    })
+    const rawConnected = mkItem({
+      id: 'viu_movie_999',
+      title: 'Dune: Part Two (2024)',
+      format: 'movie',
+      provider: 'iptv',
+      genres: ['Viu Movies', 'Movie'],
+      desc: '',
+    })
+    const homePick = selectPopularConnectedForHome([traktHit], [rawConnected])
+    assert.equal(homePick.popularMovies[0].desc, traktHit.desc)
+    assert.deepEqual(homePick.popularMovies[0].genres, ['Sci-Fi', 'Adventure'])
+  })
 })

@@ -1384,30 +1384,35 @@ export default function DetailApp({
             <h2 class="section-title">Related Movies</h2>
           </div>
           <div class="suggestions-grid related-movies-grid">
-            {relatedMovies.map((mov) => (
-              <a
-                key={mov.id}
-                href={`/title/${mov.id}`}
-                tabIndex={0}
-                class="poster-card interactive-card"
-                onMouseEnter={() => setAmbient(mov.ambient)}
-                onMouseLeave={() => setAmbient(item.ambient)}
-              >
-                <div class="card-frame movie-tall-frame">
-                  <img src={sanitizeImageUrl(mov.poster)} alt={mov.title} loading="lazy" decoding="async" />
-                  <span class="card-kind-pill">MOVIE</span>
-                  <div class="hover-overlay">
-                    <div class="hover-overlay-meta">
-                      {mov.year} • {mov.rating}
-                    </div>
-                    <div class="hover-overlay-sub">
-                      {mov.genres.join(' • ')} • {mov.duration || 'Movie'}
+            {relatedMovies.map((mov) => {
+              const movDesc = isPlaceholderDescription(mov.desc) ? '' : (mov.desc ?? '').replace(/\s+/g, ' ').trim()
+              return (
+                <a
+                  key={mov.id}
+                  href={`/title/${mov.id}`}
+                  tabIndex={0}
+                  class="poster-card interactive-card"
+                  onMouseEnter={() => setAmbient(mov.ambient)}
+                  onMouseLeave={() => setAmbient(item.ambient)}
+                >
+                  <div class="card-frame movie-tall-frame">
+                    <img src={sanitizeImageUrl(mov.poster)} alt={mov.title} loading="lazy" decoding="async" />
+                    <span class="card-kind-pill">MOVIE</span>
+                    <div class="hover-overlay">
+                      <div class="hover-overlay-meta">
+                        {mov.year} • {mov.rating}
+                      </div>
+                      <div class="hover-overlay-sub">
+                        {mov.genres.join(' • ')} • {mov.duration || 'Movie'}
+                      </div>
+                      {movDesc && <div class="hover-overlay-desc">{movDesc}</div>}
                     </div>
                   </div>
-                </div>
-                <div class="poster-name">{mov.title}</div>
-              </a>
-            ))}
+                  <div class="poster-name">{mov.title}</div>
+                  {movDesc && <div class="poster-desc">{movDesc}</div>}
+                </a>
+              )
+            })}
           </div>
         </section>
       )}
@@ -1420,6 +1425,7 @@ export default function DetailApp({
         <div class="suggestions-grid">
           {rankedSuggestions.map((sug) => {
             const detailText = sug.episodesCount > 1 ? `${sug.episodesCount} Episodes` : sug.duration || sug.type
+            const sugDesc = isPlaceholderDescription(sug.desc) ? '' : (sug.desc ?? '').replace(/\s+/g, ' ').trim()
             return (
               <a
                 key={sug.id}
@@ -1439,9 +1445,11 @@ export default function DetailApp({
                     <div class="hover-overlay-sub">
                       {sug.genres.join(' • ')} • {detailText}
                     </div>
+                    {sugDesc && <div class="hover-overlay-desc">{sugDesc}</div>}
                   </div>
                 </div>
                 <div class="poster-name">{sug.title}</div>
+                {sugDesc && <div class="poster-desc">{sugDesc}</div>}
               </a>
             )
           })}

@@ -16,9 +16,15 @@ import {
 } from '../data/apiClient'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
-import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
+import {
+  isTvEnvironment,
+  resolveTopbarVisibilityOnScroll,
+  switchToYouTubeTvApp,
+  tvScrollBehavior,
+} from '../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
+import { isPlaceholderDescription } from '../data/playerMeta'
 import {
   clearDismissedProviderAlerts,
   dismissProviderAlert,
@@ -228,7 +234,10 @@ export default function BrowseApp({
   const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
+  const [isTvUi, setIsTvUi] = useState<boolean>(() => isTvEnvironment())
+  const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
   const [rotationEpoch, setRotationEpoch] = useState<number>(() => getRotationEpoch())
+  const [resolvedDescsById, setResolvedDescsById] = useState<Record<string, string>>({})
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -238,6 +247,8 @@ export default function BrowseApp({
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
   const currentUserRef = useRef<AuthUser | null>(initialUser)
   const lastCatalogRefreshRef = useRef<number>(Date.now())
+  const descFetchAttemptedRef = useRef<Set<string>>(new Set())
+  const lastScrollYRef = useRef<number>(0)
   myListIdsRef.current = myList
   favoriteIdsRef.current = favorites
   currentUserRef.current = currentUser
@@ -532,6 +543,7 @@ export default function BrowseApp({
       setInAndroidHub(true)
     }
     if (isTvEnvironment()) {
+      setIsTvUi(true)
       window.requestAnimationFrame(() => {
         const active = document.activeElement
         if (!active || active === document.body || active === document.documentElement) {
@@ -670,6 +682,30 @@ export default function BrowseApp({
     const timer = setInterval(updateClock, 30000)
     return () => clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (isTvUi || searchOpen || activeWatch) {
+      setTopbarVisible(true)
+      return
+    }
+    lastScrollYRef.current = window.scrollY
+    const onScroll = () => {
+      const y = window.scrollY
+      setTopbarVisible((prev) =>
+        resolveTopbarVisibilityOnScroll({
+          currentScrollY: y,
+          lastScrollY: lastScrollYRef.current,
+          currentlyVisible: prev,
+          isTv: false,
+          searchOpen: false,
+        }),
+      )
+      lastScrollYRef.current = y
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [isTvUi, searchOpen, activeWatch])
 
   useEffect(() => {
     if (searchOpen && searchInputRef.current) {
@@ -863,12 +899,52 @@ export default function BrowseApp({
     }))
   })()
 
-  const realReferenceCatalog = mergeCatalogExtras(catalog, traktTrendingItems)
-  const effectiveCatalog = deduplicateCatalogItems(mergeCatalogExtras(realReferenceCatalog, privateIptvVod))
+  const resolveItemDesc = (item: TitleItem): string => {
+    const raw = (resolvedDescsById[item.id] ?? item.desc ?? '').replace(/\s+/g, ' ').trim()
+    return isPlaceholderDescription(raw) ? '' : raw
+  }
+
+  const ensureItemDesc = (item?: TitleItem | null) => {
+    if (!item || !item.id || !item.title) return
+    if (resolveItemDesc(item)) return
+    if (descFetchAttemptedRef.current.has(item.id)) return
+    descFetchAttemptedRef.current.add(item.id)
+    void ApiClient.getEpisodeMetadata({
+      mediaId: item.id,
+      title: item.title,
+      format: item.format,
+      origin: item.origin,
+      season: 1,
+      episode: 1,
+    })
+      .then((res) => {
+        const ep = res?.episode
+        if (!res?.ok || !ep) return
+        const candidate = (item.format === 'movie' ? ep.episodeOverview || ep.showOverview : ep.showOverview) ?? ''
+        const clean = candidate.replace(/\s+/g, ' ').trim()
+        if (clean && !isPlaceholderDescription(clean)) {
+          setResolvedDescsById((prev) => (prev[item.id] === clean ? prev : { ...prev, [item.id]: clean }))
+        }
+      })
+      .catch(() => {})
+  }
+
+  const withResolvedDescriptions = <T extends ApiMediaItem>(items: readonly T[]): T[] => {
+    if (Object.keys(resolvedDescsById).length === 0) return [...items]
+    return items.map((it) => {
+      const ov = resolvedDescsById[it.id]
+      if (!ov || !isPlaceholderDescription(it.desc)) return it
+      return { ...it, desc: ov }
+    })
+  }
+
+  const realReferenceCatalog = withResolvedDescriptions(mergeCatalogExtras(catalog, traktTrendingItems))
+  const resolvedPrivateVod = withResolvedDescriptions(privateIptvVod)
+  const effectiveCatalog = deduplicateCatalogItems(mergeCatalogExtras(realReferenceCatalog, resolvedPrivateVod))
   const tasteProfile = computeTasteProfile(effectiveCatalog, watchPrefs, continueWatching, myList, favorites)
-  const hasPrivateVodAccount = privateIptvVod.length > 0
+  const hasPrivateVodAccount = resolvedPrivateVod.length > 0
   const homePopularConnected = hasPrivateVodAccount
-    ? selectPopularConnectedForHome(realReferenceCatalog, privateIptvVod, tasteProfile)
+    ? selectPopularConnectedForHome(realReferenceCatalog, resolvedPrivateVod, tasteProfile)
     : null
 
   const homeChannels = (() => {
@@ -1017,7 +1093,7 @@ export default function BrowseApp({
 
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
-    : selectRealSeriesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount, tasteProfile)
+    : selectRealSeriesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
   const filteredSeriesRaw = (
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
@@ -1033,7 +1109,7 @@ export default function BrowseApp({
 
   const homeMoviesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
-    : selectRealMoviesForView(realReferenceCatalog, privateIptvVod, hasPrivateVodAccount, tasteProfile)
+    : selectRealMoviesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
   const filteredMoviesRaw = (
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
@@ -1082,6 +1158,25 @@ export default function BrowseApp({
     7500,
   )
   const heroItem = heroSpotlight.activeItem ?? fallbackHero
+
+  const missingHeroAndTopIds = [
+    ...(heroItem ? [heroItem] : []),
+    ...homeSpotlightPool.slice(0, 7),
+    ...seriesItems.slice(0, 6),
+    ...movieItems.slice(0, 6),
+    ...africanItems.slice(0, 6),
+    ...netflixItems.slice(0, 6),
+  ]
+    .filter((it) => it && !resolveItemDesc(it))
+    .slice(0, 12)
+  const missingDescSig = missingHeroAndTopIds.map((it) => it.id).join(',')
+
+  useEffect(() => {
+    if (!missingDescSig) return
+    for (const candidate of missingHeroAndTopIds) {
+      ensureItemDesc(candidate)
+    }
+  }, [missingDescSig])
   const heroBadgeLabel = !heroItem
     ? 'FEATURED'
     : isAfricanSpotlightItem(heroItem)
@@ -1286,6 +1381,7 @@ export default function BrowseApp({
     opts: { frameClass: string; showHeart?: boolean; isSpotlight?: boolean; showSeriesOverlay?: boolean; onHighlight?: () => void },
   ) => {
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
+    const cardDesc = resolveItemDesc(item)
     const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
     return (
       <a
@@ -1304,10 +1400,14 @@ export default function BrowseApp({
         }
         onMouseEnter={() => {
           setAmbient(item.ambient)
+          ensureItemDesc(item)
           opts.onHighlight?.()
         }}
         onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
-        onFocus={() => setAmbient(item.ambient)}
+        onFocus={() => {
+          setAmbient(item.ambient)
+          ensureItemDesc(item)
+        }}
         onBlur={() => setAmbient(DEFAULT_AMBIENT)}
       >
         <div class={`card-frame ${opts.frameClass}`}>
@@ -1339,6 +1439,7 @@ export default function BrowseApp({
               <div class="series-wide-meta">
                 {(item.genres ?? [])[0] ?? item.type} • {item.seasonsCount} Season{(item.seasonsCount ?? 1) > 1 ? 's' : ''} • {item.episodesCount} Episodes
               </div>
+              {cardDesc && <div class="series-wide-desc">{cardDesc}</div>}
             </div>
           ) : (
             <div class="hover-overlay">
@@ -1348,10 +1449,16 @@ export default function BrowseApp({
               <div class="hover-overlay-sub">
                 {(item.genres ?? []).join(' • ')} • {detailText}
               </div>
+              {cardDesc && <div class="hover-overlay-desc">{cardDesc}</div>}
             </div>
           )}
         </div>
-        {!opts.showSeriesOverlay && <div class="poster-name">{item.title}</div>}
+        {!opts.showSeriesOverlay && (
+          <>
+            <div class="poster-name">{item.title}</div>
+            {cardDesc && <div class="poster-desc">{cardDesc}</div>}
+          </>
+        )}
       </a>
     )
   }
@@ -1453,12 +1560,178 @@ export default function BrowseApp({
     )
   }
 
-  const hideTopbarForTvPlayer = Boolean(activeWatch && (inAndroidHub || isTvEnvironment()))
+  const hideTopbarForTvPlayer = Boolean(activeWatch && (inAndroidHub || isTvUi))
+  const navTabs = [
+    ['all', 'Home'],
+    ['channels', 'Live TV'],
+    ['sports', 'Sports'],
+    ['anime', 'Anime'],
+    ['series', 'Series'],
+    ['movies', 'Movies'],
+    ...(isLoggedIn ? ([['mylist', 'My List']] as const) : []),
+  ] as const
+
+  const renderTvRailIcon = (kind: string) => {
+    switch (kind) {
+      case 'search':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+        )
+      case 'all':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <polyline points="9 22 9 12 15 12 15 22" />
+          </svg>
+        )
+      case 'channels':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="20" height="14" x="2" y="7" rx="2" />
+            <polyline points="17 2 12 7 7 2" />
+          </svg>
+        )
+      case 'sports':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 3a14 14 0 0 0 0 18M3 12h18" />
+          </svg>
+        )
+      case 'anime':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+          </svg>
+        )
+      case 'series':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="14" x="3" y="6" rx="2" />
+            <path d="M7 2h10" />
+          </svg>
+        )
+      case 'movies':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="18" x="3" y="3" rx="2" />
+            <path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4" />
+          </svg>
+        )
+      case 'mylist':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" />
+          </svg>
+        )
+      case 'yt':
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="5 3 19 12 5 21 5 3" />
+          </svg>
+        )
+      default:
+        return (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M20 21a8 8 0 0 0-16 0" />
+          </svg>
+        )
+    }
+  }
 
   return (
     <>
-      {!hideTopbarForTvPlayer && (
-      <header class="topbar">
+      {isTvUi && !activeWatch && (
+        <>
+          <nav class="tv-side-rail" aria-label="TV navigation">
+            <button
+              type="button"
+              class={`tv-rail-item${searchOpen ? ' active' : ''}`}
+              aria-label="Search"
+              onClick={() => {
+                if (searchOpen) setSearchQuery('')
+                setSearchOpen(!searchOpen)
+              }}
+            >
+              <span class="tv-rail-icon">{renderTvRailIcon('search')}</span>
+              <span class="tv-rail-label">Search</span>
+            </button>
+            {navTabs.map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                class={`tv-rail-item${nav === key ? ' active' : ''}`}
+                aria-label={label}
+                aria-current={nav === key ? 'page' : undefined}
+                onClick={() => switchNav(key)}
+              >
+                <span class="tv-rail-icon">{renderTvRailIcon(key)}</span>
+                <span class="tv-rail-label">{label}</span>
+              </button>
+            ))}
+            {inAndroidHub && (
+              <button
+                type="button"
+                class="tv-rail-item"
+                aria-label="Switch to YouTube"
+                onClick={() => switchToYouTubeTvApp()}
+              >
+                <span class="tv-rail-icon">{renderTvRailIcon('yt')}</span>
+                <span class="tv-rail-label">YouTube</span>
+              </button>
+            )}
+            <button
+              type="button"
+              class={`tv-rail-item tv-rail-account${nav === 'account' ? ' active' : ''}`}
+              aria-label={currentUser ? currentUser.displayName || 'Account' : 'Sign In'}
+              onClick={() => switchNav('account')}
+            >
+              <span class="tv-rail-icon">
+                {renderTvRailIcon('account')}
+                {providerAlerts.length > 0 && !providerAlertDismissed && (
+                  <span class="account-notif-bubble tv-rail-alert-dot" aria-label={`${providerAlerts.length} provider connection alert`}>
+                    {providerAlerts.length}
+                  </span>
+                )}
+              </span>
+              <span class="tv-rail-label">
+                {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
+              </span>
+            </button>
+          </nav>
+          {searchOpen && (
+            <div class="tv-floating-search">
+              <input
+                ref={searchInputRef}
+                type="search"
+                class="search-input"
+                placeholder={
+                  nav === 'channels'
+                    ? 'Search all live channels (Viu & IPTV)…'
+                    : searchScope === 'vod'
+                      ? 'Search full VOD library…'
+                      : 'Search full catalog & channels...'
+                }
+                value={searchQuery}
+                onInput={(e) => {
+                  setSearchLimit(30)
+                  setSearchQuery((e.target as HTMLInputElement).value)
+                }}
+              />
+            </div>
+          )}
+        </>
+      )}
+
+      {!isTvUi && !hideTopbarForTvPlayer && (
+      <header
+        class={`topbar${topbarVisible ? '' : ' is-scroll-hidden'}`}
+        onFocusCapture={() => setTopbarVisible(true)}
+      >
         <nav class="nav-group" aria-label="Primary navigation">
           <button
             type="button"
@@ -1498,17 +1771,7 @@ export default function BrowseApp({
           )}
 
           <div class="nav-pills" role="tablist">
-            {(
-              [
-                ['all', 'Home'],
-                ['channels', 'Live TV'],
-                ['sports', 'Sports'],
-                ['anime', 'Anime'],
-                ['series', 'Series'],
-                ['movies', 'Movies'],
-                ...(isLoggedIn ? ([['mylist', 'My List']] as const) : []),
-              ] as const
-            ).map(([key, label]) => (
+            {navTabs.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -1693,7 +1956,7 @@ export default function BrowseApp({
                   ? `${heroItem.rating} • ${heroItem.year} • ${heroItem.duration || heroItem.quality || 'HD'}`
                   : `${heroItem.rating} • ${heroItem.year} • ${heroItem.seasonsCount ?? 1} Season${(heroItem.seasonsCount ?? 1) > 1 ? 's' : ''} • ${heroItem.episodesCount} Episode${heroItem.episodesCount === 1 ? '' : 's'}`}
               </div>
-              <p class="hero-desc">{heroItem.desc}</p>
+              {resolveItemDesc(heroItem) && <p class="hero-desc">{resolveItemDesc(heroItem)}</p>}
               <div class="hero-actions">
                 <button
                   type="button"
@@ -2384,7 +2647,7 @@ export default function BrowseApp({
         {nav === 'series' && !q && (
           <SeriesView
             catalog={realReferenceCatalog}
-            privateVod={privateIptvVod}
+            privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
             continueWatching={activeCW}
             profile={tasteProfile}
@@ -2398,7 +2661,7 @@ export default function BrowseApp({
         {nav === 'movies' && !q && (
           <MoviesView
             catalog={realReferenceCatalog}
-            privateVod={privateIptvVod}
+            privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}

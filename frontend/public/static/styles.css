@@ -79,16 +79,30 @@ input:focus-visible,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 20px clamp(24px, 4vw, 68px);
-  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.92) 0%, rgba(9, 10, 13, 0.6) 65%, transparent 100%);
-  backdrop-filter: blur(10px);
+  padding: 18px clamp(24px, 4vw, 68px);
+  background: transparent;
+  pointer-events: none;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.topbar.is-scroll-hidden {
+  transform: translateY(-120%);
+  opacity: 0;
 }
 
 .nav-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(9, 10, 13, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
 }
 
 .icon-btn {
@@ -173,7 +187,126 @@ input:focus-visible,
   gap: 12px;
   font-size: 14px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.78);
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  background: rgba(9, 10, 13, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+/* Netflix-style Expanding Left Side Navigation for TV APK */
+.tv-side-rail {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 68px;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 18px 10px;
+  background: linear-gradient(to right, rgba(9, 10, 13, 0.92) 0%, rgba(9, 10, 13, 0.68) 72%, transparent 100%);
+  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.22s ease;
+  overflow: hidden;
+}
+
+.tv-side-rail:hover,
+.tv-side-rail:focus-within {
+  width: 224px;
+  padding: 18px 16px;
+  background: linear-gradient(to right, rgba(9, 10, 13, 0.97) 0%, rgba(9, 10, 13, 0.88) 75%, transparent 100%);
+}
+
+.tv-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 11px;
+  border-radius: 10px;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 14.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-align: left;
+  transition: color 0.18s ease, background 0.18s ease;
+}
+
+.tv-rail-item.active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.tv-rail-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 2px;
+  background: #e50914;
+}
+
+.tv-rail-item:hover,
+.tv-rail-item:focus-visible,
+.tv-rail-item:focus {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.18);
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: -2px;
+}
+
+.tv-rail-icon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.tv-rail-label {
+  opacity: 0;
+  transform: translateX(-6px);
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-side-rail:hover .tv-rail-label,
+.tv-side-rail:focus-within .tv-rail-label {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.tv-rail-account {
+  margin-top: 10px;
+}
+
+.tv-rail-alert-dot {
+  position: absolute;
+  top: -6px;
+  right: -8px;
+  transform: scale(0.8);
+}
+
+.tv-floating-search {
+  position: fixed;
+  top: 18px;
+  left: 84px;
+  z-index: 44;
+  padding: 6px;
+  border-radius: 999px;
+  background: rgba(9, 10, 13, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 /* Main View Container */
@@ -844,6 +977,17 @@ input:focus-visible,
   margin-top: 3px;
 }
 
+.hover-overlay-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.8);
+  margin-top: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* Series Wide Resting Overlay */
 .series-wide-overlay {
   position: absolute;
@@ -865,6 +1009,17 @@ input:focus-visible,
   font-size: 12px;
   color: rgba(255, 255, 255, 0.68);
   margin-top: 3px;
+}
+
+.series-wide-desc {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.78);
+  margin-top: 5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* Badges */
@@ -913,6 +1068,17 @@ input:focus-visible,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.poster-desc {
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(255, 255, 255, 0.56);
+  margin-top: -5px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* DETAIL VIEW */
@@ -4257,70 +4423,21 @@ html.tv-mode .ambient-backdrop {
 }
 
 html.tv-mode .topbar {
-  position: relative !important;
-  z-index: 30 !important;
-  display: flex !important;
-  flex-wrap: nowrap !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 10px !important;
-  padding: 10px 32px !important;
-  background: linear-gradient(to bottom, rgba(9, 10, 13, 0.72) 0%, rgba(9, 10, 13, 0.22) 72%, transparent 100%) !important;
-}
-
-html.tv-mode .nav-group {
-  flex-wrap: nowrap !important;
-  gap: 8px !important;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-html.tv-mode .icon-btn {
-  width: 34px;
-  height: 34px;
-  flex-shrink: 0;
-}
-
-html.tv-mode .search-input {
-  width: 170px;
-  padding: 6px 12px;
-  font-size: 13px;
-}
-
-html.tv-mode .nav-pills {
-  flex-wrap: nowrap !important;
-  gap: 4px !important;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-html.tv-mode .nav-pills::-webkit-scrollbar {
-  display: none;
-}
-
-html.tv-mode .nav-pill {
-  padding: 7px 11px;
-  font-size: 13px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-html.tv-mode .status-right {
-  flex-shrink: 0;
-  gap: 10px;
-  font-size: 13px;
-  white-space: nowrap;
+  display: none !important;
 }
 
 html.tv-mode .view-container {
-  padding-top: 0 !important;
+  padding: 18px clamp(24px, 3vw, 48px) 56px 84px !important;
 }
 
 html.tv-mode .hero-art,
-html.tv-mode .page-hero-art,
+html.tv-mode .page-hero-art {
+  top: 0 !important;
+  height: 510px !important;
+}
+
 html.tv-mode .detail-backdrop {
-  top: -76px !important;
+  top: -16px !important;
   height: 510px !important;
 }
 

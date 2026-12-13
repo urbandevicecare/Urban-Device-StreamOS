@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import {
   isTvEnvironment,
   isTvUserAgent,
+  resolveTopbarVisibilityOnScroll,
   sortEpisodesAscending,
   switchToYouTubeTvApp,
   tvScrollBehavior,
@@ -353,5 +354,24 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
       '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true,"enableDrc": true,"stableVolumeEnabled": true}}}',
     ),
     '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false,"enableDrc":false,"stableVolumeEnabled":false}}}',
+  )
+})
+
+test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 20, lastScrollY: 0, currentlyVisible: true }),
+    true,
+  )
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 140, lastScrollY: 90, currentlyVisible: true }),
+    false,
+  )
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 110, lastScrollY: 140, currentlyVisible: false }),
+    true,
+  )
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 240, lastScrollY: 140, currentlyVisible: true, searchOpen: true }),
+    true,
   )
 })

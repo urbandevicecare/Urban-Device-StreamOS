@@ -61,3 +61,27 @@ export function sortEpisodesAscending<T extends { season?: number; ep: number }>
     return seasonDiff !== 0 ? seasonDiff : a.ep - b.ep
   })
 }
+
+/**
+ * Determines whether the PC sticky topbar should remain visible or slide away on scroll.
+ */
+export function resolveTopbarVisibilityOnScroll(params: {
+  currentScrollY: number
+  lastScrollY: number
+  currentlyVisible: boolean
+  isTv?: boolean
+  searchOpen?: boolean
+}): boolean {
+  const { currentScrollY, lastScrollY, currentlyVisible, isTv = false, searchOpen = false } = params
+  if (isTv || searchOpen || currentScrollY <= 48) {
+    return true
+  }
+  const delta = currentScrollY - lastScrollY
+  if (delta > 8 && currentScrollY > 72) {
+    return false
+  }
+  if (delta < -6) {
+    return true
+  }
+  return currentlyVisible
+}

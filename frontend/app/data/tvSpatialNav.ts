@@ -17,6 +17,7 @@ export interface SpatialNode<T = HTMLElement> {
   rowTrackId?: string | null
   trackKind?: 'carousel' | 'epg'
   columnContainerId?: string | null
+  columnKind?: 'rail'
 }
 
 interface VisualRow<T> {
@@ -144,6 +145,20 @@ export function findNextSpatialTarget<T>(
   if (direction === 'left' || direction === 'right') {
     const delta = direction === 'right' ? 1 : -1
 
+    // Fixed Netflix-style side rail: Right returns cleanly to nearest main content node; Left stays on rail.
+    if (current.columnKind === 'rail') {
+      if (direction === 'left') return null
+      const contentTargets = others
+        .filter((c) => c.columnKind !== 'rail' && c.rect.left >= current.rect.right - 8)
+        .sort((a, b) => {
+          const dyA = Math.abs(centerY(a.rect) - curCy)
+          const dyB = Math.abs(centerY(b.rect) - curCy)
+          if (Math.abs(dyA - dyB) > 48) return dyA - dyB
+          return a.rect.left - b.rect.left
+        })
+      return contentTargets[0] ?? others.find((c) => c.columnKind !== 'rail') ?? null
+    }
+
     // 1. Inside a horizontal track/strip: step sequentially by visual left order (never skips off-screen cards)
     if (current.rowTrackId) {
       const sameTrack = candidates
@@ -155,6 +170,14 @@ export function findNextSpatialTarget<T>(
         if (nextIdx >= 0 && nextIdx < sameTrack.length) {
           return sameTrack[nextIdx]
         }
+        // Pressing Left from index 0 of a horizontal carousel steps into the fixed side rail if present
+        if (direction === 'left' && current.trackKind !== 'epg') {
+          const railTargets = others
+            .filter((c) => c.columnKind === 'rail')
+            .sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))
+          if (railTargets.length > 0) return railTargets[0]
+          return null
+        }
         // Allow pressing Left from the first EPG program block to return to its channel cell
         if (!(current.trackKind === 'epg' && direction === 'left')) {
           return null
@@ -165,6 +188,7 @@ export function findNextSpatialTarget<T>(
     // 2. General horizontal neighbors on the same visual band (grids, button bars)
     const sameBand = others
       .filter((c) => {
+        if (c.columnKind === 'rail') return false
         if (!isSameVisualBand(c.rect, current.rect)) return false
         const cx = centerX(c.rect)
         return delta > 0 ? cx > curCx + 2 : cx < curCx - 2
@@ -176,6 +200,7 @@ export function findNextSpatialTarget<T>(
 
     // 3. Cross-column fallback (e.g. Season accordion list -> Episode grid, or Hero info -> Spotlight poster)
     const crossColumn = others
+      .filter((c) => c.columnKind !== 'rail')
       .filter((c) => (delta > 0 ? c.rect.left >= current.rect.right - 8 : c.rect.right <= current.rect.left + 8))
       .filter((c) => verticalOverlap(c.rect, current.rect) > 0 || Math.abs(centerY(c.rect) - curCy) < 260)
       .sort((a, b) => {
@@ -185,13 +210,22 @@ export function findNextSpatialTarget<T>(
         if (Math.abs(dyDiff) > 40) return dyDiff
         return Math.abs(aGap) - Math.abs(bGap)
       })
-    return crossColumn[0] ?? null
+    if (crossColumn.length > 0) return crossColumn[0]
+
+    // 4. Fallback left from leftmost button/card enters fixed TV side rail
+    if (direction === 'left') {
+      const railTargets = others
+        .filter((c) => c.columnKind === 'rail')
+        .sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))
+      return railTargets[0] ?? null
+    }
+    return null
   }
 
   // Vertical navigation (up / down)
   const isDown = direction === 'down'
 
-  // 1. If inside a dedicated vertical list column (e.g. Season Accordion or EPG channel column), step within it first
+  // 1. If inside a dedicated vertical list column (e.g. Season Accordion, EPG channel column, or Netflix TV side rail), step within it
   if (current.columnContainerId) {
     const colPeers = others
       .filter((c) => c.columnContainerId === current.columnContainerId)
@@ -200,10 +234,14 @@ export function findNextSpatialTarget<T>(
     if (colPeers.length > 0) {
       return colPeers[0]
     }
+    if (current.columnKind === 'rail') {
+      return null
+    }
   }
 
-  // 2. Group into horizontal visual rows and step strictly to the immediately adjacent row
-  const rows = groupNodesIntoRows(candidates)
+  // 2. Group into horizontal visual rows (excluding fixed side rail) and step strictly to the immediately adjacent row
+  const contentCandidates = candidates.filter((c) => c.columnKind !== 'rail')
+  const rows = groupNodesIntoRows(contentCandidates)
   const curRowIdx = rows.findIndex((r) => r.nodes.some((n) => n.el === current.el))
   if (curRowIdx === -1) return null
 
@@ -303,10 +341,11 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
       trackKind,
       columnContainerId: getContainerTag(
         el,
-        '.season-accordion-list, .epg-channels-col',
+        '.season-accordion-list, .epg-channels-col, .tv-side-rail',
         'col',
         colMap,
       ),
+      columnKind: el.closest('.tv-side-rail') ? 'rail' : undefined,
     })
   }
   return nodes
@@ -357,7 +396,10 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
     }
   }
 
-  // 2. Vertical window autoscroll to center focused card cleanly (clamped between 0 and bottom)
+  // 2. Fixed Netflix-style TV side rail never triggers page scroll; PC/legacy topbar resets to top.
+  if (target.closest('.tv-side-rail')) {
+    return
+  }
   if (target.closest('.topbar')) {
     if (window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'auto' })

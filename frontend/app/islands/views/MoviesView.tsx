@@ -5,6 +5,7 @@ import { isAfricanSpotlightItem, selectRealMoviesForView } from '../../data/medi
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
+import { isPlaceholderDescription } from '../../data/playerMeta'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
@@ -139,7 +140,7 @@ export default function MoviesView({
               {marquee.year} &nbsp;•&nbsp; {marquee.rating} &nbsp;•&nbsp; {marquee.duration ?? '2h+'} &nbsp;•&nbsp;{' '}
               {marquee.studio}
             </div>
-            <p class="hero-desc">{marquee.desc}</p>
+            {!isPlaceholderDescription(marquee.desc) && <p class="hero-desc">{marquee.desc}</p>}
             <div class="hero-actions">
               <button
                 type="button"
