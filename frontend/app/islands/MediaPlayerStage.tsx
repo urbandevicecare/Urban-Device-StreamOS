@@ -19,6 +19,7 @@ import {
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
+import { sanitizeImageUrl } from '../data/imageUrl'
 import { buildCompactServerChips } from '../data/serverSwitch'
 
 export interface ActivePlayerPayload {
@@ -837,10 +838,26 @@ export default function MediaPlayerStage({
                 _ev: unknown,
                 data: { fatal?: boolean; type?: string; details?: string; response?: { code?: number } },
               ) => {
-                if (!data?.fatal || cancelled) return
+                if (cancelled) return
+                const httpCode = data?.response?.code
+                if (!data?.fatal && httpCode === 511 && data?.details === 'manifestLoadError') {
+                  hls.stopLoad()
+                  clearWatchdog()
+                  if (canAutoSwitchRef.current && !serverLockedRef.current) {
+                    setStreamErr('')
+                    reportFailedOnce('http_511', url)
+                  } else {
+                    setStreamErr(
+                      'IPTV provider rejected stream (HTTP 511 — max connections reached, IP restriction, or expired line). Try switching server or channel.',
+                    )
+                    reportFailedOnce('http_511', url)
+                  }
+                  return
+                }
+                if (!data?.fatal) return
                 const decision = decideHlsFatalRecovery({
                   errorType: String(data.type ?? ''),
-                  httpStatus: data.response?.code,
+                  httpStatus: httpCode,
                   networkRecoveries,
                   mediaRecoveries,
                 })
@@ -866,7 +883,9 @@ export default function MediaPlayerStage({
                 }
                 const detail = data.details || 'hls_fatal_error'
                 const rawUrl = playerData?.streamUrl ?? ''
+                const isHttpRejection = Boolean(httpCode && httpCode >= 400)
                 if (
+                  !isHttpRejection &&
                   (detail === 'manifestParsingError' ||
                     detail === 'manifestLoadError' ||
                     detail === 'bufferAddCodecError' ||
@@ -901,11 +920,15 @@ export default function MediaPlayerStage({
                 if (canAutoSwitchRef.current && !serverLockedRef.current) {
                   clearWatchdog()
                   setStreamErr('')
-                  reportFailedOnce(detail, url)
+                  reportFailedOnce(httpCode === 511 ? 'http_511' : detail, url)
                   return
                 }
-                setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
-                reportFailedOnce(detail, url)
+                setStreamErr(
+                  httpCode === 511
+                    ? 'IPTV provider rejected stream (HTTP 511 — max connections reached, IP restriction, or expired line). Try switching server or channel.'
+                    : `Stream error (${detail}). Try switching mirror or channel.`,
+                )
+                reportFailedOnce(httpCode === 511 ? 'http_511' : detail, url)
               },
             )
             hlsInstance = hls
@@ -980,7 +1003,7 @@ export default function MediaPlayerStage({
   if (loading || abrSwitching) {
     return (
       <div class="player-stage player-stage-theater">
-        {playerData.backdrop && <img src={playerData.backdrop} alt="" class="player-bg-dim" decoding="async" />}
+        {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" decoding="async" />}
         <div class="player-status-overlay">
           <div class="player-spinner" />
           <span>{abrSwitching ? 'Transcoding stream for browser playback…' : 'Resolving live stream…'}</span>
@@ -1557,7 +1580,7 @@ export default function MediaPlayerStage({
 
   return (
     <div class="player-stage player-stage-theater">
-      {playerData.backdrop && <img src={playerData.backdrop} alt="" class="player-bg-dim" />}
+      {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" />}
       <div class="player-status-overlay">
         <span>{combinedErr || 'No playable source attached to this title yet. Master Admin can add a stream URL in Account.'}</span>
         {actionLabel && onAction && (

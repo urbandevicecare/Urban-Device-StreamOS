@@ -4,6 +4,7 @@ import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
+import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface MyListViewProps {
@@ -105,7 +106,7 @@ export default function MyListView({
                       )
                     }
                   >
-                    <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
+                    <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
                     <div class="cw-play-dot">
                       <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
                         <polygon points="6 4 20 12 6 20 6 4" />

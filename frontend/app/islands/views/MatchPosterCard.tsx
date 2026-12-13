@@ -1,3 +1,5 @@
+import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
+
 interface MatchPosterCardProps {
   title: string
   subtitle: string
@@ -48,11 +50,12 @@ export default function MatchPosterCard({
     >
       {coverUrl && (
         <img
-          src={coverUrl}
+          src={sanitizeImageUrl(coverUrl)}
           alt=""
           class="match-poster-bg"
           loading="lazy"
           decoding="async"
+          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
           onError={(e: Event) => {
             ;(e.currentTarget as HTMLImageElement).style.display = 'none'
           }}
@@ -72,22 +75,24 @@ export default function MatchPosterCard({
           <div class="match-crest-stage" aria-hidden="true">
             {homeLogo ? (
               <img
-                src={homeLogo}
+                src={sanitizeImageUrl(homeLogo)}
                 alt=""
                 class="match-crest-img"
                 loading="lazy"
                 decoding="async"
+                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
                 onError={(e: Event) => {
                   ;(e.currentTarget as HTMLImageElement).style.display = 'none'
                 }}
               />
             ) : competitionLogo ? (
               <img
-                src={competitionLogo}
+                src={sanitizeImageUrl(competitionLogo)}
                 alt=""
                 class="match-crest-img"
                 loading="lazy"
                 decoding="async"
+                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
                 onError={(e: Event) => {
                   ;(e.currentTarget as HTMLImageElement).style.display = 'none'
                 }}
@@ -98,11 +103,12 @@ export default function MatchPosterCard({
 
             {awayLogo && (
               <img
-                src={awayLogo}
+                src={sanitizeImageUrl(awayLogo)}
                 alt=""
                 class="match-crest-img"
                 loading="lazy"
                 decoding="async"
+                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
                 onError={(e: Event) => {
                   ;(e.currentTarget as HTMLImageElement).style.display = 'none'
                 }}

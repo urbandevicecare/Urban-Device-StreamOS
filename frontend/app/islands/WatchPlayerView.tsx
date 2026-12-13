@@ -5,6 +5,7 @@ import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import { sanitizeImageUrl } from '../data/imageUrl'
 import { buildLiveChannelMirrors, resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import {
   getLocalShowRecord,
@@ -1042,7 +1043,7 @@ export default function WatchPlayerView({
           {waitingRoom ? (
             <div class="kickoff-wait-stage" role="status" aria-live="polite">
               {playerState.backdrop && (
-                <img src={playerState.backdrop} alt="" class="kickoff-wait-backdrop" />
+                <img src={sanitizeImageUrl(playerState.backdrop)} alt="" class="kickoff-wait-backdrop" />
               )}
               <div class="kickoff-wait-card">
                 <div class="kickoff-ball-bounce" aria-hidden="true">⚽</div>
@@ -1368,7 +1369,7 @@ export default function WatchPlayerView({
                     onClick={() => onSelectItem(item)}
                   >
                     <div class="cinema-q-thumb">
-                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
+                      <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
                     </div>
                     <div class="cinema-q-info">
                       <div class="cinema-q-title">{item.title}</div>

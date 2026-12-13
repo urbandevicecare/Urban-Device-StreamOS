@@ -440,7 +440,18 @@ func (s *Server) HandleCatalog(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(payload)
 }
 
+func compactSearchToken(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(s)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playableOnly bool) ([]MediaItemDTO, error) {
+	normQ := compactSearchToken(q)
 	rows, err := s.Pool.Query(ctx, `
 		SELECT m.id, m.title, m.type, m.category, m.format, m.origin, m.provider, m.detail_url,
 		       m.badge, m.genres, m.rating, m.year, m.seasons_count, m.episodes_count, m.duration,
@@ -451,11 +462,18 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		  AND m.admin_disabled = FALSE
 		  AND ($1 = '' OR LOWER(m.category) = LOWER($1))
 		  AND ($2 = '' OR LOWER(m.origin) = LOWER($2))
-		  AND ($3 = '' OR m.title ILIKE '%' || $3 || '%' OR array_to_string(m.genres, ',') ILIKE '%' || $3 || '%')
+		  AND (
+		    $3 = ''
+		    OR m.title ILIKE '%' || $3 || '%'
+		    OR array_to_string(m.genres, ',') ILIKE '%' || $3 || '%'
+		    OR m.studio ILIKE '%' || $3 || '%'
+		    OR m.badge ILIKE '%' || $3 || '%'
+		    OR ($5 <> '' AND regexp_replace(LOWER(m.title), '[^a-z0-9]+', '', 'g') LIKE '%' || $5 || '%')
+		  )
 		  AND ($4 = FALSE OR m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
 		ORDER BY m.trending_score DESC, m.latest_release_at DESC NULLS LAST, m.updated_at DESC, m.title ASC
 		LIMIT 600
-	`, cat, origin, q, playableOnly)
+	`, cat, origin, q, playableOnly, normQ)
 	if err != nil {
 		return nil, err
 	}
@@ -463,6 +481,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 
 	var items []MediaItemDTO
 	itemIndex := make(map[string]int)
+	itemIDs := make([]string, 0, 128)
 	for rows.Next() {
 		var it MediaItemDTO
 		var relAt *time.Time
@@ -479,6 +498,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		}
 		it.Sources = []MediaSourceDTO{}
 		itemIndex[it.ID] = len(items)
+		itemIDs = append(itemIDs, it.ID)
 		items = append(items, it)
 	}
 
@@ -486,9 +506,9 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		srcRows, err := s.Pool.Query(ctx, `
 			SELECT id::text, media_item_id, season, episode, episode_title, source_type, url, label, quality
 			FROM media_sources
-			WHERE is_active = TRUE
+			WHERE is_active = TRUE AND media_item_id = ANY($1)
 			ORDER BY season ASC, episode ASC, created_at ASC
-		`)
+		`, itemIDs)
 		if err == nil {
 			defer srcRows.Close()
 			for srcRows.Next() {
@@ -1345,6 +1365,19 @@ func (s *Server) HandleRecommendations(w http.ResponseWriter, r *http.Request) {
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "topGenres": topGenres, "items": items})
 }
 
+func (s *Server) signPublicHTTPChannels(channels []iptv.LiveChannelDTO, allowNativeDirect bool) {
+	if allowNativeDirect || len(channels) == 0 {
+		return
+	}
+	secret := s.sportsProxySecret()
+	for i := range channels {
+		u := strings.TrimSpace(channels[i].StreamURL)
+		if strings.HasPrefix(strings.ToLower(u), "http://") {
+			channels[i].StreamURL = signUserIPTVProxyURL(secret, u)
+		}
+	}
+}
+
 func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
 	userID := ""
 	if claims, ok := auth.ClaimsFromContext(r.Context()); ok {
@@ -1354,18 +1387,22 @@ func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
 	if strings.EqualFold(cat, "All") {
 		cat = ""
 	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 
-	channels, err := iptv.ListChannels(r.Context(), s.Pool, userID, cat, limit, offset)
+	channels, err := iptv.ListChannelsWithSearch(r.Context(), s.Pool, userID, cat, q, limit, offset)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+	s.signPublicHTTPChannels(channels, allowNativeDirect)
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "channels": channels})
 }
 
 func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
+	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
 	if channelID := strings.TrimSpace(r.URL.Query().Get("channelId")); channelID != "" {
 		if strings.HasPrefix(channelID, "iptv_ch_") || strings.HasPrefix(channelID, "viu_ch_") {
 			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "row": nil})
@@ -1375,6 +1412,9 @@ func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "channel_not_found"})
 			return
+		}
+		if row != nil && !allowNativeDirect && strings.HasPrefix(strings.ToLower(strings.TrimSpace(row.Channel.StreamURL)), "http://") {
+			row.Channel.StreamURL = signUserIPTVProxyURL(s.sportsProxySecret(), row.Channel.StreamURL)
 		}
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "row": row})
 		return
@@ -1387,6 +1427,15 @@ func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	if !allowNativeDirect {
+		secret := s.sportsProxySecret()
+		for i := range rows {
+			u := strings.TrimSpace(rows[i].Channel.StreamURL)
+			if strings.HasPrefix(strings.ToLower(u), "http://") {
+				rows[i].Channel.StreamURL = signUserIPTVProxyURL(secret, u)
+			}
+		}
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "rows": rows})
 }
@@ -2304,5 +2353,76 @@ func (s *Server) HandleSportsProxy(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, resp.Body)
+	}
+}
+
+// 1x1 transparent PNG returned on failed/404 upstream image fetches to avoid console 404 spam while letting UI hide blank artwork.
+var transparentFallbackPNG = []byte{
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+	0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+	0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+	0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+	0x42, 0x60, 0x82,
+}
+
+var imageProxyClient = &http.Client{
+	Timeout: 7 * time.Second,
+}
+
+func writeFallbackImage(w http.ResponseWriter, headOnly bool) {
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "public, max-age=1800")
+	w.Header().Set("X-Image-Fallback", "1")
+	w.WriteHeader(http.StatusOK)
+	if !headOnly {
+		_, _ = w.Write(transparentFallbackPNG)
+	}
+}
+
+func (s *Server) HandleImageProxy(w http.ResponseWriter, r *http.Request) {
+	rawURL := strings.TrimSpace(r.URL.Query().Get("url"))
+	if !IsSafePublicIPTVURL(rawURL) {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+
+	resp, err := imageProxyClient.Do(req)
+	if err != nil {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if !strings.HasPrefix(ct, "image/") {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil || len(body) == 0 {
+		writeFallbackImage(w, r.Method == http.MethodHead)
+		return
+	}
+
+	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.Header().Set("Cache-Control", "public, max-age=3600")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(body)
 	}
 }

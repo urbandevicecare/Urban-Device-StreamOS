@@ -657,6 +657,8 @@ export const ApiClient = {
     }),
 
   getCatalog: () => apiFetch<{ ok: boolean; items: ApiMediaItem[] }>('/api/v1/catalog'),
+  searchCatalog: (q: string) =>
+    apiFetch<{ ok: boolean; items: ApiMediaItem[] }>(`/api/v1/catalog?q=${encodeURIComponent(q)}`),
   getCatalogItem: (id: string) =>
     apiFetch<{ ok: boolean; item: ApiMediaItem; relatedItems?: ApiMediaItem[]; nextEpisode?: TraktNextEpisodeDTO }>(
       `/api/v1/catalog/${encodeURIComponent(id)}`,
@@ -692,6 +694,10 @@ export const ApiClient = {
   getLiveChannels: (category = '', limit = 120, offset = 0) =>
     apiFetch<{ ok: boolean; channels: LiveChannelDTO[] }>(
       `/api/v1/livetv/channels?category=${encodeURIComponent(category)}&limit=${limit}&offset=${offset}`,
+    ),
+  searchLiveChannels: (q: string, limit = 40) =>
+    apiFetch<{ ok: boolean; channels: LiveChannelDTO[] }>(
+      `/api/v1/livetv/channels?q=${encodeURIComponent(q)}&limit=${limit}&offset=0`,
     ),
   getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
   getChannelEPG: (channelId: string) =>

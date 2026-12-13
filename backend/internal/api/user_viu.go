@@ -161,8 +161,17 @@ func AuthenticateViu(ctx context.Context, username, password string) (string, er
 	return parseViuAuthResponse(raw)
 }
 
-// FetchViuCatalog loads live TV channels and VOD/series from api.viu.rs for the authenticated token.
+// FetchViuCatalog loads curated live TV channels and VOD/series from api.viu.rs for the home/browse playlist.
 func FetchViuCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
+	return fetchViuCatalogWithLimits(ctx, token, 350, 500)
+}
+
+// FetchViuFullCatalog loads the entirety of live TV channels and VOD/series from api.viu.rs without truncation.
+func FetchViuFullCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
+	return fetchViuCatalogWithLimits(ctx, token, 0, 0)
+}
+
+func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVod int) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
 	tok := strings.TrimSpace(token)
 	if tok == "" {
 		return nil, nil, fmt.Errorf("missing Viu session token")
@@ -249,7 +258,7 @@ func FetchViuCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, [
 			PopularityScore: popScore,
 			NowPlaying:      nowShow,
 		})
-		if len(live) >= 350 {
+		if maxLive > 0 && len(live) >= maxLive {
 			break
 		}
 	}
@@ -277,7 +286,7 @@ func FetchViuCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, [
 
 		if isLive {
 			id := fmt.Sprintf("viu_ch_%d", code)
-			if !seen[id] && len(live) < 350 {
+			if !seen[id] && (maxLive <= 0 || len(live) < maxLive) {
 				seen[id] = true
 				cat := ClassifyPrivateChannelCategory(title, header)
 				popScore := ScorePrivateChannel(title, cat, "")
@@ -297,7 +306,7 @@ func FetchViuCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, [
 			return
 		}
 
-		if len(vod) >= 500 {
+		if maxVod > 0 && len(vod) >= maxVod {
 			return
 		}
 		if isSeries {

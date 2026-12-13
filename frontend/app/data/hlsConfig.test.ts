@@ -47,6 +47,10 @@ test('decideHlsFatalRecovery bounds network retries, aborts on HTTP 403/404, and
     decideHlsFatalRecovery({ errorType: 'networkError', httpStatus: 403, networkRecoveries: 0, mediaRecoveries: 0 }),
     { action: 'fail', delayMs: 0 },
   )
+  assert.deepEqual(
+    decideHlsFatalRecovery({ errorType: 'networkError', httpStatus: 511, networkRecoveries: 0, mediaRecoveries: 0 }),
+    { action: 'fail', delayMs: 0 },
+  )
 
   assert.deepEqual(
     decideHlsFatalRecovery({ errorType: 'mediaError', networkRecoveries: 0, mediaRecoveries: 0 }),

@@ -13,6 +13,8 @@ export default jsxRenderer(({ children, title }, c) => {
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <title>{title ?? 'StreamOS — Minimalist TV & Media Interface'}</title>
+        <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="alternate icon" href="/favicon.ico" />
         <script
           dangerouslySetInnerHTML={{
             __html:

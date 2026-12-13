@@ -1,4 +1,5 @@
 import { useState, type Child } from 'hono/jsx'
+import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import { selectRealMoviesForView } from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
@@ -94,7 +95,7 @@ export default function MoviesView({
                 : undefined
             }
           >
-            <img src={marquee.poster} alt={marquee.title} decoding="async" />
+            <img src={sanitizeImageUrl(marquee.poster)} alt={marquee.title} decoding="async" />
           </a>
           <div class="cinema-marquee-info">
             <div class="hero-badge-row">

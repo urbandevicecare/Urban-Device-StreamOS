@@ -16,6 +16,7 @@ import {
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
 import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
+import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
   cleanDisplayTitle,
@@ -190,9 +191,12 @@ export default function BrowseApp({
   const [recTopGenres, setRecTopGenres] = useState<string[]>([])
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
+  const [searchLoading, setSearchLoading] = useState(false)
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
+  const [remoteCatalogItems, setRemoteCatalogItems] = useState<ApiMediaItem[]>([])
   const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
   const [remoteIptvLive, setRemoteIptvLive] = useState<LiveChannelDTO[]>([])
+  const [remoteLiveChannels, setRemoteLiveChannels] = useState<LiveChannelDTO[]>([])
   const [trendingFilter, setTrendingFilter] = useState<'all' | 'series' | 'movie'>('all')
   const [seriesFilter, setSeriesFilter] = useState<'all' | '4k'>('all')
   const [moviesFilter, setMoviesFilter] = useState<'all' | '4k'>('all')
@@ -645,60 +649,90 @@ export default function BrowseApp({
   useEffect(() => {
     const trimmed = searchQuery.trim()
     if (trimmed.length < 2) {
+      setSearchLoading(false)
       setRemoteSearchItems([])
+      setRemoteCatalogItems([])
       setRemoteIptvVod([])
       setRemoteIptvLive([])
+      setRemoteLiveChannels([])
       return
     }
+    let cancelled = false
+    setSearchLoading(true)
     const timer = setTimeout(() => {
-      void fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
-        .then(async (r) => {
-          if (!r.ok) return null
-          return (await r.json()) as {
-            ok?: boolean
-            items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
-          }
-        })
-        .then((res) => {
-          if (!res?.ok || !res.items) return
-          const mapped: ApiMediaItem[] = res.items.map((it) => ({
-            id: it.id,
-            title: it.title,
-            type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
-            category: it.type === 'movie' ? 'movies' : 'anime',
-            format: it.type === 'movie' ? 'movie' : 'series',
-            origin: 'anime',
-            provider: it.provider,
-            detailUrl: it.detailUrl,
-            badge: it.badge,
-            genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
-            rating: it.rating || 'HD',
-            year: 2025,
-            episodesCount: it.totalEps || 1,
-            duration: it.duration,
-            studio: it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
-            quality: 'HD',
-            desc: it.desc,
-            poster: it.poster,
-            backdrop: it.banner || it.poster,
-            ambient: 'rgba(88, 108, 148, 0.28)',
-            suggestions: [],
-          }))
-          setRemoteSearchItems(mapped)
-        })
-        .catch(() => {})
+      const tasks: Promise<unknown>[] = [
+        ApiClient.searchCatalog(trimmed)
+          .then((catRes) => {
+            if (!cancelled && catRes?.ok && Array.isArray(catRes.items)) {
+              setRemoteCatalogItems(catRes.items)
+            }
+          })
+          .catch(() => {}),
+        ApiClient.searchLiveChannels(trimmed, 40)
+          .then((chRes) => {
+            if (!cancelled && chRes?.ok && Array.isArray(chRes.channels)) {
+              setRemoteLiveChannels(chRes.channels)
+            }
+          })
+          .catch(() => {}),
+        fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
+          .then(async (r) => {
+            if (!r.ok) return null
+            return (await r.json()) as {
+              ok?: boolean
+              items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
+            }
+          })
+          .then((res) => {
+            if (cancelled || !res?.ok || !res.items) return
+            const mapped: ApiMediaItem[] = res.items.map((it) => ({
+              id: it.id,
+              title: it.title,
+              type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
+              category: it.type === 'movie' ? 'movies' : 'anime',
+              format: it.type === 'movie' ? 'movie' : 'series',
+              origin: 'anime',
+              provider: it.provider,
+              detailUrl: it.detailUrl,
+              badge: it.badge,
+              genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
+              rating: it.rating || 'HD',
+              year: 2025,
+              episodesCount: it.totalEps || 1,
+              duration: it.duration,
+              studio: it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
+              quality: 'HD',
+              desc: it.desc,
+              poster: it.poster,
+              backdrop: it.banner || it.poster,
+              ambient: 'rgba(88, 108, 148, 0.28)',
+              suggestions: [],
+            }))
+            setRemoteSearchItems(mapped)
+          })
+          .catch(() => {}),
+      ]
 
       if (isLoggedIn) {
-        void ApiClient.searchUserIPTV(trimmed)
-          .then((iptvRes) => {
-            if (!iptvRes?.ok) return
-            setRemoteIptvVod(deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
-            setRemoteIptvLive((iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
-          })
-          .catch(() => {})
+        tasks.push(
+          ApiClient.searchUserIPTV(trimmed)
+            .then((iptvRes) => {
+              if (cancelled || !iptvRes?.ok) return
+              setRemoteIptvVod(deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
+              setRemoteIptvLive((iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+            })
+            .catch(() => {}),
+        )
       }
+
+      void Promise.allSettled(tasks).finally(() => {
+        if (!cancelled) setSearchLoading(false)
+      })
     }, 250)
-    return () => clearTimeout(timer)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [searchQuery, isLoggedIn])
 
   const togglePinChannel = (id: string) => {
@@ -832,19 +866,27 @@ export default function BrowseApp({
 
   const q = searchQuery.trim().toLowerCase()
   const normQ = normalizeCatalogTitle(searchQuery)
-  const searchableCatalogPool = effectiveCatalog
+  const searchableCatalogPool = mergeCatalogExtras(
+    effectiveCatalog,
+    [
+      ...(curatedSpotlight?.items ?? []),
+      ...traktLists.flatMap((l) => l.items ?? []),
+    ],
+  )
   const localSearchResults = q
     ? searchableCatalogPool.filter(
         (item) =>
           (item.title ?? '').toLowerCase().includes(q) ||
           (normQ.length >= 2 && normalizeCatalogTitle(item.title ?? '').includes(normQ)) ||
           (Array.isArray(item.genres) && item.genres.some((g) => (g ?? '').toLowerCase().includes(q))) ||
-          (item.type ?? '').toLowerCase().includes(q),
+          (item.type ?? '').toLowerCase().includes(q) ||
+          (item.studio ?? '').toLowerCase().includes(q),
       )
     : []
   const searchResults = q
     ? deduplicateCatalogItems([
         ...localSearchResults,
+        ...remoteCatalogItems,
         ...(remoteIptvVod as ApiMediaItem[]),
         ...remoteSearchItems,
       ])
@@ -863,7 +905,7 @@ export default function BrowseApp({
         }
         const combinedChannels = [...mergedLiveChannels]
         const seenCh = new Set(combinedChannels.map((c) => c.id))
-        for (const ch of remoteIptvLive) {
+        for (const ch of [...remoteIptvLive, ...liveChannels, ...remoteLiveChannels]) {
           if (ch?.id && !seenCh.has(ch.id)) {
             seenCh.add(ch.id)
             combinedChannels.push(ch)
@@ -878,7 +920,7 @@ export default function BrowseApp({
               fixtureLiveMatch && (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70)
             return nameMatch || nowMatch || epgMatch || sportsBroadcastFallback
           })
-          .slice(0, 12)
+          .slice(0, 30)
       })()
     : []
 
@@ -1128,7 +1170,18 @@ export default function BrowseApp({
         onBlur={() => setAmbient(DEFAULT_AMBIENT)}
       >
         <div class={`card-frame ${opts.frameClass}`}>
-          <img src={item.poster} alt={item.title} loading="lazy" decoding="async" />
+          {item.poster && (
+            <img
+              src={sanitizeImageUrl(item.poster)}
+              alt={item.title}
+              loading="lazy"
+              decoding="async"
+              onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+              onError={(e: Event) => {
+                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+              }}
+            />
+          )}
           {opts.showHeart ? (
             <span class="heart-badge">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="#fff">
@@ -1164,7 +1217,7 @@ export default function BrowseApp({
 
   const pageBackdrop = (() => {
     if (nav === 'channels' || nav === 'sports') {
-      return liveEpgRows[0]?.slots[0]?.backdrop || heroItem?.backdrop || ''
+      return effectiveEpgRows[0]?.slots?.[0]?.backdrop || heroItem?.backdrop || ''
     }
     if (nav === 'anime') {
       const top = rankTitlesByTaste(catalog.filter((i) => i.origin === 'anime'), tasteProfile)[0]
@@ -1287,7 +1340,7 @@ export default function BrowseApp({
                 ref={searchInputRef}
                 type="search"
                 class="search-input"
-                placeholder="Search anime, series, movies..."
+                placeholder="Search full catalog & channels..."
                 value={searchQuery}
                 onInput={(e) => {
                   setSearchLimit(30)
@@ -1417,15 +1470,15 @@ export default function BrowseApp({
           />
         ) : (
         <div key={q ? 'search' : nav} class="page-transition-stage">
-        {nav !== 'all' && !q && (
+        {nav !== 'all' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
-            <img src={pageBackdrop} alt="" decoding="async" />
+            <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
           <section class="hero" aria-label="Featured title">
             <div class="hero-art">
-              <img src={heroItem.backdrop} alt={heroItem.title} decoding="async" />
+              <img src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
             </div>
             <div class="hero-content">
               <div class="hero-badge-row">
@@ -1508,7 +1561,17 @@ export default function BrowseApp({
                       <div class="channel-box">
                         <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                         {ch.logoUrl ? (
-                          <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                          <img
+                            src={sanitizeImageUrl(ch.logoUrl)}
+                            alt={ch.name}
+                            class="ch-logo-img"
+                            loading="lazy"
+                            decoding="async"
+                            onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                            onError={(e: Event) => {
+                              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                            }}
+                          />
                         ) : (
                           <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                         )}
@@ -1522,13 +1585,15 @@ export default function BrowseApp({
             <div class="section-header">
               <h2 class="section-title">Search Results</h2>
               <span class="section-count">
-                {searchResults.length} result{searchResults.length === 1 ? '' : 's'}
+                {searchLoading
+                  ? 'Searching full catalog & connected accounts…'
+                  : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
               </span>
             </div>
             <div class="poster-grid">
               {searchResults.slice(0, searchLimit).map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </div>
-            {searchResults.length === 0 && liveSearchChannels.length === 0 && (
+            {!searchLoading && searchResults.length === 0 && liveSearchChannels.length === 0 && (
               <p class="auth-subtitle" style="margin-top: 12px">
                 No matches found for “{searchQuery.trim()}”.
               </p>
@@ -1568,7 +1633,7 @@ export default function BrowseApp({
                       onFocus={() => setAmbient(item.ambient)}
                       onBlur={() => setAmbient(DEFAULT_AMBIENT)}
                     >
-                      <img src={item.backdrop || item.poster} alt={item.title} loading="lazy" decoding="async" />
+                      <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
                       <div class="cw-play-dot">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
                           <polygon points="6 4 20 12 6 20 6 4" />
@@ -1640,7 +1705,17 @@ export default function BrowseApp({
                   <div class="channel-box">
                     <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                     {ch.logoUrl ? (
-                      <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                      <img
+                        src={sanitizeImageUrl(ch.logoUrl)}
+                        alt={ch.name}
+                        class="ch-logo-img"
+                        loading="lazy"
+                        decoding="async"
+                        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                        onError={(e: Event) => {
+                          ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                        }}
+                      />
                     ) : (
                       <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                     )}
@@ -1677,7 +1752,18 @@ export default function BrowseApp({
                     <span class={`guide-time-pill${fx.isLive ? ' live' : ''}`}>
                       {fx.isLive ? '● LIVE' : fx.statusText}
                     </span>
-                    {fx.homeLogo && <img src={fx.homeLogo} alt="" class="home-guide-crest" loading="lazy" />}
+                    {fx.homeLogo && (
+                      <img
+                        src={sanitizeImageUrl(fx.homeLogo)}
+                        alt=""
+                        class="home-guide-crest"
+                        loading="lazy"
+                        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                        onError={(e: Event) => {
+                          ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                        }}
+                      />
+                    )}
                     <span class="home-guide-title">
                       {fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
                     </span>

@@ -179,12 +179,17 @@ func computeProgressPct(now, start, end time.Time) int {
 }
 
 func ListChannels(ctx context.Context, pool *pgxpool.Pool, userID, category string, limit, offset int) ([]LiveChannelDTO, error) {
+	return ListChannelsWithSearch(ctx, pool, userID, category, "", limit, offset)
+}
+
+func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, category, query string, limit, offset int) ([]LiveChannelDTO, error) {
 	if limit <= 0 {
 		limit = 100
 	}
 	if offset < 0 {
 		offset = 0
 	}
+	q := strings.TrimSpace(query)
 
 	rows, err := pool.Query(ctx, `
 		SELECT c.id, c.name, c.logo_url, c.group_title, c.stream_url, c.popularity_score,
@@ -215,9 +220,10 @@ func ListChannels(ctx context.Context, pool *pgxpool.Pool, userID, category stri
 		WHERE c.is_alive = TRUE
 		  AND c.admin_disabled = FALSE
 		  AND ($2 = '' OR LOWER(c.group_title) = LOWER($2))
+		  AND ($3 = '' OR c.name ILIKE '%' || $3 || '%' OR c.group_title ILIKE '%' || $3 || '%' OR COALESCE(nowp.title, '') ILIKE '%' || $3 || '%' OR COALESCE(nextp.title, '') ILIKE '%' || $3 || '%')
 		ORDER BY (nowp.title IS NOT NULL) DESC, user_watches DESC, c.popularity_score DESC, c.name ASC
-		LIMIT $3 OFFSET $4
-	`, userID, category, limit, offset)
+		LIMIT $4 OFFSET $5
+	`, userID, category, q, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -427,6 +433,9 @@ func BuildChannelEPG(ctx context.Context, pool *pgxpool.Pool, channelID string) 
 		PopularityScore: popScore,
 	}
 	slots := queryRealEPGSlots(ctx, pool, ch, time.Now().UTC())
+	if slots == nil {
+		slots = []EPGSlotDTO{}
+	}
 	if len(slots) > 0 && slots[0].IsLiveNow {
 		ch.HasLiveEpg = true
 		ch.NowPlaying = slots[0].Title

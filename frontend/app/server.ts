@@ -101,6 +101,71 @@ app.on(['GET', 'HEAD'], '/api/v1/sports/proxy', async (c) => {
   })
 })
 
+app.on(['GET', 'HEAD'], '/api/v1/user/iptv/stream', async (c) => {
+  const rawUrl = c.req.query('url') ?? ''
+  const sig = c.req.query('sig') ?? ''
+  if (!rawUrl || !sig) {
+    return c.json({ ok: false, error: 'invalid_iptv_stream_signature' }, 403)
+  }
+
+  const rangeHeader = c.req.header('range')
+  const ifRangeHeader = c.req.header('if-range')
+  const upstreamHeaders = new Headers()
+  if (rangeHeader) upstreamHeaders.set('range', rangeHeader)
+  if (ifRangeHeader) upstreamHeaders.set('if-range', ifRangeHeader)
+
+  const reqUrl = new URL(c.req.url)
+  const targetUrl = `${resolveGoBaseUrl(c.env)}/api/v1/user/iptv/stream${reqUrl.search}`
+  let upstream: Response
+  try {
+    upstream = await fetch(targetUrl, {
+      method: c.req.method,
+      headers: upstreamHeaders,
+      redirect: 'follow',
+    })
+  } catch {
+    return c.json({ ok: false, error: 'iptv_stream_proxy_unreachable' }, 502)
+  }
+
+  const outHeaders = new Headers()
+  for (const name of STREAM_PROXY_HEADERS) {
+    const val = upstream.headers.get(name)
+    if (val) outHeaders.set(name, val)
+  }
+  const upstreamStatus = upstream.headers.get('x-upstream-status')
+  if (upstreamStatus) outHeaders.set('x-upstream-status', upstreamStatus)
+  if (!outHeaders.has('accept-ranges')) {
+    outHeaders.set('accept-ranges', 'bytes')
+  }
+
+  return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+    status: upstream.status,
+    headers: outHeaders,
+  })
+})
+
+app.on(['GET', 'HEAD'], '/api/v1/image/proxy', async (c) => {
+  const reqUrl = new URL(c.req.url)
+  const targetUrl = `${resolveGoBaseUrl(c.env)}/api/v1/image/proxy${reqUrl.search}`
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: c.req.method,
+      redirect: 'follow',
+    })
+    const outHeaders = new Headers()
+    for (const name of ['content-type', 'cache-control', 'x-image-fallback'] as const) {
+      const val = upstream.headers.get(name)
+      if (val) outHeaders.set(name, val)
+    }
+    return new Response(c.req.method === 'HEAD' ? null : upstream.body, {
+      status: upstream.status,
+      headers: outHeaders,
+    })
+  } catch {
+    return c.body(null, 204)
+  }
+})
+
 const AH_TARGET_RE = /^[a-fA-F0-9]{16,64}$/
 const AH_EDGE_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'

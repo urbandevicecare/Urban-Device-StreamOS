@@ -5,6 +5,7 @@ import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../.
 import type { TasteProfile } from '../../data/personalization'
 import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
+import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
 import FilterSelect from '../FilterSelect'
 import MatchPosterCard from './MatchPosterCard'
 
@@ -81,11 +82,12 @@ export default function LiveTvView({
   const effectiveChannels: LiveChannelDTO[] = liveChannels
 
   const epgRows = liveEpgRows.filter((row) => {
+    const slots = row.slots ?? []
     if (guideFilter === 'all') return true
-    if (guideFilter === 'now') return row.slots.some((s) => s.isLiveNow)
-    const chCat = (row.channel.category ?? '').toLowerCase()
+    if (guideFilter === 'now') return slots.some((s) => s.isLiveNow)
+    const chCat = (row.channel?.category ?? '').toLowerCase()
     if (chCat === guideFilter.toLowerCase()) return true
-    return row.slots.some((s) => (s.category ?? '').toLowerCase().includes(guideFilter.toLowerCase()))
+    return slots.some((s) => (s.category ?? '').toLowerCase().includes(guideFilter.toLowerCase()))
   })
 
   const scrollTimeline = (dir: -1 | 1) => {
@@ -95,7 +97,7 @@ export default function LiveTvView({
   }
 
   const liveGuideFromEpg: Array<TvGuideProgram & { startLabel?: string; endLabel?: string }> = liveEpgRows.flatMap((row) =>
-    row.slots.slice(0, 2).map((slot) => {
+    (row.slots ?? []).slice(0, 2).map((slot) => {
       const startLbl = formatIsoTime(slot.startTime)
       const endLbl = formatIsoTime(slot.endTime)
       const isNow = Boolean(slot.isLiveNow)
@@ -326,7 +328,7 @@ export default function LiveTvView({
                   {visibleEpgRows.map(({ channel, slots }) => (
                     <div key={channel.id} class="epg-track-row">
                       <div class="epg-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
-                      {slots.map((slot) => {
+                      {(slots ?? []).map((slot) => {
                         const geom = computeTimelineSlotGeometry(
                           slot.startTime,
                           slot.endTime,
@@ -434,9 +436,8 @@ export default function LiveTvView({
                   }
                 />
               ))}
-              {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) => (
-                <>
-                  {primarySportsCards.map((ch, idx) => (
+              {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) => cycleIdx).flatMap((cycleIdx) => [
+                ...primarySportsCards.map((ch, idx) => (
                     <button
                       key={`sport-live-${cycleIdx}-${ch.id}`}
                       type="button"
@@ -454,8 +455,8 @@ export default function LiveTvView({
                       <div class="sport-title">{ch.name}</div>
                       <div class="sport-sub">{ch.nowPlaying || 'Live Sports Broadcast'}</div>
                     </button>
-                  ))}
-                  {orderedPrograms.map((prog) => (
+                )),
+                ...orderedPrograms.map((prog) => (
                     <button
                       key={`prog-${cycleIdx}-${prog.id}`}
                       type="button"
@@ -467,7 +468,18 @@ export default function LiveTvView({
                       onClick={() => openStation(prog.channelId, prog.channelName, prog.title, prog.backdrop)}
                     >
                       <div class={`guide-card-bg${prog.backdrop ? '' : ' no-art'}`}>
-                        {prog.backdrop && <img src={prog.backdrop} alt={prog.title} loading="lazy" decoding="async" />}
+                        {prog.backdrop && (
+                          <img
+                            src={sanitizeImageUrl(prog.backdrop)}
+                            alt={prog.title}
+                            loading="lazy"
+                            decoding="async"
+                            onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                            onError={(e: Event) => {
+                              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                            }}
+                          />
+                        )}
                         <div class="guide-card-scrim" />
                       </div>
                       <div class="guide-card-body">
@@ -486,9 +498,8 @@ export default function LiveTvView({
                         </div>
                       </div>
                     </button>
-                  ))}
-                </>
-              ))}
+                )),
+              ])}
               <div ref={horizSentinelRef} class="horiz-sentinel" aria-hidden="true" />
             </div>
           </div>
@@ -557,7 +568,17 @@ export default function LiveTvView({
                     <div class="channel-box">
                       <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                       {ch.logoUrl ? (
-                        <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                        <img
+                          src={sanitizeImageUrl(ch.logoUrl)}
+                          alt={ch.name}
+                          class="ch-logo-img"
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
                       ) : (
                         <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                       )}
@@ -599,7 +620,17 @@ export default function LiveTvView({
                         <div class="channel-box">
                           <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                           {ch.logoUrl ? (
-                            <img src={ch.logoUrl} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                            <img
+                              src={sanitizeImageUrl(ch.logoUrl)}
+                              alt={ch.name}
+                              class="ch-logo-img"
+                              loading="lazy"
+                              decoding="async"
+                              onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                              onError={(e: Event) => {
+                                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                              }}
+                            />
                           ) : (
                             <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                           )}

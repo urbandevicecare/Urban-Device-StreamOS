@@ -17,6 +17,7 @@ import {
   type SeasonEpisode,
 } from '../data/seasons'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import { sanitizeImageUrl } from '../data/imageUrl'
 import {
   formatTimestampShort,
   getLocalShowRecord,
@@ -760,7 +761,7 @@ export default function DetailApp({
         <div class={`detail-stage-panel${isPlayingInline ? ' is-exited' : ''}`} aria-hidden={isPlayingInline}>
           <div class="detail-hero">
             <div class="detail-backdrop">
-              <img src={item.backdrop || item.poster} alt={item.title} decoding="async" />
+              <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} decoding="async" />
             </div>
 
             <div class="detail-header-bar">
@@ -1273,7 +1274,7 @@ export default function DetailApp({
                 onMouseLeave={() => setAmbient(item.ambient)}
               >
                 <div class="card-frame movie-tall-frame">
-                  <img src={mov.poster} alt={mov.title} loading="lazy" decoding="async" />
+                  <img src={sanitizeImageUrl(mov.poster)} alt={mov.title} loading="lazy" decoding="async" />
                   <span class="card-kind-pill">MOVIE</span>
                   <div class="hover-overlay">
                     <div class="hover-overlay-meta">
@@ -1309,7 +1310,7 @@ export default function DetailApp({
                 onMouseLeave={() => setAmbient(item.ambient)}
               >
                 <div class="card-frame movie-tall-frame">
-                  <img src={sug.poster} alt={sug.title} loading="lazy" decoding="async" />
+                  <img src={sanitizeImageUrl(sug.poster)} alt={sug.title} loading="lazy" decoding="async" />
                   {sug.format === 'movie' && <span class="card-kind-pill">MOVIE</span>}
                   <div class="hover-overlay">
                     <div class="hover-overlay-meta">

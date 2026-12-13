@@ -654,6 +654,317 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 	return allLive, allVod, nil
 }
 
+// FetchXtreamFullCatalog loads the entirety of non-adult Live TV, VOD movies, and Series from an Xtream account.
+func FetchXtreamFullCatalog(ctx context.Context, host, username, password string) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
+	baseHost := normalizeXtreamBaseHost(host)
+	u := strings.TrimSpace(username)
+	p := strings.TrimSpace(password)
+	if baseHost == "" || u == "" || p == "" {
+		return nil, nil, fmt.Errorf("missing xtream credentials")
+	}
+
+	var liveCats, vodCats, seriesCats []xtreamCategory
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_live_categories", ""), 8*1024*1024); err == nil {
+			_ = json.Unmarshal(raw, &liveCats)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_vod_categories", ""), 8*1024*1024); err == nil {
+			_ = json.Unmarshal(raw, &vodCats)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_series_categories", ""), 8*1024*1024); err == nil {
+			_ = json.Unmarshal(raw, &seriesCats)
+		}
+	}()
+	wg.Wait()
+
+	buildCatMaps := func(cats []xtreamCategory) (names map[string]string, adult map[string]bool, clean []xtreamCategory) {
+		names = make(map[string]string, len(cats))
+		adult = make(map[string]bool)
+		for _, c := range cats {
+			cid := strings.TrimSpace(c.CategoryID)
+			if cid == "" {
+				continue
+			}
+			if isAdultOrJunkCategory(c.CategoryName) {
+				adult[cid] = true
+				continue
+			}
+			names[cid] = strings.TrimSpace(c.CategoryName)
+			clean = append(clean, c)
+		}
+		return
+	}
+	liveCatNames, liveAdult, cleanLiveCats := buildCatMaps(liveCats)
+	vodCatNames, vodAdult, cleanVodCats := buildCatMaps(vodCats)
+	seriesCatNames, seriesAdult, cleanSeriesCats := buildCatMaps(seriesCats)
+
+	type rawLiveRow struct {
+		Name       string          `json:"name"`
+		StreamID   json.RawMessage `json:"stream_id"`
+		StreamIcon string          `json:"stream_icon"`
+		CategoryID string          `json:"category_id"`
+		IsAdult    json.RawMessage `json:"is_adult"`
+	}
+	type rawVodRow struct {
+		Name               string          `json:"name"`
+		StreamID           json.RawMessage `json:"stream_id"`
+		StreamIcon         string          `json:"stream_icon"`
+		CategoryID         string          `json:"category_id"`
+		IsAdult            json.RawMessage `json:"is_adult"`
+		ContainerExtension string          `json:"container_extension"`
+	}
+	type rawSeriesRow struct {
+		Name       string          `json:"name"`
+		SeriesID   json.RawMessage `json:"series_id"`
+		Cover      string          `json:"cover"`
+		CategoryID string          `json:"category_id"`
+	}
+
+	const maxFullBytes = 48 * 1024 * 1024
+	var liveRows []rawLiveRow
+	var vodRows []rawVodRow
+	var seriesRows []rawSeriesRow
+
+	fetchFullOrCats := func(action string, cats []xtreamCategory, dest any) bool {
+		fullCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		if raw, err := fetchXtreamJSONBytes(fullCtx, BuildXtreamPlayerAPIURL(baseHost, u, p, action, ""), maxFullBytes); err == nil {
+			if json.Unmarshal(raw, dest) == nil {
+				return true
+			}
+		}
+		return false
+	}
+
+	var fetchWG sync.WaitGroup
+	fetchWG.Add(3)
+	go func() {
+		defer fetchWG.Done()
+		if fetchFullOrCats("get_live_streams", cleanLiveCats, &liveRows) && len(liveRows) > 0 {
+			return
+		}
+		if len(cleanLiveCats) == 0 {
+			return
+		}
+		buckets := make([][]rawLiveRow, len(cleanLiveCats))
+		sem := make(chan struct{}, 6)
+		var cwg sync.WaitGroup
+		for i, c := range cleanLiveCats {
+			cwg.Add(1)
+			go func(idx int, cat xtreamCategory) {
+				defer cwg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_live_streams", cat.CategoryID), 8*1024*1024); err == nil {
+					var rows []rawLiveRow
+					if json.Unmarshal(raw, &rows) == nil {
+						for j := range rows {
+							if strings.TrimSpace(rows[j].CategoryID) == "" {
+								rows[j].CategoryID = cat.CategoryID
+							}
+						}
+						buckets[idx] = rows
+					}
+				}
+			}(i, c)
+		}
+		cwg.Wait()
+		for _, b := range buckets {
+			liveRows = append(liveRows, b...)
+		}
+	}()
+	go func() {
+		defer fetchWG.Done()
+		if fetchFullOrCats("get_vod_streams", cleanVodCats, &vodRows) && len(vodRows) > 0 {
+			return
+		}
+		if len(cleanVodCats) == 0 {
+			return
+		}
+		buckets := make([][]rawVodRow, len(cleanVodCats))
+		sem := make(chan struct{}, 6)
+		var cwg sync.WaitGroup
+		for i, c := range cleanVodCats {
+			cwg.Add(1)
+			go func(idx int, cat xtreamCategory) {
+				defer cwg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_vod_streams", cat.CategoryID), 8*1024*1024); err == nil {
+					var rows []rawVodRow
+					if json.Unmarshal(raw, &rows) == nil {
+						for j := range rows {
+							if strings.TrimSpace(rows[j].CategoryID) == "" {
+								rows[j].CategoryID = cat.CategoryID
+							}
+						}
+						buckets[idx] = rows
+					}
+				}
+			}(i, c)
+		}
+		cwg.Wait()
+		for _, b := range buckets {
+			vodRows = append(vodRows, b...)
+		}
+	}()
+	go func() {
+		defer fetchWG.Done()
+		if fetchFullOrCats("get_series", cleanSeriesCats, &seriesRows) && len(seriesRows) > 0 {
+			return
+		}
+		if len(cleanSeriesCats) == 0 {
+			return
+		}
+		buckets := make([][]rawSeriesRow, len(cleanSeriesCats))
+		sem := make(chan struct{}, 6)
+		var cwg sync.WaitGroup
+		for i, c := range cleanSeriesCats {
+			cwg.Add(1)
+			go func(idx int, cat xtreamCategory) {
+				defer cwg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				if raw, err := fetchXtreamJSONBytes(ctx, BuildXtreamPlayerAPIURL(baseHost, u, p, "get_series", cat.CategoryID), 8*1024*1024); err == nil {
+					var rows []rawSeriesRow
+					if json.Unmarshal(raw, &rows) == nil {
+						for j := range rows {
+							if strings.TrimSpace(rows[j].CategoryID) == "" {
+								rows[j].CategoryID = cat.CategoryID
+							}
+						}
+						buckets[idx] = rows
+					}
+				}
+			}(i, c)
+		}
+		cwg.Wait()
+		for _, b := range buckets {
+			seriesRows = append(seriesRows, b...)
+		}
+	}()
+	fetchWG.Wait()
+
+	allLive := make([]PrivateIPTVItemDTO, 0, len(liveRows))
+	allVod := make([]PrivateIPTVItemDTO, 0, len(vodRows)+len(seriesRows))
+	seen := make(map[string]bool, len(liveRows)+len(vodRows)+len(seriesRows))
+
+	for _, r := range liveRows {
+		name := strings.TrimSpace(r.Name)
+		sid := parseFlexInt(r.StreamID)
+		cid := strings.TrimSpace(r.CategoryID)
+		if sid <= 0 || name == "" || strings.HasPrefix(name, "###") || strings.HasPrefix(name, "---") || parseFlexInt(r.IsAdult) == 1 || liveAdult[cid] {
+			continue
+		}
+		id := fmt.Sprintf("iptv_ch_xt_%d", sid)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		rawCatName := liveCatNames[cid]
+		cat := ClassifyPrivateChannelCategory(name, rawCatName)
+		popScore := ScorePrivateChannel(name, cat, "")
+		streamURL := fmt.Sprintf("%s/live/%s/%s/%d.m3u8", baseHost, url.PathEscape(u), url.PathEscape(p), sid)
+		allLive = append(allLive, PrivateIPTVItemDTO{
+			ID:              id,
+			Name:            name,
+			GroupTitle:      cat,
+			LogoURL:         strings.TrimSpace(r.StreamIcon),
+			StreamURL:       streamURL,
+			SourceType:      "hls",
+			Kind:            "live",
+			Provider:        "xtream",
+			Popular:         popScore >= 70,
+			PopularityScore: popScore,
+		})
+	}
+
+	for _, r := range vodRows {
+		name := strings.TrimSpace(r.Name)
+		sid := parseFlexInt(r.StreamID)
+		cid := strings.TrimSpace(r.CategoryID)
+		if sid <= 0 || name == "" || strings.HasPrefix(name, "###") || strings.HasPrefix(name, "---") || parseFlexInt(r.IsAdult) == 1 || vodAdult[cid] {
+			continue
+		}
+		id := fmt.Sprintf("iptv_vod_xt_%d", sid)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ext := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(r.ContainerExtension)), ".")
+		if ext == "" {
+			ext = "mp4"
+		}
+		sourceType := "direct_url"
+		if ext == "m3u8" {
+			sourceType = "hls"
+		}
+		group := vodCatNames[cid]
+		if group == "" {
+			group = "Movies"
+		}
+		streamURL := fmt.Sprintf("%s/movie/%s/%s/%d.%s", baseHost, url.PathEscape(u), url.PathEscape(p), sid, url.PathEscape(ext))
+		allVod = append(allVod, PrivateIPTVItemDTO{
+			ID:         id,
+			Name:       name,
+			GroupTitle: group,
+			LogoURL:    strings.TrimSpace(r.StreamIcon),
+			Backdrop:   strings.TrimSpace(r.StreamIcon),
+			StreamURL:  streamURL,
+			SourceType: sourceType,
+			Kind:       "vod",
+			Format:     "movie",
+			Provider:   "xtream",
+		})
+	}
+
+	for _, r := range seriesRows {
+		name := strings.TrimSpace(r.Name)
+		sid := parseFlexInt(r.SeriesID)
+		cid := strings.TrimSpace(r.CategoryID)
+		if sid <= 0 || name == "" || strings.HasPrefix(name, "###") || strings.HasPrefix(name, "---") || seriesAdult[cid] {
+			continue
+		}
+		id := fmt.Sprintf("iptv_series_xt_%d", sid)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		group := seriesCatNames[cid]
+		if group == "" {
+			group = "Series"
+		} else if !strings.Contains(strings.ToLower(group), "series") {
+			group = "Series • " + group
+		}
+		allVod = append(allVod, PrivateIPTVItemDTO{
+			ID:         id,
+			Name:       name,
+			GroupTitle: group,
+			LogoURL:    strings.TrimSpace(r.Cover),
+			Backdrop:   strings.TrimSpace(r.Cover),
+			StreamURL:  fmt.Sprintf("/api/v1/user/xtream/series/play?seriesId=%d&season=1&episode=1", sid),
+			SourceType: "direct_url",
+			Kind:       "vod",
+			Format:     "series",
+			Provider:   "xtream",
+		})
+	}
+
+	if len(allLive) == 0 && len(allVod) == 0 {
+		return nil, nil, fmt.Errorf("xtream catalog returned no playable streams")
+	}
+	return allLive, allVod, nil
+}
+
 // IsSafePublicIPTVURL blocks localhost, loopback, link-local, and RFC1918 private destinations.
 func IsSafePublicIPTVURL(rawURL string) bool {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
@@ -1033,6 +1344,8 @@ func (s *Server) invalidateUserIPTVCache(ctx context.Context, userID string) {
 	s.Cache.Delete(ctx, "user:iptv:playlist:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:playlist:v2:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v2:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":direct")
 }
 
 type savedIPTVRow struct {
@@ -1078,7 +1391,9 @@ func privateMirrorLabel(item PrivateIPTVItemDTO) string {
 }
 
 func formatPrivateStreamURL(item PrivateIPTVItemDTO, secret string, allowNativeDirect bool) string {
-	if strings.HasPrefix(item.StreamURL, "/api/v1/user/viu/play") || strings.HasPrefix(item.StreamURL, "/api/v1/user/xtream/series/play") {
+	if strings.HasPrefix(item.StreamURL, "/api/v1/user/viu/play") ||
+		strings.HasPrefix(item.StreamURL, "/api/v1/user/xtream/series/play") ||
+		strings.HasPrefix(item.StreamURL, "/api/v1/user/iptv/stream?") {
 		return item.StreamURL
 	}
 	isDirectHTTPSVod := item.Kind == "vod" && item.SourceType == "direct_url" && strings.HasPrefix(strings.ToLower(item.StreamURL), "https://")
@@ -1090,6 +1405,11 @@ func formatPrivateStreamURL(item PrivateIPTVItemDTO, secret string, allowNativeD
 
 // ConsolidateAndPrioritizePrivateItems merges duplicate VOD titles (including 4K vs HD) and duplicate Live channels, prioritizing Viu > SkyCast.
 func ConsolidateAndPrioritizePrivateItems(rawLive, rawVod []PrivateIPTVItemDTO, secret string, allowNativeDirect bool) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO) {
+	return ConsolidatePrivateItemsWithLimit(rawLive, rawVod, secret, allowNativeDirect, 500, 500)
+}
+
+// ConsolidatePrivateItemsWithLimit merges duplicate VOD titles and Live channels with configurable output caps (<= 0 means unlimited).
+func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secret string, allowNativeDirect bool, maxLive, maxVod int) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO) {
 	providerRank := func(p string) int {
 		switch strings.ToLower(strings.TrimSpace(p)) {
 		case "viu":
@@ -1155,7 +1475,7 @@ func ConsolidateAndPrioritizePrivateItems(rawLive, rawVod []PrivateIPTVItemDTO, 
 			}
 			continue
 		}
-		if len(allVod) >= 500 {
+		if maxVod > 0 && len(allVod) >= maxVod {
 			continue
 		}
 		it.StreamURL = resolvedURL
@@ -1213,7 +1533,7 @@ func ConsolidateAndPrioritizePrivateItems(rawLive, rawVod []PrivateIPTVItemDTO, 
 			}
 			continue
 		}
-		if len(allLive) >= 500 {
+		if maxLive > 0 && len(allLive) >= maxLive {
 			continue
 		}
 		ch.StreamURL = resolvedURL
@@ -1343,6 +1663,9 @@ func (s *Server) enrichPrivateChannelsWithEPG(ctx context.Context, channels []Pr
 		}
 		ch.PopularityScore = ScorePrivateChannel(ch.Name, ch.GroupTitle, ch.NowPlaying)
 		ch.Popular = ch.PopularityScore >= 70
+		if slots == nil {
+			slots = []iptv.EPGSlotDTO{}
+		}
 		if len(epgRows) < 35 && (len(slots) > 0 || ch.Popular || i < 15) {
 			dot := "green"
 			if strings.EqualFold(ch.GroupTitle, "News") {
@@ -1430,6 +1753,76 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 	return allLive, allVod, epgRows, nil
 }
 
+// buildFullUserIPTVIndex loads and caches the entirety of all connected private sources (Viu, Xtream, M3U) without the 500-item curation cap.
+func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allowNativeDirect bool) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
+	modeSuffix := "proxy"
+	if allowNativeDirect {
+		modeSuffix = "direct"
+	}
+	cacheKey := "user:iptv:full:v1:" + userID + ":" + modeSuffix
+	if s.Cache != nil {
+		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
+			var cached struct {
+				Live []PrivateIPTVItemDTO `json:"live"`
+				Vod  []PrivateIPTVItemDTO `json:"vod"`
+			}
+			if json.Unmarshal([]byte(raw), &cached) == nil && (len(cached.Live) > 0 || len(cached.Vod) > 0) {
+				return cached.Live, cached.Vod, nil
+			}
+		}
+	}
+
+	savedRows, err := s.loadUserSavedIPTVRows(ctx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	var rawLive, rawVod []PrivateIPTVItemDTO
+	for _, row := range savedRows {
+		switch strings.ToLower(strings.TrimSpace(row.kind)) {
+		case "viu":
+			token := strings.TrimSpace(row.m3uURL)
+			vLive, vVod, vErr := FetchViuFullCatalog(ctx, token)
+			if vErr != nil && row.xUser != "" && row.xPass != "" {
+				if freshToken, aErr := AuthenticateViu(ctx, row.xUser, row.xPass); aErr == nil && freshToken != "" {
+					_, _ = s.Pool.Exec(ctx, `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
+					vLive, vVod, vErr = FetchViuFullCatalog(ctx, freshToken)
+				}
+			}
+			if vErr == nil {
+				rawLive = append(rawLive, vLive...)
+				rawVod = append(rawVod, vVod...)
+			}
+		case "xtream":
+			xLive, xVod, xErr := FetchXtreamFullCatalog(ctx, row.xHost, row.xUser, row.xPass)
+			if xErr == nil {
+				rawLive = append(rawLive, xLive...)
+				rawVod = append(rawVod, xVod...)
+				continue
+			}
+			fallbackURL := BuildXtreamM3UURL(row.xHost, row.xUser, row.xPass)
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, fallbackURL); fErr == nil {
+				live, vod := ClassifyPrivateIPTVEntries(entries)
+				rawLive = append(rawLive, live...)
+				rawVod = append(rawVod, vod...)
+			}
+		default:
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, strings.TrimSpace(row.m3uURL)); fErr == nil {
+				live, vod := ClassifyPrivateIPTVEntries(entries)
+				rawLive = append(rawLive, live...)
+				rawVod = append(rawVod, vod...)
+			}
+		}
+	}
+
+	allLive, allVod := ConsolidatePrivateItemsWithLimit(rawLive, rawVod, s.sportsProxySecret(), allowNativeDirect, 0, 0)
+	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
+		if b, mErr := json.Marshal(map[string]any{"live": allLive, "vod": allVod}); mErr == nil {
+			s.Cache.Set(ctx, cacheKey, string(b), 15*time.Minute)
+		}
+	}
+	return allLive, allVod, nil
+}
+
 func (s *Server) HandleGetUserIPTVPlaylist(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
@@ -1483,45 +1876,52 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
-	allLive, allVod, _, err := s.buildConsolidatedUserIPTVPlaylist(r.Context(), claims.UserID, allowNativeDirect)
+	allLive, allVod, err := s.buildFullUserIPTVIndex(r.Context(), claims.UserID, allowNativeDirect)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
 
-	savedRows, _ := s.loadUserSavedIPTVRows(r.Context(), claims.UserID)
-	var extraViuVod []PrivateIPTVItemDTO
-	for _, row := range savedRows {
-		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
-			extraViuVod = append(extraViuVod, SearchViuCatalog(r.Context(), row.m3uURL, q)...)
-		}
-	}
-	if len(extraViuVod) > 0 {
-		combinedRawVod := append(allVod, extraViuVod...)
-		_, allVod = ConsolidateAndPrioritizePrivateItems(nil, combinedRawVod, s.sportsProxySecret(), allowNativeDirect)
-	}
-
 	lowQ := strings.ToLower(q)
 	normQ := CanonicalIPTVTitleKey(q)
-	var matchedVod []PrivateIPTVItemDTO
+	matchesQuery := func(name, group, extra string) bool {
+		if strings.Contains(strings.ToLower(name), lowQ) ||
+			strings.Contains(strings.ToLower(group), lowQ) ||
+			(extra != "" && strings.Contains(strings.ToLower(extra), lowQ)) {
+			return true
+		}
+		return normQ != "" && strings.Contains(CanonicalIPTVTitleKey(name), normQ)
+	}
+
+	rawMatchedVod := make([]PrivateIPTVItemDTO, 0, 64)
 	for _, it := range allVod {
-		if strings.Contains(strings.ToLower(it.Name), lowQ) ||
-			strings.Contains(strings.ToLower(it.GroupTitle), lowQ) ||
-			(normQ != "" && strings.Contains(CanonicalIPTVTitleKey(it.Name), normQ)) {
-			matchedVod = append(matchedVod, it)
-			if len(matchedVod) >= 50 {
+		if matchesQuery(it.Name, it.GroupTitle, "") {
+			rawMatchedVod = append(rawMatchedVod, it)
+			if len(rawMatchedVod) >= 150 {
 				break
 			}
 		}
 	}
 
-	var matchedLive []PrivateIPTVItemDTO
+	savedRows, _ := s.loadUserSavedIPTVRows(r.Context(), claims.UserID)
+	for _, row := range savedRows {
+		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
+			rawMatchedVod = append(rawMatchedVod, SearchViuCatalog(r.Context(), row.m3uURL, q)...)
+		}
+	}
+
+	var matchedVod []PrivateIPTVItemDTO
+	if len(rawMatchedVod) > 0 {
+		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 100)
+	} else {
+		matchedVod = []PrivateIPTVItemDTO{}
+	}
+
+	matchedLive := make([]PrivateIPTVItemDTO, 0, 32)
 	for _, ch := range allLive {
-		if strings.Contains(strings.ToLower(ch.Name), lowQ) ||
-			strings.Contains(strings.ToLower(ch.GroupTitle), lowQ) ||
-			strings.Contains(strings.ToLower(ch.NowPlaying), lowQ) {
+		if matchesQuery(ch.Name, ch.GroupTitle, ch.NowPlaying) {
 			matchedLive = append(matchedLive, ch)
-			if len(matchedLive) >= 30 {
+			if len(matchedLive) >= 60 {
 				break
 			}
 		}
@@ -1534,18 +1934,11 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string, allowNativeDirect bool) (MediaItemDTO, []SeasonGroupDTO, bool) {
-	_, allVod, _, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
-	if err != nil {
-		return MediaItemDTO{}, nil, false
-	}
-
-	var matched *PrivateIPTVItemDTO
-	for i := range allVod {
-		it := &allVod[i]
+func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItemDTO {
+	for i := range items {
+		it := &items[i]
 		if it.ID == id {
-			matched = it
-			break
+			return it
 		}
 		for _, m := range it.Mirrors {
 			if strings.Contains(m.StreamURL, id) ||
@@ -1553,12 +1946,22 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 				(strings.HasPrefix(id, "viu_series_") && strings.Contains(m.StreamURL, "code="+strings.TrimPrefix(id, "viu_series_"))) ||
 				(strings.HasPrefix(id, "iptv_series_xt_") && strings.Contains(m.StreamURL, "seriesId="+strings.TrimPrefix(id, "iptv_series_xt_"))) ||
 				(strings.HasPrefix(id, "iptv_vod_xt_") && strings.Contains(m.StreamURL, "/"+strings.TrimPrefix(id, "iptv_vod_xt_")+".")) {
-				matched = it
-				break
+				return it
 			}
 		}
-		if matched != nil {
-			break
+	}
+	return nil
+}
+
+func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string, allowNativeDirect bool) (MediaItemDTO, []SeasonGroupDTO, bool) {
+	_, allVod, _, err := s.buildConsolidatedUserIPTVPlaylist(ctx, userID, allowNativeDirect)
+	var matched *PrivateIPTVItemDTO
+	if err == nil {
+		matched = findPrivateItemByID(allVod, id)
+	}
+	if matched == nil {
+		if _, fullVod, fErr := s.buildFullUserIPTVIndex(ctx, userID, allowNativeDirect); fErr == nil {
+			matched = findPrivateItemByID(fullVod, id)
 		}
 	}
 
@@ -1802,14 +2205,34 @@ func selectUpstreamIPTVUserAgent(upstreamURL string) string {
 	return "VLC/3.0.18 LibVLC/3.0.18"
 }
 
-func doProxyIPTVUpstream(ctx context.Context, client *http.Client, method, upstreamURL, rangeHdr, ifRangeHdr string) (*http.Response, error) {
-	maxAttempts := 1
-	if method == http.MethodGet || method == http.MethodHead {
-		maxAttempts = 2
+func isRetryableIPTVStatus(code int) bool {
+	switch code {
+	case http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+		http.StatusNetworkAuthenticationRequired,
+		http.StatusForbidden,
+		http.StatusNotAcceptable:
+		return true
+	default:
+		return false
 	}
-	ua := selectUpstreamIPTVUserAgent(upstreamURL)
+}
+
+func doProxyIPTVUpstream(ctx context.Context, client *http.Client, method, upstreamURL, rangeHdr, ifRangeHdr string) (*http.Response, error) {
+	primaryUA := selectUpstreamIPTVUserAgent(upstreamURL)
+	uaCandidates := []string{primaryUA}
+	if method == http.MethodGet || method == http.MethodHead {
+		if primaryUA != "okhttp/4.9.3" {
+			uaCandidates = append(uaCandidates, "okhttp/4.9.3")
+		}
+		if primaryUA != viuUserAgent {
+			uaCandidates = append(uaCandidates, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+		}
+	}
+	isManifest := strings.Contains(strings.ToLower(upstreamURL), ".m3u8")
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt, ua := range uaCandidates {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -1825,14 +2248,20 @@ func doProxyIPTVUpstream(ctx context.Context, client *http.Client, method, upstr
 		if ifRangeHdr != "" {
 			req.Header.Set("If-Range", ifRangeHdr)
 		}
-		if attempt > 0 {
+		// Close manifest & retry connections so Xtream max_connections=1 panels do not keep stale keep-alive slots open.
+		if isManifest || attempt > 0 {
 			req.Close = true
 		}
 		resp, err := client.Do(req)
 		if err == nil {
-			if attempt+1 < maxAttempts && (resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout) {
+			if attempt+1 < len(uaCandidates) && isRetryableIPTVStatus(resp.StatusCode) {
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(180 * time.Millisecond):
+				}
 				continue
 			}
 			return resp, nil
@@ -1889,6 +2318,10 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 		if val := resp.Header.Get(hdr); val != "" {
 			w.Header().Set(hdr, val)
 		}
+	}
+	if resp.StatusCode >= 400 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Upstream-Status", strconv.Itoa(resp.StatusCode))
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {

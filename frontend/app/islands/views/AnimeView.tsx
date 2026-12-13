@@ -1,4 +1,5 @@
 import { useState, type Child } from 'hono/jsx'
+import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
@@ -119,7 +120,7 @@ export default function AnimeView({
             </div>
           </div>
           <a href={`/title/${spotlight.id}`} tabIndex={0} class="anime-split-art interactive-card">
-            <img src={spotlight.backdrop || spotlight.poster} alt={spotlight.title} decoding="async" />
+            <img src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)} alt={spotlight.title} decoding="async" />
           </a>
         </section>
       )}

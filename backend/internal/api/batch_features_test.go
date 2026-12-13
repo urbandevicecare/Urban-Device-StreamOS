@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -231,5 +234,80 @@ func TestSelectUpstreamIPTVUserAgent(t *testing.T) {
 	}
 	if ua := selectUpstreamIPTVUserAgent("http://cf.business-cloud-8.ru/live/u/p/123.m3u8"); !strings.Contains(ua, "VLC/") {
 		t.Fatalf("expected VLC user-agent for generic Xtream host, got %q", ua)
+	}
+}
+
+func TestConsolidatePrivateItemsWithLimitSupportsFullCatalogAndAvoidsDoubleSign(t *testing.T) {
+	rawVod := make([]PrivateIPTVItemDTO, 0, 550)
+	for i := 0; i < 550; i++ {
+		rawVod = append(rawVod, PrivateIPTVItemDTO{
+			ID:         fmt.Sprintf("iptv_vod_xt_%d", i+1),
+			Name:       fmt.Sprintf("Unique Title %d", i+1),
+			GroupTitle: "All Movies",
+			StreamURL:  fmt.Sprintf("http://sky.example/movie/u/p/%d.mp4", i+1),
+			SourceType: "direct_url",
+			Kind:       "vod",
+			Format:     "movie",
+			Provider:   "xtream",
+		})
+	}
+	_, capped := ConsolidateAndPrioritizePrivateItems(nil, rawVod, "secret", false)
+	if len(capped) != 500 {
+		t.Fatalf("expected curated playlist capped at 500, got %d", len(capped))
+	}
+	_, unlimited := ConsolidatePrivateItemsWithLimit(nil, rawVod, "secret", false, 0, 0)
+	if len(unlimited) != 550 {
+		t.Fatalf("expected full index unlimited (550 items), got %d", len(unlimited))
+	}
+
+	alreadySigned := "/api/v1/user/iptv/stream?exp=123&sig=abc&url=http%3A%2F%2Fexample.com%2Fa.m3u8"
+	if got := formatPrivateStreamURL(PrivateIPTVItemDTO{StreamURL: alreadySigned}, "secret", false); got != alreadySigned {
+		t.Fatalf("expected already-signed stream URL not to be double-wrapped, got %q", got)
+	}
+
+	found := findPrivateItemByID(unlimited, "iptv_vod_xt_549")
+	if found == nil || found.Name != "Unique Title 549" {
+		t.Fatalf("expected findPrivateItemByID to locate tail item beyond 500, got %+v", found)
+	}
+}
+
+func TestDoProxyIPTVUpstreamRetries511WithAlternateUserAgent(t *testing.T) {
+	var seenUAs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ua := r.Header.Get("User-Agent")
+		seenUAs = append(seenUAs, ua)
+		if strings.Contains(ua, "VLC/") {
+			w.WriteHeader(http.StatusNetworkAuthenticationRequired)
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:4,\nseg.ts\n"))
+	}))
+	defer srv.Close()
+
+	resp, err := doProxyIPTVUpstream(context.Background(), srv.Client(), http.MethodGet, srv.URL+"/live/u/p/1544247.m3u8", "", "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 OK after 511 fallback UA retry, got %d", resp.StatusCode)
+	}
+	if len(seenUAs) != 2 || !strings.Contains(seenUAs[0], "VLC/") || seenUAs[1] != "okhttp/4.9.3" {
+		t.Fatalf("expected VLC then okhttp/4.9.3 retry sequence, got %v", seenUAs)
+	}
+}
+
+func TestHandleImageProxyReturnsFallbackPNGOnUnsafeOrMissingImage(t *testing.T) {
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/image/proxy?url=http%3A%2F%2F127.0.0.1%2Fsecret.png", nil)
+	rec := httptest.NewRecorder()
+	s.HandleImageProxy(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 fallback PNG on unsafe image URL, got %d", rec.Code)
+	}
+	if rec.Header().Get("Content-Type") != "image/png" || rec.Header().Get("X-Image-Fallback") != "1" {
+		t.Fatalf("expected image/png with X-Image-Fallback=1, got ct=%q fb=%q", rec.Header().Get("Content-Type"), rec.Header().Get("X-Image-Fallback"))
 	}
 }

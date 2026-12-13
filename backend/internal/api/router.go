@@ -37,6 +37,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/anime/stream", s.HandleAnimeStream)
 	mux.HandleFunc("GET /api/v1/anime/skip-times", s.HandleAnimeSkipTimes)
 	mux.HandleFunc("GET /api/v1/stream/proxy", s.HandleStreamProxy)
+	mux.HandleFunc("GET /api/v1/image/proxy", s.HandleImageProxy)
 	mux.HandleFunc("POST /api/v1/stream/abr/start", s.HandleABRStart)
 	mux.HandleFunc("GET /api/v1/stream/abr/{sessionId}/{file...}", s.HandleABRServeFile)
 

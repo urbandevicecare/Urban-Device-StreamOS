@@ -62,13 +62,15 @@ export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsC
   }
 }
 
+const NON_RETRYABLE_HTTP_STATUS = new Set([401, 403, 404, 410, 451, 511])
+
 /**
  * Chooses a bounded recovery action for fatal hls.js errors so transient drops
  * recover locally before escalating to server auto-switching or error reporting.
  */
 export function decideHlsFatalRecovery(opts: HlsRecoveryInput): HlsRecoveryDecision {
   if (opts.errorType === 'networkError') {
-    if (opts.httpStatus === 403 || opts.httpStatus === 404 || opts.httpStatus === 410) {
+    if (opts.httpStatus && NON_RETRYABLE_HTTP_STATUS.has(opts.httpStatus)) {
       return { action: 'fail', delayMs: 0 }
     }
     if (opts.networkRecoveries < 2) {
