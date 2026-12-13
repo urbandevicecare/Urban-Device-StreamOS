@@ -1,6 +1,6 @@
-import type { ChannelItem } from './catalog'
-import type { TasteProfile } from './personalization'
-import { rankChannelsByPopularityAndTaste } from './personalization'
+import type { ChannelItem } from './catalog.ts'
+import type { TasteProfile } from './personalization.ts'
+import { rankChannelsByPopularityAndTaste } from './personalization.ts'
 
 export interface EpgSlot {
   id: string
@@ -226,6 +226,121 @@ export function computeTimelineSlotGeometry(
     progressPct,
     isLiveNow,
   }
+}
+
+export interface TimelineSlotInput {
+  id: string
+  title: string
+  category?: string
+  description?: string
+  backdrop?: string
+  ambient?: string
+  startTime?: string
+  endTime?: string
+  startOffsetMins?: number
+  durationMins?: number
+  isLiveNow?: boolean
+}
+
+export interface TimelineLayoutItem<T extends TimelineSlotInput> {
+  slot: T
+  geom: TimelineSlotGeometry
+}
+
+/**
+ * Resolves visible EPG timeline slots strictly sequentially so adjacent program cards never overlap visually.
+ */
+export function computeTimelineLayoutSlots<T extends TimelineSlotInput>(
+  slots: readonly T[],
+  windowStartMs: number,
+  totalMins: number,
+  pxPerMin: number,
+  nowMs = Date.now(),
+): TimelineLayoutItem<T>[] {
+  const windowEndMs = windowStartMs + totalMins * 60000
+  interface ParsedItem<U> {
+    slot: U
+    rawStartMs: number
+    rawEndMs: number
+    visStartMs: number
+    visEndMs: number
+  }
+
+  const parsed: ParsedItem<T>[] = []
+  for (const slot of slots) {
+    const pStart = slot.startTime ? Date.parse(slot.startTime) : Number.NaN
+    const pEnd = slot.endTime ? Date.parse(slot.endTime) : Number.NaN
+    const rawStartMs = Number.isFinite(pStart) ? pStart : windowStartMs + (slot.startOffsetMins ?? 0) * 60000
+    const rawEndMs = Number.isFinite(pEnd)
+      ? pEnd
+      : rawStartMs + Math.max(15, slot.durationMins ?? 60) * 60000
+    if (rawEndMs <= windowStartMs || rawStartMs >= windowEndMs || rawEndMs <= rawStartMs) continue
+    const visStartMs = Math.max(windowStartMs, rawStartMs)
+    const visEndMs = Math.min(windowEndMs, rawEndMs)
+    if (visEndMs <= visStartMs) continue
+    parsed.push({ slot, rawStartMs, rawEndMs, visStartMs, visEndMs })
+  }
+
+  parsed.sort((a, b) => {
+    if (a.visStartMs !== b.visStartMs) return a.visStartMs - b.visStartMs
+    const aRich = (a.slot.description ? 2 : 0) + (a.slot.backdrop ? 1 : 0)
+    const bRich = (b.slot.description ? 2 : 0) + (b.slot.backdrop ? 1 : 0)
+    if (aRich !== bRich) return bRich - aRich
+    return b.visEndMs - a.visEndMs
+  })
+
+  const nonOverlapping: ParsedItem<T>[] = []
+  for (const cur of parsed) {
+    if (nonOverlapping.length === 0) {
+      nonOverlapping.push(cur)
+      continue
+    }
+    const prev = nonOverlapping[nonOverlapping.length - 1]
+    if (cur.visStartMs >= prev.visEndMs) {
+      nonOverlapping.push(cur)
+      continue
+    }
+    if (cur.visStartMs - prev.visStartMs <= 120_000) {
+      continue
+    }
+    prev.visEndMs = cur.visStartMs
+    if (prev.visEndMs - prev.visStartMs < 60_000) {
+      nonOverlapping[nonOverlapping.length - 1] = cur
+    } else {
+      nonOverlapping.push(cur)
+    }
+  }
+
+  return nonOverlapping.map((item, idx) => {
+    const startOffsetMins = Math.max(0, (item.visStartMs - windowStartMs) / 60000)
+    const leftPx = Math.round(startOffsetMins * pxPerMin)
+    const rawWidthPx = Math.max(24, Math.round(((item.visEndMs - item.visStartMs) / 60000) * pxPerMin) - 4)
+    const maxNextLeftPx =
+      idx + 1 < nonOverlapping.length
+        ? Math.round(Math.max(0, (nonOverlapping[idx + 1].visStartMs - windowStartMs) / 60000) * pxPerMin)
+        : Math.round(totalMins * pxPerMin)
+    const availableGapPx = Math.max(24, maxNextLeftPx - leftPx - 4)
+    const widthPx = Math.min(rawWidthPx, availableGapPx)
+    const totalDurMins = Math.max(1, Math.round((item.rawEndMs - item.rawStartMs) / 60000))
+    const isLiveNow = item.rawStartMs <= nowMs && item.rawEndMs > nowMs
+    const progressPct =
+      isLiveNow && item.rawEndMs > item.rawStartMs
+        ? Math.min(100, Math.max(0, Math.round(((nowMs - item.rawStartMs) / (item.rawEndMs - item.rawStartMs)) * 100)))
+        : 0
+
+    return {
+      slot: item.slot,
+      geom: {
+        leftPx,
+        widthPx,
+        durationMins: totalDurMins,
+        startLabel: new Date(item.rawStartMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+        endLabel: new Date(item.rawEndMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
+        progressPct,
+        isLiveNow,
+      },
+    }
+  })
 }
 
 export function formatSlotTime(baseDate: Date, offsetMins: number): string {

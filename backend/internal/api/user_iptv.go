@@ -136,21 +136,17 @@ func CanonicalIPTVTitleKey(title string) string {
 	return b.String()
 }
 
-// CanonicalChannelKey normalizes Live TV station names to merge Viu + SkyCast duplicates cleanly.
+// CanonicalChannelKey normalizes Live TV station names cleanly across Viu, SkyCast, XMLTV, TVGuide, RadioTimes, and TVMaze.
 func CanonicalChannelKey(name string) string {
-	low := strings.ToLower(strings.TrimSpace(name))
-	low = iptvPrefixTagRe.ReplaceAllString(low, "")
-	low = iptvBracketRe.ReplaceAllString(low, " ")
-	low = iptvQualityTokRe.ReplaceAllString(low, " ")
-	low = strings.ReplaceAll(low, " +1", "plus1")
-	var b strings.Builder
-	for i := 0; i < len(low); i++ {
-		c := low[i]
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
-			b.WriteByte(c)
+	cleaned := strings.TrimSpace(name)
+	for {
+		next := iptvPrefixTagRe.ReplaceAllString(cleaned, "")
+		if next == cleaned {
+			break
 		}
+		cleaned = strings.TrimSpace(next)
 	}
-	return b.String()
+	return iptv.NormalizeChannelEPGKey(cleaned)
 }
 
 // ClassifyPrivateChannelCategory maps raw IPTV tags/names into standard StreamOS channel categories.
@@ -1828,7 +1824,7 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 					continue
 				}
 				ckey := CanonicalChannelKey(chName)
-				if ckey == "" || len(slotsByChannelKey[ckey]) >= 12 {
+				if ckey == "" {
 					continue
 				}
 				slotsByChannelKey[ckey] = append(slotsByChannelKey[ckey], iptv.BuildEPGSlotFromProgram(
@@ -1844,6 +1840,13 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 					endT,
 					now,
 				))
+			}
+			for k, list := range slotsByChannelKey {
+				clean := iptv.NormalizeNonOverlappingSlots(list)
+				if len(clean) > 12 {
+					clean = clean[:12]
+				}
+				slotsByChannelKey[k] = clean
 			}
 		}
 	}

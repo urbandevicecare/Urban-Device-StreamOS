@@ -48,40 +48,91 @@ type epgProgramRecord struct {
 }
 
 var (
-	resTagRe    = regexp.MustCompile(`\(\d{3,4}p\)|\[[^\]]+\]`)
-	nonAlnumRe  = regexp.MustCompile(`[^a-z0-9]+`)
-	stopTokenRe = regexp.MustCompile(`\b(hd|sd|fhd|uhd|4k|usa|us|uk|au|pl|in|united states|australia|north america|south asia|london|sydney|west|east|turkiye|english|us2|plex|tv)\b`)
+	resTagRe       = regexp.MustCompile(`\(\d{3,4}p\)|\[[^\]]+\]|\{[^}]+\}`)
+	prefixRegionRe = regexp.MustCompile(`^(?:uk|us|usa|gb|ca|au|nz|ke|za|af|afr|eu|fr|de|es|it|nl|in|pl|tr|dstv|gotv|viu|sky|raw|vip|hd|fhd|uhd|4k)\s*(?::|\||-|┃|—|–|/)\s*`)
+	nonAlnumRe     = regexp.MustCompile(`[^a-z0-9]+`)
+	stopTokenRe    = regexp.MustCompile(`\b(hd|sd|fhd|uhd|4k|8k|hevc|h265|60fps|50fps|raw|vip|bak|backup|usa|us|uk|gb|au|ca|nz|ke|za|af|pl|in|eu|eng|english|united states|australia|north america|south asia|london|meridian|granada|yorkshire|midlands|scotland|wales|sydney|melbourne|west|east|pacific|central|mountain|turkiye|us2|plex|tv|channel|network|feed|digital)\b`)
 )
 
 var channelAliases = map[string]string{
-	"foxsports1":    "fs1",
-	"foxsports2":    "fs2",
-	"abcnewslive1":  "abcnewslive",
-	"abcnewslive2":  "abcnewslive",
-	"abcnewslive3":  "abcnewslive",
-	"abcnewslive4":  "abcnewslive",
-	"abcnewslive5":  "abcnewslive",
-	"abcnewslive6":  "abcnewslive",
-	"abcnewslive7":  "abcnewslive",
-	"abcnewslive8":  "abcnewslive",
-	"abcnewslive9":  "abcnewslive",
-	"abcnewslive10": "abcnewslive",
-	"fifaplus":      "fifa",
-	"bbcone":        "bbcone",
-	"bbc1":          "bbcone",
-	"bbconelondon":  "bbcone",
-	"bbctwo":        "bbctwo",
-	"bbc2":          "bbctwo",
-	"bbcnews":       "bbcnews",
-	"bbcworldnews":  "bbcnews",
-	"aande":         "ae",
-	"aetv":          "ae",
-	"nationalgeographic": "natgeo",
-	"natgeotv":      "natgeo",
-	"dazn":          "dazn1",
-	"skysports1":    "skysportsmainevent",
-	"btsport1":      "tntsports1",
-	"btsport2":      "tntsports2",
+	"foxsports1":              "fs1",
+	"foxsports2":              "fs2",
+	"abcnewslive1":            "abcnewslive",
+	"abcnewslive2":            "abcnewslive",
+	"abcnewslive3":            "abcnewslive",
+	"abcnewslive4":            "abcnewslive",
+	"abcnewslive5":            "abcnewslive",
+	"abcnewslive6":            "abcnewslive",
+	"abcnewslive7":            "abcnewslive",
+	"abcnewslive8":            "abcnewslive",
+	"abcnewslive9":            "abcnewslive",
+	"abcnewslive10":           "abcnewslive",
+	"fifaplus":                "fifa",
+	"bbcone":                  "bbcone",
+	"bbc1":                    "bbcone",
+	"bbconelondon":            "bbcone",
+	"bbctwo":                  "bbctwo",
+	"bbc2":                    "bbctwo",
+	"bbcthree":                "bbcthree",
+	"bbc3":                    "bbcthree",
+	"bbcfour":                 "bbcfour",
+	"bbc4":                    "bbcfour",
+	"bbcnews":                 "bbcnews",
+	"bbcworldnews":            "bbcnews",
+	"bbcnewschannel":          "bbcnews",
+	"itv":                     "itv1",
+	"itv1":                    "itv1",
+	"stv":                     "itv1",
+	"ch4":                     "channel4",
+	"4":                       "channel4",
+	"five":                    "channel5",
+	"5":                       "channel5",
+	"dave":                    "uanddave",
+	"udave":                   "uanddave",
+	"gold":                    "uandgold",
+	"ukgold":                  "uandgold",
+	"alibi":                   "uandalibi",
+	"drama":                   "uanddrama",
+	"yesterday":               "uandyesterday",
+	"eden":                    "uandeden",
+	"sky1":                    "skyone",
+	"skyshowcase":             "skyone",
+	"aande":                   "ae",
+	"aetv":                    "ae",
+	"nationalgeographic":      "natgeo",
+	"natgeotv":                "natgeo",
+	"thehistorychannel":       "history",
+	"historychannel":          "history",
+	"usanetwork":              "usa",
+	"wabc":                    "abc",
+	"wabctv":                  "abc",
+	"wnbc":                    "nbc",
+	"knbc":                    "nbc",
+	"wcbs":                    "cbs",
+	"kcbs":                    "cbs",
+	"wnyw":                    "fox",
+	"kttv":                    "fox",
+	"cnni":                    "cnn",
+	"cnninternational":        "cnn",
+	"dazn":                    "dazn1",
+	"skysports1":              "skysportsmainevent",
+	"skysports2":              "skysportsaction",
+	"skysports3":              "skysportsarena",
+	"btsport1":                "tntsports1",
+	"btsport2":                "tntsports2",
+	"btsport3":                "tntsports3",
+	"btsport4":                "tntsports4",
+	"beinsports":              "beinsports1",
+	"supersportepl":           "supersportpremierleague",
+	"sspremierleague":         "supersportpremierleague",
+	"sspsl":                   "supersportpsl",
+	"ssfootball":              "supersportfootball",
+	"citizentvkenya":          "citizentv",
+	"citizen":                 "citizentv",
+	"ntvkenya":                "ntv",
+	"ktnkenya":                "ktnhome",
+	"ktn":                     "ktnhome",
+	"kbcchannel1":             "kbc",
 }
 
 var popularEPGAllowKeys = map[string]bool{
@@ -125,16 +176,18 @@ func NormalizeChannelEPGKey(name string) string {
 
 func resolvePopularEPGKeyCandidate(raw string) string {
 	k := normalizeChannelKey(raw)
-	if popularEPGAllowKeys[k] {
+	if popularEPGAllowKeys[k] || len(k) >= 2 {
 		return k
 	}
-	// Strip US regional/city affiliate prefixes/suffixes for flagship broadcast matching (e.g. WABC ABC -> abc)
-	for _, prefix := range []string{"abc", "nbc", "cbs", "fox", "espn", "dazn", "hbo", "cnn"} {
-		if k == prefix {
-			return prefix
-		}
-	}
 	return ""
+}
+
+func trailingChannelDigits(norm string) string {
+	i := len(norm)
+	for i > 0 && norm[i-1] >= '0' && norm[i-1] <= '9' {
+		i--
+	}
+	return norm[i:]
 }
 
 // BuildEPGSlotFromProgram formats an EPG schedule record relative to now.
@@ -204,13 +257,27 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 	}
 
 	norm := normalizeChannelKey(chName)
+	wantDigits := trailingChannelDigits(norm)
 	popularEPGMu.RLock()
 	progs := popularEPGByNormKey[norm]
-	if len(progs) == 0 {
+	if len(progs) == 0 && norm != "" {
+		bestLen := 0
 		for k, list := range popularEPGByNormKey {
-			if k != "" && len(k) >= 3 && (strings.HasPrefix(norm, k) || strings.HasPrefix(k, norm)) {
+			if k == "" || len(k) < 3 {
+				continue
+			}
+			// Guard against collapsing numbered variants (ESPN != ESPN2, BBC1 != BBC2, ITV != ITV1+1)
+			if trailingChannelDigits(k) != wantDigits {
+				continue
+			}
+			if strings.Contains(norm, "plus1") != strings.Contains(k, "plus1") {
+				continue
+			}
+			if strings.HasPrefix(norm, k) && len(k) > bestLen {
 				progs = list
-				break
+				bestLen = len(k)
+			} else if strings.HasPrefix(k, norm) && len(norm) >= 4 && len(k) <= len(norm)+6 && bestLen == 0 {
+				progs = list
 			}
 		}
 	}
@@ -243,7 +310,7 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 			break
 		}
 	}
-	return out
+	return NormalizeNonOverlappingSlots(out)
 }
 
 // StorePopularOnlineEPGForTest seeds the in-memory popular EPG cache in tests.
@@ -274,7 +341,17 @@ func normalizeChannelKey(s string) string {
 	if at := strings.Index(lower, "@"); at >= 0 {
 		lower = lower[:at]
 	}
+	for {
+		trimmed := prefixRegionRe.ReplaceAllString(lower, "")
+		if trimmed == lower {
+			break
+		}
+		lower = strings.TrimSpace(trimmed)
+	}
 	lower = resTagRe.ReplaceAllString(lower, " ")
+	lower = strings.ReplaceAll(lower, " +1", " plus1")
+	lower = strings.ReplaceAll(lower, "+1", " plus1")
+	lower = strings.ReplaceAll(lower, "&", "and")
 	lower = strings.ReplaceAll(lower, ".", " ")
 	lower = strings.ReplaceAll(lower, "'", "")
 	lower = strings.ReplaceAll(lower, "`", "")
@@ -511,6 +588,8 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 	recordsByFeed := make([][]epgProgramRecord, len(DefaultXMLTVFeeds))
 	feedsFetched := 0
 
+	var tvGuideUKE, tvGuideUSE, radioTimesE, tvMazeE []guideScheduleEntry
+
 	var wg sync.WaitGroup
 	for feedIdx, feedURL := range DefaultXMLTVFeeds {
 		wg.Add(1)
@@ -553,66 +632,154 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 			mu.Unlock()
 		}(feedIdx, feedURL)
 	}
+
+	// Fetch live TV schedules in parallel from TVGuide.co.uk, TVGuide.com, RadioTimes, and TVMaze
+	wantKeys := make(map[string]bool, len(byNormKey)+len(popularEPGAllowKeys))
+	for k := range byNormKey {
+		wantKeys[k] = true
+	}
+	for k := range popularEPGAllowKeys {
+		wantKeys[k] = true
+	}
+
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		gCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		tvGuideUKE = FetchTVGuideUKListings(gCtx, client, winStart, winEnd)
+	}()
+	go func() {
+		defer wg.Done()
+		gCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		tvGuideUSE = FetchTVGuideUSListings(gCtx, client, now, winStart, winEnd)
+	}()
+	go func() {
+		defer wg.Done()
+		gCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		radioTimesE = FetchRadioTimesUKListings(gCtx, client, wantKeys, winStart, winEnd)
+	}()
+	go func() {
+		defer wg.Done()
+		gCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		defer cancel()
+		tvMazeE = FetchTVMazeListings(gCtx, client, now, winStart, winEnd)
+	}()
 	wg.Wait()
 
-	// Pick one winning feed per ChannelID in DefaultXMLTVFeeds priority order (prevents overlapping schedules from multiple regions)
-	type feedOwner struct {
-		feedIdx int
-		xmlID   string
-	}
-	ownerByChannel := make(map[string]feedOwner)
-	type dedupKey struct {
-		chID  string
-		start int64
-	}
-	dedup := make(map[dedupKey]epgProgramRecord)
-	matchedSet := make(map[string]bool)
-	for fIdx, recs := range recordsByFeed {
-		for _, rec := range recs {
-			owner, claimed := ownerByChannel[rec.ChannelID]
-			if !claimed {
-				ownerByChannel[rec.ChannelID] = feedOwner{feedIdx: fIdx, xmlID: rec.XMLTVChannelID}
-			} else if owner.feedIdx != fIdx || owner.xmlID != rec.XMLTVChannelID {
-				continue
-			}
-			k := dedupKey{chID: rec.ChannelID, start: rec.StartTime.Unix()}
-			if _, exists := dedup[k]; !exists {
-				dedup[k] = rec
-				matchedSet[rec.ChannelID] = true
+	expandGuideEntries := func(entries []guideScheduleEntry) []epgProgramRecord {
+		var out []epgProgramRecord
+		for _, ent := range entries {
+			dbIDs := matchChannel(ent.XMLChannelID, ent.ChannelNames)
+			for _, cid := range dbIDs {
+				icon := ent.IconURL
+				if icon == "" {
+					icon = ent.ChannelLogo
+				}
+				out = append(out, epgProgramRecord{
+					ChannelID:      cid,
+					XMLTVChannelID: ent.XMLChannelID,
+					Title:          ent.Title,
+					Subtitle:       ent.Subtitle,
+					Description:    ent.Description,
+					Category:       ent.Category,
+					IconURL:        icon,
+					StartTime:      ent.StartTime,
+					EndTime:        ent.EndTime,
+				})
 			}
 		}
+		return out
+	}
+
+	if len(tvGuideUKE) > 0 {
+		feedsFetched++
+	}
+	if len(tvGuideUSE) > 0 {
+		feedsFetched++
+	}
+	if len(radioTimesE) > 0 {
+		feedsFetched++
+	}
+	if len(tvMazeE) > 0 {
+		feedsFetched++
+	}
+
+	// Build ordered primary sources (authoritative broadcasters/listings first) + secondary metadata enrichment (TVMaze)
+	type feedBucket struct {
+		tag  string
+		recs []epgProgramRecord
+	}
+	buckets := []feedBucket{
+		{tag: "guide:tvguide.co.uk", recs: expandGuideEntries(tvGuideUKE)},
+		{tag: "guide:radiotimes.com", recs: expandGuideEntries(radioTimesE)},
+		{tag: "guide:tvguide.com", recs: expandGuideEntries(tvGuideUSE)},
+	}
+	for fIdx, recs := range recordsByFeed {
+		buckets = append(buckets, feedBucket{tag: fmt.Sprintf("xmltv:%d", fIdx), recs: recs})
+	}
+	tvMazeRecs := expandGuideEntries(tvMazeE)
+	buckets = append(buckets, feedBucket{tag: "guide:tvmaze.com", recs: tvMazeRecs})
+
+	// Pick one authoritative winning source per ChannelID (prevents overlapping cross-region schedules)
+	type feedOwner struct {
+		bucketIdx int
+		xmlID     string
+	}
+	ownerByChannel := make(map[string]feedOwner)
+	byChannelRecords := make(map[string][]epgProgramRecord)
+	matchedSet := make(map[string]bool)
+	for bIdx, b := range buckets {
+		for _, rec := range b.recs {
+			owner, claimed := ownerByChannel[rec.ChannelID]
+			if !claimed {
+				ownerByChannel[rec.ChannelID] = feedOwner{bucketIdx: bIdx, xmlID: rec.XMLTVChannelID}
+			} else if owner.bucketIdx != bIdx || owner.xmlID != rec.XMLTVChannelID {
+				continue
+			}
+			byChannelRecords[rec.ChannelID] = append(byChannelRecords[rec.ChannelID], rec)
+			matchedSet[rec.ChannelID] = true
+		}
+	}
+
+	// Enrich primary records with missing descriptions/artwork from TVMaze without adding overlapping blocks,
+	// and clamp every channel's timeline cleanly with ResolveNonOverlappingEPGRecords.
+	var primaryAll []epgProgramRecord
+	for _, list := range byChannelRecords {
+		primaryAll = append(primaryAll, list...)
+	}
+	primaryAll = EnrichEPGRecordsWithSecondaryMetadata(primaryAll, tvMazeRecs)
+
+	resolvedByChannel := make(map[string][]epgProgramRecord, len(byChannelRecords))
+	for _, rec := range primaryAll {
+		resolvedByChannel[rec.ChannelID] = append(resolvedByChannel[rec.ChannelID], rec)
+	}
+	for chID, list := range resolvedByChannel {
+		resolvedByChannel[chID] = ResolveNonOverlappingEPGRecords(list)
 	}
 
 	popularNext := make(map[string][]cachedEPGProgram)
-	dbRecs := make([]epgProgramRecord, 0, len(dedup))
-	for _, rec := range dedup {
-		if strings.HasPrefix(rec.ChannelID, "pop:") {
-			popKey := strings.TrimPrefix(rec.ChannelID, "pop:")
-			popularNext[popKey] = append(popularNext[popKey], cachedEPGProgram{
-				Title:       rec.Title,
-				Description: rec.Description,
-				Category:    rec.Category,
-				IconURL:     rec.IconURL,
-				StartTime:   rec.StartTime,
-				EndTime:     rec.EndTime,
-			})
+	var dbRecs []epgProgramRecord
+	for chID, cleanList := range resolvedByChannel {
+		if strings.HasPrefix(chID, "pop:") {
+			popKey := strings.TrimPrefix(chID, "pop:")
+			for _, rec := range cleanList {
+				popularNext[popKey] = append(popularNext[popKey], cachedEPGProgram{
+					Title:       rec.Title,
+					Description: rec.Description,
+					Category:    rec.Category,
+					IconURL:     rec.IconURL,
+					StartTime:   rec.StartTime,
+					EndTime:     rec.EndTime,
+				})
+			}
 			continue
 		}
-		dbRecs = append(dbRecs, rec)
+		dbRecs = append(dbRecs, cleanList...)
 	}
 	if len(popularNext) > 0 {
-		for k := range popularNext {
-			list := popularNext[k]
-			// Sort chronologically
-			for i := 0; i < len(list); i++ {
-				for j := i + 1; j < len(list); j++ {
-					if list[j].StartTime.Before(list[i].StartTime) {
-						list[i], list[j] = list[j], list[i]
-					}
-				}
-			}
-			popularNext[k] = list
-		}
 		popularEPGMu.Lock()
 		for k, list := range popularNext {
 			popularEPGByNormKey[k] = list
@@ -636,7 +803,7 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 		}
 	}
 	if len(dbMatchedIDs) > 0 {
-		_, _ = pool.Exec(ctx, `DELETE FROM epg_programs WHERE channel_id = ANY($1) AND end_time > NOW()`, dbMatchedIDs)
+		_, _ = pool.Exec(ctx, `DELETE FROM epg_programs WHERE channel_id = ANY($1) AND end_time > $2`, dbMatchedIDs, winStart)
 	}
 
 	batch := &pgx.Batch{}

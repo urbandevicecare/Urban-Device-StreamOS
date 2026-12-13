@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
-import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
+import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
 import { isLocalLiveChannel, rankDirectoryChannels, selectEpgChannelsWithPinnedPriority } from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
@@ -696,53 +696,51 @@ export default function LiveTvView({
                     ))}
                   </div>
 
-                  {visibleEpgRows.map(({ channel, slots }) => (
-                    <div key={channel.id} class="epg-track-row">
-                      <div class="epg-now-needle hulu-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
-                      {(slots ?? []).map((slot) => {
-                        const geom = computeTimelineSlotGeometry(
-                          slot.startTime,
-                          slot.endTime,
-                          slot.startOffsetMins,
-                          slot.durationMins,
-                          windowStartMs,
-                          TOTAL_MINS,
-                          PX_PER_MIN,
-                        )
-                        if (!geom) return null
-                        const remLabel = geom.isLiveNow ? formatMinutesLeftLabel(slot.endTime) : ''
-                        return (
-                          <button
-                            key={slot.id}
-                            type="button"
-                            tabIndex={0}
-                            class={`epg-program-block hulu-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
-                            style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
-                            title={slot.description || slot.title}
-                            onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
-                            onMouseLeave={() => {
-                              onHoverAmbient('')
-                              heroSpotlight.resume()
-                            }}
-                            onFocus={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
-                            onClick={() => openStation(channel.id, channel.name, slot.title, slot.backdrop)}
-                          >
-                            <div class="epg-prog-top">
-                              <span class="epg-prog-time">
-                                {geom.isLiveNow ? remLabel || 'ON NOW' : `${geom.startLabel}–${geom.endLabel}`}
-                              </span>
-                              {geom.isLiveNow ? (
-                                <span class="hulu-live-mini-tag">● LIVE</span>
-                              ) : (
-                                <span class="epg-prog-cat">{slot.category}</span>
-                              )}
-                            </div>
-                            <div class="epg-prog-title">{slot.title}</div>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ))}
+                  {visibleEpgRows.map(({ channel, slots }) => {
+                    const layoutSlots = computeTimelineLayoutSlots(
+                      slots ?? [],
+                      windowStartMs,
+                      TOTAL_MINS,
+                      PX_PER_MIN,
+                    )
+                    return (
+                      <div key={channel.id} class="epg-track-row">
+                        <div class="epg-now-needle hulu-now-needle" style={`left: ${nowNeedlePx}px`} aria-hidden="true" />
+                        {layoutSlots.map(({ slot, geom }) => {
+                          const remLabel = geom.isLiveNow ? formatMinutesLeftLabel(slot.endTime) : ''
+                          return (
+                            <button
+                              key={slot.id}
+                              type="button"
+                              tabIndex={0}
+                              class={`epg-program-block hulu-program-block interactive-card${geom.isLiveNow ? ' is-now' : ''}`}
+                              style={`left: ${geom.leftPx}px; width: ${geom.widthPx}px`}
+                              title={slot.description || slot.title}
+                              onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
+                              onMouseLeave={() => {
+                                onHoverAmbient('')
+                                heroSpotlight.resume()
+                              }}
+                              onFocus={() => highlightStation(buildChannelSpotlightSlide(channel, slot))}
+                              onClick={() => openStation(channel.id, channel.name, slot.title, slot.backdrop)}
+                            >
+                              <div class="epg-prog-top">
+                                <span class="epg-prog-time">
+                                  {geom.isLiveNow ? remLabel || 'ON NOW' : `${geom.startLabel}–${geom.endLabel}`}
+                                </span>
+                                {geom.isLiveNow ? (
+                                  <span class="hulu-live-mini-tag">● LIVE</span>
+                                ) : (
+                                  <span class="epg-prog-cat">{slot.category}</span>
+                                )}
+                              </div>
+                              <div class="epg-prog-title">{slot.title}</div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )
+                  })}
                 </div>
               </div>
             </div>

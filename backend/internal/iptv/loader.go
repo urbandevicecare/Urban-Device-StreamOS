@@ -328,7 +328,7 @@ func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDT
 			slots = onlineSlots
 		}
 	}
-	return slots
+	return NormalizeNonOverlappingSlots(slots)
 }
 
 func BuildEPG(ctx context.Context, pool *pgxpool.Pool, userID string) ([]EPGRowDTO, error) {
