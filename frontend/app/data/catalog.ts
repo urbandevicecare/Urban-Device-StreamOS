@@ -2,6 +2,7 @@ export interface Episode {
   season: number
   ep: number
   title: string
+  description?: string
   duration: string
   progress: number
 }

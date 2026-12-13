@@ -311,3 +311,59 @@ func TestHandleImageProxyReturnsFallbackPNGOnUnsafeOrMissingImage(t *testing.T) 
 		t.Fatalf("expected image/png with X-Image-Fallback=1, got ct=%q fb=%q", rec.Header().Get("Content-Type"), rec.Header().Get("X-Image-Fallback"))
 	}
 }
+
+func TestParseTheIntroDBResponseAndSkipTimesAndEpisodeEndpoint(t *testing.T) {
+	idbRaw := `{
+		"intro": [{"start_ms": 15000, "end_ms": 75000}],
+		"recap": [{"start_ms": null, "end_ms": 14000}],
+		"credits": [{"start_ms": 1380000, "end_ms": 1440000}]
+	}`
+	parsed := ParseTheIntroDBResponse(idbRaw)
+	if len(parsed) != 3 {
+		t.Fatalf("expected 3 IntroDB intervals (recap, op, ed), got %d: %+v", len(parsed), parsed)
+	}
+	if parsed[0].Type != "recap" || parsed[0].StartTime != 0 || parsed[0].EndTime != 14 {
+		t.Fatalf("unexpected recap interval: %+v", parsed[0])
+	}
+	if parsed[1].Type != "op" || parsed[1].Label != "Skip Intro" || parsed[1].StartTime != 15 {
+		t.Fatalf("unexpected intro interval: %+v", parsed[1])
+	}
+	if parsed[2].Type != "ed" || parsed[2].Label != "Skip Outro" || parsed[2].StartTime != 1380 {
+		t.Fatalf("unexpected credits interval: %+v", parsed[2])
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/skip-times/"):
+			_, _ = w.Write([]byte(`{"found": false, "results": []}`))
+		case strings.HasPrefix(r.URL.Path, "/media"):
+			_, _ = w.Write([]byte(`{"intro":[{"start_ms": 10000, "end_ms": 55000}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	origAni, origIDB := aniSkipAPIBase, theIntroDBAPIBase
+	aniSkipAPIBase = srv.URL
+	theIntroDBAPIBase = srv.URL
+	defer func() {
+		aniSkipAPIBase = origAni
+		theIntroDBAPIBase = origIDB
+	}()
+
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/anime/skip-times?tmdbId=76075&season=2&episode=1", nil)
+	rec := httptest.NewRecorder()
+	s.HandleAnimeSkipTimes(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from HandleAnimeSkipTimes, got %d", rec.Code)
+	}
+	var resp struct {
+		OK        bool              `json:"ok"`
+		Intervals []SkipIntervalDTO `json:"intervals"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || !resp.OK || len(resp.Intervals) != 1 || resp.Intervals[0].Label != "Skip Intro" {
+		t.Fatalf("expected TheIntroDB fallback Skip Intro interval, got %s (err=%v)", rec.Body.String(), err)
+	}
+}

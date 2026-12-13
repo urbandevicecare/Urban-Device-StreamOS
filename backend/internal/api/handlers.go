@@ -70,6 +70,7 @@ type MediaSourceDTO struct {
 	Season       int    `json:"season"`
 	Episode      int    `json:"episode"`
 	EpisodeTitle string `json:"episodeTitle"`
+	Description  string `json:"description,omitempty"`
 	SourceType   string `json:"sourceType"`
 	URL          string `json:"url"`
 	Label        string `json:"label"`

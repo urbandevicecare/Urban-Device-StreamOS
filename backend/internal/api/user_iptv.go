@@ -2112,12 +2112,18 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 									}
 									rawEpURL := fmt.Sprintf("%s/series/%s/%s/%d.%s", baseHost, url.PathEscape(strings.TrimSpace(row.xUser)), url.PathEscape(strings.TrimSpace(row.xPass)), epID, url.PathEscape(ext))
 									epURL := formatPrivateStreamURL(PrivateIPTVItemDTO{Kind: "vod", SourceType: "direct_url", StreamURL: rawEpURL}, s.sportsProxySecret(), allowNativeDirect)
+									epTitle := strings.TrimSpace(ep.Title)
+									if epTitle == "" {
+										epTitle = fmt.Sprintf("Episode %d", eNum)
+									}
+									epPlot := strings.TrimSpace(ep.Info.Plot)
 									src := MediaSourceDTO{
 										ID:           fmt.Sprintf("%s_s%d_e%d", matched.ID, sNum, eNum),
 										MediaItemID:  matched.ID,
 										Season:       sNum,
 										Episode:      eNum,
-										EpisodeTitle: fmt.Sprintf("Episode %d", eNum),
+										EpisodeTitle: epTitle,
+										Description:  epPlot,
 										SourceType:   "direct_url",
 										URL:          epURL,
 										Label:        "SkyCast",
@@ -2332,7 +2338,11 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 type xtreamEpisodeRow struct {
 	ID                 json.RawMessage `json:"id"`
 	EpisodeNum         json.RawMessage `json:"episode_num"`
+	Title              string          `json:"title"`
 	ContainerExtension string          `json:"container_extension"`
+	Info               struct {
+		Plot string `json:"plot"`
+	} `json:"info"`
 }
 
 // PickXtreamSeriesEpisode finds the requested season/episode ID + extension from Xtream get_series_info episodes map.

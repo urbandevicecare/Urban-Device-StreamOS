@@ -1,0 +1,267 @@
+export interface PlayerNextUpInfo {
+  label: string
+  meta: string
+  title: string
+}
+
+export interface PlayerHudMetadata {
+  thumbnail?: string
+  badge?: string
+  badgeLive?: boolean
+  title: string
+  description?: string
+  nextUp?: PlayerNextUpInfo | null
+}
+
+export interface EpisodeMetaResponseDTO {
+  episodeTitle?: string
+  episodeOverview?: string
+  stillUrl?: string
+  airDate?: string
+  nextSeason?: number
+  nextEpisode?: number
+  nextTitle?: string
+}
+
+export interface HudEpgSlotLike {
+  title: string
+  description?: string
+  startTime?: string
+  endTime?: string
+  backdrop?: string
+  isLiveNow?: boolean
+}
+
+export interface HudChannelLike {
+  id: string
+  name: string
+  logoUrl?: string
+  category?: string
+  nowPlaying?: string
+  nowIcon?: string
+  nowDescription?: string
+}
+
+export interface HudEpisodeLike {
+  season: number
+  ep: number
+  title: string
+  description?: string
+}
+
+export interface HudMediaLike {
+  id: string
+  title: string
+  format?: 'series' | 'movie' | string
+  origin?: 'anime' | 'real' | string
+  year?: number
+  desc?: string
+  poster?: string
+  backdrop?: string
+}
+
+function normalizeText(value?: string): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+export function formatHudClockTime(isoTime?: string): string {
+  const raw = (isoTime ?? '').trim()
+  if (!raw) return ''
+  const parsed = Date.parse(raw)
+  if (!Number.isFinite(parsed)) return ''
+  return new Date(parsed).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })
+}
+
+export function formatEpisodeBadge(season: number, episode: number): string {
+  const s = season > 0 ? season : 1
+  const e = episode > 0 ? episode : 1
+  const epStr = e < 10 ? `0${e}` : String(e)
+  return `S${s} E${epStr}`
+}
+
+function cleanDistinctEpisodeDesc(candidate?: string, blanketSeriesDesc?: string): string {
+  const trimmed = (candidate ?? '').replace(/\s+/g, ' ').trim()
+  if (!trimmed) return ''
+  const normCand = normalizeText(trimmed)
+  if (normCand === 'live broadcast' || normCand === 'no description available.') {
+    return ''
+  }
+  const normSeries = normalizeText(blanketSeriesDesc)
+  if (normSeries && normCand === normSeries) {
+    return ''
+  }
+  return trimmed
+}
+
+export function resolveLiveHudMetadata(params: {
+  fallbackTitle: string
+  fallbackBackdrop?: string
+  channel?: HudChannelLike
+  epgSlots?: HudEpgSlotLike[]
+  nextChannel?: HudChannelLike
+  nowMs?: number
+}): PlayerHudMetadata {
+  const { fallbackTitle, fallbackBackdrop, channel, epgSlots = [], nextChannel, nowMs = Date.now() } = params
+  let curIdx = epgSlots.findIndex((slot) => {
+    if (slot.isLiveNow) return true
+    const st = slot.startTime ? Date.parse(slot.startTime) : NaN
+    const et = slot.endTime ? Date.parse(slot.endTime) : NaN
+    return Number.isFinite(st) && Number.isFinite(et) && nowMs >= st && nowMs < et
+  })
+  if (curIdx < 0 && epgSlots.length > 0) {
+    curIdx = 0
+  }
+  const curSlot = curIdx >= 0 ? epgSlots[curIdx] : undefined
+  const nextSlot = curIdx >= 0 && curIdx + 1 < epgSlots.length ? epgSlots[curIdx + 1] : undefined
+
+  const title = curSlot?.title?.trim() || channel?.nowPlaying?.trim() || channel?.name?.trim() || fallbackTitle
+  const rawDesc = curSlot?.description?.trim() || channel?.nowDescription?.trim() || ''
+  const description = normalizeText(rawDesc) === 'live broadcast' ? '' : rawDesc
+  const thumbnail = curSlot?.backdrop?.trim() || channel?.nowIcon?.trim() || channel?.logoUrl?.trim() || fallbackBackdrop || ''
+
+  let nextUp: PlayerNextUpInfo | null = null
+  if (nextSlot && nextSlot.title.trim()) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: formatHudClockTime(nextSlot.startTime) || 'Next Program',
+      title: nextSlot.title.trim(),
+    }
+  } else if (nextChannel && nextChannel.name.trim()) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: 'Next Channel',
+      title: nextChannel.name.trim(),
+    }
+  }
+
+  return {
+    thumbnail,
+    badge: 'LIVE',
+    badgeLive: true,
+    title,
+    description,
+    nextUp,
+  }
+}
+
+export function resolveVodHudMetadata(params: {
+  item?: HudMediaLike
+  fallbackTitle: string
+  fallbackBackdrop?: string
+  isSportsReplay?: boolean
+  season?: number
+  episodeNum?: number
+  activeEpisode?: HudEpisodeLike
+  nextEpisode?: HudEpisodeLike
+  fetchedEpisodeMeta?: EpisodeMetaResponseDTO | null
+  traktNextEpisode?: { season: number; episode: number; title?: string } | null
+  nextSuggestedItem?: HudMediaLike | null
+}): PlayerHudMetadata {
+  const {
+    item,
+    fallbackTitle,
+    fallbackBackdrop,
+    isSportsReplay = false,
+    season = 1,
+    episodeNum = 1,
+    activeEpisode,
+    nextEpisode,
+    fetchedEpisodeMeta,
+    traktNextEpisode,
+    nextSuggestedItem,
+  } = params
+
+  if (!item && isSportsReplay) {
+    return {
+      thumbnail: fallbackBackdrop || '',
+      badge: 'REPLAY',
+      badgeLive: false,
+      title: fallbackTitle,
+      description: '',
+      nextUp: nextSuggestedItem
+        ? {
+            label: 'Coming up next',
+            meta: 'Up Next',
+            title: nextSuggestedItem.title,
+          }
+        : null,
+    }
+  }
+
+  const isMovie = item?.format === 'movie'
+  if (isMovie && item) {
+    return {
+      thumbnail: item.poster || item.backdrop || fallbackBackdrop || '',
+      badge: 'MOVIE',
+      badgeLive: false,
+      title: item.title,
+      description: (item.desc ?? '').replace(/\s+/g, ' ').trim(),
+      nextUp: nextSuggestedItem
+        ? {
+            label: 'Coming up next',
+            meta: nextSuggestedItem.year && nextSuggestedItem.year > 0 ? String(nextSuggestedItem.year) : 'Up Next',
+            title: nextSuggestedItem.title,
+          }
+        : null,
+    }
+  }
+
+  const showTitle = item?.title || fallbackTitle
+  const resolvedEpTitle =
+    fetchedEpisodeMeta?.episodeTitle?.trim() ||
+    (activeEpisode?.title && !/^Episode \d+$/i.test(activeEpisode.title.trim()) ? activeEpisode.title.trim() : '')
+  const displayTitle = resolvedEpTitle && normalizeText(resolvedEpTitle) !== normalizeText(showTitle)
+    ? `${showTitle} · ${resolvedEpTitle}`
+    : showTitle
+
+  const epDesc =
+    cleanDistinctEpisodeDesc(fetchedEpisodeMeta?.episodeOverview, item?.desc) ||
+    cleanDistinctEpisodeDesc(activeEpisode?.description, item?.desc)
+
+  const badge = formatEpisodeBadge(season, episodeNum)
+  const thumbnail =
+    fetchedEpisodeMeta?.stillUrl?.trim() ||
+    item?.poster ||
+    item?.backdrop ||
+    fallbackBackdrop ||
+    ''
+
+  let nextUp: PlayerNextUpInfo | null = null
+  if (nextEpisode) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: formatEpisodeBadge(nextEpisode.season || season, nextEpisode.ep),
+      title: nextEpisode.title?.trim() || `Episode ${nextEpisode.ep}`,
+    }
+  } else if (fetchedEpisodeMeta?.nextEpisode && fetchedEpisodeMeta.nextEpisode > 0) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: formatEpisodeBadge(fetchedEpisodeMeta.nextSeason || season, fetchedEpisodeMeta.nextEpisode),
+      title: fetchedEpisodeMeta.nextTitle?.trim() || `Episode ${fetchedEpisodeMeta.nextEpisode}`,
+    }
+  } else if (traktNextEpisode && traktNextEpisode.episode > 0) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: formatEpisodeBadge(traktNextEpisode.season || season, traktNextEpisode.episode),
+      title: traktNextEpisode.title?.trim() || `Episode ${traktNextEpisode.episode}`,
+    }
+  } else if (nextSuggestedItem) {
+    nextUp = {
+      label: 'Coming up next',
+      meta: 'Up Next',
+      title: nextSuggestedItem.title,
+    }
+  }
+
+  return {
+    thumbnail,
+    badge,
+    badgeLive: false,
+    title: displayTitle,
+    description: epDesc,
+    nextUp,
+  }
+}

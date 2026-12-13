@@ -190,6 +190,7 @@ export interface MediaSourceDTO {
   season: number
   episode: number
   episodeTitle: string
+  description?: string
   sourceType: 'iframe' | 'direct_url' | 'hls' | 'video'
   url: string
   label: string
@@ -955,14 +956,36 @@ export const ApiClient = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getAnimeSkipTimes: (opts: { mediaId?: string; title?: string; season?: number; episode: number }) => {
+  getAnimeSkipTimes: (opts: { mediaId?: string; title?: string; format?: string; origin?: string; season?: number; episode: number }) => {
     const params = new URLSearchParams({ episode: String(Math.max(1, opts.episode)) })
     if (opts.mediaId) params.set('mediaId', opts.mediaId)
     if (opts.title) params.set('title', opts.title)
+    if (opts.format) params.set('format', opts.format)
+    if (opts.origin) params.set('origin', opts.origin)
     if (opts.season && opts.season > 0) params.set('season', String(opts.season))
-    return apiFetch<{ ok: boolean; malId: number; intervals: SkipIntervalDTO[] }>(
+    return apiFetch<{ ok: boolean; malId: number; tmdbId?: number; intervals: SkipIntervalDTO[] }>(
       `/api/v1/anime/skip-times?${params.toString()}`,
     )
+  },
+  getEpisodeMetadata: (opts: { mediaId?: string; title?: string; format?: string; origin?: string; season?: number; episode: number }) => {
+    const params = new URLSearchParams({ episode: String(Math.max(1, opts.episode)) })
+    if (opts.mediaId) params.set('mediaId', opts.mediaId)
+    if (opts.title) params.set('title', opts.title)
+    if (opts.format) params.set('format', opts.format)
+    if (opts.origin) params.set('origin', opts.origin)
+    if (opts.season && opts.season > 0) params.set('season', String(opts.season))
+    return apiFetch<{
+      ok: boolean
+      episode?: {
+        episodeTitle?: string
+        episodeOverview?: string
+        stillUrl?: string
+        airDate?: string
+        nextSeason?: number
+        nextEpisode?: number
+        nextTitle?: string
+      }
+    }>(`/api/v1/media/episode-info?${params.toString()}`)
   },
   getUserIPTVSources: () =>
     apiFetch<{ ok: boolean; sources: UserIPTVSourceDTO[] }>('/api/v1/user/iptv/sources'),

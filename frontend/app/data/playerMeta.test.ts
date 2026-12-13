@@ -1,0 +1,109 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { resolveLiveHudMetadata, resolveVodHudMetadata } from './playerMeta.ts'
+
+test('resolveLiveHudMetadata selects current and next EPG slots cleanly', () => {
+  const now = Date.parse('2026-12-13T18:30:00Z')
+  const meta = resolveLiveHudMetadata({
+    fallbackTitle: 'Cinema Premier',
+    channel: {
+      id: 'ch1',
+      name: 'Cinema Premier',
+      logoUrl: 'https://img.example/logo.png',
+    },
+    epgSlots: [
+      {
+        title: 'John Wick: Chapter 2',
+        description: 'John is forced out of retirement by a former associate.',
+        startTime: '2026-12-13T18:00:00Z',
+        endTime: '2026-12-13T19:00:00Z',
+        isLiveNow: true,
+      },
+      {
+        title: 'John Wick: Chapter 3',
+        description: 'On the run with a $14 million bounty.',
+        startTime: '2026-12-13T19:00:00Z',
+        endTime: '2026-12-13T20:00:00Z',
+      },
+    ],
+    nowMs: now,
+  })
+
+  assert.equal(meta.badge, 'LIVE')
+  assert.equal(meta.badgeLive, true)
+  assert.equal(meta.title, 'John Wick: Chapter 2')
+  assert.equal(meta.description, 'John is forced out of retirement by a former associate.')
+  assert.equal(meta.thumbnail, 'https://img.example/logo.png')
+  assert.equal(meta.nextUp?.label, 'Coming up next')
+  assert.equal(meta.nextUp?.title, 'John Wick: Chapter 3')
+  assert.ok((meta.nextUp?.meta ?? '').length > 0)
+})
+
+test('resolveVodHudMetadata keeps per-episode description and never repeats blanket series blurb', () => {
+  const show = {
+    id: 'bb1',
+    title: 'Breaking Bad',
+    format: 'series',
+    desc: 'A high school chemistry teacher turns to cooking meth.',
+    poster: 'https://img.example/poster.jpg',
+  }
+
+  const withBlanketFallbackOnly = resolveVodHudMetadata({
+    item: show,
+    fallbackTitle: 'Breaking Bad',
+    season: 2,
+    episodeNum: 4,
+    activeEpisode: {
+      season: 2,
+      ep: 4,
+      title: 'Down',
+      description: 'A high school chemistry teacher turns to cooking meth.',
+    },
+    nextEpisode: { season: 2, ep: 5, title: 'Breakage' },
+  })
+  assert.equal(withBlanketFallbackOnly.badge, 'S2 E04')
+  assert.equal(withBlanketFallbackOnly.description, '')
+  assert.equal(withBlanketFallbackOnly.nextUp?.meta, 'S2 E05')
+  assert.equal(withBlanketFallbackOnly.nextUp?.title, 'Breakage')
+
+  const withFreshEpisodeMeta = resolveVodHudMetadata({
+    item: show,
+    fallbackTitle: 'Breaking Bad',
+    season: 2,
+    episodeNum: 4,
+    activeEpisode: { season: 2, ep: 4, title: 'Episode 4' },
+    fetchedEpisodeMeta: {
+      episodeTitle: 'Down',
+      episodeOverview: 'Jesse hits rock bottom after losing his house.',
+      stillUrl: 'https://img.example/ep4-still.jpg',
+      nextSeason: 2,
+      nextEpisode: 5,
+      nextTitle: 'Breakage',
+    },
+  })
+  assert.equal(withFreshEpisodeMeta.title, 'Breaking Bad · Down')
+  assert.equal(withFreshEpisodeMeta.description, 'Jesse hits rock bottom after losing his house.')
+  assert.equal(withFreshEpisodeMeta.thumbnail, 'https://img.example/ep4-still.jpg')
+  assert.equal(withFreshEpisodeMeta.nextUp?.meta, 'S2 E05')
+  assert.equal(withFreshEpisodeMeta.nextUp?.title, 'Breakage')
+})
+
+test('resolveVodHudMetadata handles movie overview and next suggested movie', () => {
+  const meta = resolveVodHudMetadata({
+    item: {
+      id: 'm1',
+      title: 'Dune',
+      format: 'movie',
+      year: 2021,
+      desc: 'Paul Atreides leads nomadic tribes in a battle for Arrakis.',
+      poster: 'https://img.example/dune.jpg',
+    },
+    fallbackTitle: 'Dune',
+    nextSuggestedItem: { id: 'm2', title: 'Dune: Part Two', year: 2024 },
+  })
+  assert.equal(meta.badge, 'MOVIE')
+  assert.equal(meta.badgeLive, false)
+  assert.equal(meta.description, 'Paul Atreides leads nomadic tribes in a battle for Arrakis.')
+  assert.equal(meta.nextUp?.meta, '2024')
+  assert.equal(meta.nextUp?.title, 'Dune: Part Two')
+})

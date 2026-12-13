@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -31,8 +33,25 @@ type TrendingCandidate struct {
 	TVDBID            int
 }
 
-// tmdbAPIBase is overridable in unit tests.
-var tmdbAPIBase = "https://api.themoviedb.org/3"
+// tmdbAPIBase, tvMazeAPIBase, jikanAPIBase are overridable in unit tests.
+var (
+	tmdbAPIBase   = "https://api.themoviedb.org/3"
+	tvMazeAPIBase = "https://api.tvmaze.com"
+	jikanAPIBase  = "https://api.jikan.moe/v4"
+)
+
+var htmlTagRe = regexp.MustCompile(`<[^>]+>`)
+
+// EpisodeMetadataResult holds per-episode synopsis, title, thumbnail, and next-up info.
+type EpisodeMetadataResult struct {
+	EpisodeTitle    string `json:"episodeTitle,omitempty"`
+	EpisodeOverview string `json:"episodeOverview,omitempty"`
+	StillURL        string `json:"stillUrl,omitempty"`
+	AirDate         string `json:"airDate,omitempty"`
+	NextSeason      int    `json:"nextSeason,omitempty"`
+	NextEpisode     int    `json:"nextEpisode,omitempty"`
+	NextTitle       string `json:"nextTitle,omitempty"`
+}
 
 type TVMazeShowEPG struct {
 	ShowName string
@@ -481,4 +500,227 @@ func FetchTMDBArtworkByID(ctx context.Context, apiKey, format string, tmdbID int
 		backdrop = "https://image.tmdb.org/t/p/w1280" + raw.BackdropPath
 	}
 	return poster, backdrop, strings.TrimSpace(raw.Overview), nil
+}
+
+func stripSimpleHTML(raw string) string {
+	cleaned := htmlTagRe.ReplaceAllString(raw, " ")
+	cleaned = strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#039;", "'", "&apos;", "'", "\u00a0", " ").Replace(cleaned)
+	return strings.Join(strings.Fields(cleaned), " ")
+}
+
+// ResolveTMDBID looks up a TMDB show or movie ID by title and optional year.
+func ResolveTMDBID(ctx context.Context, apiKey, format, title string, year int) (int, error) {
+	if strings.TrimSpace(apiKey) == "" || strings.TrimSpace(title) == "" {
+		return 0, nil
+	}
+	kind := "tv"
+	if format == "movie" {
+		kind = "movie"
+	}
+	u := fmt.Sprintf("%s/search/%s?api_key=%s&query=%s", tmdbAPIBase, kind, url.QueryEscape(strings.TrimSpace(apiKey)), url.QueryEscape(strings.TrimSpace(title)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("tmdb search status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Results []struct {
+			ID           int    `json:"id"`
+			Name         string `json:"name"`
+			Title        string `json:"title"`
+			FirstAirDate string `json:"first_air_date"`
+			ReleaseDate  string `json:"release_date"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return 0, err
+	}
+	targetNorm := NormalizeTitle(title)
+	firstID := 0
+	for _, r := range payload.Results {
+		if r.ID <= 0 {
+			continue
+		}
+		if firstID == 0 {
+			firstID = r.ID
+		}
+		candTitle := r.Name
+		if candTitle == "" {
+			candTitle = r.Title
+		}
+		dateStr := r.FirstAirDate
+		if dateStr == "" {
+			dateStr = r.ReleaseDate
+		}
+		if NormalizeTitle(candTitle) == targetNorm {
+			if year <= 0 || strings.HasPrefix(dateStr, fmt.Sprintf("%d", year)) {
+				return r.ID, nil
+			}
+		}
+	}
+	return firstID, nil
+}
+
+// FetchTMDBSeasonEpisodes fetches all episode titles, synopses, and stills for a season in one TMDB request.
+func FetchTMDBSeasonEpisodes(ctx context.Context, apiKey string, tmdbID, season int) (map[int]EpisodeMetadataResult, error) {
+	if strings.TrimSpace(apiKey) == "" || tmdbID <= 0 || season <= 0 {
+		return nil, nil
+	}
+	u := fmt.Sprintf("%s/tv/%d/season/%d?api_key=%s", tmdbAPIBase, tmdbID, season, url.QueryEscape(strings.TrimSpace(apiKey)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tmdb season status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Episodes []struct {
+			EpisodeNumber int    `json:"episode_number"`
+			Name          string `json:"name"`
+			Overview      string `json:"overview"`
+			StillPath     string `json:"still_path"`
+			AirDate       string `json:"air_date"`
+		} `json:"episodes"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	out := make(map[int]EpisodeMetadataResult, len(payload.Episodes))
+	for _, ep := range payload.Episodes {
+		if ep.EpisodeNumber <= 0 {
+			continue
+		}
+		still := ""
+		if ep.StillPath != "" {
+			still = "https://image.tmdb.org/t/p/w780" + ep.StillPath
+		}
+		out[ep.EpisodeNumber] = EpisodeMetadataResult{
+			EpisodeTitle:    strings.TrimSpace(ep.Name),
+			EpisodeOverview: strings.TrimSpace(ep.Overview),
+			StillURL:        still,
+			AirDate:         strings.TrimSpace(ep.AirDate),
+		}
+	}
+	for epNum, cur := range out {
+		if nxt, ok := out[epNum+1]; ok {
+			cur.NextSeason = season
+			cur.NextEpisode = epNum + 1
+			cur.NextTitle = nxt.EpisodeTitle
+			out[epNum] = cur
+		}
+	}
+	return out, nil
+}
+
+// FetchTVMazeEpisodeDetails fetches a single episode summary/image from TVMaze by show ID or title search.
+func FetchTVMazeEpisodeDetails(ctx context.Context, tvMazeID int, title string, season, episode int) (*EpisodeMetadataResult, int, error) {
+	if season <= 0 || episode <= 0 {
+		return nil, tvMazeID, nil
+	}
+	if tvMazeID <= 0 && strings.TrimSpace(title) != "" {
+		su := fmt.Sprintf("%s/singlesearch/shows?q=%s", tvMazeAPIBase, url.QueryEscape(strings.TrimSpace(title)))
+		sReq, err := http.NewRequestWithContext(ctx, http.MethodGet, su, nil)
+		if err == nil {
+			if sResp, doErr := metaHTTP.Do(sReq); doErr == nil {
+				if sResp.StatusCode == http.StatusOK {
+					var show struct {
+						ID int `json:"id"`
+					}
+					if json.NewDecoder(sResp.Body).Decode(&show) == nil && show.ID > 0 {
+						tvMazeID = show.ID
+					}
+				}
+				sResp.Body.Close()
+			}
+		}
+	}
+	if tvMazeID <= 0 {
+		return nil, 0, nil
+	}
+	u := fmt.Sprintf("%s/shows/%d/episodebynumber?season=%d&number=%d", tvMazeAPIBase, tvMazeID, season, episode)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, tvMazeID, err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return nil, tvMazeID, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, tvMazeID, fmt.Errorf("tvmaze episode status %d", resp.StatusCode)
+	}
+	var ep struct {
+		Name    string `json:"name"`
+		Airdate string `json:"airdate"`
+		Summary string `json:"summary"`
+		Image   *struct {
+			Original string `json:"original"`
+			Medium   string `json:"medium"`
+		} `json:"image"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&ep); err != nil {
+		return nil, tvMazeID, err
+	}
+	still := ""
+	if ep.Image != nil {
+		still = ep.Image.Original
+		if still == "" {
+			still = ep.Image.Medium
+		}
+	}
+	return &EpisodeMetadataResult{
+		EpisodeTitle:    strings.TrimSpace(ep.Name),
+		EpisodeOverview: stripSimpleHTML(ep.Summary),
+		StillURL:        still,
+		AirDate:         strings.TrimSpace(ep.Airdate),
+	}, tvMazeID, nil
+}
+
+// FetchJikanEpisodeDetails fetches an anime episode synopsis and title via Jikan/MAL.
+func FetchJikanEpisodeDetails(ctx context.Context, malID, episode int) (*EpisodeMetadataResult, error) {
+	if malID <= 0 || episode <= 0 {
+		return nil, nil
+	}
+	u := fmt.Sprintf("%s/anime/%d/episodes/%d", jikanAPIBase, malID, episode)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("jikan episode status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Data struct {
+			Title    string `json:"title"`
+			Synopsis string `json:"synopsis"`
+			Aired    string `json:"aired"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, err
+	}
+	return &EpisodeMetadataResult{
+		EpisodeTitle:    strings.TrimSpace(payload.Data.Title),
+		EpisodeOverview: strings.TrimSpace(payload.Data.Synopsis),
+		AirDate:         strings.TrimSpace(payload.Data.Aired),
+	}, nil
 }

@@ -1285,3 +1285,49 @@ func FetchTraktPublicListItems(ctx context.Context, clientID, listSpec string) (
 	}
 	return title, decodeTraktListRefs(rows), nil
 }
+
+// FetchTraktSeasonEpisodes fetches per-episode titles and synopses for a show season via Trakt.
+func FetchTraktSeasonEpisodes(ctx context.Context, clientID string, traktID, season int) (map[int]EpisodeMetadataResult, error) {
+	if strings.TrimSpace(clientID) == "" || traktID <= 0 || season <= 0 {
+		return nil, nil
+	}
+	path := fmt.Sprintf("/shows/%d/seasons/%d?extended=full", traktID, season)
+	resp, err := traktRequest(ctx, http.MethodGet, path, clientID, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("trakt season status %d", resp.StatusCode)
+	}
+	var rows []struct {
+		Season     int    `json:"season"`
+		Number     int    `json:"number"`
+		Title      string `json:"title"`
+		Overview   string `json:"overview"`
+		FirstAired string `json:"first_aired"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&rows); err != nil {
+		return nil, err
+	}
+	out := make(map[int]EpisodeMetadataResult, len(rows))
+	for _, r := range rows {
+		if r.Number <= 0 {
+			continue
+		}
+		out[r.Number] = EpisodeMetadataResult{
+			EpisodeTitle:    strings.TrimSpace(r.Title),
+			EpisodeOverview: strings.TrimSpace(r.Overview),
+			AirDate:         strings.TrimSpace(r.FirstAired),
+		}
+	}
+	for epNum, cur := range out {
+		if nxt, ok := out[epNum+1]; ok {
+			cur.NextSeason = season
+			cur.NextEpisode = epNum + 1
+			cur.NextTitle = nxt.EpisodeTitle
+			out[epNum] = cur
+		}
+	}
+	return out, nil
+}

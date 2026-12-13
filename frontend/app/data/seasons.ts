@@ -232,6 +232,7 @@ export function buildSeasonAccordionGroups(opts: {
             seasonLabel: s.label,
             ep: src.episode,
             title: src.episodeTitle || `Episode ${src.episode}`,
+            description: src.description,
             duration: '24m',
             progress: 0,
             mediaItemId: s.mediaItemId,

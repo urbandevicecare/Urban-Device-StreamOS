@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'hono/jsx'
+import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import { ApiClient, type ApiMediaItem, type EpgRowDTO, type EpgSlotDTO, type LiveChannelDTO } from '../data/apiClient'
 import type { Episode } from '../data/catalog'
 import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
 import { inferMediaSourceType } from '../data/iframeBridge'
+import { resolveLiveHudMetadata, resolveVodHudMetadata, type EpisodeMetaResponseDTO } from '../data/playerMeta'
+import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
 import { buildLiveChannelMirrors, resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
@@ -71,6 +73,9 @@ export default function WatchPlayerView({
   const [channelEpgSlots, setChannelEpgSlots] = useState<EpgSlotDTO[]>([])
   const [watchedEpKeys, setWatchedEpKeys] = useState<string[]>([])
   const [nextUnwatchedEp, setNextUnwatchedEp] = useState<{ season: number; episode: number } | null>(null)
+  const [skipIntervals, setSkipIntervals] = useState<SkipIntervalDTO[]>([])
+  const [autoSkipEnabled, setAutoSkipEnabled] = useState<boolean>(() => loadAutoSkipPref())
+  const [fetchedEpMeta, setFetchedEpMeta] = useState<EpisodeMetaResponseDTO | null>(null)
   const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const epgScrollRef = useRef<HTMLDivElement | null>(null)
@@ -690,6 +695,51 @@ export default function WatchPlayerView({
   const nextFallbackItem = !isLive && !nextEpisode ? relatedItems.find((r) => r.id !== mediaItem?.id) : undefined
 
   const curChannelIdx = isLive ? playableChannels.findIndex((c) => c.id === playerState.channelId) : -1
+  const hudChannelObj = isLive && playerState.channelId
+    ? liveChannels.find((c) => c.id === playerState.channelId) ??
+      liveEpgRows.find((r) => r.channel.id === playerState.channelId)?.channel
+    : undefined
+  const activeEpObj = !isLive ? sortedEpisodes.find((e) => e.ep === activeEpNum) : undefined
+  const activeSeasonNum = activeEpObj?.season || 1
+
+  useEffect(() => {
+    setSkipIntervals([])
+    setFetchedEpMeta(null)
+    if (isLive || !mediaItem || mediaItem.format === 'movie') return
+    let cancelled = false
+    void ApiClient.getAnimeSkipTimes({
+      mediaId: mediaItem.id,
+      title: mediaItem.title,
+      format: mediaItem.format,
+      origin: mediaItem.origin,
+      season: activeSeasonNum,
+      episode: activeEpNum,
+    })
+      .then((res) => {
+        if (!cancelled && res?.ok && Array.isArray(res.intervals)) {
+          setSkipIntervals(res.intervals)
+        }
+      })
+      .catch(() => {})
+    void ApiClient.getEpisodeMetadata({
+      mediaId: mediaItem.id,
+      title: mediaItem.title,
+      format: mediaItem.format,
+      origin: mediaItem.origin,
+      season: activeSeasonNum,
+      episode: activeEpNum,
+    })
+      .then((res) => {
+        if (!cancelled && res?.ok && res.episode) {
+          setFetchedEpMeta(res.episode)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isLive, mediaItem?.id, mediaItem?.title, mediaItem?.format, mediaItem?.origin, activeSeasonNum, activeEpNum])
+
   const prevChannel =
     isLive && playableChannels.length > 1 && curChannelIdx >= 0
       ? playableChannels[(curChannelIdx - 1 + playableChannels.length) % playableChannels.length]
@@ -698,6 +748,57 @@ export default function WatchPlayerView({
     isLive && playableChannels.length > 1 && curChannelIdx >= 0
       ? playableChannels[(curChannelIdx + 1) % playableChannels.length]
       : undefined
+
+  const enrichedPlayerState = useMemo<ActivePlayerPayload>(() => {
+    const hud = isLive
+      ? resolveLiveHudMetadata({
+          fallbackTitle: playerState.title,
+          fallbackBackdrop: playerState.backdrop,
+          channel: hudChannelObj,
+          epgSlots: channelEpgSlots,
+          nextChannel: nextWorkingChannel ?? nextChannel,
+        })
+      : resolveVodHudMetadata({
+          item: mediaItem,
+          fallbackTitle: playerState.title,
+          fallbackBackdrop: playerState.backdrop,
+          isSportsReplay: Boolean(
+            playerState.sportsReplayMirrors?.length ||
+              playerState.sportsHighlightVideoId ||
+              playerState.sportsHighlightFallbackUrl,
+          ),
+          season: activeSeasonNum,
+          episodeNum: activeEpNum,
+          activeEpisode: activeEpObj,
+          nextEpisode,
+          fetchedEpisodeMeta: fetchedEpMeta,
+          nextSuggestedItem: nextFallbackItem ?? relatedItems[0] ?? null,
+        })
+    return {
+      ...playerState,
+      title: hud.title || playerState.title,
+      itemThumbnail: hud.thumbnail,
+      itemBadge: hud.badge,
+      itemBadgeLive: hud.badgeLive,
+      description: hud.description,
+      nextUp: hud.nextUp,
+    }
+  }, [
+    isLive,
+    playerState,
+    hudChannelObj,
+    channelEpgSlots,
+    nextWorkingChannel,
+    nextChannel,
+    mediaItem,
+    activeSeasonNum,
+    activeEpNum,
+    activeEpObj,
+    nextEpisode,
+    fetchedEpMeta,
+    nextFallbackItem,
+    relatedItems,
+  ])
 
   const switchToEpisode = (targetEp: Episode & { target?: string }) => {
     if (targetEp.target && mediaItem?.provider && mediaItem.detailUrl) {
@@ -1076,7 +1177,7 @@ export default function WatchPlayerView({
             </div>
           ) : (
             <MediaPlayerStage
-              playerData={playerState}
+              playerData={enrichedPlayerState}
               isTV={tvFullscreen || isTVDevice()}
               isFullscreen={tvFullscreen}
               loading={resolving}
@@ -1087,6 +1188,15 @@ export default function WatchPlayerView({
               mirrorLabels={playerState.mirrorLabels}
               activeMirrorIdx={activeMirrorIdx}
               onSelectMirror={(idx) => selectMirror(idx, false)}
+              skipIntervals={skipIntervals}
+              autoSkipEnabled={autoSkipEnabled}
+              onToggleAutoSkip={() => {
+                setAutoSkipEnabled((prev) => {
+                  const next = !prev
+                  saveAutoSkipPref(next)
+                  return next
+                })
+              }}
               onTvHudVisibilityChange={setTvHudVisible}
               onToggleFullscreen={enterFullscreen}
               onPrevious={handlePreviousMedia}

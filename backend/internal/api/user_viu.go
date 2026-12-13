@@ -558,11 +558,13 @@ func FetchViuSeriesDetail(ctx context.Context, token string, code int, mediaID s
 	}
 
 	type rawViuEpisode struct {
-		ID      json.RawMessage `json:"id"`
-		Number  json.RawMessage `json:"episode"`
-		EpNum   json.RawMessage `json:"episode_num"`
-		Title   string          `json:"title"`
-		Name    string          `json:"name"`
+		ID          json.RawMessage `json:"id"`
+		Number      json.RawMessage `json:"episode"`
+		EpNum       json.RawMessage `json:"episode_num"`
+		Title       string          `json:"title"`
+		Name        string          `json:"name"`
+		Synopsis    string          `json:"synopsis"`
+		Description string          `json:"description"`
 	}
 	type rawViuSeason struct {
 		ID           json.RawMessage `json:"id"`
@@ -656,12 +658,17 @@ func FetchViuSeriesDetail(ctx context.Context, token string, code int, mediaID s
 				if epTitle == "" {
 					epTitle = fmt.Sprintf("Episode %d", eNum)
 				}
+				epDesc := strings.TrimSpace(ep.Synopsis)
+				if epDesc == "" {
+					epDesc = strings.TrimSpace(ep.Description)
+				}
 				src := MediaSourceDTO{
 					ID:           fmt.Sprintf("%s_s%d_e%d", mediaID, sNum, eNum),
 					MediaItemID:  mediaID,
 					Season:       sNum,
 					Episode:      eNum,
 					EpisodeTitle: epTitle,
+					Description:  epDesc,
 					SourceType:   "direct_url",
 					URL:          fmt.Sprintf("/api/v1/user/viu/play?kind=series&code=%d&season=%d&episode=%d", code, sNum, eNum),
 					Label:        "Viu",

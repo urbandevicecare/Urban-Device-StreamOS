@@ -30,6 +30,7 @@ import {
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
+import { resolveVodHudMetadata, type EpisodeMetaResponseDTO } from '../data/playerMeta'
 import {
   buildPreloadKey,
   consumePreloadedEpisode,
@@ -113,6 +114,8 @@ export default function DetailApp({
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const [skipIntervals, setSkipIntervals] = useState<SkipIntervalDTO[]>([])
   const [autoSkipEnabled, setAutoSkipEnabled] = useState<boolean>(() => loadAutoSkipPref())
+  const [fetchedEpMeta, setFetchedEpMeta] = useState<EpisodeMetaResponseDTO | null>(null)
+  const epMetaReqRef = useRef<string>('')
   const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
@@ -400,6 +403,7 @@ export default function DetailApp({
     setServerLocked(false)
     setMirrorSwitchNote('')
     setSkipIntervals([])
+    setFetchedEpMeta(null)
     setActiveEpNum(epNum)
     setActiveEpSeason(epSeason)
     setActivePlayEpMeta(targetEp)
@@ -439,16 +443,34 @@ export default function DetailApp({
       mirrors: undefined,
     })
 
-    if (item.format !== 'movie' && item.origin === 'anime') {
+    if (item.format !== 'movie') {
+      const epReqKey = `${epMediaId}:${epSeason}:${epNum}`
+      epMetaReqRef.current = epReqKey
       void ApiClient.getAnimeSkipTimes({
         mediaId: epMediaId,
         title: epShowTitle,
+        format: item.format,
+        origin: item.origin,
         season: epSeason,
         episode: epNum,
       })
         .then((res) => {
-          if (res?.ok && Array.isArray(res.intervals)) {
+          if (epMetaReqRef.current === epReqKey && res?.ok && Array.isArray(res.intervals)) {
             setSkipIntervals(res.intervals)
+          }
+        })
+        .catch(() => {})
+      void ApiClient.getEpisodeMetadata({
+        mediaId: epMediaId,
+        title: epShowTitle,
+        format: item.format,
+        origin: item.origin,
+        season: epSeason,
+        episode: epNum,
+      })
+        .then((res) => {
+          if (epMetaReqRef.current === epReqKey && res?.ok && res.episode) {
+            setFetchedEpMeta(res.episode)
           }
         })
         .catch(() => {})
@@ -753,6 +775,30 @@ export default function DetailApp({
   }
 
   const isPlayingInline = Boolean(playerState)
+  const enrichedPlayerState = useMemo<ActivePlayerPayload | null>(() => {
+    if (!playerState) return null
+    const hud = resolveVodHudMetadata({
+      item,
+      fallbackTitle: playerState.title,
+      fallbackBackdrop: playerState.backdrop,
+      season: activeEpSeason,
+      episodeNum: activeEpNum,
+      activeEpisode: activePlayEpMeta,
+      nextEpisode: nextEp,
+      fetchedEpisodeMeta: fetchedEpMeta,
+      traktNextEpisode: nextEpisode,
+      nextSuggestedItem: nextSuggestion ?? relatedMovies[0] ?? suggestions[0] ?? null,
+    })
+    return {
+      ...playerState,
+      title: hud.title || playerState.title,
+      itemThumbnail: hud.thumbnail,
+      itemBadge: hud.badge,
+      itemBadgeLive: hud.badgeLive,
+      description: hud.description,
+      nextUp: hud.nextUp,
+    }
+  }, [playerState, item, activeEpSeason, activeEpNum, activePlayEpMeta, nextEp, fetchedEpMeta, nextEpisode, nextSuggestion, relatedMovies, suggestions])
 
   return (
     <main class="detail-view" aria-label="Title details">
@@ -955,7 +1001,7 @@ export default function DetailApp({
 
               <div class="cinema-theater-stage">
                 <MediaPlayerStage
-                  playerData={playerState}
+                  playerData={enrichedPlayerState}
                   isTV={playerFullscreen || isTvEnvironment()}
                   isFullscreen={playerFullscreen}
                   inlineFocusScope={!playerFullscreen}

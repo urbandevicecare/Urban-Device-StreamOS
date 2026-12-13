@@ -43,6 +43,15 @@ export interface ActivePlayerPayload {
   mediaItem?: ApiMediaItem
   episodes?: Array<Episode & { target?: string }>
   activeEpNum?: number
+  itemThumbnail?: string
+  itemBadge?: string
+  itemBadgeLive?: boolean
+  description?: string
+  nextUp?: {
+    label: string
+    meta: string
+    title: string
+  } | null
 }
 
 interface MediaPlayerStageProps {
@@ -1107,6 +1116,51 @@ export default function MediaPlayerStage({
 
   if (!playerData) return null
 
+  const renderHudInfoOverlay = () => {
+    const thumb = playerData.itemThumbnail || playerData.backdrop || ''
+    const badgeText =
+      playerData.itemBadge || (playerData.channelId || playerData.timeText === 'LIVE' ? 'LIVE' : '')
+    const isLiveBadge = Boolean(playerData.itemBadgeLive ?? (badgeText === 'LIVE'))
+    const descText = (playerData.description ?? '').trim()
+    const nextUp = playerData.nextUp
+    if (!badgeText && !descText && !nextUp) return null
+    return (
+      <div
+        class={`player-hud-info-overlay${isFullscreen ? ' is-fullscreen-top' : ''}${hudVisible ? '' : ' is-hidden'}`}
+        aria-hidden={!hudVisible}
+      >
+        <div class="player-hud-info-left">
+          {thumb && (
+            <div class="player-hud-thumb-wrap">
+              <img
+                src={sanitizeImageUrl(thumb)}
+                alt=""
+                class={isLiveBadge ? 'player-hud-thumb is-logo' : 'player-hud-thumb'}
+                decoding="async"
+              />
+            </div>
+          )}
+          <div class="player-hud-info-copy">
+            <div class="player-hud-title-row">
+              {badgeText && (
+                <span class={`player-hud-pill${isLiveBadge ? ' is-live' : ''}`}>{badgeText}</span>
+              )}
+              <h3 class="player-hud-title">{playerData.title}</h3>
+            </div>
+            {descText && <p class="player-hud-desc">{descText}</p>}
+          </div>
+        </div>
+        {nextUp && (
+          <div class="player-hud-next-up">
+            <span class="player-hud-next-pill">{nextUp.label}</span>
+            {nextUp.meta && <span class="player-hud-next-meta">{nextUp.meta}</span>}
+            <span class="player-hud-next-title">{nextUp.title}</span>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (loading || abrSwitching) {
     return (
       <div class="player-stage player-stage-theater">
@@ -1521,7 +1575,8 @@ export default function MediaPlayerStage({
     return (
       <div
         class="player-stage player-stage-theater"
-        onMouseMove={tvMode ? () => bumpTvHud(true) : undefined}
+        onMouseEnter={() => bumpTvHud(true)}
+        onMouseMove={() => bumpTvHud(true)}
       >
         <iframe
           key={`${rawIframeUrl}|${playerData.reloadKey ?? 0}`}
@@ -1550,6 +1605,8 @@ export default function MediaPlayerStage({
           }}
           onError={() => reportFailedOnce('iframe_load_error', rawIframeUrl)}
         />
+
+        {!combinedErr && renderHudInfoOverlay()}
 
         {!tvMode && seekBadge && (
           <div class="yt-tv-seek-toast" aria-live="polite">
@@ -1753,6 +1810,8 @@ export default function MediaPlayerStage({
             reportFailedOnce(codeStr, activeUrl)
           }}
         />
+        {!combinedErr && renderHudInfoOverlay()}
+
         {!combinedErr &&
           renderSkipOverlay(curSec, (targetSec, label) => {
             seekVideoTo(targetSec)
