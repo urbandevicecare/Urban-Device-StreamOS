@@ -242,6 +242,8 @@ export default function BrowseApp({
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchMorphRef = useRef<HTMLDivElement | null>(null)
+  const searchQueryRef = useRef<string>(searchQuery)
   const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
   const togglingMyListIdsRef = useRef<Set<string>>(new Set())
   const myListIdsRef = useRef<string[]>(initialMyList)
@@ -253,6 +255,25 @@ export default function BrowseApp({
   myListIdsRef.current = myList
   favoriteIdsRef.current = favorites
   currentUserRef.current = currentUser
+  searchQueryRef.current = searchQuery
+
+  const handleSearchInputBlur = (e: FocusEvent) => {
+    const next = e.relatedTarget as Node | null
+    if (next && searchMorphRef.current?.contains(next)) return
+    if (typeof window === 'undefined') return
+    window.setTimeout(() => {
+      if (
+        searchMorphRef.current &&
+        document.activeElement &&
+        searchMorphRef.current.contains(document.activeElement)
+      ) {
+        return
+      }
+      if (searchQueryRef.current.trim() === '') {
+        setSearchOpen(false)
+      }
+    }, 80)
+  }
 
   const mergeCatalogExtras = (base: ApiMediaItem[], extras?: ApiMediaItem[]): ApiMediaItem[] => {
     if (!extras || extras.length === 0) return base
@@ -1712,6 +1733,7 @@ export default function BrowseApp({
                   setSearchLimit(30)
                   setSearchQuery((e.target as HTMLInputElement).value)
                 }}
+                onBlur={handleSearchInputBlur}
               />
             </div>
           )}
@@ -1724,7 +1746,7 @@ export default function BrowseApp({
         onFocusCapture={() => setTopbarVisible(true)}
       >
         <nav class="nav-group" aria-label="Primary navigation">
-          <div class={`search-morph${searchOpen ? ' is-open' : ''}`}>
+          <div ref={searchMorphRef} class={`search-morph${searchOpen ? ' is-open' : ''}`}>
             <button
               type="button"
               class="search-morph-btn"
@@ -1762,6 +1784,7 @@ export default function BrowseApp({
                 setSearchLimit(30)
                 setSearchQuery((e.target as HTMLInputElement).value)
               }}
+              onBlur={handleSearchInputBlur}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
                   e.preventDefault()
