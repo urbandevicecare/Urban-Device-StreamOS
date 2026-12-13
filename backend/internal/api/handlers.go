@@ -1782,6 +1782,21 @@ func (s *Server) HandleLiveTVChannels(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+	if rawBatch := strings.TrimSpace(r.URL.Query().Get("channelIds")); rawBatch != "" {
+		ids := strings.Split(rawBatch, ",")
+		rows := iptv.BuildEPGForChannelIDs(r.Context(), s.Pool, ids)
+		if !allowNativeDirect {
+			secret := s.sportsProxySecret()
+			for i := range rows {
+				u := strings.TrimSpace(rows[i].Channel.StreamURL)
+				if strings.HasPrefix(strings.ToLower(u), "http://") {
+					rows[i].Channel.StreamURL = signUserIPTVProxyURL(secret, u)
+				}
+			}
+		}
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "rows": rows})
+		return
+	}
 	if channelID := strings.TrimSpace(r.URL.Query().Get("channelId")); channelID != "" {
 		if strings.HasPrefix(channelID, "iptv_ch_") || strings.HasPrefix(channelID, "viu_ch_") {
 			auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "row": nil})

@@ -737,6 +737,10 @@ export const ApiClient = {
       `/api/v1/livetv/channels?q=${encodeURIComponent(q)}&limit=${limit}&offset=0`,
     ),
   getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
+  getLiveEPGBatch: (channelIds: string[]) =>
+    apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>(
+      `/api/v1/livetv/epg?channelIds=${encodeURIComponent(channelIds.slice(0, 30).join(','))}`,
+    ),
   getChannelEPG: (channelId: string) =>
     apiFetch<{ ok: boolean; row: EpgRowDTO }>(`/api/v1/livetv/epg?channelId=${encodeURIComponent(channelId)}`),
 
@@ -1046,13 +1050,18 @@ export const ApiClient = {
       epgRows?: EpgRowDTO[]
       sourceStatuses?: UserIPTVSourceHealthDTO[]
     }>('/api/v1/user/iptv/playlist'),
-  getUserIPTVEPG: () =>
-    apiFetch<{
+  getUserIPTVEPG: (channelIds?: string[]) => {
+    const qs =
+      channelIds && channelIds.length > 0
+        ? `?channelIds=${encodeURIComponent(channelIds.slice(0, 30).join(','))}`
+        : ''
+    return apiFetch<{
       ok: boolean
       live: PrivateIPTVItemDTO[]
       epgRows?: EpgRowDTO[]
       sourceStatuses?: UserIPTVSourceHealthDTO[]
-    }>('/api/v1/user/iptv/epg'),
+    }>(`/api/v1/user/iptv/epg${qs}`)
+  },
   searchUserIPTV: (q: string, scope: 'all' | 'live' | 'vod' = 'all', format?: string) => {
     const params = new URLSearchParams({ q, scope })
     if (format) params.set('format', format)

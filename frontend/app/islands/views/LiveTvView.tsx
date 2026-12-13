@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
-import { isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
+import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineSlotGeometry, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
+import { isLocalLiveChannel, rankDirectoryChannels, selectEpgChannelsWithPinnedPriority } from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
-import { rankChannelsByPopularityAndTaste, rankProgramsByTaste } from '../../data/personalization'
+import { rankProgramsByTaste } from '../../data/personalization'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
@@ -32,12 +33,14 @@ interface LiveTvViewProps {
   allChannels: ChannelItem[]
   liveChannels?: LiveChannelDTO[]
   liveEpgRows?: EpgRowDTO[]
+  pinnedChannelIds?: string[]
   matchFixtures?: MatchFixtureDTO[]
   guidePrograms: TvGuideProgram[]
   liveAndUpcomingSports: SportGame[]
   recentReplays: SportGame[]
   profile: TasteProfile
   onPlay: (payload: PlayerLaunchPayload) => void
+  onTogglePinChannel?: (channelId: string) => void
   onManageChannels: () => void
   onHoverAmbient: (color: string) => void
 }
@@ -59,7 +62,9 @@ interface LiveSpotlightSlide {
   launch: () => void
 }
 
-const CHANNEL_BATCH_SIZE = 30
+const DIRECTORY_INITIAL_VISIBLE = 10
+const DIRECTORY_MAX_CHANNELS = 30
+const DEFAULT_EPG_CHANNEL_COUNT = 10
 
 const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
   { key: 'all', label: 'ALL CHANNELS' },
@@ -75,22 +80,25 @@ const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
 export default function LiveTvView({
   liveChannels = [],
   liveEpgRows = [],
+  pinnedChannelIds = [],
   matchFixtures = [],
   profile,
   onPlay,
+  onTogglePinChannel,
   onManageChannels,
   onHoverAmbient,
 }: LiveTvViewProps) {
   const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const isTvEnv = isTvEnvironment()
-  const initialChannelBatch = isTvEnv ? 18 : CHANNEL_BATCH_SIZE
   const [activeTab, setActiveTab] = useState<HuluLiveTab>('all')
-  const [visibleCount, setVisibleCount] = useState<number>(initialChannelBatch)
-  const [showAllEpg, setShowAllEpg] = useState<boolean>(false)
+  const [visibleCount, setVisibleCount] = useState<number>(DIRECTORY_INITIAL_VISIBLE)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
   const [highlightedSlide, setHighlightedSlide] = useState<LiveSpotlightSlide | null>(null)
+  const [lazyEpgByChannelId, setLazyEpgByChannelId] = useState<Record<string, EpgRowDTO>>({})
+  const lazyEpgFetchedRef = useRef<Set<string>>(new Set())
   const FIXED_CYCLES = isTvEnv ? 1 : 2
   const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const tvRowRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
   const horizSentinelRef = useRef<HTMLDivElement | null>(null)
   const chWallRef = useRef<HTMLDivElement | null>(null)
@@ -107,7 +115,38 @@ export default function LiveTvView({
   )
   const timeTicks = Array.from({ length: TOTAL_MINS / 30 }, (_, i) => i * 30)
   const currentClockLabel = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  const effectiveChannels: LiveChannelDTO[] = liveChannels
+  const mergedEpgInput = useMemo<EpgRowDTO[]>(() => {
+    const out = new Map<string, EpgRowDTO>()
+    for (const row of liveEpgRows) {
+      if (row?.channel?.id) out.set(row.channel.id, row)
+    }
+    for (const [chId, row] of Object.entries(lazyEpgByChannelId)) {
+      if (!out.has(chId) && row?.channel?.id) {
+        out.set(chId, row)
+      }
+    }
+    return Array.from(out.values())
+  }, [liveEpgRows, lazyEpgByChannelId])
+
+  const effectiveChannels = useMemo<LiveChannelDTO[]>(() => {
+    if (Object.keys(lazyEpgByChannelId).length === 0) return liveChannels
+    return liveChannels.map((ch) => {
+      const lazyRow = lazyEpgByChannelId[ch.id]
+      if (!lazyRow) return ch
+      const lazyCh = lazyRow.channel
+      const activeSlot = (lazyRow.slots ?? []).find((s) => s.isLiveNow) ?? (lazyRow.slots ?? [])[0]
+      return {
+        ...ch,
+        hasLiveEpg: ch.hasLiveEpg || Boolean(lazyCh?.hasLiveEpg || activeSlot),
+        nowPlaying: lazyCh?.nowPlaying || activeSlot?.title || ch.nowPlaying,
+        nowDescription: lazyCh?.nowDescription || activeSlot?.description || ch.nowDescription,
+        nowIcon: lazyCh?.nowIcon || activeSlot?.backdrop || ch.nowIcon,
+        nowEnd: lazyCh?.nowEnd || activeSlot?.endTime || ch.nowEnd,
+        nowProgressPct: lazyCh?.nowProgressPct ?? activeSlot?.progressPct ?? ch.nowProgressPct,
+        nextUp: lazyCh?.nextUp || ch.nextUp,
+      }
+    })
+  }, [liveChannels, lazyEpgByChannelId])
 
   const openStation = (channelId: string, channelName: string, programTitle?: string, backdrop?: string) => {
     const matched = effectiveChannels.find((c) => c.id === channelId)
@@ -127,16 +166,13 @@ export default function LiveTvView({
     })
   }
 
-  // Merge XMLTV EPG schedule rows with popular stations so every flagship channel appears in the guide
+  // Merge XMLTV + lazy-loaded EPG rows with pinned-priority & local-first 10-channel selection
   const combinedGuideRows = useMemo<EpgRowDTO[]>(() => {
     const rowByChId = new Map<string, EpgRowDTO>()
-    for (const row of liveEpgRows) {
+    for (const row of mergedEpgInput) {
       if (row?.channel?.id) rowByChId.set(row.channel.id, row)
     }
-    const merged: EpgRowDTO[] = [...liveEpgRows]
-    const rankedPopular = rankChannelsByPopularityAndTaste(effectiveChannels, profile) as LiveChannelDTO[]
-    for (const ch of rankedPopular) {
-      if (rowByChId.has(ch.id)) continue
+    const buildFallbackRow = (ch: LiveChannelDTO): EpgRowDTO => {
       const syntheticSlot = {
         id: `${ch.id}-live-now`,
         title: ch.nowPlaying || `${ch.name} Live`,
@@ -151,25 +187,33 @@ export default function LiveTvView({
         backdrop: ch.nowIcon || ch.logoUrl || '',
         ambient: 'rgba(28, 231, 131, 0.22)',
       }
-      const nextRow: EpgRowDTO = { channel: ch, slots: [syntheticSlot] }
-      rowByChId.set(ch.id, nextRow)
-      merged.push(nextRow)
-      if (merged.length >= 60) break
+      return { channel: ch, slots: [syntheticSlot] }
     }
-    return merged
-  }, [liveEpgRows, effectiveChannels, profile, windowStartMs])
 
-  const epgRows = combinedGuideRows.filter((row) => {
-    const ch = row.channel
-    const slots = row.slots ?? []
-    if (activeTab === 'all') return true
-    if (activeTab === 'recent') {
-      return Boolean(ch?.popular || profile.topChannels.includes(ch?.id ?? '') || slots.some((s) => s.isLiveNow))
-    }
-    const chCat = (ch?.category ?? '').toLowerCase()
-    if (chCat === activeTab.toLowerCase()) return true
-    return slots.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase()))
-  })
+    const filteredCandidates = effectiveChannels.filter((ch) => {
+      if (activeTab === 'all') return true
+      if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id) || pinnedChannelIds.includes(ch.id))
+      if ((ch.category ?? '').toLowerCase() === activeTab.toLowerCase()) return true
+      const existing = rowByChId.get(ch.id)
+      return Boolean(existing?.slots?.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase())))
+    })
+
+    const selected = selectEpgChannelsWithPinnedPriority(
+      filteredCandidates,
+      pinnedChannelIds,
+      profile.topChannels,
+      DEFAULT_EPG_CHANNEL_COUNT,
+    )
+    return selected.map((ch) => {
+      const existing = rowByChId.get(ch.id)
+      if (existing && existing.slots && existing.slots.length > 0) {
+        return { ...existing, channel: { ...existing.channel, ...ch } }
+      }
+      return buildFallbackRow(ch)
+    })
+  }, [mergedEpgInput, effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels, windowStartMs])
+
+  const epgRows = combinedGuideRows
 
   const sportsHeroFallback = activeFixtures[0]?.coverUrl || '/static/football-poster.jpg'
 
@@ -320,40 +364,90 @@ export default function LiveTvView({
     })
     .slice(0, isTvEnv ? 16 : 60)
 
-  const orderedChannels = rankChannelsByPopularityAndTaste(effectiveChannels, profile).filter((ch) => {
-    if (activeTab === 'all') return true
-    if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id))
-    return (ch.category ?? '').toLowerCase() === activeTab.toLowerCase()
-  }) as LiveChannelDTO[]
+  const directoryPool = useMemo(() => {
+    const filtered = effectiveChannels.filter((ch) => {
+      if (activeTab === 'all') return true
+      if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id) || pinnedChannelIds.includes(ch.id))
+      return (ch.category ?? '').toLowerCase() === activeTab.toLowerCase()
+    })
+    return rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+  }, [effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels])
 
-  const visibleEpgRows = isTvEnv && !showAllEpg ? epgRows.slice(0, 12) : epgRows.slice(0, showAllEpg ? epgRows.length : 30)
-  const visibleChannels = orderedChannels.slice(0, visibleCount)
-  const hasMoreChannels = visibleCount < orderedChannels.length
+  const visibleEpgRows = epgRows
+  const visibleChannels = directoryPool.slice(0, Math.min(visibleCount, DIRECTORY_MAX_CHANNELS))
+  const hasMoreChannels = visibleChannels.length < directoryPool.length
 
   useEffect(() => {
-    setVisibleCount(initialChannelBatch)
-  }, [activeTab, initialChannelBatch])
+    setVisibleCount(DIRECTORY_INITIAL_VISIBLE)
+  }, [activeTab])
+
+  // Lazy-fetch live EPG slots for any visible or scrolled-in directory channels (batches 1..10, 11..20, 21..30)
+  useEffect(() => {
+    const existingIds = new Set(mergedEpgInput.map((r) => r.channel?.id).filter(Boolean))
+    const missing = visibleChannels
+      .map((ch) => ch.id)
+      .filter((id) => id && !existingIds.has(id) && !lazyEpgFetchedRef.current.has(id))
+    if (missing.length === 0) return
+
+    missing.forEach((id) => lazyEpgFetchedRef.current.add(id))
+    const privateIds = missing.filter((id) => id.startsWith('iptv_ch_') || id.startsWith('viu_ch_'))
+    const publicIds = missing.filter((id) => !id.startsWith('iptv_ch_') && !id.startsWith('viu_ch_'))
+
+    let cancelled = false
+    const mergeRows = (rows: EpgRowDTO[]) => {
+      if (cancelled || !Array.isArray(rows) || rows.length === 0) return
+      setLazyEpgByChannelId((prev) => {
+        const next = { ...prev }
+        for (const r of rows) {
+          if (r?.channel?.id) next[r.channel.id] = r
+        }
+        return next
+      })
+    }
+
+    if (publicIds.length > 0) {
+      void ApiClient.getLiveEPGBatch(publicIds)
+        .then((res) => {
+          if (res?.ok && Array.isArray(res.rows)) mergeRows(res.rows)
+        })
+        .catch(() => {})
+    }
+    if (privateIds.length > 0) {
+      void ApiClient.getUserIPTVEPG(privateIds)
+        .then((res) => {
+          if (res?.ok && Array.isArray(res.epgRows)) mergeRows(res.epgRows)
+        })
+        .catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+    }
+  }, [visibleChannels, mergedEpgInput])
+
+  const revealMoreDirectoryChannels = () => {
+    setVisibleCount((prev) => {
+      const next = Math.min(prev + DIRECTORY_INITIAL_VISIBLE, directoryPool.length, DIRECTORY_MAX_CHANNELS)
+      return next > prev ? next : prev
+    })
+  }
 
   useEffect(() => {
     const sentinel = sentinelRef.current
-    const chRoot = chWallRef.current
-    if (FIXED_CYCLES <= 1 || !sentinel || !chRoot || typeof IntersectionObserver === 'undefined') return
+    const chRoot = isTvEnv ? tvRowRef.current : chWallRef.current
+    if (!hasMoreChannels || !sentinel || !chRoot || typeof IntersectionObserver === 'undefined') return
 
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          if (hasMoreChannels) {
-            setVisibleCount((prev) => Math.min(prev + 12, orderedChannels.length))
-          } else if (chRoot.scrollWidth > chRoot.clientWidth * 1.2) {
-            chRoot.scrollLeft = Math.max(0, chRoot.scrollLeft - chRoot.scrollWidth / FIXED_CYCLES)
-          }
+          revealMoreDirectoryChannels()
         }
       },
       { root: chRoot, rootMargin: '0px 180px 0px 0px' },
     )
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [FIXED_CYCLES, hasMoreChannels, orderedChannels.length])
+  }, [isTvEnv, hasMoreChannels, directoryPool.length])
 
   const updateFlipDirection = (key: string, el: HTMLElement) => {
     if (isTvEnv) return
@@ -653,13 +747,6 @@ export default function LiveTvView({
               </div>
             </div>
           )}
-          {epgRows.length > visibleEpgRows.length && (
-            <div class="grid-load-more-wrap">
-              <button type="button" class="btn-secondary" onClick={() => setShowAllEpg(true)}>
-                Show All Guide Channels ({epgRows.length - visibleEpgRows.length} more)
-              </button>
-            </div>
-          )}
         </div>
       </section>
 
@@ -816,31 +903,81 @@ export default function LiveTvView({
         </section>
       )}
 
-      {/* 5. Popular Channel Directory Wall (De-duplicated & Popular-First) */}
+      {/* 5. All Channels Row (10 Visible Initially, Scrollable & Lazy-Loaded with EPG up to 30) */}
       <section class="content-section">
         <div class="section-header">
           <div>
-            <div class="eyebrow-tag">POPULAR CHANNELS • REDUNDANT CLONES FILTERED ({orderedChannels.length} ONLINE)</div>
-            <h2 class="section-title">Channel Directory</h2>
+            <div class="eyebrow-tag">
+              FAVOURITES &amp; LOCAL PRIORITY • SHOWING {visibleChannels.length} OF {directoryPool.length}
+              {hasMoreChannels ? ' (SCROLL RIGHT FOR MORE)' : ''}
+            </div>
+            <h2 class="section-title">All Channels</h2>
           </div>
+          {directoryPool.length > DIRECTORY_INITIAL_VISIBLE && !isTvEnv && (
+            <div class="epg-scroll-controls">
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Scroll channels left"
+                onClick={() => chWallRef.current?.scrollBy({ left: -480, behavior: tvScrollBehavior() })}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m15 18-6-6 6-6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                class="genre-cycle-btn"
+                aria-label="Scroll channels right"
+                onClick={() => {
+                  if (hasMoreChannels) revealMoreDirectoryChannels()
+                  window.requestAnimationFrame(() => chWallRef.current?.scrollBy({ left: 480, behavior: tvScrollBehavior() }))
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m9 18 6-6-6-6" />
+                </svg>
+              </button>
+            </div>
+          )}
         </div>
 
         <div class="row-carousel">
           {isTvEnv ? (
-            <>
-              <div class="channels-row">
-                {visibleChannels.map((ch) => (
+            <div
+              ref={tvRowRef}
+              class="channels-row"
+              onScroll={(e) => {
+                const el = e.currentTarget as HTMLDivElement
+                if (hasMoreChannels && el.scrollLeft + el.clientWidth >= el.scrollWidth - 180) {
+                  revealMoreDirectoryChannels()
+                }
+              }}
+            >
+              {visibleChannels.map((ch) => {
+                const isPinned = pinnedChannelIds.includes(ch.id)
+                return (
                   <button
                     key={`ch-tv-${ch.id}`}
                     type="button"
                     tabIndex={0}
                     class="channel-tile"
-                    onFocus={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
+                    onFocus={(e) => {
+                      highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                      if (hasMoreChannels) {
+                        const idx = visibleChannels.findIndex((x) => x.id === ch.id)
+                        if (idx >= visibleChannels.length - 3) {
+                          revealMoreDirectoryChannels()
+                        }
+                      }
+                      void e
+                    }}
                     onMouseEnter={() => highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))}
                     onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                   >
                     <div class="channel-box">
                       <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                      {isPinned && <span class="channel-pin-badge" aria-label="Pinned channel">★</span>}
                       {ch.logoUrl ? (
                         <img
                           src={sanitizeImageUrl(ch.logoUrl)}
@@ -859,87 +996,106 @@ export default function LiveTvView({
                     </div>
                     <div class="ch-name">{ch.name}</div>
                   </button>
-                ))}
-              </div>
-              {hasMoreChannels && (
-                <div class="grid-load-more-wrap">
-                  <button type="button" class="btn-secondary" onClick={() => setVisibleCount((c) => c + 18)}>
-                    Load More Channels ({orderedChannels.length - visibleChannels.length} remaining)
-                  </button>
-                </div>
-              )}
-            </>
+                )
+              })}
+              {hasMoreChannels && <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />}
+            </div>
           ) : (
-            <div ref={chWallRef} class="channel-wall-track">
-              {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) =>
-                visibleChannels.map((ch) => {
-                  const tileKey = `ch-${cycleIdx}-${ch.id}`
-                  const isFlipped = flipLeftKey === tileKey
-                  return (
-                    <div
-                      key={tileKey}
-                      class={`channel-tile-slot${isFlipped ? ' flip-left' : ''}`}
-                      onMouseEnter={(e) => {
-                        updateFlipDirection(tileKey, e.currentTarget as HTMLElement)
-                        highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
-                      }}
-                      onMouseLeave={() => {
-                        setFlipLeftKey((curr) => (curr === tileKey ? null : curr))
-                        heroSpotlight.resume()
-                      }}
-                    >
+            <div
+              ref={chWallRef}
+              class="channel-wall-track"
+              onScroll={(e) => {
+                const el = e.currentTarget as HTMLDivElement
+                if (hasMoreChannels && el.scrollLeft + el.clientWidth >= el.scrollWidth - 180) {
+                  revealMoreDirectoryChannels()
+                }
+              }}
+            >
+              {visibleChannels.map((ch) => {
+                const tileKey = `ch-${ch.id}`
+                const isFlipped = flipLeftKey === tileKey
+                const isPinned = pinnedChannelIds.includes(ch.id)
+                const isLocal = isLocalLiveChannel(ch)
+                return (
+                  <div
+                    key={tileKey}
+                    class={`channel-tile-slot${isFlipped ? ' flip-left' : ''}`}
+                    onMouseEnter={(e) => {
+                      updateFlipDirection(tileKey, e.currentTarget as HTMLElement)
+                      highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                    }}
+                    onMouseLeave={() => {
+                      setFlipLeftKey((curr) => (curr === tileKey ? null : curr))
+                      heroSpotlight.resume()
+                    }}
+                  >
+                    {onTogglePinChannel && (
                       <button
                         type="button"
-                        tabIndex={0}
-                        class="channel-tile-expandable interactive-card"
-                        onFocus={(e) => {
-                          updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))
-                          highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                        tabIndex={-1}
+                        class={`channel-pin-btn${isPinned ? ' is-pinned' : ''}`}
+                        title={isPinned ? `Unfavourite ${ch.name}` : `Favourite ${ch.name} (adds to EPG)`}
+                        aria-label={isPinned ? `Unfavourite ${ch.name}` : `Favourite ${ch.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onTogglePinChannel(ch.id)
                         }}
-                        onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
-                        onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
                       >
-                        <div class="channel-tile-face">
-                          <div class="channel-box">
-                            <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
-                            {ch.logoUrl ? (
-                              <img
-                                src={sanitizeImageUrl(ch.logoUrl)}
-                                alt={ch.name}
-                                class="ch-logo-img"
-                                loading="lazy"
-                                decoding="async"
-                                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                                onError={(e: Event) => {
-                                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                                }}
-                              />
-                            ) : (
-                              <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
-                            )}
-                          </div>
-                        </div>
-                        <div class="channel-expand-drawer">
-                          <div class="channel-expand-top">
-                            <span class="channel-expand-title">{ch.name}</span>
-                            {ch.number && <span class="channel-expand-num">CH {ch.number}</span>}
-                          </div>
-                          <div class="channel-expand-now">
-                            {ch.nowPlaying ? `Now: ${ch.nowPlaying}` : 'Live Broadcast'}
-                          </div>
-                          {ch.nextUp && <div class="channel-expand-next">Next: {ch.nextUp}</div>}
-                          <div class="channel-expand-meta">
-                            {ch.popular && <span class="popular-tag">POPULAR</span>}
-                            {profile.topChannels.includes(ch.id) && <span class="taste-tag">FREQUENT</span>}
-                            {ch.category && <span class="channel-cat-badge">{ch.category}</span>}
-                          </div>
-                        </div>
+                        {isPinned ? '★' : '☆'}
                       </button>
-                    </div>
-                  )
-                }),
-              )}
-              <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />
+                    )}
+                    <button
+                      type="button"
+                      tabIndex={0}
+                      class="channel-tile-expandable interactive-card"
+                      onFocus={(e) => {
+                        updateFlipDirection(tileKey, (e.currentTarget as HTMLElement).parentElement ?? (e.currentTarget as HTMLElement))
+                        highlightStation(buildChannelSpotlightSlide(ch, findPrimarySlotForChannel(ch.id)))
+                      }}
+                      onBlur={() => setFlipLeftKey((curr) => (curr === tileKey ? null : curr))}
+                      onClick={() => openStation(ch.id, ch.name, ch.nowPlaying, ch.nowIcon || ch.logoUrl)}
+                    >
+                      <div class="channel-tile-face">
+                        <div class="channel-box">
+                          <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                          {ch.logoUrl ? (
+                            <img
+                              src={sanitizeImageUrl(ch.logoUrl)}
+                              alt={ch.name}
+                              class="ch-logo-img"
+                              loading="lazy"
+                              decoding="async"
+                              onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                              onError={(e: Event) => {
+                                ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                              }}
+                            />
+                          ) : (
+                            <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                          )}
+                        </div>
+                      </div>
+                      <div class="channel-expand-drawer">
+                        <div class="channel-expand-top">
+                          <span class="channel-expand-title">{ch.name}</span>
+                          {ch.number && <span class="channel-expand-num">CH {ch.number}</span>}
+                        </div>
+                        <div class="channel-expand-now">
+                          {ch.nowPlaying ? `Now: ${ch.nowPlaying}` : 'Live Broadcast'}
+                        </div>
+                        {ch.nextUp && <div class="channel-expand-next">Next: {ch.nextUp}</div>}
+                        <div class="channel-expand-meta">
+                          {isPinned && <span class="popular-tag">FAVOURITE</span>}
+                          {isLocal && <span class="taste-tag">LOCAL</span>}
+                          {!isPinned && ch.popular && <span class="popular-tag">POPULAR</span>}
+                          {ch.category && <span class="channel-cat-badge">{ch.category}</span>}
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                )
+              })}
+              {hasMoreChannels && <div ref={sentinelRef} class="horiz-sentinel" aria-hidden="true" />}
             </div>
           )}
         </div>

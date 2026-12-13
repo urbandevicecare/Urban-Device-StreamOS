@@ -616,3 +616,11 @@ func TestPrivateChannelEPGRolloverUpdatesProgramIconAndNextUp(t *testing.T) {
 		t.Fatalf("expected rolled EPG row live slot = Show B, got %+v", rolledRows[0].Slots)
 	}
 }
+
+func TestScorePrivateChannelPrioritizesLocalStations(t *testing.T) {
+	localScore := ScorePrivateChannel("Citizen TV Kenya HD", "Entertainment", "Live News")
+	genericScore := ScorePrivateChannel("Random Overseas Feed 42", "Entertainment", "Live News")
+	if localScore <= genericScore {
+		t.Fatalf("expected local channel score (%d) > generic channel score (%d)", localScore, genericScore)
+	}
+}

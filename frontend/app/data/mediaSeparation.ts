@@ -528,3 +528,83 @@ export function selectPinnedHomeChannels<T extends { id: string }>(
   }
   return pinned
 }
+
+export interface LiveChannelLike {
+  id: string
+  name?: string
+  category?: string
+  popular?: boolean
+  active?: boolean
+  hasLiveEpg?: boolean
+  popularityScore?: number
+  nowPlaying?: string
+}
+
+const LOCAL_CHANNEL_RE =
+  /(?:^|\b)(?:ke|ken|kenya|kenyan|za|sa|south\s*africa|ea|af|africa|african|ug|tz|swahili|citizen\s*tv|ntv|ktn|k24|tv47|kbc|inooro|ramogi|kameme|kass|weru|maisha\s*magic|pearl\s*magic|mzansi|sabc|e\.?tv|africa\s*magic|supersport|azam|tbc|nbs|ubc|bukedde|trace\s*africa|channel\s*o)(?:\b|[:|\-┃])/i
+
+/**
+ * Returns true for Kenyan, East African, South African, and pan-African local channels.
+ */
+export function isLocalLiveChannel(ch: Pick<LiveChannelLike, 'name' | 'category' | 'nowPlaying'>): boolean {
+  const combined = `${ch.name ?? ''} ${ch.category ?? ''}`.trim()
+  return LOCAL_CHANNEL_RE.test(combined)
+}
+
+/**
+ * Computes popularity ranking score for Live TV channels, prioritizing local channels first.
+ */
+export function scorePopularLiveChannel(ch: LiveChannelLike, topChannels: readonly string[] = []): number {
+  const watchedIdx = topChannels.indexOf(ch.id)
+  const localBonus = isLocalLiveChannel(ch) ? 200 : 0
+  const watchedBonus = watchedIdx !== -1 ? 120 - watchedIdx : 0
+  const popScore = typeof ch.popularityScore === 'number' && ch.popularityScore > 0
+    ? ch.popularityScore
+    : ch.popular
+      ? 75
+      : 40
+  const liveBonus = ch.hasLiveEpg || (ch.nowPlaying ?? '').trim() ? 25 : 0
+  const activeBonus = ch.active !== false ? 5 : 0
+  return localBonus + watchedBonus + popScore + liveBonus + activeBonus
+}
+
+/**
+ * Ranks Live TV directory channels with pinned/favourited channels first, followed by local then popular stations.
+ */
+export function rankDirectoryChannels<T extends LiveChannelLike>(
+  channels: readonly T[],
+  pinnedChannelIds: readonly string[],
+  topChannels: readonly string[] = [],
+): T[] {
+  const pinned = selectPinnedHomeChannels(channels, pinnedChannelIds)
+  const pinnedSet = new Set(pinned.map((c) => c.id))
+  const rest = channels
+    .filter((c) => c?.id && !pinnedSet.has(c.id))
+    .sort((a, b) => scorePopularLiveChannel(b, topChannels) - scorePopularLiveChannel(a, topChannels))
+  return [...pinned, ...rest]
+}
+
+/**
+ * Selects Live TV EPG guide channels:
+ * - If nothing is pinned/favourited, picks up to 10 popular channels prioritizing local stations first.
+ * - For each pinned/favourited channel, places it first and replaces a default channel 1-for-1.
+ */
+export function selectEpgChannelsWithPinnedPriority<T extends LiveChannelLike>(
+  channels: readonly T[],
+  pinnedChannelIds: readonly string[],
+  topChannels: readonly string[] = [],
+  limit = 10,
+): T[] {
+  if (channels.length === 0 || limit <= 0) return []
+  const pinned = selectPinnedHomeChannels(channels, pinnedChannelIds)
+  const pinnedSet = new Set(pinned.map((c) => c.id))
+  const defaults = channels
+    .filter((c) => c?.id && !pinnedSet.has(c.id))
+    .sort((a, b) => scorePopularLiveChannel(b, topChannels) - scorePopularLiveChannel(a, topChannels))
+
+  if (pinned.length === 0) {
+    return defaults.slice(0, limit)
+  }
+  const remainingDefaultSlots = Math.max(0, limit - pinned.length)
+  return [...pinned, ...defaults.slice(0, remainingDefaultSlots)]
+}

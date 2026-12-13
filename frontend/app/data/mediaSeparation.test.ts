@@ -4,8 +4,11 @@ import type { TitleItem } from './catalog.ts'
 import {
   deduplicateCatalogItems,
   interleaveAllSources,
+  isLocalLiveChannel,
   normalizeCatalogTitle,
+  rankDirectoryChannels,
   selectAfricanItemsForHome,
+  selectEpgChannelsWithPinnedPriority,
   selectNetflixTopRatedForHome,
   selectPinnedHomeChannels,
   selectPopularConnectedForHome,
@@ -321,5 +324,47 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       selected.map((c) => c.id),
       tenPinned,
     )
+  })
+
+  it('selects 10 local-first popular EPG channels by default and replaces defaults 1-for-1 when favourited', () => {
+    const pool = [
+      { id: 'us_1', name: 'CNN International', category: 'News', popular: true, popularityScore: 95 },
+      { id: 'uk_1', name: 'BBC World News', category: 'News', popular: true, popularityScore: 92 },
+      { id: 'ke_1', name: 'Citizen TV Kenya', category: 'Entertainment', popular: true, popularityScore: 80 },
+      { id: 'ke_2', name: 'NTV Kenya', category: 'News', popular: true, popularityScore: 78 },
+      { id: 'za_1', name: 'SuperSport PSL', category: 'Sports', popular: true, popularityScore: 90 },
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        id: `global_${idx + 1}`,
+        name: `Global Channel ${idx + 1}`,
+        category: 'Entertainment',
+        popular: true,
+        popularityScore: 85 - idx,
+      })),
+    ]
+
+    assert.equal(isLocalLiveChannel(pool[2]), true)
+    assert.equal(isLocalLiveChannel(pool[0]), false)
+
+    // 0 pinned -> 10 channels, local channels prioritized first
+    const defaultEpg = selectEpgChannelsWithPinnedPriority(pool, [], [], 10)
+    assert.equal(defaultEpg.length, 10)
+    assert.deepEqual(
+      defaultEpg.slice(0, 3).map((c) => c.id),
+      ['za_1', 'ke_1', 'ke_2'],
+    )
+
+    // 2 pinned global channels -> replace 2 defaults first while keeping 10 total
+    const twoPinned = selectEpgChannelsWithPinnedPriority(pool, ['global_8', 'us_1'], [], 10)
+    assert.equal(twoPinned.length, 10)
+    assert.deepEqual(
+      twoPinned.slice(0, 4).map((c) => c.id),
+      ['global_8', 'us_1', 'za_1', 'ke_1'],
+    )
+    assert.equal(twoPinned.filter((c) => c.id === 'us_1').length, 1)
+
+    // All Channels directory ranks pinned first, then local, then popular (supports 10..30 slicing)
+    const dirRanked = rankDirectoryChannels(pool, ['global_8'])
+    assert.equal(dirRanked[0].id, 'global_8')
+    assert.equal(dirRanked[1].id, 'za_1')
   })
 })

@@ -423,6 +423,42 @@ func BuildChannelEPG(ctx context.Context, pool *pgxpool.Pool, channelID string) 
 	return &row, nil
 }
 
+// BuildEPGForChannelIDs builds live EPG rows on demand for a batch of up to 30 lazy-loaded channels.
+func BuildEPGForChannelIDs(ctx context.Context, pool *pgxpool.Pool, channelIDs []string) []EPGRowDTO {
+	if pool == nil || len(channelIDs) == 0 {
+		return []EPGRowDTO{}
+	}
+	byID := make(map[string]LiveChannelDTO)
+	if channels, err := ListChannels(ctx, pool, "", "", 150, 0); err == nil {
+		for _, ch := range channels {
+			byID[ch.ID] = ch
+		}
+	}
+	now := time.Now().UTC()
+	out := make([]EPGRowDTO, 0, min(len(channelIDs), 30))
+	seen := make(map[string]bool, len(channelIDs))
+	for _, rawID := range channelIDs {
+		id := strings.TrimSpace(rawID)
+		if id == "" || seen[id] || strings.HasPrefix(id, "iptv_ch_") || strings.HasPrefix(id, "viu_ch_") {
+			continue
+		}
+		seen[id] = true
+		if ch, ok := byID[id]; ok {
+			slots := queryRealEPGSlots(ctx, pool, ch, now)
+			if slots == nil {
+				slots = []EPGSlotDTO{}
+			}
+			out = append(out, EPGRowDTO{Channel: ch, Slots: slots})
+		} else if row, err := BuildChannelEPG(ctx, pool, id); err == nil && row != nil {
+			out = append(out, *row)
+		}
+		if len(out) >= 30 {
+			break
+		}
+	}
+	return out
+}
+
 // ListAllChannelsForAdmin returns all live_channels rows (online, offline, and admin-disabled) for the admin tracker.
 func ListAllChannelsForAdmin(ctx context.Context, pool *pgxpool.Pool) ([]AdminChannelDTO, error) {
 	rows, err := pool.Query(ctx, `

@@ -322,7 +322,7 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
     const r = el.getBoundingClientRect()
     const rowTrackId = getContainerTag(
       el,
-      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group',
+      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row',
       'track',
       trackMap,
     )
@@ -393,8 +393,8 @@ export function computeHorizontalCenterScrollLeft(
 }
 
 export function scrollFocusedTargetIntoView(target: HTMLElement): void {
-  // 1. Horizontal scroll within row carousel, home guide strip, EPG timeline, or genre pill strip
-  const hTrack = target.closest('.row-track, .epg-timeline-scroll, .home-guide-strip, .filter-pill') as HTMLElement | null
+  // 1. Horizontal scroll within row carousel, home guide strip, EPG timeline, channel directory, or genre pill strip
+  const hTrack = target.closest('.row-track, .epg-timeline-scroll, .home-guide-strip, .channels-row, .filter-pill') as HTMLElement | null
   if (hTrack && hTrack.scrollWidth > hTrack.clientWidth) {
     const tr = hTrack.getBoundingClientRect()
     const er = target.getBoundingClientRect()

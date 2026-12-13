@@ -3001,16 +3001,16 @@ input:focus-visible,
   text-overflow: ellipsis;
 }
 
-/* Channel Directory (3-Row Montage Wall, Horizontal Scroll Only, Even Spacing) */
+/* All Channels Row (Single Horizontal Row: 10 Channels Visible, Scrollable & Lazy-Loaded up to 30) */
 .channel-wall-track {
-  display: grid;
-  grid-template-rows: repeat(3, 116px);
-  grid-auto-flow: column;
-  grid-auto-columns: 106px;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
   gap: 14px;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 18px 14px 22px 14px;
+  max-width: min(100%, 1214px);
+  padding: 18px 14px 32px 14px;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
 }
@@ -3023,6 +3023,49 @@ input:focus-visible,
   position: relative;
   width: 106px;
   height: 116px;
+  flex-shrink: 0;
+}
+
+.channel-pin-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 28;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(9, 10, 13, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.channel-tile-slot:hover .channel-pin-btn,
+.channel-pin-btn.is-pinned {
+  opacity: 1;
+}
+
+.channel-pin-btn.is-pinned {
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.45);
+  background: rgba(9, 10, 13, 0.72);
+}
+
+.channel-pin-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  font-size: 11px;
+  color: #facc15;
+  z-index: 2;
 }
 
 .channel-tile-expandable {
@@ -4765,7 +4808,8 @@ html.tv-mode .channel-expand-drawer,
 html.tv-mode .section-header .tv-filter-select,
 html.tv-mode .tv-filter-controls,
 html.tv-mode .cw-remove-btn,
-html.tv-mode .channel-remove-btn {
+html.tv-mode .channel-remove-btn,
+html.tv-mode .channel-pin-btn {
   display: none !important;
 }
 

@@ -38,6 +38,7 @@ import {
   isAfricanSpotlightItem,
   matchesGenreKeywords,
   normalizeCatalogTitle,
+  rankDirectoryChannels,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectPinnedHomeChannels,
@@ -2691,12 +2692,14 @@ export default function BrowseApp({
             allChannels={allLiveChannels}
             liveChannels={mergedLiveChannels}
             liveEpgRows={effectiveEpgRows}
+            pinnedChannelIds={pinnedChannelIds}
             matchFixtures={matchFixtures}
             guidePrograms={[]}
             liveAndUpcomingSports={[]}
             recentReplays={[]}
             profile={tasteProfile}
             onPlay={(payload) => openPlayer(payload)}
+            onTogglePinChannel={togglePinChannel}
             onManageChannels={() => channelDialogRef.current?.showModal()}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
           />
@@ -2841,21 +2844,23 @@ export default function BrowseApp({
             </button>
           </div>
           <div class="channel-picker-list">
-            {mergedLiveChannels.map((ch) => {
-              const pinned = pinnedChannelIds.includes(ch.id)
-              return (
-                <div key={ch.id} class="channel-picker-item">
-                  <span>{ch.name}</span>
-                  <button
-                    type="button"
-                    class={`channel-toggle-btn${pinned ? ' active' : ''}`}
-                    onClick={() => togglePinChannel(ch.id)}
-                  >
-                    {pinned ? 'Pinned' : 'Pin'}
-                  </button>
-                </div>
-              )
-            })}
+            {rankDirectoryChannels(mergedLiveChannels, pinnedChannelIds, tasteProfile.topChannels)
+              .slice(0, 120)
+              .map((ch) => {
+                const pinned = pinnedChannelIds.includes(ch.id)
+                return (
+                  <div key={ch.id} class="channel-picker-item">
+                    <span>{ch.name}</span>
+                    <button
+                      type="button"
+                      class={`channel-toggle-btn${pinned ? ' active' : ''}`}
+                      onClick={() => togglePinChannel(ch.id)}
+                    >
+                      {pinned ? 'Pinned' : 'Pin'}
+                    </button>
+                  </div>
+                )
+              })}
           </div>
         </div>
       </dialog>

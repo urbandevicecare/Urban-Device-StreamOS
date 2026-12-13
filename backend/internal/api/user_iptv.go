@@ -196,6 +196,11 @@ func ScorePrivateChannel(name, category, nowPlaying string) int {
 		score += 15
 	}
 	popularKeywords := []string{
+		// Local East & South African networks prioritized first for local channel discovery
+		"citizen tv", "ntv", "ktn", "k24", "tv47", "kbc", "inooro", "ramogi", "kameme",
+		"maisha magic", "pearl magic", "mzansi", "sabc", "etv", "e.tv", "africa magic",
+		"azam", "tbc", "trace africa", "channel o", "kenya", "south africa",
+		// Popular global sports & broadcast networks
 		"sky sports", "tnt sports", "bt sport", "bein", "supersport", "premier sports", "optus sport",
 		"espn", "dazn", "fox sports", "nbc", "usa network", "peacock", "eurosport", "tsn",
 		"bbc one", "bbc two", "itv", "channel 4", "sky news", "sky cinema", "cnn", "hbo",
@@ -2231,10 +2236,29 @@ func (s *Server) HandleGetUserIPTVEPG(w http.ResponseWriter, r *http.Request) {
 	}
 	allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
 	payload, _ := s.getConsolidatedUserIPTVCached(r.Context(), claims.UserID, allowNativeDirect, r.URL.Query().Get("refresh") == "1")
+	live := payload.Live
+	epgRows := payload.EpgRows
+	if rawBatch := strings.TrimSpace(r.URL.Query().Get("channelIds")); rawBatch != "" {
+		wanted := make(map[string]bool, 32)
+		for _, id := range strings.Split(rawBatch, ",") {
+			if trimmed := strings.TrimSpace(id); trimmed != "" {
+				wanted[trimmed] = true
+			}
+		}
+		if len(wanted) > 0 {
+			filtered := make([]PrivateIPTVItemDTO, 0, len(wanted))
+			for _, ch := range live {
+				if wanted[ch.ID] {
+					filtered = append(filtered, ch)
+				}
+			}
+			live, epgRows = s.enrichPrivateChannelsWithEPG(r.Context(), filtered, false)
+		}
+	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
 		"ok":             true,
-		"live":           payload.Live,
-		"epgRows":        payload.EpgRows,
+		"live":           live,
+		"epgRows":        epgRows,
 		"sourceStatuses": payload.SourceStatuses,
 	})
 }
