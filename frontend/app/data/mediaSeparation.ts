@@ -32,8 +32,49 @@ export function normalizeCatalogTitle(title = ''): string {
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\b(?:19\d{2}|20\d{2})\s*$/g, '')
+    .replace(/^the\s+(?=\S)/i, '')
+    .trim()
     .replace(/[^a-z0-9]+/g, '')
   return s
+}
+
+export interface SearchablePrivateVodCandidate {
+  id: string
+  name: string
+  format?: string
+}
+
+/**
+ * Picks the best matching playable private VOD item for a Trakt/TMDB discovery title
+ * (handles punctuation and leading "The " differences while rejecting unrelated hits).
+ */
+export function findBestPlayableSearchMatch<T extends SearchablePrivateVodCandidate>(
+  targetTitle: string,
+  targetFormat: string | undefined,
+  candidates: readonly T[],
+): T | undefined {
+  const targetNorm = normalizeCatalogTitle(targetTitle)
+  if (!targetNorm || candidates.length === 0) return undefined
+  const wantFmt = (targetFormat ?? '').toLowerCase().trim()
+  const ranked = candidates
+    .map((cand) => {
+      const candNorm = normalizeCatalogTitle(cand.name)
+      if (!candNorm) return null
+      const exactMatch = candNorm === targetNorm
+      const looseMatch =
+        !exactMatch &&
+        targetNorm.length >= 4 &&
+        (candNorm.startsWith(targetNorm) || targetNorm.startsWith(candNorm)) &&
+        Math.min(candNorm.length, targetNorm.length) / Math.max(candNorm.length, targetNorm.length) >= 0.72
+      if (!exactMatch && !looseMatch) return null
+      const candFmt = (cand.format ?? '').toLowerCase().trim()
+      const fmtScore = wantFmt && candFmt === wantFmt ? 10 : 0
+      const matchScore = exactMatch ? 100 : 50
+      return { cand, score: matchScore + fmtScore }
+    })
+    .filter((x): x is { cand: T; score: number } => x !== null)
+    .sort((a, b) => b.score - a.score)
+  return ranked[0]?.cand
 }
 
 export function cleanDisplayTitle(title = ''): string {

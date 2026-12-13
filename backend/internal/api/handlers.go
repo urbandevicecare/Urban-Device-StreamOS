@@ -1216,6 +1216,8 @@ func (s *Server) loadUserLists(ctx context.Context, userID string, includeItems 
 						}
 						if matched := findPrivateItemByID(allVod, id); matched != nil {
 							items = append(items, privateItemToMediaDTO(*matched))
+						} else if cached := s.loadCachedUserIPTVItem(ctx, userID, id); cached != nil {
+							items = append(items, privateItemToMediaDTO(*cached))
 						}
 					}
 				}

@@ -456,3 +456,73 @@ func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
 		t.Fatalf("expected both series and movie top-rated Netflix items, got %d", topRatedFound)
 	}
 }
+
+func TestResolveTitleGuardRejectsUnrelatedMismatches(t *testing.T) {
+	if !IsSyntheticPlaceholderTitle("Viu Series #38379") || !IsSyntheticPlaceholderTitle("SkyCast Movie #99") {
+		t.Fatalf("expected synthetic placeholder titles to be detected")
+	}
+	if IsSyntheticPlaceholderTitle("The Polygamist") {
+		t.Fatalf("did not expect real title to be treated as placeholder")
+	}
+	if !TitlesCloselyMatch("The Polygamist", "Polygamist") {
+		t.Fatalf("expected loose 'The' match to succeed")
+	}
+	if TitlesCloselyMatch("Viu Series #38379", "From Pole to Pole") {
+		t.Fatalf("expected synthetic placeholder not to match unrelated show")
+	}
+	if TitlesCloselyMatch("Love", "Love Is Blind") {
+		t.Fatalf("expected single-word title not to blindly match multi-word show")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/search/show"):
+			q := r.URL.Query().Get("query")
+			if strings.Contains(strings.ToLower(q), "polygamist") {
+				_, _ = w.Write([]byte(`[{"show":{"title":"Polygamist","year":2024,"ids":{"trakt":888,"tmdb":99888}}}]`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"show":{"title":"From Pole to Pole","year":2024,"ids":{"trakt":123,"tmdb":456}}}]`))
+		case strings.HasPrefix(r.URL.Path, "/search/tv"):
+			q := r.URL.Query().Get("query")
+			if strings.Contains(strings.ToLower(q), "polygamist") {
+				_, _ = w.Write([]byte(`{"results":[{"id":77711,"name":"Polygamist","first_air_date":"2024-03-01"}]}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"results":[{"id":456,"name":"From Pole to Pole","first_air_date":"2024-01-01"}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	origTrakt, origTMDB := TraktAPIBase, tmdbAPIBase
+	TraktAPIBase = srv.URL
+	tmdbAPIBase = srv.URL
+	defer func() {
+		TraktAPIBase = origTrakt
+		tmdbAPIBase = origTMDB
+	}()
+
+	ctx := context.Background()
+	if ids, err := ResolveTraktMediaByTitle(ctx, "cid", "series", "Viu Series #38379", 0); err != nil || ids != nil {
+		t.Fatalf("expected nil Trakt IDs for synthetic title, got %+v err=%v", ids, err)
+	}
+	if ids, err := ResolveTraktMediaByTitle(ctx, "cid", "series", "Completely Unrelated Show", 0); err != nil || ids != nil {
+		t.Fatalf("expected nil Trakt IDs when candidate title mismatches, got %+v err=%v", ids, err)
+	}
+	if ids, err := ResolveTraktMediaByTitle(ctx, "cid", "series", "The Polygamist", 2024); err != nil || ids == nil || ids.Trakt != 888 {
+		t.Fatalf("expected loose 'The Polygamist' match to resolve, got %+v err=%v", ids, err)
+	}
+
+	if id, err := ResolveTMDBID(ctx, "key", "series", "Viu Series #38379", 0); err != nil || id != 0 {
+		t.Fatalf("expected 0 TMDB ID for synthetic title, got %d err=%v", id, err)
+	}
+	if id, err := ResolveTMDBID(ctx, "key", "series", "Completely Unrelated Show", 0); err != nil || id != 0 {
+		t.Fatalf("expected 0 TMDB ID when candidate mismatches, got %d err=%v", id, err)
+	}
+	if id, err := ResolveTMDBID(ctx, "key", "series", "The Polygamist", 2024); err != nil || id != 77711 {
+		t.Fatalf("expected loose 'The Polygamist' TMDB match, got %d err=%v", id, err)
+	}
+}

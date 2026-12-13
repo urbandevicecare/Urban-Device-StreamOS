@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { ApiMediaItem } from './apiClient.ts'
 import type { TitleItem } from './catalog.ts'
 import {
   deduplicateCatalogItems,
+  findBestPlayableSearchMatch,
   interleaveAllSources,
   isLocalLiveChannel,
   normalizeCatalogTitle,
@@ -366,5 +368,33 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     const dirRanked = rankDirectoryChannels(pool, ['global_8'])
     assert.equal(dirRanked[0].id, 'global_8')
     assert.equal(dirRanked[1].id, 'za_1')
+  })
+
+  it('normalizes leading "The " and picks matching playable private VOD hits for Trakt cards', () => {
+    assert.equal(normalizeCatalogTitle('The Polygamist'), 'polygamist')
+    assert.equal(normalizeCatalogTitle('Polygamist (2024)'), 'polygamist')
+
+    const deduped = deduplicateCatalogItems<ApiMediaItem>([
+      mkItem({ id: 'trakt_series_1', title: 'The Polygamist', format: 'series', provider: 'trakt_preview' }) as ApiMediaItem,
+      {
+        ...mkItem({ id: 'viu_series_38379', title: 'Polygamist', format: 'series', provider: 'iptv' }),
+        sources: [{ id: 's1', label: 'Viu', quality: 'HD', sourceType: 'direct_url', url: '/api/v1/user/viu/play?kind=series&code=38379' }],
+      } as ApiMediaItem,
+    ])
+    assert.equal(deduped.length, 1)
+    assert.equal(deduped[0].id, 'viu_series_38379')
+    assert.equal(deduped[0].provider, 'iptv')
+
+    const match = findBestPlayableSearchMatch('The Polygamist', 'series', [
+      { id: 'viu_series_101', name: 'From Pole to Pole', format: 'series' },
+      { id: 'viu_movie_202', name: 'The Polygamist', format: 'movie' },
+      { id: 'viu_series_38379', name: 'Polygamist', format: 'series' },
+    ])
+    assert.equal(match?.id, 'viu_series_38379')
+
+    const noMatch = findBestPlayableSearchMatch('Nonexistent Show XYZ', 'series', [
+      { id: 'viu_series_101', name: 'From Pole to Pole', format: 'series' },
+    ])
+    assert.equal(noMatch, undefined)
   })
 })

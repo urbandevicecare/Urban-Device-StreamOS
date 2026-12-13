@@ -2365,7 +2365,11 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 
 	matchedVod := []PrivateIPTVItemDTO{}
 	if scope != "live" && len(rawMatchedVod) > 0 {
+		s.cacheUserIPTVItems(r.Context(), claims.UserID, rawMatchedVod)
 		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 250)
+		if len(matchedVod) > 0 {
+			s.cacheUserIPTVItems(r.Context(), claims.UserID, matchedVod)
+		}
 	}
 	if scope != "vod" && len(matchedLive) > 0 {
 		matchedLive, _ = s.enrichPrivateChannelsWithEPG(r.Context(), matchedLive, false)
@@ -2376,6 +2380,39 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 		"live": matchedLive,
 		"vod":  matchedVod,
 	})
+}
+
+func userIPTVItemCacheKey(userID, itemID string) string {
+	return fmt.Sprintf("user:iptv:item:v1:%s:%s", strings.TrimSpace(userID), strings.TrimSpace(itemID))
+}
+
+func (s *Server) cacheUserIPTVItems(ctx context.Context, userID string, items []PrivateIPTVItemDTO) {
+	if s.Cache == nil || strings.TrimSpace(userID) == "" || len(items) == 0 {
+		return
+	}
+	for _, it := range items {
+		if strings.TrimSpace(it.ID) == "" || metadata.IsSyntheticPlaceholderTitle(it.Name) {
+			continue
+		}
+		if b, err := json.Marshal(it); err == nil {
+			s.Cache.Set(ctx, userIPTVItemCacheKey(userID, it.ID), string(b), 24*time.Hour)
+		}
+	}
+}
+
+func (s *Server) loadCachedUserIPTVItem(ctx context.Context, userID, id string) *PrivateIPTVItemDTO {
+	if s.Cache == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	raw, ok := s.Cache.Get(ctx, userIPTVItemCacheKey(userID, id))
+	if !ok || raw == "" {
+		return nil
+	}
+	var it PrivateIPTVItemDTO
+	if err := json.Unmarshal([]byte(raw), &it); err != nil || it.ID == "" {
+		return nil
+	}
+	return &it
 }
 
 func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItemDTO {
@@ -2459,6 +2496,9 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 		if _, fullVod, fErr := s.buildFullUserIPTVIndex(ctx, userID, allowNativeDirect); fErr == nil {
 			matched = findPrivateItemByID(fullVod, id)
 		}
+	}
+	if matched == nil {
+		matched = s.loadCachedUserIPTVItem(ctx, userID, id)
 	}
 
 	savedRows, _ := s.loadUserSavedIPTVRows(ctx, userID)
@@ -2729,7 +2769,7 @@ func (s *Server) loadPrivateCatalogDetail(ctx context.Context, userID, id string
 	if cleanDisplayName == "" {
 		cleanDisplayName = matched.Name
 	}
-	if upstreamDesc == "" || tmdbHint <= 0 {
+	if !metadata.IsSyntheticPlaceholderTitle(matched.Name) && (upstreamDesc == "" || tmdbHint <= 0) {
 		ov, still, ovYear := s.resolveVodOverview(ctx, resolvedMediaRefs{
 			MediaID: matched.ID,
 			Title:   matched.Name,

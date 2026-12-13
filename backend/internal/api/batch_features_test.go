@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"streamflix-api/internal/cache"
 	"streamflix-api/internal/iptv"
 	"streamflix-api/migrations"
 )
@@ -622,5 +623,63 @@ func TestScorePrivateChannelPrioritizesLocalStations(t *testing.T) {
 	genericScore := ScorePrivateChannel("Random Overseas Feed 42", "Entertainment", "Live News")
 	if localScore <= genericScore {
 		t.Fatalf("expected local channel score (%d) > generic channel score (%d)", localScore, genericScore)
+	}
+}
+
+func TestSearchedViuItemCachingAndSyntheticTitleGuard(t *testing.T) {
+	s := &Server{Cache: cache.NewMemoryStore()}
+	ctx := context.Background()
+
+	s.cacheUserIPTVItems(ctx, "user-a", []PrivateIPTVItemDTO{
+		{
+			ID:          "viu_series_38379",
+			Name:        "The Polygamist",
+			Description: "A drama about family secrets.",
+			LogoURL:     "https://img.example/polygamist-poster.jpg",
+			Backdrop:    "https://img.example/polygamist-backdrop.jpg",
+			Format:      "series",
+			Kind:        "vod",
+			Provider:    "viu",
+			StreamURL:   "/api/v1/user/viu/play?kind=series&code=38379&season=1&episode=1",
+		},
+		{
+			ID:       "viu_series_99999",
+			Name:     "Viu Series #99999",
+			Format:   "series",
+			Kind:     "vod",
+			Provider: "viu",
+		},
+	})
+
+	got := s.loadCachedUserIPTVItem(ctx, "user-a", "viu_series_38379")
+	if got == nil || got.Name != "The Polygamist" || got.LogoURL != "https://img.example/polygamist-poster.jpg" || got.Description != "A drama about family secrets." {
+		t.Fatalf("expected cached searched Viu item metadata preserved, got %+v", got)
+	}
+	if other := s.loadCachedUserIPTVItem(ctx, "user-b", "viu_series_38379"); other != nil {
+		t.Fatalf("expected per-user cache isolation, got %+v", other)
+	}
+	if stub := s.loadCachedUserIPTVItem(ctx, "user-a", "viu_series_99999"); stub != nil {
+		t.Fatalf("expected synthetic stub not to be cached, got %+v", stub)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/media/episode-info?mediaId=viu_series_38379&title=Viu+Series+%2338379&format=series&season=1&episode=1", nil)
+	rec := httptest.NewRecorder()
+	s.HandleMediaEpisodeInfo(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for synthetic episode-info guard, got %d", rec.Code)
+	}
+	var epResp struct {
+		OK      bool `json:"ok"`
+		Episode struct {
+			EpisodeTitle    string `json:"episodeTitle"`
+			EpisodeOverview string `json:"episodeOverview"`
+			ShowOverview    string `json:"showOverview"`
+		} `json:"episode"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &epResp); err != nil {
+		t.Fatalf("decode failed: %v", err)
+	}
+	if epResp.Episode.EpisodeTitle != "" || epResp.Episode.EpisodeOverview != "" || epResp.Episode.ShowOverview != "" {
+		t.Fatalf("expected empty episode metadata for synthetic placeholder title, got %+v", epResp.Episode)
 	}
 }

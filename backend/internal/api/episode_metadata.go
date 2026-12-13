@@ -67,6 +67,9 @@ func (s *Server) resolveMediaRefs(
 	if searchTitle == "" {
 		searchTitle = refs.Title
 	}
+	if metadata.IsSyntheticPlaceholderTitle(refs.Title) || metadata.IsSyntheticPlaceholderTitle(searchTitle) {
+		return refs
+	}
 	if refs.Year <= 0 && parsedYear > 0 {
 		refs.Year = parsedYear
 	}
@@ -122,6 +125,9 @@ func (s *Server) resolveMediaRefs(
 
 // resolveVodOverview fetches movie or show-level synopsis & artwork from TMDB/Trakt with cache.
 func (s *Server) resolveVodOverview(ctx context.Context, refs resolvedMediaRefs) (string, string, int) {
+	if metadata.IsSyntheticPlaceholderTitle(refs.Title) && refs.TMDBID <= 0 && refs.TraktID <= 0 {
+		return "", "", 0
+	}
 	if refs.TMDBID <= 0 && refs.TraktID <= 0 {
 		refs = s.resolveMediaRefs(ctx, refs.MediaID, refs.Title, refs.Format, refs.Origin, 1, false, true)
 	}
@@ -191,6 +197,11 @@ func (s *Server) HandleMediaEpisodeInfo(w http.ResponseWriter, r *http.Request) 
 		epNum = 1
 	}
 
+	if metadata.IsSyntheticPlaceholderTitle(title) {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "episode": metadata.EpisodeMetadataResult{}})
+		return
+	}
+
 	normKey := metadata.NormalizeTitle(title)
 	if normKey == "" {
 		normKey = mediaID
@@ -207,6 +218,10 @@ func (s *Server) HandleMediaEpisodeInfo(w http.ResponseWriter, r *http.Request) 
 	}
 
 	refs := s.resolveMediaRefs(r.Context(), mediaID, title, format, origin, seasonNum, origin == "" || origin == "anime", true)
+	if metadata.IsSyntheticPlaceholderTitle(refs.Title) && refs.TMDBID <= 0 && refs.TraktID <= 0 {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "episode": metadata.EpisodeMetadataResult{}})
+		return
+	}
 	if refs.TMDBID <= 0 && tmdbHint > 0 {
 		refs.TMDBID = tmdbHint
 	}

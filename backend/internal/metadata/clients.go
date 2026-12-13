@@ -652,7 +652,7 @@ func stripSimpleHTML(raw string) string {
 
 // ResolveTMDBID looks up a TMDB show or movie ID by title and optional year.
 func ResolveTMDBID(ctx context.Context, apiKey, format, title string, year int) (int, error) {
-	if strings.TrimSpace(apiKey) == "" || strings.TrimSpace(title) == "" {
+	if strings.TrimSpace(apiKey) == "" || strings.TrimSpace(title) == "" || IsSyntheticPlaceholderTitle(title) {
 		return 0, nil
 	}
 	kind := "tv"
@@ -685,13 +685,12 @@ func ResolveTMDBID(ctx context.Context, apiKey, format, title string, year int) 
 		return 0, err
 	}
 	targetNorm := NormalizeTitle(title)
-	firstID := 0
+	yearStr := fmt.Sprintf("%d", year)
+	yearLooseID := 0
+	closeID := 0
 	for _, r := range payload.Results {
 		if r.ID <= 0 {
 			continue
-		}
-		if firstID == 0 {
-			firstID = r.ID
 		}
 		candTitle := r.Name
 		if candTitle == "" {
@@ -702,12 +701,23 @@ func ResolveTMDBID(ctx context.Context, apiKey, format, title string, year int) 
 			dateStr = r.ReleaseDate
 		}
 		if NormalizeTitle(candTitle) == targetNorm {
-			if year <= 0 || strings.HasPrefix(dateStr, fmt.Sprintf("%d", year)) {
+			if year <= 0 || strings.HasPrefix(dateStr, yearStr) {
 				return r.ID, nil
 			}
 		}
+		if TitlesCloselyMatch(title, candTitle) {
+			if (year <= 0 || dateStr == "" || strings.HasPrefix(dateStr, yearStr)) && yearLooseID == 0 {
+				yearLooseID = r.ID
+			}
+			if closeID == 0 {
+				closeID = r.ID
+			}
+		}
 	}
-	return firstID, nil
+	if yearLooseID > 0 {
+		return yearLooseID, nil
+	}
+	return closeID, nil
 }
 
 // FetchTMDBSeasonEpisodes fetches all episode titles, synopses, and stills for a season in one TMDB request.

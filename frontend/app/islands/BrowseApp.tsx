@@ -34,6 +34,7 @@ import {
 import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
+  findBestPlayableSearchMatch,
   interleaveAllSources,
   isAfricanSpotlightItem,
   matchesGenreKeywords,
@@ -237,6 +238,8 @@ export default function BrowseApp({
   const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
   const [rotationEpoch, setRotationEpoch] = useState<number>(() => getRotationEpoch())
   const [resolvedDescsById, setResolvedDescsById] = useState<Record<string, string>>({})
+  const [previewResolveNotice, setPreviewResolveNotice] = useState<string | null>(null)
+  const resolvingPreviewRef = useRef<Set<string>>(new Set())
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const genreFilterListRef = useRef<HTMLDivElement | null>(null)
@@ -1318,12 +1321,62 @@ export default function BrowseApp({
     }
   }
 
+  const openOrResolveTraktPreview = async (item: TitleItem, autoplay = false) => {
+    if (!hasPrivateVodAccount) {
+      setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
+      switchNav('account')
+      return
+    }
+    const localHit = findBestPlayableSearchMatch(
+      item.title,
+      item.format,
+      resolvedPrivateVod.map((v) => ({ id: v.id, name: v.title, format: v.format })),
+    )
+    const launchId = (id: string) => {
+      setWatchPrefs((prev) => {
+        const next = recordTitleWatch(prev, item)
+        saveWatchPrefs(next)
+        return next
+      })
+      if (typeof window !== 'undefined') {
+        window.location.href = `/title/${id}${autoplay ? '?autoplay=1' : ''}`
+      }
+    }
+    if (localHit) {
+      launchId(localHit.id)
+      return
+    }
+    const opKey = item.id || item.title
+    if (resolvingPreviewRef.current.has(opKey)) return
+    resolvingPreviewRef.current.add(opKey)
+    try {
+      const searchTerm = cleanDisplayTitle(item.title) || item.title
+      let res = await ApiClient.searchUserIPTV(searchTerm, 'vod', item.format).catch(() => ({ ok: false, live: [], vod: [] as PrivateIPTVItemDTO[] }))
+      let matched = findBestPlayableSearchMatch(item.title, item.format, res.vod ?? [])
+      if (!matched && searchTerm.toLowerCase().startsWith('the ') && searchTerm.length > 5) {
+        const trimmedTerm = searchTerm.slice(4).trim()
+        res = await ApiClient.searchUserIPTV(trimmedTerm, 'vod').catch(() => ({ ok: false, live: [], vod: [] as PrivateIPTVItemDTO[] }))
+        matched = findBestPlayableSearchMatch(item.title, item.format, res.vod ?? [])
+      } else if (!matched && (res.vod?.length ?? 0) === 0 && item.format) {
+        res = await ApiClient.searchUserIPTV(searchTerm, 'vod').catch(() => ({ ok: false, live: [], vod: [] as PrivateIPTVItemDTO[] }))
+        matched = findBestPlayableSearchMatch(item.title, item.format, res.vod ?? [])
+      }
+      if (matched) {
+        launchId(matched.id)
+        return
+      }
+      setPreviewResolveNotice(`"${item.title}" is not currently available on your connected Viu/SkyCast account.`)
+      setTimeout(() => setPreviewResolveNotice((prev) => (prev?.includes(item.title) ? null : prev)), 5000)
+    } finally {
+      resolvingPreviewRef.current.delete(opKey)
+    }
+  }
+
   const openPlayer = (data: PlayerLaunchPayload, item?: TitleItem) => {
     const mediaId = item?.id ?? data.mediaItemId
     const apiItemHint = (item ?? (mediaId ? byId(mediaId) : undefined)) as ApiMediaItem | undefined
     if (apiItemHint?.provider === 'trakt_preview') {
-      setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
-      switchNav('account')
+      void openOrResolveTraktPreview(item ?? apiItemHint, true)
       return
     }
     const isPrivateIPTV =
@@ -1464,8 +1517,7 @@ export default function BrowseApp({
           isTraktPreview
             ? (e) => {
                 e.preventDefault()
-                setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
-                switchNav('account')
+                void openOrResolveTraktPreview(item, false)
               }
             : undefined
         }
@@ -1903,6 +1955,45 @@ export default function BrowseApp({
       )}
 
       <main class={`view-container${!isTvUi && !activeWatch && ((nav !== 'all' && nav !== 'channels') || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
+        {previewResolveNotice && (
+          <div
+            role="status"
+            style={{
+              position: 'fixed',
+              bottom: '24px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 1200,
+              background: 'rgba(18, 22, 32, 0.92)',
+              backdropFilter: 'blur(14px)',
+              color: '#fff',
+              border: '1px solid rgba(255,255,255,0.16)',
+              borderRadius: '12px',
+              padding: '10px 18px',
+              fontSize: '13px',
+              boxShadow: '0 10px 30px rgba(0,0,0,0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '12px',
+            }}
+          >
+            <span>{previewResolveNotice}</span>
+            <button
+              type="button"
+              onClick={() => setPreviewResolveNotice(null)}
+              style={{
+                background: 'rgba(255,255,255,0.12)',
+                border: 'none',
+                color: '#fff',
+                borderRadius: '6px',
+                padding: '2px 8px',
+                cursor: 'pointer',
+              }}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {activeWatch ? (
           <WatchPlayerView
             initial={activeWatch}
@@ -2070,8 +2161,12 @@ export default function BrowseApp({
                   </button>
                 )}
                 {(heroItem as ApiMediaItem).provider === 'trakt_preview' ? (
-                  <button type="button" class="btn-ghost" onClick={() => switchNav('account')}>
-                    Connect Account
+                  <button
+                    type="button"
+                    class="btn-ghost"
+                    onClick={() => void openOrResolveTraktPreview(heroItem, false)}
+                  >
+                    {hasPrivateVodAccount ? 'Details' : 'Connect Account'}
                   </button>
                 ) : (
                   <a href={`/title/${heroItem.id}`} class="btn-ghost">

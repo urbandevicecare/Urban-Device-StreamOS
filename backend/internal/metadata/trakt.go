@@ -395,14 +395,14 @@ func FetchTraktShowNextEpisode(ctx context.Context, clientID string, traktID int
 
 // ResolveTraktMediaByTitle looks up cross-platform IDs (Trakt, TMDB, TVDB, IMDB) by title and optional year.
 func ResolveTraktMediaByTitle(ctx context.Context, clientID, format, title string, year int) (*TraktIDs, error) {
-	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(title) == "" {
+	if strings.TrimSpace(clientID) == "" || strings.TrimSpace(title) == "" || IsSyntheticPlaceholderTitle(title) {
 		return nil, nil
 	}
 	seg := "show"
 	if format == "movie" {
 		seg = "movie"
 	}
-	path := fmt.Sprintf("/search/%s?query=%s&limit=3", seg, url.QueryEscape(strings.TrimSpace(title)))
+	path := fmt.Sprintf("/search/%s?query=%s&limit=5", seg, url.QueryEscape(strings.TrimSpace(title)))
 	resp, err := traktRequest(ctx, http.MethodGet, path, clientID, "", nil)
 	if err != nil {
 		return nil, err
@@ -419,7 +419,8 @@ func ResolveTraktMediaByTitle(ctx context.Context, clientID, format, title strin
 		return nil, err
 	}
 	targetNorm := NormalizeTitle(title)
-	var firstMatch *TraktIDs
+	var yearLooseMatch *TraktIDs
+	var closeMatch *TraktIDs
 	for _, r := range rows {
 		obj := r.Show
 		if seg == "movie" {
@@ -435,14 +436,22 @@ func ResolveTraktMediaByTitle(ctx context.Context, clientID, format, title strin
 			IMDB:  obj.IDs.IMDB,
 			Slug:  obj.IDs.Slug,
 		}
-		if firstMatch == nil {
-			firstMatch = cand
-		}
 		if NormalizeTitle(obj.Title) == targetNorm && (year == 0 || obj.Year == year) {
 			return cand, nil
 		}
+		if TitlesCloselyMatch(title, obj.Title) {
+			if (year == 0 || obj.Year == 0 || obj.Year == year) && yearLooseMatch == nil {
+				yearLooseMatch = cand
+			}
+			if closeMatch == nil {
+				closeMatch = cand
+			}
+		}
 	}
-	return firstMatch, nil
+	if yearLooseMatch != nil {
+		return yearLooseMatch, nil
+	}
+	return closeMatch, nil
 }
 
 // ResolveTraktIDByTitle looks up a show or movie Trakt ID by title and optional release year.
