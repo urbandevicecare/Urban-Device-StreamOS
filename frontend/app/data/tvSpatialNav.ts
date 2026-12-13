@@ -368,7 +368,7 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
   const cardContainer = (target.closest('.cw-card, .poster-card, .channel-tile, .saved-card-wrap') as HTMLElement | null) ?? target
   const rect = cardContainer.getBoundingClientRect()
   if (
-    target.closest('.hero, .series-showcase-banner, .sports-hero-banner, .anime-spotlight-split, .cinema-marquee, .hulu-live-hero') &&
+    target.closest('.hero, .series-showcase-banner, .sports-hero-banner, .anime-spotlight-split, .cinema-marquee, .hulu-live-hero, .provider-notif-banner') &&
     shouldKeepTopScrollVisible(rect.bottom, window.scrollY, window.innerHeight)
   ) {
     if (window.scrollY > 0) {

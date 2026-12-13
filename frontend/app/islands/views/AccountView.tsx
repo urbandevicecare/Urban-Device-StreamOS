@@ -828,6 +828,7 @@ export default function AccountView({
 
   const avatarInitial = (user?.displayName || user?.email || 'U').trim().charAt(0).toUpperCase() || 'U'
   const connectionsCount = iptvSources.length + (user?.traktConnected ? 1 : 0)
+  const unavailableSources = iptvSources.filter((s) => s.status === 'unavailable')
 
   if (!user) {
     return (
@@ -968,7 +969,13 @@ export default function AccountView({
             onClick={() => setActiveSection('connections')}
           >
             Connections &amp; IPTV
-            {connectionsCount > 0 && <span class="settings-tab-badge">{connectionsCount}</span>}
+            {unavailableSources.length > 0 ? (
+              <span class="settings-tab-badge alert" title="Unavailable provider connection">
+                ! {unavailableSources.length}
+              </span>
+            ) : (
+              connectionsCount > 0 && <span class="settings-tab-badge">{connectionsCount}</span>
+            )}
           </button>
           <button
             type="button"

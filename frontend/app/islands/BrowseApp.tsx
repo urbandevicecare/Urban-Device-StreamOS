@@ -20,6 +20,11 @@ import { isTvEnvironment, switchToYouTubeTvApp, tvScrollBehavior } from '../data
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import {
+  clearDismissedProviderAlerts,
+  dismissProviderAlert,
+  isProviderAlertDismissed,
+} from '../data/providerAlerts'
+import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
   interleaveAllSources,
@@ -309,6 +314,7 @@ export default function BrowseApp({
       setPrivateIptvEpgRows([])
       setProviderAlerts([])
       setProviderAlertDismissed(false)
+      clearDismissedProviderAlerts()
     }
   }
 
@@ -418,7 +424,17 @@ export default function BrowseApp({
     if (Array.isArray(sourceStatuses)) {
       const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
       setProviderAlerts(broken)
-      if (broken.length > 0) setProviderAlertDismissed(false)
+      setProviderAlertDismissed(broken.length > 0 && isProviderAlertDismissed(broken))
+    }
+  }
+
+  const handleDismissProviderAlert = () => {
+    dismissProviderAlert(providerAlerts)
+    setProviderAlertDismissed(true)
+    if (typeof window !== 'undefined' && isTvEnvironment()) {
+      window.requestAnimationFrame(() => {
+        focusInitialTvTarget()
+      })
     }
   }
 
@@ -1508,7 +1524,7 @@ export default function BrowseApp({
           >
             {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
             {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
-            {providerAlerts.length > 0 && (
+            {providerAlerts.length > 0 && !providerAlertDismissed && (
               <span class="account-notif-bubble" title={`${providerAlerts.length} provider connection alert`}>
                 {providerAlerts.length}
               </span>
@@ -1587,7 +1603,17 @@ export default function BrowseApp({
         ) : (
         <div key={q ? 'search' : nav} class="page-transition-stage">
         {providerAlerts.length > 0 && !providerAlertDismissed && nav !== 'account' && (
-          <div class="provider-notif-banner" role="status">
+          <div
+            class="provider-notif-banner"
+            role="status"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' || e.key === 'Backspace') {
+                e.preventDefault()
+                e.stopPropagation()
+                handleDismissProviderAlert()
+              }
+            }}
+          >
             <div class="provider-notif-copy">
               <span class="provider-notif-pill">! PROVIDER ALERT</span>
               <span>
@@ -1601,11 +1627,11 @@ export default function BrowseApp({
               </button>
               <button
                 type="button"
-                class="btn-ghost compact-btn"
+                class="btn-secondary compact-btn provider-dismiss-btn"
                 aria-label="Dismiss notification"
-                onClick={() => setProviderAlertDismissed(true)}
+                onClick={handleDismissProviderAlert}
               >
-                ✕
+                Dismiss ✕
               </button>
             </div>
           </div>
