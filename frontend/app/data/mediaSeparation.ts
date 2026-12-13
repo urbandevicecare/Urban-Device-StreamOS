@@ -238,6 +238,39 @@ export function interleaveAllSources<T extends TitleItem>(items: T[]): T[] {
 
 export function matchesGenreKeywords(item: TitleItem, keywords: string[]): boolean {
   const genresText = Array.isArray(item.genres) ? item.genres.join(' ') : ''
-  const haystack = `${genresText} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
+  const haystack = `${genresText} ${item.badge ?? ''} ${item.desc ?? ''} ${item.studio ?? ''}`.toLowerCase()
   return keywords.some((kw) => haystack.includes(kw.toLowerCase()))
+}
+
+const AFRICAN_REGION_RE = /\b(?:african|africa|kenya|kenyan|south africa|mzansi|nollywood|nigeria|ghana|showmax)\b/i
+const AFRICAN_COUNTRY_CODE_RE = /^(?:ke|za|ng|gh|ke\/za)$/i
+
+/**
+ * Identifies series/movies highlighted for Kenya, South Africa, and wider African audiences.
+ */
+export function isAfricanSpotlightItem(item: TitleItem): boolean {
+  const apiItem = item as ApiMediaItem
+  if (apiItem.isAfrican) return true
+  if (apiItem.originCountry && AFRICAN_COUNTRY_CODE_RE.test(apiItem.originCountry.trim())) return true
+  const genresText = Array.isArray(item.genres) ? item.genres.join(' ') : ''
+  const combined = `${genresText} ${item.badge ?? ''} ${item.studio ?? ''} ${item.desc ?? ''}`
+  return AFRICAN_REGION_RE.test(combined)
+}
+
+/**
+ * Selects Kenyan, South African, and African trending/popular titles for Home & category filters,
+ * preferring connected playable matches first over Trakt/TMDB preview cards.
+ */
+export function selectAfricanItemsForHome(catalog: TitleItem[], maxItems = 20): TitleItem[] {
+  const matches = catalog.filter(isAfricanSpotlightItem)
+  const playable: TitleItem[] = []
+  const previews: TitleItem[] = []
+  for (const item of matches) {
+    if ((item as ApiMediaItem).provider === 'trakt_preview') {
+      previews.push(item)
+    } else {
+      playable.push(item)
+    }
+  }
+  return deduplicateCatalogItems([...(playable as ApiMediaItem[]), ...(previews as ApiMediaItem[])]).slice(0, maxItems)
 }

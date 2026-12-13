@@ -4,7 +4,9 @@ import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
+import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import FilterSelect from '../FilterSelect'
+import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface AnimeViewProps {
@@ -39,15 +41,20 @@ export default function AnimeView({
   )
   const animeMovies = balanceAnimeProviders(animeAll.filter((i) => i.format === 'movie'))
 
-  // Always spotlight an active, fresh Popular Today / Latest Release series instead of an older spin-off movie
-  const spotlight =
-    animeAll.find(
+  // Rotate across balanced active Popular Today / Latest Release Anime & Donghua series
+  const animeSpotlightCandidates = balanceAnimeProviders(
+    animeAll.filter(
       (i) =>
         i.format === 'series' &&
         (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
-    ) ??
-    animeAll.find((i) => i.format === 'series') ??
-    animeAll[0]
+    ),
+  )
+  const animePool = buildRotatingSpotlightPool(
+    [animeSpotlightCandidates, balanceAnimeProviders(animeAll.filter((i) => i.format === 'series')), animeAll],
+    8,
+  )
+  const spotlightCarousel = useRotatingSpotlight(animePool, 7500)
+  const spotlight = spotlightCarousel.activeItem ?? animeAll[0]
 
   const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
 
@@ -72,10 +79,21 @@ export default function AnimeView({
       {spotlight && (
         <section
           class="anime-spotlight-split"
-          onMouseEnter={() => onHoverAmbient(spotlight.ambient)}
-          onMouseLeave={() => onHoverAmbient('')}
+          aria-roledescription="carousel"
+          onMouseEnter={() => {
+            onHoverAmbient(spotlight.ambient)
+            spotlightCarousel.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            spotlightCarousel.resume()
+          }}
+          onFocusCapture={() => spotlightCarousel.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) spotlightCarousel.resume()
+          }}
         >
-          <div class="anime-split-info">
+          <div key={`an-info-${spotlight.id}`} class="anime-split-info spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="badge-tag">{spotlightBadge}</span>
               <span class="badge-genre">{(spotlight.genres ?? []).join(' • ').toUpperCase()}</span>
@@ -119,9 +137,22 @@ export default function AnimeView({
               </a>
             </div>
           </div>
-          <a href={`/title/${spotlight.id}`} tabIndex={0} class="anime-split-art interactive-card">
+          <a
+            key={`an-art-${spotlight.id}`}
+            href={`/title/${spotlight.id}`}
+            tabIndex={0}
+            class="anime-split-art interactive-card spotlight-fade-stage"
+          >
             <img src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)} alt={spotlight.title} decoding="async" />
           </a>
+          <SpotlightDots
+            total={spotlightCarousel.total}
+            activeIndex={spotlightCarousel.activeIndex}
+            label="Anime spotlight slides"
+            onSelect={spotlightCarousel.goTo}
+            onPrev={spotlightCarousel.prev}
+            onNext={spotlightCarousel.next}
+          />
         </section>
       )}
 

@@ -65,9 +65,13 @@ func SyncTrendingCatalog(
 	runProvider("tvmaze", func() ([]TrendingCandidate, error) { return FetchTVMazePopular(ctx) })
 	if cfg.TMDBAPIKey != "" {
 		runProvider("tmdb", func() ([]TrendingCandidate, error) { return FetchTMDBTrending(ctx, cfg.TMDBAPIKey) })
+		runProvider("tmdb_africa", func() ([]TrendingCandidate, error) { return FetchTMDBAfricanTrending(ctx, cfg.TMDBAPIKey) })
 	}
 	if cfg.TraktClientID != "" {
 		runProvider("trakt", func() ([]TrendingCandidate, error) { return FetchTraktTrending(ctx, cfg.TraktClientID) })
+		runProvider("trakt_africa", func() ([]TrendingCandidate, error) {
+			return FetchTraktRegionalTrending(ctx, cfg.TraktClientID, "ke,za,ng,gh")
+		})
 	}
 	wg.Wait()
 

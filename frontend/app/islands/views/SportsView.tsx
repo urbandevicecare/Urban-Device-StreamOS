@@ -10,7 +10,9 @@ import {
 import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
+import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import FilterSelect from '../FilterSelect'
+import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
 
@@ -127,8 +129,15 @@ export default function SportsView({
     return true
   })
 
-  const featuredFixture = activeFixtures.find((fx) => fx.isLive && fx.isEpl) ?? activeFixtures.find((fx) => fx.isLive) ?? activeFixtures.find((fx) => fx.isEpl) ?? activeFixtures[0]
-  const featuredChannel = liveSportsChannels[0]
+  const liveFixturesPool = activeFixtures.filter((fx) => fx.isLive)
+  const prioritizedFixtures = [
+    ...liveFixturesPool.filter((fx) => fx.isEpl),
+    ...liveFixturesPool.filter((fx) => !fx.isEpl),
+  ]
+  const fixtureCarousel = useRotatingSpotlight(prioritizedFixtures.slice(0, 6), 8000)
+  const featuredFixture = fixtureCarousel.activeItem ?? activeFixtures[0]
+  const channelCarousel = useRotatingSpotlight(liveSportsChannels.slice(0, 6), 8000)
+  const featuredChannel = channelCarousel.activeItem ?? liveSportsChannels[0]
 
   const launchFixture = (fx: MatchFixtureDTO) => {
     const mirrors = fx.mirrors ?? []
@@ -225,10 +234,21 @@ export default function SportsView({
       {featuredFixture && featuredFixture.isLive ? (
         <section
           class="sports-hero-banner sport-pl"
-          onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.34)')}
-          onMouseLeave={() => onHoverAmbient('')}
+          aria-roledescription="carousel"
+          onMouseEnter={() => {
+            onHoverAmbient('rgba(16, 135, 92, 0.34)')
+            fixtureCarousel.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            fixtureCarousel.resume()
+          }}
+          onFocusCapture={() => fixtureCarousel.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) fixtureCarousel.resume()
+          }}
         >
-          <div class="sports-hero-inner">
+          <div key={`fx-hero-${featuredFixture.id}`} class="sports-hero-inner spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="sport-status-pill live">● LIVE NOW • {featuredFixture.competition.toUpperCase()}</span>
               {featuredFixture.scoreText && <span class="badge-genre">SCORE {featuredFixture.scoreText}</span>}
@@ -244,14 +264,33 @@ export default function SportsView({
               </button>
             </div>
           </div>
+          <SpotlightDots
+            total={fixtureCarousel.total}
+            activeIndex={fixtureCarousel.activeIndex}
+            label="Live match slides"
+            onSelect={fixtureCarousel.goTo}
+            onPrev={fixtureCarousel.prev}
+            onNext={fixtureCarousel.next}
+          />
         </section>
       ) : hasLiveFeeds && featuredChannel ? (
         <section
           class="sports-hero-banner sport-pl"
-          onMouseEnter={() => onHoverAmbient('rgba(16, 135, 92, 0.32)')}
-          onMouseLeave={() => onHoverAmbient('')}
+          aria-roledescription="carousel"
+          onMouseEnter={() => {
+            onHoverAmbient('rgba(16, 135, 92, 0.32)')
+            channelCarousel.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            channelCarousel.resume()
+          }}
+          onFocusCapture={() => channelCarousel.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) channelCarousel.resume()
+          }}
         >
-          <div class="sports-hero-inner">
+          <div key={`ch-hero-${featuredChannel.id}`} class="sports-hero-inner spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="sport-status-pill live">● LIVE NOW • VERIFIED STREAM</span>
               <span class="badge-genre">SPORTS NETWORKS ({liveSportsChannels.length} LIVE)</span>
@@ -267,6 +306,14 @@ export default function SportsView({
               </button>
             </div>
           </div>
+          <SpotlightDots
+            total={channelCarousel.total}
+            activeIndex={channelCarousel.activeIndex}
+            label="Live sports channels"
+            onSelect={channelCarousel.goTo}
+            onPrev={channelCarousel.prev}
+            onNext={channelCarousel.next}
+          />
         </section>
       ) : (
         <section class="sports-hero-banner sport-pl">

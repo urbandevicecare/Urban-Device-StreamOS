@@ -162,24 +162,23 @@ func TestTraktClientID(ctx context.Context, clientID string) error {
 	return nil
 }
 
-// FetchTraktTrending pulls trending, weekly watched, and anticipated lists from Trakt.
-func FetchTraktTrending(ctx context.Context, clientID string) ([]TrendingCandidate, error) {
+type traktEndpointSpec struct {
+	path      string
+	cat       string
+	directObj bool
+	baseScore float64
+}
+
+func fetchTraktEndpoints(
+	ctx context.Context,
+	clientID string,
+	endpoints []traktEndpointSpec,
+	originCountryTag string,
+	isAfrican bool,
+) ([]TrendingCandidate, error) {
 	if strings.TrimSpace(clientID) == "" {
 		return nil, nil
 	}
-	endpoints := []struct {
-		path      string
-		cat       string
-		directObj bool
-		baseScore float64
-	}{
-		{"/shows/trending?limit=15", "series", false, 99},
-		{"/movies/trending?limit=15", "movies", false, 99},
-		{"/shows/watched/weekly?limit=15", "series", false, 96},
-		{"/movies/watched/weekly?limit=15", "movies", false, 96},
-		{"/shows/anticipated?limit=10", "series", false, 92},
-	}
-
 	dedup := make(map[string]TrendingCandidate)
 	for _, ep := range endpoints {
 		resp, err := traktRequest(ctx, http.MethodGet, ep.path, clientID, "", nil)
@@ -189,34 +188,47 @@ func FetchTraktTrending(ctx context.Context, clientID string) ([]TrendingCandida
 			}
 			continue
 		}
-		var rows []struct {
-			Show  *traktMediaObj `json:"show"`
-			Movie *traktMediaObj `json:"movie"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&rows)
-		resp.Body.Close()
-		for i, r := range rows {
-			var obj *traktMediaObj
-			if ep.cat == "movies" {
-				obj = r.Movie
-			} else {
-				obj = r.Show
+
+		var items []traktMediaObj
+		if ep.directObj {
+			var directRows []traktMediaObj
+			_ = json.NewDecoder(resp.Body).Decode(&directRows)
+			items = directRows
+		} else {
+			var wrappedRows []struct {
+				Show  *traktMediaObj `json:"show"`
+				Movie *traktMediaObj `json:"movie"`
 			}
-			if obj == nil || strings.TrimSpace(obj.Title) == "" {
+			_ = json.NewDecoder(resp.Body).Decode(&wrappedRows)
+			for _, r := range wrappedRows {
+				if ep.cat == "movies" && r.Movie != nil {
+					items = append(items, *r.Movie)
+				} else if ep.cat != "movies" && r.Show != nil {
+					items = append(items, *r.Show)
+				}
+			}
+		}
+		resp.Body.Close()
+
+		for i := range items {
+			obj := items[i]
+			if strings.TrimSpace(obj.Title) == "" {
 				continue
 			}
 			score := ep.baseScore - float64(i*2)
 			key := ep.cat + ":" + NormalizeTitle(obj.Title)
 			cand := TrendingCandidate{
-				Title:    obj.Title,
-				Category: ep.cat,
-				Origin:   "real",
-				Score:    score,
-				Provider: "trakt",
-				TraktID:  obj.IDs.Trakt,
-				TMDBID:   obj.IDs.TMDB,
-				TVDBID:   obj.IDs.TVDB,
-				IMDBID:   obj.IDs.IMDB,
+				Title:             obj.Title,
+				Category:          ep.cat,
+				Origin:            "real",
+				Score:             score,
+				Provider:          "trakt",
+				OriginCountry:     originCountryTag,
+				IsRegionalAfrican: isAfrican,
+				TraktID:           obj.IDs.Trakt,
+				TMDBID:            obj.IDs.TMDB,
+				TVDBID:            obj.IDs.TVDB,
+				IMDBID:            obj.IDs.IMDB,
 			}
 			if existing, ok := dedup[key]; !ok || cand.Score > existing.Score {
 				if existing.TraktID > 0 && cand.TraktID == 0 {
@@ -241,6 +253,37 @@ func FetchTraktTrending(ctx context.Context, clientID string) ([]TrendingCandida
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// FetchTraktTrending pulls trending, weekly watched, and anticipated lists from Trakt.
+func FetchTraktTrending(ctx context.Context, clientID string) ([]TrendingCandidate, error) {
+	endpoints := []traktEndpointSpec{
+		{"/shows/trending?limit=15", "series", false, 99},
+		{"/movies/trending?limit=15", "movies", false, 99},
+		{"/shows/watched/weekly?limit=15", "series", false, 96},
+		{"/movies/watched/weekly?limit=15", "movies", false, 96},
+		{"/shows/anticipated?limit=10", "series", false, 92},
+	}
+	return fetchTraktEndpoints(ctx, clientID, endpoints, "", false)
+}
+
+// FetchTraktRegionalTrending pulls Trakt trending/popular titles filtered to African origin
+// countries (defaulting to Kenya, South Africa, Nigeria, and Ghana: ke,za,ng,gh).
+func FetchTraktRegionalTrending(ctx context.Context, clientID, countries string) ([]TrendingCandidate, error) {
+	region := strings.TrimSpace(countries)
+	if region == "" {
+		region = "ke,za,ng,gh"
+	}
+	focus := "ke,za"
+	endpoints := []traktEndpointSpec{
+		{fmt.Sprintf("/shows/trending?countries=%s&limit=10", url.QueryEscape(focus)), "series", false, 98},
+		{fmt.Sprintf("/movies/trending?countries=%s&limit=10", url.QueryEscape(focus)), "movies", false, 98},
+		{fmt.Sprintf("/shows/watched/weekly?countries=%s&limit=12", url.QueryEscape(focus)), "series", false, 95},
+		{fmt.Sprintf("/movies/watched/weekly?countries=%s&limit=12", url.QueryEscape(focus)), "movies", false, 95},
+		{fmt.Sprintf("/shows/popular?countries=%s&limit=15", url.QueryEscape(region)), "series", true, 92},
+		{fmt.Sprintf("/movies/popular?countries=%s&limit=15", url.QueryEscape(region)), "movies", true, 92},
+	}
+	return fetchTraktEndpoints(ctx, clientID, endpoints, "KE/ZA", true)
 }
 
 // FetchTraktUserWatchlist fetches a public Trakt user's normalized watchlist titles.

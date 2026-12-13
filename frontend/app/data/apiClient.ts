@@ -203,6 +203,8 @@ export interface ApiMediaItem extends TitleItem {
   priorityTags?: string[]
   latestEpisode?: number
   latestReleaseAt?: string
+  isAfrican?: boolean
+  originCountry?: string
   sources?: MediaSourceDTO[]
 }
 

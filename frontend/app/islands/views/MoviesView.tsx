@@ -1,10 +1,12 @@
 import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
-import { selectRealMoviesForView } from '../../data/mediaSeparation'
+import { isAfricanSpotlightItem, selectRealMoviesForView } from '../../data/mediaSeparation'
+import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
+import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface MoviesViewProps {
@@ -34,16 +36,20 @@ export default function MoviesView({
   onHoverAmbient,
   renderCard,
 }: MoviesViewProps) {
-  const [filter, setFilter] = useState<'all' | '4k'>('all')
+  const [filter, setFilter] = useState<'all' | '4k' | 'africa'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
   const selection = selectRealMoviesForView(catalog, privateVod, hasPrivateAccount)
   const allMovies =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
-  const marquee = allMovies[0]
+  const africanMovies = allMovies.filter(isAfricanSpotlightItem)
+  const marqueePool = buildRotatingSpotlightPool([allMovies.slice(0, 6), africanMovies.slice(0, 4)], 8)
+  const marqueeCarousel = useRotatingSpotlight(marqueePool, 7500)
+  const marquee = marqueeCarousel.activeItem ?? allMovies[0]
 
   const filtered = allMovies.filter((item) => {
+    if (filter === 'africa') return isAfricanSpotlightItem(item)
     if (filter === '4k') {
       const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
         (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
@@ -75,17 +81,29 @@ export default function MoviesView({
       {marquee && (
         <section
           class="cinema-marquee"
-          onMouseEnter={() => onHoverAmbient(marquee.ambient)}
-          onMouseLeave={() => onHoverAmbient('')}
+          aria-roledescription="carousel"
+          onMouseEnter={() => {
+            onHoverAmbient(marquee.ambient)
+            marqueeCarousel.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            marqueeCarousel.resume()
+          }}
+          onFocusCapture={() => marqueeCarousel.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) marqueeCarousel.resume()
+          }}
         >
           <a
+            key={`mq-art-${marquee.id}`}
             href={
               (marquee as { provider?: string }).provider === 'trakt_preview'
                 ? '#'
                 : `/title/${marquee.id}`
             }
             tabIndex={0}
-            class="cinema-marquee-poster interactive-card"
+            class="cinema-marquee-poster interactive-card spotlight-fade-stage"
             onClick={
               (marquee as { provider?: string }).provider === 'trakt_preview'
                 ? (e) => {
@@ -97,9 +115,9 @@ export default function MoviesView({
           >
             <img src={sanitizeImageUrl(marquee.poster)} alt={marquee.title} decoding="async" />
           </a>
-          <div class="cinema-marquee-info">
+          <div key={`mq-info-${marquee.id}`} class="cinema-marquee-info spotlight-fade-stage">
             <div class="hero-badge-row">
-              <span class="badge-tag">TONIGHT&apos;S FEATURE</span>
+              <span class="badge-tag">{isAfricanSpotlightItem(marquee) ? 'POPULAR IN KENYA & SA' : "TONIGHT'S FEATURE"}</span>
               <span class="badge-genre">{marquee.quality.toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{marquee.title}</h1>
@@ -146,6 +164,14 @@ export default function MoviesView({
               )}
             </div>
           </div>
+          <SpotlightDots
+            total={marqueeCarousel.total}
+            activeIndex={marqueeCarousel.activeIndex}
+            label="Movie marquee slides"
+            onSelect={marqueeCarousel.goTo}
+            onPrev={marqueeCarousel.prev}
+            onNext={marqueeCarousel.next}
+          />
         </section>
       )}
 
@@ -165,11 +191,12 @@ export default function MoviesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Movies' },
+              { value: 'africa', label: 'African • Kenya & SA' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {
               setVisibleLimit(30)
-              setFilter(val as 'all' | '4k')
+              setFilter(val as 'all' | '4k' | 'africa')
             }}
           />
         </div>

@@ -22,12 +22,16 @@ import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
   interleaveAllSources,
+  isAfricanSpotlightItem,
   matchesGenreKeywords,
   normalizeCatalogTitle,
+  selectAfricanItemsForHome,
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
+import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../data/spotlightCarousel'
+import SpotlightDots from './SpotlightDots'
 import {
   balanceAnimeProviders,
   computeTasteProfile,
@@ -842,22 +846,6 @@ export default function BrowseApp({
 
   const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
   const balancedCatalog = balanceAnimeProviders(effectiveCatalog)
-  const heroItem =
-    homePopularConnected?.heroCandidate ??
-    balancedCatalog.find(
-      (i) =>
-        i.format === 'series' &&
-        (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
-    ) ??
-    balancedCatalog[0] ??
-    byId('berserk')
-  const heroBadgeLabel = homePopularConnected?.heroCandidate
-    ? 'POPULAR ON VIU / SKYCAST'
-    : heroItem?.priorityTags?.includes('popular_today')
-      ? 'POPULAR TODAY'
-      : heroItem?.priorityTags?.includes('latest_release')
-        ? 'LATEST RELEASE'
-        : 'FEATURED'
 
   const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const europeanHighlights = matchHighlights.filter((hl) => isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl)
@@ -964,7 +952,44 @@ export default function BrowseApp({
     })
     .slice(0, 20)
 
+  const africanItems = selectAfricanItemsForHome(effectiveCatalog, 20)
+
+  const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(
+    [
+      (homePopularConnected?.heroCandidate ? [homePopularConnected.heroCandidate] : []) as ApiMediaItem[],
+      seriesItems as ApiMediaItem[],
+      movieItems as ApiMediaItem[],
+      africanItems as ApiMediaItem[],
+      trendingItems as ApiMediaItem[],
+      (curatedSpotlight?.items ?? []) as ApiMediaItem[],
+      balancedCatalog as ApiMediaItem[],
+    ],
+    10,
+  )
+  const fallbackHero = balancedCatalog[0] ?? byId('berserk')
+  const heroSpotlight = useRotatingSpotlight(
+    homeSpotlightPool.length > 0 ? homeSpotlightPool : fallbackHero ? [fallbackHero] : [],
+    7500,
+  )
+  const heroItem = heroSpotlight.activeItem ?? fallbackHero
+  const heroBadgeLabel = !heroItem
+    ? 'FEATURED'
+    : isAfricanSpotlightItem(heroItem)
+      ? 'POPULAR IN KENYA & SA'
+      : homePopularConnected && (heroItem.provider === 'iptv' || heroItem.id.startsWith('iptv_') || heroItem.id.startsWith('viu_'))
+        ? 'POPULAR ON VIU / SKYCAST'
+        : heroItem.priorityTags?.includes('popular_today')
+          ? 'POPULAR TODAY'
+          : heroItem.priorityTags?.includes('latest_release')
+            ? 'LATEST RELEASE'
+            : heroItem.format === 'movie'
+              ? 'FEATURED FILM'
+              : heroItem.origin === 'anime'
+                ? 'FEATURED ANIME'
+                : 'FEATURED SERIES'
+
   const genreBuckets = [
+    { label: 'African • Kenya & SA', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
     { label: 'Dark Fantasy & Action', match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
     { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
     { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
@@ -1476,18 +1501,36 @@ export default function BrowseApp({
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
-          <section class="hero" aria-label="Featured title">
-            <div class="hero-art">
+          <section
+            class="hero"
+            aria-label="Featured titles"
+            aria-roledescription="carousel"
+            onMouseEnter={() => {
+              setAmbient(heroItem.ambient)
+              heroSpotlight.pause()
+            }}
+            onMouseLeave={() => {
+              setAmbient(DEFAULT_AMBIENT)
+              heroSpotlight.resume()
+            }}
+            onFocusCapture={() => heroSpotlight.pause()}
+            onBlurCapture={(e) => {
+              if (isFocusLeavingSpotlight(e)) heroSpotlight.resume()
+            }}
+          >
+            <div key={`art-${heroItem.id}`} class="hero-art spotlight-fade-stage">
               <img src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
             </div>
-            <div class="hero-content">
+            <div key={`content-${heroItem.id}`} class="hero-content spotlight-fade-stage">
               <div class="hero-badge-row">
                 <span class="badge-tag">{heroBadgeLabel}</span>
                 <span class="badge-genre">{(heroItem.genres ?? []).join(' • ').toUpperCase()}</span>
               </div>
               <h1 class="hero-title">{heroItem.title}</h1>
               <div class="hero-meta">
-                {heroItem.rating} &nbsp;•&nbsp; {heroItem.year} &nbsp;•&nbsp; {heroItem.seasonsCount ?? 1} Season &nbsp;•&nbsp; {heroItem.episodesCount} Episodes
+                {heroItem.format === 'movie'
+                  ? `${heroItem.rating} • ${heroItem.year} • ${heroItem.duration || heroItem.quality || 'HD'}`
+                  : `${heroItem.rating} • ${heroItem.year} • ${heroItem.seasonsCount ?? 1} Season${(heroItem.seasonsCount ?? 1) > 1 ? 's' : ''} • ${heroItem.episodesCount} Episode${heroItem.episodesCount === 1 ? '' : 's'}`}
               </div>
               <p class="hero-desc">{heroItem.desc}</p>
               <div class="hero-actions">
@@ -1518,11 +1561,25 @@ export default function BrowseApp({
                     <span>{myList.includes(heroItem.id) ? 'IN MY LIST' : 'MY LIST'}</span>
                   </button>
                 )}
-                <a href={`/title/${heroItem.id}`} class="btn-ghost">
-                  Details
-                </a>
+                {(heroItem as ApiMediaItem).provider === 'trakt_preview' ? (
+                  <button type="button" class="btn-ghost" onClick={() => switchNav('account')}>
+                    Connect Account
+                  </button>
+                ) : (
+                  <a href={`/title/${heroItem.id}`} class="btn-ghost">
+                    Details
+                  </a>
+                )}
               </div>
             </div>
+            <SpotlightDots
+              total={heroSpotlight.total}
+              activeIndex={heroSpotlight.activeIndex}
+              label="Home spotlight slides"
+              onSelect={heroSpotlight.goTo}
+              onPrev={heroSpotlight.prev}
+              onNext={heroSpotlight.next}
+            />
           </section>
         )}
 
@@ -1976,6 +2033,26 @@ export default function BrowseApp({
               </ScrollableRow>
             </section>
           )}
+
+        {/* Kenya, South Africa & African Popular Series / Movies */}
+        {africanItems.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">KENYA • SOUTH AFRICA • AFRICAN SPOTLIGHT</div>
+                <h2 class="section-title">Trending in Kenya, South Africa &amp; Africa</h2>
+              </div>
+            </div>
+            <ScrollableRow label="Trending in Kenya, South Africa and Africa">
+              {africanItems.map((item) =>
+                renderPosterCard(item, {
+                  frameClass: item.format === 'series' ? 'series-wide-frame' : 'movie-tall-frame',
+                  showSeriesOverlay: item.format === 'series',
+                }),
+              )}
+            </ScrollableRow>
+          </section>
+        )}
 
         {/* Series (Wide 16:9 Cards) */}
         {nav === 'all' && !q && (

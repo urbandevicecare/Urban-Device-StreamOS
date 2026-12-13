@@ -1,10 +1,12 @@
 import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
-import { selectRealSeriesForView } from '../../data/mediaSeparation'
+import { isAfricanSpotlightItem, selectRealSeriesForView } from '../../data/mediaSeparation'
+import { buildRotatingSpotlightPool, isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import FilterSelect from '../FilterSelect'
+import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 
 interface SeriesViewProps {
@@ -30,19 +32,23 @@ export default function SeriesView({
   onHoverAmbient,
   renderCard,
 }: SeriesViewProps) {
-  const [filter, setFilter] = useState<'all' | '4k'>('all')
+  const [filter, setFilter] = useState<'all' | '4k' | 'africa'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
 
   const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount)
   const allSeries =
     selection.mode === 'connected' ? selection.items : rankTitlesByTaste(selection.items, profile)
 
-  const featured = allSeries[0]
+  const africanSeries = allSeries.filter(isAfricanSpotlightItem)
+  const featuredPool = buildRotatingSpotlightPool([allSeries.slice(0, 6), africanSeries.slice(0, 4)], 8)
+  const featuredCarousel = useRotatingSpotlight(featuredPool, 7500)
+  const featured = featuredCarousel.activeItem ?? allSeries[0]
   const seriesCw = continueWatching
     .map((cw) => ({ cw, item: allSeries.find((t) => t.id === cw.id) }))
     .filter((x): x is { cw: ContinueWatchingItem; item: TitleItem } => Boolean(x.item))
 
   const filtered = allSeries.filter((item) => {
+    if (filter === 'africa') return isAfricanSpotlightItem(item)
     if (filter === '4k') {
       const has4kSrc = (item as { sources?: Array<{ label?: string; quality?: string }> }).sources?.some(
         (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
@@ -74,14 +80,31 @@ export default function SeriesView({
       {featured && (
         <section
           class="series-showcase-banner"
-          onMouseEnter={() => onHoverAmbient(featured.ambient)}
-          onMouseLeave={() => onHoverAmbient('')}
+          aria-roledescription="carousel"
+          onMouseEnter={() => {
+            onHoverAmbient(featured.ambient)
+            featuredCarousel.pause()
+          }}
+          onMouseLeave={() => {
+            onHoverAmbient('')
+            featuredCarousel.resume()
+          }}
+          onFocusCapture={() => featuredCarousel.pause()}
+          onBlurCapture={(e) => {
+            if (isFocusLeavingSpotlight(e)) featuredCarousel.resume()
+          }}
         >
-          <img src={sanitizeImageUrl(featured.backdrop || featured.poster)} alt={featured.title} class="series-showcase-bg" decoding="async" />
+          <img
+            key={`ser-bg-${featured.id}`}
+            src={sanitizeImageUrl(featured.backdrop || featured.poster)}
+            alt={featured.title}
+            class="series-showcase-bg spotlight-fade-stage"
+            decoding="async"
+          />
           <div class="series-showcase-scrim" />
-          <div class="series-showcase-content">
+          <div key={`ser-content-${featured.id}`} class="series-showcase-content spotlight-fade-stage">
             <div class="hero-badge-row">
-              <span class="badge-tag">BINGE PICK FOR YOU</span>
+              <span class="badge-tag">{isAfricanSpotlightItem(featured) ? 'POPULAR IN KENYA & SA' : 'BINGE PICK FOR YOU'}</span>
               <span class="badge-genre">{(featured.genres ?? []).join(' • ').toUpperCase()}</span>
             </div>
             <h1 class="split-hero-title">{featured.title}</h1>
@@ -123,6 +146,14 @@ export default function SeriesView({
               )}
             </div>
           </div>
+          <SpotlightDots
+            total={featuredCarousel.total}
+            activeIndex={featuredCarousel.activeIndex}
+            label="Series showcase slides"
+            onSelect={featuredCarousel.goTo}
+            onPrev={featuredCarousel.prev}
+            onNext={featuredCarousel.next}
+          />
         </section>
       )}
 
@@ -181,11 +212,12 @@ export default function SeriesView({
             value={filter}
             options={[
               { value: 'all', label: 'All Series' },
+              { value: 'africa', label: 'African • Kenya & SA' },
               { value: '4k', label: '4K UHD' },
             ]}
             onChange={(val) => {
               setVisibleLimit(30)
-              setFilter(val as 'all' | '4k')
+              setFilter(val as 'all' | '4k' | 'africa')
             }}
           />
         </div>

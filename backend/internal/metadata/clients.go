@@ -11,22 +11,28 @@ import (
 )
 
 type TrendingCandidate struct {
-	Title       string
-	AltTitle    string
-	Category    string // anime | series | movies
-	Origin      string // anime | real
-	PosterURL   string
-	BackdropURL string
-	Score       float64
-	Provider    string
-	AniListID   int
-	MALID       int
-	TVMazeID    int
-	TMDBID      int
-	TraktID     int
-	IMDBID      string
-	TVDBID      int
+	Title             string
+	AltTitle          string
+	Category          string // anime | series | movies
+	Origin            string // anime | real
+	PosterURL         string
+	BackdropURL       string
+	Score             float64
+	Provider          string
+	OriginCountry     string
+	IsRegionalAfrican bool
+	Overview          string
+	AniListID         int
+	MALID             int
+	TVMazeID          int
+	TMDBID            int
+	TraktID           int
+	IMDBID            string
+	TVDBID            int
 }
+
+// tmdbAPIBase is overridable in unit tests.
+var tmdbAPIBase = "https://api.themoviedb.org/3"
 
 type TVMazeShowEPG struct {
 	ShowName string
@@ -289,12 +295,15 @@ func FetchTVMazeSchedule(ctx context.Context) ([]TVMazeShowEPG, error) {
 	return out, nil
 }
 
-func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate, error) {
-	if apiKey == "" {
-		return nil, nil
-	}
-	u := fmt.Sprintf("https://api.themoviedb.org/3/trending/all/week?api_key=%s", apiKey)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+func fetchTMDBList(
+	ctx context.Context,
+	endpointURL string,
+	forcedCat string,
+	baseScore float64,
+	originCountry string,
+	isAfrican bool,
+) ([]TrendingCandidate, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpointURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -308,13 +317,15 @@ func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate,
 	}
 	var parsed struct {
 		Results []struct {
-			ID           int     `json:"id"`
-			Title        string  `json:"title"`
-			Name         string  `json:"name"`
-			MediaType    string  `json:"media_type"`
-			PosterPath   string  `json:"poster_path"`
-			BackdropPath string  `json:"backdrop_path"`
-			Popularity   float64 `json:"popularity"`
+			ID            int      `json:"id"`
+			Title         string   `json:"title"`
+			Name          string   `json:"name"`
+			MediaType     string   `json:"media_type"`
+			PosterPath    string   `json:"poster_path"`
+			BackdropPath  string   `json:"backdrop_path"`
+			Overview      string   `json:"overview"`
+			OriginCountry []string `json:"origin_country"`
+			Popularity    float64  `json:"popularity"`
 		} `json:"results"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
@@ -329,9 +340,12 @@ func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate,
 		if t == "" {
 			continue
 		}
-		cat := "series"
-		if r.MediaType == "movie" {
-			cat = "movies"
+		cat := forcedCat
+		if cat == "" {
+			cat = "series"
+			if r.MediaType == "movie" {
+				cat = "movies"
+			}
 		}
 		poster := ""
 		if r.PosterPath != "" {
@@ -341,16 +355,90 @@ func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate,
 		if r.BackdropPath != "" {
 			backdrop = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
 		}
+		countryTag := originCountry
+		if len(r.OriginCountry) > 0 && strings.TrimSpace(r.OriginCountry[0]) != "" {
+			countryTag = strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
+		}
 		out = append(out, TrendingCandidate{
-			Title:       t,
-			Category:    cat,
-			Origin:      "real",
-			PosterURL:   poster,
-			BackdropURL: backdrop,
-			Score:       float64(100 - i*2),
-			Provider:    "tmdb",
-			TMDBID:      r.ID,
+			Title:             t,
+			Category:          cat,
+			Origin:            "real",
+			PosterURL:         poster,
+			BackdropURL:       backdrop,
+			Score:             baseScore - float64(i*2),
+			Provider:          "tmdb",
+			OriginCountry:     countryTag,
+			IsRegionalAfrican: isAfrican,
+			Overview:          strings.TrimSpace(r.Overview),
+			TMDBID:            r.ID,
 		})
+	}
+	return out, nil
+}
+
+func FetchTMDBTrending(ctx context.Context, apiKey string) ([]TrendingCandidate, error) {
+	if strings.TrimSpace(apiKey) == "" {
+		return nil, nil
+	}
+	u := fmt.Sprintf("%s/trending/all/week?api_key=%s", tmdbAPIBase, strings.TrimSpace(apiKey))
+	return fetchTMDBList(ctx, u, "", 100, "", false)
+}
+
+// FetchTMDBAfricanTrending discovers popular & trending African series and movies,
+// prioritizing Kenya (KE) and South Africa (ZA) followed by Nigeria/Ghana (NG|GH).
+func FetchTMDBAfricanTrending(ctx context.Context, apiKey string) ([]TrendingCandidate, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return nil, nil
+	}
+	specs := []struct {
+		url           string
+		cat           string
+		baseScore     float64
+		originCountry string
+	}{
+		{
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=1", tmdbAPIBase, key),
+			cat:           "series",
+			baseScore:     98,
+			originCountry: "KE/ZA",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=KE%%7CZA&sort_by=popularity.desc&vote_count.gte=1", tmdbAPIBase, key),
+			cat:           "movies",
+			baseScore:     98,
+			originCountry: "KE/ZA",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=2", tmdbAPIBase, key),
+			cat:           "series",
+			baseScore:     93,
+			originCountry: "Africa",
+		},
+		{
+			url:           fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=NG%%7CGH&sort_by=popularity.desc&vote_count.gte=2", tmdbAPIBase, key),
+			cat:           "movies",
+			baseScore:     93,
+			originCountry: "Africa",
+		},
+	}
+
+	dedup := make(map[string]TrendingCandidate)
+	for _, spec := range specs {
+		list, err := fetchTMDBList(ctx, spec.url, spec.cat, spec.baseScore, spec.originCountry, true)
+		if err != nil {
+			continue
+		}
+		for _, cand := range list {
+			k := cand.Category + ":" + NormalizeTitle(cand.Title)
+			if existing, ok := dedup[k]; !ok || cand.Score > existing.Score {
+				dedup[k] = cand
+			}
+		}
+	}
+	out := make([]TrendingCandidate, 0, len(dedup))
+	for _, c := range dedup {
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -364,7 +452,7 @@ func FetchTMDBArtworkByID(ctx context.Context, apiKey, format string, tmdbID int
 	if format == "movie" {
 		kind = "movie"
 	}
-	u := fmt.Sprintf("https://api.themoviedb.org/3/%s/%d?api_key=%s", kind, tmdbID, strings.TrimSpace(apiKey))
+	u := fmt.Sprintf("%s/%s/%d?api_key=%s", tmdbAPIBase, kind, tmdbID, strings.TrimSpace(apiKey))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", "", "", err

@@ -1323,7 +1323,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v1"
+	const cacheKey = "trakt:trending:preview:v2"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1340,25 +1340,92 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			candidates = tmdbCands
 		}
 	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		return candidates[i].Score > candidates[j].Score
+
+	var africanCands []metadata.TrendingCandidate
+	if cfg.TraktClientID != "" {
+		if list, aErr := metadata.FetchTraktRegionalTrending(r.Context(), cfg.TraktClientID, "ke,za,ng,gh"); aErr == nil {
+			africanCands = append(africanCands, list...)
+		}
+	}
+	if cfg.TMDBAPIKey != "" {
+		if list, aErr := metadata.FetchTMDBAfricanTrending(r.Context(), cfg.TMDBAPIKey); aErr == nil {
+			africanCands = append(africanCands, list...)
+		}
+	}
+
+	mergeCandidates := make(map[string]metadata.TrendingCandidate)
+	addCand := func(c metadata.TrendingCandidate) {
+		k := c.Category + ":" + metadata.NormalizeTitle(c.Title)
+		if existing, ok := mergeCandidates[k]; !ok {
+			mergeCandidates[k] = c
+		} else {
+			if existing.IsRegionalAfrican || c.IsRegionalAfrican {
+				existing.IsRegionalAfrican = true
+				if c.OriginCountry != "" {
+					existing.OriginCountry = c.OriginCountry
+				}
+			}
+			if existing.PosterURL == "" && c.PosterURL != "" {
+				existing.PosterURL = c.PosterURL
+			}
+			if existing.BackdropURL == "" && c.BackdropURL != "" {
+				existing.BackdropURL = c.BackdropURL
+			}
+			if existing.Overview == "" && c.Overview != "" {
+				existing.Overview = c.Overview
+			}
+			if c.Score > existing.Score {
+				existing.Score = c.Score
+			}
+			mergeCandidates[k] = existing
+		}
+	}
+	for _, c := range candidates {
+		addCand(c)
+	}
+	for _, c := range africanCands {
+		addCand(c)
+	}
+
+	allMerged := make([]metadata.TrendingCandidate, 0, len(mergeCandidates))
+	for _, c := range mergeCandidates {
+		allMerged = append(allMerged, c)
+	}
+	sort.SliceStable(allMerged, func(i, j int) bool {
+		return allMerged[i].Score > allMerged[j].Score
 	})
 
 	var picked []metadata.TrendingCandidate
-	movieCnt, seriesCnt := 0, 0
-	for _, c := range candidates {
-		switch c.Category {
-		case "movies":
-			if movieCnt >= 18 {
+	globalMovieCnt, globalSeriesCnt := 0, 0
+	africaMovieCnt, africaSeriesCnt := 0, 0
+	for _, c := range allMerged {
+		if c.IsRegionalAfrican {
+			if c.Category == "movies" {
+				if africaMovieCnt >= 10 {
+					continue
+				}
+				africaMovieCnt++
+				picked = append(picked, c)
+			} else if c.Category == "series" {
+				if africaSeriesCnt >= 10 {
+					continue
+				}
+				africaSeriesCnt++
+				picked = append(picked, c)
+			}
+			continue
+		}
+		if c.Category == "movies" {
+			if globalMovieCnt >= 14 {
 				continue
 			}
-			movieCnt++
+			globalMovieCnt++
 			picked = append(picked, c)
-		case "series":
-			if seriesCnt >= 18 {
+		} else if c.Category == "series" {
+			if globalSeriesCnt >= 14 {
 				continue
 			}
-			seriesCnt++
+			globalSeriesCnt++
 			picked = append(picked, c)
 		}
 	}
@@ -1378,8 +1445,8 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			defer wg.Done()
 			poster := strings.TrimSpace(cand.PosterURL)
 			backdrop := strings.TrimSpace(cand.BackdropURL)
-			desc := ""
-			if (poster == "" || backdrop == "") && cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
+			desc := strings.TrimSpace(cand.Overview)
+			if (poster == "" || backdrop == "" || desc == "") && cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
 				sem <- struct{}{}
 				format := "series"
 				if cand.Category == "movies" {
@@ -1394,7 +1461,9 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 					if backdrop == "" {
 						backdrop = b
 					}
-					desc = ov
+					if desc == "" {
+						desc = ov
+					}
 				}
 			}
 			results[idx] = enrichedItem{
@@ -1434,6 +1503,21 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			duration = "Feature Film"
 			genres = []string{"Trending", "Action", "Thriller"}
 		}
+		badge := "TRENDING ON TRAKT"
+		studio := "Trakt Trending"
+		if c.IsRegionalAfrican {
+			regionLabel := "Kenya & SA"
+			if c.OriginCountry != "" && c.OriginCountry != "KE/ZA" {
+				regionLabel = c.OriginCountry + " • Africa"
+			}
+			badge = "POPULAR IN KENYA & SA"
+			studio = "African Spotlight • " + regionLabel
+			if c.Category == "movies" {
+				genres = []string{"African", "Kenya & SA", "Drama", "Trending"}
+			} else {
+				genres = []string{"African", "Kenya & SA", "Series", "Trending"}
+			}
+		}
 		idNum := c.TraktID
 		if idNum <= 0 {
 			idNum = c.TMDBID
@@ -1457,20 +1541,22 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			"format":        format,
 			"origin":        "real",
 			"provider":      "trakt_preview",
-			"badge":         "TRENDING ON TRAKT",
+			"badge":         badge,
 			"genres":        genres,
 			"rating":        "HD",
 			"year":          curYear,
 			"seasonsCount":  1,
 			"episodesCount": 1,
 			"duration":      duration,
-			"studio":        "Trakt Trending",
+			"studio":        studio,
 			"quality":       "4K",
 			"desc":          desc,
 			"poster":        res.poster,
 			"backdrop":      backdrop,
 			"ambient":       "rgba(229, 9, 20, 0.28)",
 			"trendingScore": c.Score,
+			"isAfrican":     c.IsRegionalAfrican,
+			"originCountry": c.OriginCountry,
 			"sources":       []any{},
 		})
 	}

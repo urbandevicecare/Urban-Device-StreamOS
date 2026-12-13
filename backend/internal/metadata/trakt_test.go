@@ -325,3 +325,84 @@ func TestRefreshAndRevokeWithoutClientSecret(t *testing.T) {
 		t.Fatalf("expected client_secret omitted on PKCE revoke: %+v", revokePayload)
 	}
 }
+
+func TestFetchTraktRegionalTrendingAndTMDBAfrica(t *testing.T) {
+	traktSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		qCountries := r.URL.Query().Get("countries")
+		switch r.URL.Path {
+		case "/shows/trending":
+			if qCountries != "ke,za" {
+				t.Fatalf("expected ke,za countries query, got %q", qCountries)
+			}
+			_, _ = w.Write([]byte(`[{"show":{"title":"Shaka iLembe","ids":{"trakt":2001,"tmdb":901}}}]`))
+		case "/movies/trending":
+			_, _ = w.Write([]byte(`[{"movie":{"title":"Nairobi Half Life","ids":{"trakt":2002,"tmdb":902}}}]`))
+		case "/shows/watched/weekly", "/movies/watched/weekly":
+			_, _ = w.Write([]byte(`[]`))
+		case "/shows/popular":
+			if qCountries != "ke,za,ng,gh" {
+				t.Fatalf("expected ke,za,ng,gh countries query, got %q", qCountries)
+			}
+			_, _ = w.Write([]byte(`[{"title":"Country Queen","ids":{"trakt":2003,"tmdb":903}}]`))
+		case "/movies/popular":
+			_, _ = w.Write([]byte(`[{"title":"Tsotsi","ids":{"trakt":2004,"tmdb":904}}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer traktSrv.Close()
+
+	tmdbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		origCountry := r.URL.Query().Get("with_origin_country")
+		switch r.URL.Path {
+		case "/discover/tv":
+			if origCountry == "KE|ZA" {
+				_, _ = w.Write([]byte(`{"results":[{"id":301,"name":"Blood & Water","poster_path":"/bw.jpg","backdrop_path":"/bw-bg.jpg","overview":"Cape Town drama","origin_country":["ZA"]}]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"results":[{"id":302,"name":"Anikulapo: Rise of the Spectre","poster_path":"/ak.jpg","backdrop_path":"/ak-bg.jpg","overview":"Nigerian epic","origin_country":["NG"]}]}`))
+			}
+		case "/discover/movie":
+			if origCountry == "KE|ZA" {
+				_, _ = w.Write([]byte(`{"results":[{"id":401,"title":"40 Sticks","poster_path":"/40s.jpg","backdrop_path":"/40s-bg.jpg","overview":"Kenyan thriller","origin_country":["KE"]}]}`))
+			} else {
+				_, _ = w.Write([]byte(`{"results":[]}`))
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer tmdbSrv.Close()
+
+	prevTrakt := TraktAPIBase
+	prevTmdb := tmdbAPIBase
+	TraktAPIBase = traktSrv.URL
+	tmdbAPIBase = tmdbSrv.URL
+	defer func() {
+		TraktAPIBase = prevTrakt
+		tmdbAPIBase = prevTmdb
+	}()
+
+	ctx := context.Background()
+	regional, err := FetchTraktRegionalTrending(ctx, "test-cid", "")
+	if err != nil {
+		t.Fatalf("FetchTraktRegionalTrending error: %v", err)
+	}
+	if len(regional) != 4 {
+		t.Fatalf("expected 4 Trakt regional African items, got %d: %+v", len(regional), regional)
+	}
+	for _, c := range regional {
+		if !c.IsRegionalAfrican || c.OriginCountry != "KE/ZA" {
+			t.Fatalf("expected IsRegionalAfrican & KE/ZA tag, got %+v", c)
+		}
+	}
+
+	tmdbAfrica, err := FetchTMDBAfricanTrending(ctx, "test-tmdb")
+	if err != nil {
+		t.Fatalf("FetchTMDBAfricanTrending error: %v", err)
+	}
+	if len(tmdbAfrica) != 3 {
+		t.Fatalf("expected 3 TMDB African items, got %d: %+v", len(tmdbAfrica), tmdbAfrica)
+	}
+}

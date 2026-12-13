@@ -5204,3 +5204,116 @@ html.tv-mode .account-connect-banner {
   display: flex;
   align-items: flex-end;
 }
+
+/* Rotating Spotlight Controls & Smooth Swap Fade */
+@keyframes spotlightFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.spotlight-fade-stage {
+  animation: spotlightFadeIn 0.4s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-fade-stage {
+    animation: none;
+  }
+}
+
+.spotlight-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  z-index: 4;
+}
+
+.hero .spotlight-controls,
+.series-showcase-banner .spotlight-controls,
+.sports-hero-banner .spotlight-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+}
+
+.anime-spotlight-split,
+.cinema-marquee {
+  position: relative;
+}
+
+.anime-spotlight-split .spotlight-controls,
+.cinema-marquee .spotlight-controls {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+}
+
+.spotlight-step-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.spotlight-step-btn:hover {
+  background: #ffffff;
+  color: #0b0d13;
+}
+
+.spotlight-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.spotlight-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 0;
+  padding: 0;
+  background: rgba(255, 255, 255, 0.32);
+  cursor: pointer;
+  transition: width 0.2s ease, background 0.2s ease;
+}
+
+.spotlight-dot.active {
+  width: 18px;
+  background: #ffffff;
+}
+
+.spotlight-counter {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.72);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .hero .spotlight-controls,
+  .series-showcase-banner .spotlight-controls,
+  .sports-hero-banner .spotlight-controls,
+  .anime-spotlight-split .spotlight-controls,
+  .cinema-marquee .spotlight-controls {
+    position: static;
+    margin-top: 12px;
+    align-self: flex-start;
+  }
+}
