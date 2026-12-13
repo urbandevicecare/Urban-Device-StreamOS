@@ -627,11 +627,13 @@ input:focus-visible,
 .filter-pill {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px 5px;
+  gap: 4px;
+  padding: 5px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(9, 10, 13, 0.52);
   border: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -642,19 +644,53 @@ input:focus-visible,
 }
 
 .filter-btn {
-  padding: 4px 11px;
+  padding: 6px 14px;
   border-radius: 999px;
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.52);
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.56);
   white-space: nowrap;
   flex-shrink: 0;
   transition: color 0.2s ease, background 0.2s ease;
 }
 
+.filter-btn:hover {
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(255, 255, 255, 0.07);
+}
+
 .filter-btn.active {
-  background: rgba(255, 255, 255, 0.17);
+  background: rgba(255, 255, 255, 0.14);
   color: #ffffff;
   font-weight: 600;
+}
+
+.genre-filter-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(9, 10, 13, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.genre-filter-group .filter-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.genre-filter-group .filter-btn {
+  padding: 8px 14px;
+  font-size: 13.5px;
 }
 
 /* Continue Watching */
@@ -1737,22 +1773,32 @@ input:focus-visible,
 }
 
 .genre-cycle-btn {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.85);
+  background: rgba(9, 10, 13, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.78);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.2s ease, border-color 0.2s ease;
+  transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.genre-filter-group .genre-cycle-btn {
+  background: rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .genre-cycle-btn:hover,
 .genre-cycle-btn:focus-visible {
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
 }
 
 /* Directional Genre Switch Animation */
