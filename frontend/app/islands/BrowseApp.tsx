@@ -255,10 +255,15 @@ export default function BrowseApp({
   currentUserRef.current = currentUser
   searchQueryRef.current = searchQuery
 
-  const scrollGenreOptionIntoView = (targetBtn?: HTMLElement | null) => {
+  const scrollGenreOptionIntoView = (targetBtn?: HTMLElement | number | null) => {
     const list = genreFilterListRef.current
     if (!list || list.scrollWidth <= list.clientWidth) return
-    const btn = targetBtn ?? (list.querySelector('[aria-selected="true"]') as HTMLElement | null)
+    const btn =
+      typeof targetBtn === 'number'
+        ? (list.children[targetBtn] as HTMLElement | undefined)
+        : targetBtn ??
+          (list.querySelector('.filter-btn.active, [aria-selected="true"]') as HTMLElement | null) ??
+          (list.children[activeGenreIdx] as HTMLElement | undefined)
     if (!btn) return
     const listRect = list.getBoundingClientRect()
     const btnRect = btn.getBoundingClientRect()
@@ -271,13 +276,18 @@ export default function BrowseApp({
       btnRect.width,
     )
     if (Math.abs(list.scrollLeft - targetLeft) > 2) {
-      list.scrollTo({ left: targetLeft, behavior: isTvUi ? 'auto' : 'smooth' })
+      if (typeof list.scrollTo === 'function') {
+        list.scrollTo({ left: targetLeft, behavior: isTvUi ? 'auto' : 'smooth' })
+      } else {
+        list.scrollLeft = targetLeft
+      }
     }
   }
 
   useEffect(() => {
     if (nav === 'all' && !searchQuery.trim()) {
-      scrollGenreOptionIntoView()
+      const rafId = window.requestAnimationFrame(() => scrollGenreOptionIntoView(activeGenreIdx))
+      return () => window.cancelAnimationFrame(rafId)
     }
   }, [activeGenreIdx, nav, searchQuery])
 
@@ -2581,8 +2591,10 @@ export default function BrowseApp({
                   class="genre-cycle-btn"
                   aria-label="Previous genre"
                   onClick={() => {
+                    const nextIdx = (activeGenreIdx - 1 + genreBuckets.length) % genreBuckets.length
                     setGenreDir('prev')
-                    setActiveGenreIdx((i) => (i - 1 + genreBuckets.length) % genreBuckets.length)
+                    setActiveGenreIdx(nextIdx)
+                    window.requestAnimationFrame(() => scrollGenreOptionIntoView(nextIdx))
                   }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -2595,12 +2607,13 @@ export default function BrowseApp({
                       key={g.label}
                       type="button"
                       role="tab"
-                      aria-selected={idx === activeGenreIdx}
+                      aria-selected={idx === activeGenreIdx ? 'true' : 'false'}
                       class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
                       onFocus={(e) => scrollGenreOptionIntoView(e.currentTarget as HTMLElement)}
-                      onClick={() => {
+                      onClick={(e) => {
                         setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
                         setActiveGenreIdx(idx)
+                        scrollGenreOptionIntoView(e.currentTarget as HTMLElement)
                       }}
                     >
                       {g.label}
@@ -2612,8 +2625,10 @@ export default function BrowseApp({
                   class="genre-cycle-btn"
                   aria-label="Next genre"
                   onClick={() => {
+                    const nextIdx = (activeGenreIdx + 1) % genreBuckets.length
                     setGenreDir('next')
-                    setActiveGenreIdx((i) => (i + 1) % genreBuckets.length)
+                    setActiveGenreIdx(nextIdx)
+                    window.requestAnimationFrame(() => scrollGenreOptionIntoView(nextIdx))
                   }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
