@@ -201,3 +201,12 @@ test('computeHorizontalCenterScrollLeft keeps active genre pill scrolled cleanly
   // Trailing item clamps at maxScroll (960 - 320 = 640)
   assert.equal(computeHorizontalCenterScrollLeft(320, 120, 960, 200, 900, 140), 640)
 })
+
+test('Left returns to the current section even when another rail item is closer', () => {
+  const home = { ...makeNode('home', 0, 20, 64, 48, { columnKind: 'rail' }), currentSection: true }
+  const movies = makeNode('movies', 0, 300, 64, 48, { columnKind: 'rail' })
+  for (const rowTrackId of [undefined, 'cards']) {
+    const play = makeNode('play', 110, 300, 120, 44, { rowTrackId, trackKind: 'carousel' })
+    assert.equal(findNextSpatialTarget(play, [movies, home, play], 'left', 960)?.el, 'home')
+  }
+})

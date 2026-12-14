@@ -18,6 +18,7 @@ export interface SpatialNode<T = HTMLElement> {
   trackKind?: 'carousel' | 'epg'
   columnContainerId?: string | null
   columnKind?: 'rail'
+  currentSection?: boolean
 }
 
 interface VisualRow<T> {
@@ -144,6 +145,11 @@ export function findNextSpatialTarget<T>(
 
   if (direction === 'left' || direction === 'right') {
     const delta = direction === 'right' ? 1 : -1
+    const enterRail = () => {
+      const rail = others.filter((node) => node.columnKind === 'rail')
+      return rail.find((node) => node.currentSection) ??
+        rail.sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))[0] ?? null
+    }
 
     // Fixed Netflix-style side rail: Right returns cleanly to nearest main content node; Left stays on rail.
     if (current.columnKind === 'rail') {
@@ -172,11 +178,7 @@ export function findNextSpatialTarget<T>(
         }
         // Pressing Left from index 0 of a horizontal carousel steps into the fixed side rail if present
         if (direction === 'left' && current.trackKind !== 'epg') {
-          const railTargets = others
-            .filter((c) => c.columnKind === 'rail')
-            .sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))
-          if (railTargets.length > 0) return railTargets[0]
-          return null
+          return enterRail()
         }
         // Allow pressing Left from the first EPG program block to return to its channel cell
         if (!(current.trackKind === 'epg' && direction === 'left')) {
@@ -214,10 +216,7 @@ export function findNextSpatialTarget<T>(
 
     // 4. Fallback left from leftmost button/card enters fixed TV side rail
     if (direction === 'left') {
-      const railTargets = others
-        .filter((c) => c.columnKind === 'rail')
-        .sort((a, b) => Math.abs(centerY(a.rect) - curCy) - Math.abs(centerY(b.rect) - curCy))
-      return railTargets[0] ?? null
+      return enterRail()
     }
     return null
   }
@@ -345,6 +344,7 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
         'col',
         colMap,
       ),
+      currentSection: el.getAttribute('aria-current') === 'page',
       columnKind: el.closest('.tv-side-rail') ? 'rail' : undefined,
     })
   }
