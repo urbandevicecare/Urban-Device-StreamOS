@@ -1,16 +1,15 @@
 import type { ApiMediaItem } from './apiClient'
 
 export interface CineHdServerSpec {
-  id: 'vidcore' | 'cinemaos' | 'xpass' | 'vidlink' | 'cinesrc'
+  id: 'vidcore' | 'cinemaos' | 'vidlink' | 'cinesrc'
   label: string
 }
 
 export const CINEHD_SERVERS: readonly CineHdServerSpec[] = [
   { id: 'vidcore', label: 'Server 1 · Vidcore' },
   { id: 'cinemaos', label: 'Server 2 · CinemaOS' },
-  { id: 'xpass', label: 'Server 3 · Vidify' },
-  { id: 'vidlink', label: 'Server 4 · VidLink Pro' },
-  { id: 'cinesrc', label: 'Server 5 · CineSrc' },
+  { id: 'vidlink', label: 'Server 3 · VidLink Pro' },
+  { id: 'cinesrc', label: 'Server 4 · CineSrc' },
 ]
 
 export function isFreeCineHdItem(
@@ -39,8 +38,6 @@ export function buildCineHdEmbedUrl(
       return isMovie ? `https://vidcore.net/movie/${id}` : `https://vidcore.net/tv/${id}/${s}/${e}`
     case 'cinemaos':
       return isMovie ? `https://cinemaos.tech/player/${id}` : `https://cinemaos.tech/player/${id}/${s}/${e}`
-    case 'xpass':
-      return isMovie ? `https://play.xpass.top/e/movie/${id}` : `https://play.xpass.top/e/tv/${id}/${s}/${e}`
     case 'vidlink':
       return isMovie ? `https://vidlink.pro/movie/${id}` : `https://vidlink.pro/tv/${id}/${s}/${e}`
     case 'cinesrc':

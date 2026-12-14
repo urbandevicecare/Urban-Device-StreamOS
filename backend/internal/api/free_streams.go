@@ -20,13 +20,12 @@ type CineHDProviderSpec struct {
 	Label string
 }
 
-// CineHDProviders enumerates verified HTTP-200 embed servers in fallback order.
+// CineHDProviders enumerates verified clean HTTP-200 embed servers in fallback order (ad-heavy xpass excluded).
 var CineHDProviders = []CineHDProviderSpec{
 	{ID: "vidcore", Label: "Server 1 · Vidcore"},
 	{ID: "cinemaos", Label: "Server 2 · CinemaOS"},
-	{ID: "xpass", Label: "Server 3 · Vidify"},
-	{ID: "vidlink", Label: "Server 4 · VidLink Pro"},
-	{ID: "cinesrc", Label: "Server 5 · CineSrc"},
+	{ID: "vidlink", Label: "Server 3 · VidLink Pro"},
+	{ID: "cinesrc", Label: "Server 4 · CineSrc"},
 }
 
 func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int) string {
@@ -53,11 +52,6 @@ func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int)
 			return fmt.Sprintf("https://cinemaos.tech/player/%d", tmdbID)
 		}
 		return fmt.Sprintf("https://cinemaos.tech/player/%d/%d/%d", tmdbID, season, episode)
-	case "xpass":
-		if isMovie {
-			return fmt.Sprintf("https://play.xpass.top/e/movie/%d", tmdbID)
-		}
-		return fmt.Sprintf("https://play.xpass.top/e/tv/%d/%d/%d", tmdbID, season, episode)
 	case "vidlink":
 		if isMovie {
 			return fmt.Sprintf("https://vidlink.pro/movie/%d", tmdbID)

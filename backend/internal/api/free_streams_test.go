@@ -9,13 +9,12 @@ import (
 
 func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	movieSources := BuildCineHDSources("tmdb_movie_550", "movie", 550, 1, 1, "Fight Club", "Insomnia club.")
-	if len(movieSources) != 5 {
-		t.Fatalf("expected 5 CineHD movie sources, got %d", len(movieSources))
+	if len(movieSources) != 4 {
+		t.Fatalf("expected 4 CineHD movie sources, got %d", len(movieSources))
 	}
 	wantMovieURLs := []string{
 		"https://vidcore.net/movie/550",
 		"https://cinemaos.tech/player/550",
-		"https://play.xpass.top/e/movie/550",
 		"https://vidlink.pro/movie/550",
 		"https://cinesrc.st/embed/movie/550",
 	}
@@ -29,13 +28,12 @@ func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	}
 
 	tvSources := BuildCineHDSources("trakt_series_1388", "series", 1396, 2, 4, "Down", "Walt episode")
-	if len(tvSources) != 5 {
-		t.Fatalf("expected 5 CineHD series sources, got %d", len(tvSources))
+	if len(tvSources) != 4 {
+		t.Fatalf("expected 4 CineHD series sources, got %d", len(tvSources))
 	}
 	wantSeriesURLs := []string{
 		"https://vidcore.net/tv/1396/2/4",
 		"https://cinemaos.tech/player/1396/2/4",
-		"https://play.xpass.top/e/tv/1396/2/4",
 		"https://vidlink.pro/tv/1396/2/4",
 		"https://cinesrc.st/embed/tv/1396?s=2&e=4",
 	}
@@ -78,7 +76,7 @@ func TestHandleFreeStreamSourcesHTTP(t *testing.T) {
 	if !payload.OK || payload.TMDBID != 1396 || payload.Season != 3 || payload.Episode != 7 || payload.Provider != "cinehd" {
 		t.Fatalf("unexpected payload header: %+v", payload)
 	}
-	if len(payload.Sources) != 5 || payload.Sources[0].URL != "https://vidcore.net/tv/1396/3/7" {
+	if len(payload.Sources) != 4 || payload.Sources[0].URL != "https://vidcore.net/tv/1396/3/7" {
 		t.Fatalf("unexpected sources: %+v", payload.Sources)
 	}
 }

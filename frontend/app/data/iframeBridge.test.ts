@@ -225,6 +225,36 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
 
+    // CineHD servers are always sandboxed (omitting allow-popups) on both desktop and TV
+    for (const cineUrl of [
+      'https://vidcore.net/movie/550',
+      'https://cinemaos.tech/player/550',
+      'https://vidlink.pro/movie/550',
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4',
+    ]) {
+      assert.equal(shouldSandboxIframeEmbed(cineUrl, false, false), true, `Expected sandboxed CineHD desktop embed: ${cineUrl}`)
+      assert.equal(shouldSandboxIframeEmbed(cineUrl, false, true), true, `Expected sandboxed CineHD TV embed: ${cineUrl}`)
+    }
+
+    assert.equal(
+      enhanceIframeEmbedUrl('https://vidlink.pro/movie/550', false),
+      'https://vidlink.pro/movie/550?autoplay=true&primaryColor=e50914',
+    )
+    assert.equal(
+      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4', false),
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4&autoplay=true',
+    )
+    assert.equal(enhanceIframeEmbedUrl('https://vidcore.net/movie/550', false), 'https://vidcore.net/movie/550')
+
+    const parsedPlay = parseIframeMessage({
+      type: 'PLAYER_EVENT',
+      data: { event: 'timeupdate', currentTime: 142.5, duration: 5400 },
+    })
+    assert.deepEqual(parsedPlay?.telemetry?.ready, true)
+    assert.equal(parsedPlay?.telemetry?.currentTime, 142.5)
+    assert.equal(parsedPlay?.telemetry?.duration, 5400)
+    assert.equal(parsedPlay?.telemetry?.source, 'embed-api')
+
     assert.equal(inferMediaSourceType('/api/v1/sports/proxy?url=https%3A%2F%2Fcdn.example.com%2Fmaster.m3u8&ref=def&exp=1&sig=2', 'iframe'), 'hls')
     assert.equal(inferMediaSourceType('/api/v1/sports/proxy?url=https%3A%2F%2Fwww.animegg.org%2Fplay%2F558244%2Fvideo.mp4%3Ffor%3D1&ref=def&exp=1&sig=2', 'iframe'), 'direct_url')
     assert.equal(inferMediaSourceType('https://cdn.example.com/master.m3u8?t=1', 'iframe'), 'hls')

@@ -5,6 +5,7 @@ import {
   buildIframeCommandMessages,
   enhanceIframeEmbedUrl,
   formatMediaClock,
+  isCineHdEmbedHost,
   parseIframeMessage,
   shouldSandboxIframeEmbed,
   type IframeCommandType,
@@ -447,7 +448,7 @@ export default function MediaPlayerStage({
   }
 
   const toggleIframePlayPause = () => {
-    if (tvMode) bumpTvHud(true)
+    bumpTvHud(true)
     const wasPaused = telemetryRef.current ? telemetryRef.current.paused : true
     userPausedRef.current = !wasPaused
     if (!telemetryRef.current?.ready) {
@@ -1189,13 +1190,17 @@ export default function MediaPlayerStage({
     onSeekTo: (targetSec: number) => void
     onToggleMute: () => void
     onEnterEmbedUi?: () => void
+    disableCenterShield?: boolean
+    forceServerChips?: boolean
   }) => {
     const canSeek = opts.durSec > 0 && !opts.isLive
     const clockText = opts.isLive
       ? 'LIVE'
       : opts.ready
         ? `${formatMediaClock(opts.curSec)} / ${opts.durSec > 0 ? formatMediaClock(opts.durSec) : '--:--'}`
-        : 'Loading…'
+        : opts.disableCenterShield
+          ? 'YouTube HUD'
+          : 'Loading…'
 
     const handleScrubberClick = (e: MouseEvent) => {
       if (!canSeek) return
@@ -1208,13 +1213,15 @@ export default function MediaPlayerStage({
 
     return (
       <>
-        <div
-          ref={tvShieldRef}
-          class="player-tv-shield"
-          tabIndex={-1}
-          aria-label="TV Remote Control Stage"
-          onClick={opts.onTogglePlay}
-        />
+        {!opts.disableCenterShield && (
+          <div
+            ref={tvShieldRef}
+            class="player-tv-shield"
+            tabIndex={-1}
+            aria-label="TV Remote Control Stage"
+            onClick={opts.onTogglePlay}
+          />
+        )}
 
         {seekBadge && (
           <div class="yt-tv-seek-toast" aria-live="polite">
@@ -1363,7 +1370,7 @@ export default function MediaPlayerStage({
             {(() => {
               const inTvApp = isTvEnvironment()
               const compactChips =
-                (tvMode || inTvApp) && mirrors.length > 1 && onSelectMirror
+                (tvMode || inTvApp || opts.forceServerChips) && mirrors.length > 1 && onSelectMirror
                   ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
                   : []
               const activeChip = compactChips[activeMirrorIdx] ?? compactChips[0] ?? 'S1'
@@ -1565,6 +1572,9 @@ export default function MediaPlayerStage({
     )
     const shouldSandbox = shouldSandboxIframeEmbed(rawIframeUrl, isSportsContext, tvMode)
     const bridgeReady = Boolean(iframeTelemetry?.ready)
+    const isCineHd = isCineHdEmbedHost(rawIframeUrl)
+    const showYoutubeHud = !passthroughMode && (tvMode || isCineHd || bridgeReady)
+    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (showYoutubeHud && bridgeReady)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
     const fillPct = durSec > 0 ? Math.max(0, Math.min(100, (curSec / durSec) * 100)) : 0
@@ -1577,14 +1587,35 @@ export default function MediaPlayerStage({
         class="player-stage player-stage-theater"
         onMouseEnter={() => bumpTvHud(true)}
         onMouseMove={() => bumpTvHud(true)}
+        onKeyDown={(e) => {
+          if (tvMode || passthroughMode) return
+          const activeTag = (document.activeElement as HTMLElement | null)?.tagName
+          if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return
+          if (e.key === ' ' || e.key === 'k') {
+            e.preventDefault()
+            toggleIframePlayPause()
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault()
+            seekIframeRelative(-10)
+          } else if (e.key === 'ArrowRight') {
+            e.preventDefault()
+            seekIframeRelative(10)
+          } else if (e.key === 'm' || e.key === 'M') {
+            e.preventDefault()
+            toggleIframeMute()
+          } else if ((e.key === 'f' || e.key === 'F') && onToggleFullscreen) {
+            e.preventDefault()
+            onToggleFullscreen()
+          }
+        }}
       >
         <iframe
           key={`${rawIframeUrl}|${playerData.reloadKey ?? 0}`}
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
-          tabIndex={tvMode && !passthroughMode ? -1 : undefined}
-          class={(tvMode && !passthroughMode) || skipShieldActive ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
+          tabIndex={lockIframeSurface ? -1 : undefined}
+          class={lockIframeSurface ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
           sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
           referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}
@@ -1607,13 +1638,13 @@ export default function MediaPlayerStage({
 
         {!combinedErr && renderHudInfoOverlay()}
 
-        {!tvMode && seekBadge && (
+        {!showYoutubeHud && seekBadge && (
           <div class="yt-tv-seek-toast" aria-live="polite">
             {seekBadge}
           </div>
         )}
 
-        {tvMode && !passthroughMode &&
+        {showYoutubeHud &&
           renderYoutubeMinimalHud({
             ready: bridgeReady,
             paused: isPaused,
@@ -1623,6 +1654,8 @@ export default function MediaPlayerStage({
             durSec,
             bufPct,
             fillPct,
+            disableCenterShield: !tvMode && !bridgeReady,
+            forceServerChips: isCineHd,
             onTogglePlay: toggleIframePlayPause,
             onSeekRelative: seekIframeRelative,
             onSeekTo: (targetSec) => {
@@ -1633,14 +1666,14 @@ export default function MediaPlayerStage({
             onEnterEmbedUi: () => setPassthroughMode(true),
           })}
 
-        {tvMode && !passthroughMode &&
+        {showYoutubeHud &&
           renderSkipOverlay(curSec, (targetSec, label) => {
             bumpTvHud(true)
             sendIframeCommand('seekTo', targetSec)
             flashCustomToast(label === 'Skip Outro' ? 'Skipped Outro' : 'Skipped Intro')
           })}
 
-        {tvMode && passthroughMode && (
+        {passthroughMode && (tvMode || isCineHd || bridgeReady) && (
           <button
             type="button"
             class="player-tv-btn primary player-passthrough-exit"
@@ -1650,7 +1683,7 @@ export default function MediaPlayerStage({
               sendIframeCommand('ping')
             }}
           >
-            ← TV Controls
+            ← YouTube Controls
           </button>
         )}
       </div>

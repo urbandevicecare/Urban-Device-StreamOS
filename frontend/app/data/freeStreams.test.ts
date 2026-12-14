@@ -9,29 +9,27 @@ import {
 } from './freeStreams.ts'
 
 describe('CineHD free streaming helpers', () => {
-  it('builds verified movie and series embed URLs for all 5 servers', () => {
-    assert.equal(CINEHD_SERVERS.length, 5)
+  it('builds verified clean movie and series embed URLs for all 4 servers', () => {
+    assert.equal(CINEHD_SERVERS.length, 4)
 
     assert.equal(buildCineHdEmbedUrl('vidcore', 'movie', 550), 'https://vidcore.net/movie/550')
     assert.equal(buildCineHdEmbedUrl('cinemaos', 'movie', 550), 'https://cinemaos.tech/player/550')
-    assert.equal(buildCineHdEmbedUrl('xpass', 'movie', 550), 'https://play.xpass.top/e/movie/550')
     assert.equal(buildCineHdEmbedUrl('vidlink', 'movie', 550), 'https://vidlink.pro/movie/550')
     assert.equal(buildCineHdEmbedUrl('cinesrc', 'movie', 550), 'https://cinesrc.st/embed/movie/550')
 
     assert.equal(buildCineHdEmbedUrl('vidcore', 'series', 1396, 2, 4), 'https://vidcore.net/tv/1396/2/4')
     assert.equal(buildCineHdEmbedUrl('cinemaos', 'series', 1396, 2, 4), 'https://cinemaos.tech/player/1396/2/4')
-    assert.equal(buildCineHdEmbedUrl('xpass', 'series', 1396, 2, 4), 'https://play.xpass.top/e/tv/1396/2/4')
     assert.equal(buildCineHdEmbedUrl('vidlink', 'series', 1396, 2, 4), 'https://vidlink.pro/tv/1396/2/4')
     assert.equal(buildCineHdEmbedUrl('cinesrc', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4')
   })
 
   it('builds complete ordered iframe source mirrors with labels', () => {
     const movieSources = buildCineHdSources('movie', 27205, 3, 9)
-    assert.equal(movieSources.length, 5)
+    assert.equal(movieSources.length, 4)
     assert.equal(movieSources[0].label, 'Server 1 · Vidcore')
     assert.equal(movieSources[0].url, 'https://vidcore.net/movie/27205')
-    assert.equal(movieSources[4].label, 'Server 5 · CineSrc')
-    assert.equal(movieSources[4].url, 'https://cinesrc.st/embed/movie/27205')
+    assert.equal(movieSources[3].label, 'Server 4 · CineSrc')
+    assert.equal(movieSources[3].url, 'https://cinesrc.st/embed/movie/27205')
     assert.deepEqual(buildCineHdSources('movie', 0), [])
   })
 

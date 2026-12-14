@@ -32,12 +32,19 @@ const SANDBOX_INCOMPATIBLE_HOST_RE =
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 
+const CINEHD_EMBED_HOST_RE = /vidcore\.net|cinemaos\.tech|vidlink\.pro|cinesrc\.st/i
+
+export function isCineHdEmbedHost(rawUrl: string): boolean {
+  return CINEHD_EMBED_HOST_RE.test(rawUrl)
+}
+
 /**
- * Only sandbox untrusted third-party sports replay/highlight fallback embeds.
- * Anime, donghua, movies, series, and video embeds (Lulustream, lplaygo, yurn, Dailymotion,
- * Rumble, OK.ru, YouTube, etc.) break or show "Streaming Blocked" inside sandboxed iframes.
+ * Sandbox CineHD multi-server embeds and untrusted third-party sports replay/highlight fallback embeds
+ * (omitting allow-popups so popover/new-tab ads are blocked at the browser layer).
+ * Anime, donghua, Lulustream, Dailymotion, Rumble, OK.ru, and YouTube embeds remain unsandboxed.
  */
 export function shouldSandboxIframeEmbed(rawUrl: string, isSportsFallback: boolean, tvMode: boolean): boolean {
+  if (CINEHD_EMBED_HOST_RE.test(rawUrl)) return true
   if (!isSportsFallback) return false
   if (SANDBOX_INCOMPATIBLE_HOST_RE.test(rawUrl)) return false
   if (tvMode && DOOD_CLONE_HOST_RE.test(rawUrl)) return false
@@ -117,6 +124,17 @@ export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean): string {
       }
       return parsed.toString()
     }
+    if (host.includes('vidlink.pro')) {
+      parsed.searchParams.set('autoplay', 'true')
+      if (!parsed.searchParams.has('primaryColor')) {
+        parsed.searchParams.set('primaryColor', 'e50914')
+      }
+      return parsed.toString()
+    }
+    if (host.includes('cinemaos.tech') || host.includes('cinesrc.st')) {
+      parsed.searchParams.set('autoplay', 'true')
+      return parsed.toString()
+    }
   } catch {
     // Preserve raw URL if invalid
   }
@@ -179,6 +197,65 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
         source: 'webview-bridge',
       },
     }
+  }
+
+  // CineHD (VidLink Pro / CinemaOS) standard PLAYER_EVENT telemetry envelope
+  if (data.type === 'PLAYER_EVENT') {
+    const payload = asRecord(data.data)
+    if (!payload) return null
+    const rawEv = typeof payload.event === 'string' ? payload.event.toLowerCase() : ''
+    const curTime = asNum(payload.currentTime)
+    const durTime = asNum(payload.duration)
+    if (rawEv === 'play' || rawEv === 'playing') {
+      return {
+        telemetry: {
+          ready: true,
+          paused: false,
+          ended: false,
+          ...(curTime !== undefined ? { currentTime: Math.max(0, curTime) } : {}),
+          ...(durTime !== undefined && durTime > 0 ? { duration: durTime } : {}),
+          ts: Date.now(),
+          source: 'embed-api',
+        },
+      }
+    }
+    if (rawEv === 'pause') {
+      return {
+        telemetry: {
+          ready: true,
+          paused: true,
+          ...(curTime !== undefined ? { currentTime: Math.max(0, curTime) } : {}),
+          ...(durTime !== undefined && durTime > 0 ? { duration: durTime } : {}),
+          ts: Date.now(),
+          source: 'embed-api',
+        },
+      }
+    }
+    if (rawEv === 'ended' || rawEv === 'end') {
+      return {
+        telemetry: {
+          ready: true,
+          paused: true,
+          ended: true,
+          ...(curTime !== undefined ? { currentTime: Math.max(0, curTime) } : {}),
+          ...(durTime !== undefined && durTime > 0 ? { duration: durTime } : {}),
+          ts: Date.now(),
+          source: 'embed-api',
+        },
+      }
+    }
+    if (rawEv === 'timeupdate' || rawEv === 'seeked') {
+      return {
+        telemetry: {
+          ready: true,
+          ...(curTime !== undefined ? { currentTime: Math.max(0, curTime) } : {}),
+          ...(durTime !== undefined && durTime > 0 ? { duration: durTime } : {}),
+          ts: Date.now(),
+          source: 'embed-api',
+        },
+      }
+    }
+    return null
   }
 
   // Standard player.js / Vimeo / YouTube / Dailymotion postMessage telemetry
