@@ -279,34 +279,139 @@ func FetchTMDBDetails(ctx context.Context, apiKey, format string, tmdbID int) (*
 	}, nil
 }
 
-// SearchTMDBCatalog searches TMDB movies and/or TV series for free streaming users.
-func SearchTMDBCatalog(ctx context.Context, apiKey, query, formatFilter string, limit int) ([]TMDBMediaDetails, error) {
+type TMDBPagedResult struct {
+	Items        []TMDBMediaDetails `json:"items"`
+	Page         int                `json:"page"`
+	TotalPages   int                `json:"totalPages"`
+	TotalResults int                `json:"totalResults"`
+}
+
+func decodeTMDBListResponse(resp *http.Response, forcedFormat string) (items []TMDBMediaDetails, totalPages int, totalResults int, err error) {
+	var payload struct {
+		TotalPages   int `json:"total_pages"`
+		TotalResults int `json:"total_results"`
+		Results      []struct {
+			ID            int      `json:"id"`
+			MediaType     string   `json:"media_type"`
+			Title         string   `json:"title"`
+			Name          string   `json:"name"`
+			Overview      string   `json:"overview"`
+			PosterPath    string   `json:"poster_path"`
+			BackdropPath  string   `json:"backdrop_path"`
+			ReleaseDate   string   `json:"release_date"`
+			FirstAirDate  string   `json:"first_air_date"`
+			VoteAverage   float64  `json:"vote_average"`
+			GenreIDs      []int    `json:"genre_ids"`
+			OriginCountry []string `json:"origin_country"`
+		} `json:"results"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return nil, 0, 0, err
+	}
+	for _, r := range payload.Results {
+		if r.ID <= 0 {
+			continue
+		}
+		mt := r.MediaType
+		if mt == "" {
+			mt = forcedFormat
+		}
+		if mt != "movie" && mt != "tv" {
+			continue
+		}
+		normFmt := "series"
+		if mt == "movie" {
+			normFmt = "movie"
+		}
+		title := strings.TrimSpace(r.Title)
+		if title == "" {
+			title = strings.TrimSpace(r.Name)
+		}
+		if title == "" || IsSyntheticPlaceholderTitle(title) {
+			continue
+		}
+		poster := ""
+		if r.PosterPath != "" {
+			poster = "https://image.tmdb.org/t/p/w500" + r.PosterPath
+		}
+		backdrop := ""
+		if r.BackdropPath != "" {
+			backdrop = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
+		} else {
+			backdrop = poster
+		}
+		year := parseYearPrefix(r.ReleaseDate)
+		if year == 0 {
+			year = parseYearPrefix(r.FirstAirDate)
+		}
+		rating := "HD"
+		if r.VoteAverage > 0 {
+			rating = fmt.Sprintf("TMDB %.1f", r.VoteAverage)
+		}
+		originCountry := ""
+		if len(r.OriginCountry) > 0 {
+			originCountry = strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
+		}
+		items = append(items, TMDBMediaDetails{
+			TMDBID:        r.ID,
+			Format:        normFmt,
+			Title:         title,
+			Overview:      strings.TrimSpace(r.Overview),
+			PosterURL:     poster,
+			BackdropURL:   backdrop,
+			Year:          year,
+			Rating:        rating,
+			Genres:        mapTMDBGenreIDs(r.GenreIDs, normFmt),
+			Studio:        "CineHD",
+			OriginCountry: originCountry,
+		})
+	}
+	return items, payload.TotalPages, payload.TotalResults, nil
+}
+
+// SearchTMDBCatalogPaged searches TMDB movies and/or TV series in paginated batches of up to 2 TMDB pages.
+func SearchTMDBCatalogPaged(ctx context.Context, apiKey, query, formatFilter string, page, limit int) (TMDBPagedResult, error) {
 	key := strings.TrimSpace(apiKey)
 	q := strings.TrimSpace(query)
 	if key == "" || q == "" {
-		return nil, nil
+		return TMDBPagedResult{}, nil
+	}
+	if page <= 0 {
+		page = 1
 	}
 	if limit <= 0 || limit > 40 {
-		limit = 24
+		limit = 40
 	}
 	endpoint := "multi"
+	forcedFormat := "tv"
 	switch strings.ToLower(strings.TrimSpace(formatFilter)) {
 	case "movie", "movies":
 		endpoint = "movie"
+		forcedFormat = "movie"
 	case "series", "tv":
 		endpoint = "tv"
+		forcedFormat = "tv"
 	}
 
+	const pagesPerBatch = 2
+	startTMDBPage := (page-1)*pagesPerBatch + 1
 	var out []TMDBMediaDetails
 	seen := make(map[string]bool, limit)
-	for page := 1; page <= 2 && len(out) < limit; page++ {
+	rawTotalPages := 1
+	rawTotalResults := 0
+
+	for offset := 0; offset < pagesPerBatch && len(out) < limit; offset++ {
+		tmdbPage := startTMDBPage + offset
+		if offset > 0 && tmdbPage > rawTotalPages {
+			break
+		}
 		u := fmt.Sprintf(
 			"%s/search/%s?api_key=%s&query=%s&page=%d&include_adult=false",
 			tmdbAPIBase,
 			endpoint,
 			url.QueryEscape(key),
 			url.QueryEscape(q),
-			page,
+			tmdbPage,
 		)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
@@ -319,105 +424,161 @@ func SearchTMDBCatalog(ctx context.Context, apiKey, query, formatFilter string, 
 			}
 			break
 		}
-		var payload struct {
-			TotalPages int `json:"total_pages"`
-			Results    []struct {
-				ID            int      `json:"id"`
-				MediaType     string   `json:"media_type"`
-				Title         string   `json:"title"`
-				Name          string   `json:"name"`
-				Overview      string   `json:"overview"`
-				PosterPath    string   `json:"poster_path"`
-				BackdropPath  string   `json:"backdrop_path"`
-				ReleaseDate   string   `json:"release_date"`
-				FirstAirDate  string   `json:"first_air_date"`
-				VoteAverage   float64  `json:"vote_average"`
-				GenreIDs      []int    `json:"genre_ids"`
-				OriginCountry []string `json:"origin_country"`
-			} `json:"results"`
-		}
-		err = json.NewDecoder(resp.Body).Decode(&payload)
+		batch, tp, tr, dErr := decodeTMDBListResponse(resp, forcedFormat)
 		resp.Body.Close()
-		if err != nil {
+		if dErr != nil {
 			break
 		}
-		for _, r := range payload.Results {
-			if r.ID <= 0 {
-				continue
-			}
-			mt := r.MediaType
-			if mt == "" {
-				if endpoint == "movie" {
-					mt = "movie"
-				} else {
-					mt = "tv"
-				}
-			}
-			if mt != "movie" && mt != "tv" {
-				continue
-			}
-			normFmt := "series"
-			if mt == "movie" {
-				normFmt = "movie"
-			}
-			dedupKey := fmt.Sprintf("%s:%d", normFmt, r.ID)
+		if tp > rawTotalPages {
+			rawTotalPages = tp
+		}
+		if tr > rawTotalResults {
+			rawTotalResults = tr
+		}
+		for _, item := range batch {
+			dedupKey := fmt.Sprintf("%s:%d", item.Format, item.TMDBID)
 			if seen[dedupKey] {
 				continue
 			}
-			title := strings.TrimSpace(r.Title)
-			if title == "" {
-				title = strings.TrimSpace(r.Name)
-			}
-			if title == "" || IsSyntheticPlaceholderTitle(title) {
-				continue
-			}
-			// Skip entries without artwork to keep carousel/grid crisp unless results are sparse.
-			if r.PosterPath == "" && r.BackdropPath == "" && len(out) >= 6 {
+			if item.PosterURL == "" && item.BackdropURL == "" && len(out) >= 6 {
 				continue
 			}
 			seen[dedupKey] = true
-			poster := ""
-			if r.PosterPath != "" {
-				poster = "https://image.tmdb.org/t/p/w500" + r.PosterPath
-			}
-			backdrop := ""
-			if r.BackdropPath != "" {
-				backdrop = "https://image.tmdb.org/t/p/w1280" + r.BackdropPath
-			} else {
-				backdrop = poster
-			}
-			year := parseYearPrefix(r.ReleaseDate)
-			if year == 0 {
-				year = parseYearPrefix(r.FirstAirDate)
-			}
-			rating := "HD"
-			if r.VoteAverage > 0 {
-				rating = fmt.Sprintf("TMDB %.1f", r.VoteAverage)
-			}
-			originCountry := ""
-			if len(r.OriginCountry) > 0 {
-				originCountry = strings.ToUpper(strings.TrimSpace(r.OriginCountry[0]))
-			}
-			out = append(out, TMDBMediaDetails{
-				TMDBID:        r.ID,
-				Format:        normFmt,
-				Title:         title,
-				Overview:      strings.TrimSpace(r.Overview),
-				PosterURL:     poster,
-				BackdropURL:   backdrop,
-				Year:          year,
-				Rating:        rating,
-				Genres:        mapTMDBGenreIDs(r.GenreIDs, normFmt),
-				Studio:        "CineHD",
-				OriginCountry: originCountry,
-			})
+			out = append(out, item)
 			if len(out) >= limit {
 				break
 			}
 		}
-		if page >= payload.TotalPages {
+		if tmdbPage >= rawTotalPages {
 			break
 		}
 	}
-	return out, nil
+
+	batchTotalPages := (rawTotalPages + pagesPerBatch - 1) / pagesPerBatch
+	if batchTotalPages < 1 {
+		batchTotalPages = 1
+	}
+	return TMDBPagedResult{
+		Items:        out,
+		Page:         page,
+		TotalPages:   batchTotalPages,
+		TotalResults: rawTotalResults,
+	}, nil
+}
+
+// SearchTMDBCatalog searches TMDB movies and/or TV series for free streaming users (first page batch).
+func SearchTMDBCatalog(ctx context.Context, apiKey, query, formatFilter string, limit int) ([]TMDBMediaDetails, error) {
+	res, err := SearchTMDBCatalogPaged(ctx, apiKey, query, formatFilter, 1, limit)
+	return res.Items, err
+}
+
+// DiscoverTMDBCatalog fetches paginated browse feeds (popular, top_rated, now_playing, airing_today, genres, local) for free CineHD browsing.
+func DiscoverTMDBCatalog(ctx context.Context, apiKey, format, preset string, page, limit int) (TMDBPagedResult, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" {
+		return TMDBPagedResult{}, nil
+	}
+	if page <= 0 {
+		page = 1
+	}
+	if limit <= 0 || limit > 40 {
+		limit = 36
+	}
+	isMovie := strings.EqualFold(format, "movie") || strings.EqualFold(format, "movies")
+	kind := "tv"
+	if isMovie {
+		kind = "movie"
+	}
+
+	buildURL := func(tmdbPage int) string {
+		escKey := url.QueryEscape(key)
+		switch strings.ToLower(strings.TrimSpace(preset)) {
+		case "top_rated":
+			return fmt.Sprintf("%s/%s/top_rated?api_key=%s&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+		case "now_playing":
+			if isMovie {
+				return fmt.Sprintf("%s/movie/now_playing?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+			}
+			return fmt.Sprintf("%s/tv/on_the_air?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+		case "airing_today":
+			if isMovie {
+				return fmt.Sprintf("%s/movie/upcoming?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+			}
+			return fmt.Sprintf("%s/tv/airing_today?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+		case "action":
+			genres := "10759,10765"
+			if isMovie {
+				genres = "28,12,878"
+			}
+			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=%s&sort_by=popularity.desc&vote_count.gte=40&page=%d", tmdbAPIBase, kind, escKey, url.QueryEscape(genres), tmdbPage)
+		case "comedy":
+			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=35&sort_by=popularity.desc&vote_count.gte=30&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+		case "drama":
+			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=18&sort_by=popularity.desc&vote_count.gte=30&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+		case "africa":
+			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_origin_country=%s&sort_by=popularity.desc&page=%d", tmdbAPIBase, kind, escKey, url.QueryEscape("KE|ZA|NG|GH"), tmdbPage)
+		default: // popular
+			return fmt.Sprintf("%s/%s/popular?api_key=%s&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+		}
+	}
+
+	const pagesPerBatch = 2
+	startTMDBPage := (page-1)*pagesPerBatch + 1
+	var out []TMDBMediaDetails
+	seen := make(map[int]bool, limit)
+	rawTotalPages := 1
+	rawTotalResults := 0
+
+	for offset := 0; offset < pagesPerBatch && len(out) < limit; offset++ {
+		tmdbPage := startTMDBPage + offset
+		if offset > 0 && tmdbPage > rawTotalPages {
+			break
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, buildURL(tmdbPage), nil)
+		if err != nil {
+			break
+		}
+		resp, err := metaHTTP.Do(req)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			break
+		}
+		batch, tp, tr, dErr := decodeTMDBListResponse(resp, kind)
+		resp.Body.Close()
+		if dErr != nil {
+			break
+		}
+		if tp > rawTotalPages {
+			rawTotalPages = tp
+		}
+		if tr > rawTotalResults {
+			rawTotalResults = tr
+		}
+		for _, item := range batch {
+			if item.TMDBID <= 0 || seen[item.TMDBID] || item.PosterURL == "" {
+				continue
+			}
+			seen[item.TMDBID] = true
+			out = append(out, item)
+			if len(out) >= limit {
+				break
+			}
+		}
+		if tmdbPage >= rawTotalPages {
+			break
+		}
+	}
+
+	batchTotalPages := (rawTotalPages + pagesPerBatch - 1) / pagesPerBatch
+	if batchTotalPages < 1 {
+		batchTotalPages = 1
+	}
+	return TMDBPagedResult{
+		Items:        out,
+		Page:         page,
+		TotalPages:   batchTotalPages,
+		TotalResults: rawTotalResults,
+	}, nil
 }

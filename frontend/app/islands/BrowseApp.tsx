@@ -220,6 +220,10 @@ export default function BrowseApp({
   const [searchLoading, setSearchLoading] = useState(false)
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
   const [remoteFreeItems, setRemoteFreeItems] = useState<ApiMediaItem[]>([])
+  const [freeSearchPage, setFreeSearchPage] = useState<number>(1)
+  const [freeSearchHasMore, setFreeSearchHasMore] = useState<boolean>(false)
+  const [freeSearchTotalResults, setFreeSearchTotalResults] = useState<number>(0)
+  const [freeSearchLoadingMore, setFreeSearchLoadingMore] = useState<boolean>(false)
   const [remoteCatalogItems, setRemoteCatalogItems] = useState<ApiMediaItem[]>([])
   const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
   const [remoteIptvLive, setRemoteIptvLive] = useState<LiveChannelDTO[]>([])
@@ -958,6 +962,10 @@ export default function BrowseApp({
       setSearchLoading(false)
       setRemoteSearchItems([])
       setRemoteFreeItems([])
+      setFreeSearchPage(1)
+      setFreeSearchHasMore(false)
+      setFreeSearchTotalResults(0)
+      setFreeSearchLoadingMore(false)
       setRemoteCatalogItems([])
       setRemoteIptvVod([])
       setRemoteIptvLive([])
@@ -1026,16 +1034,22 @@ export default function BrowseApp({
 
       if (searchScope !== 'live' && privateIptvVod.length === 0) {
         tasks.push(
-          ApiClient.searchFreeStreams(trimmed, searchFormat)
+          ApiClient.searchFreeStreams(trimmed, searchFormat, 1)
             .then((freeRes) => {
               if (!cancelled && freeRes?.ok && Array.isArray(freeRes.items)) {
                 setRemoteFreeItems(freeRes.items)
+                setFreeSearchPage(freeRes.page ?? 1)
+                setFreeSearchHasMore(Boolean(freeRes.hasMore))
+                setFreeSearchTotalResults(freeRes.totalResults ?? freeRes.items.length)
               }
             })
             .catch(() => {}),
         )
       } else {
         setRemoteFreeItems([])
+        setFreeSearchPage(1)
+        setFreeSearchHasMore(false)
+        setFreeSearchTotalResults(0)
       }
 
       if (searchScope !== 'vod') {
@@ -1073,6 +1087,29 @@ export default function BrowseApp({
       clearTimeout(timer)
     }
   }, [searchQuery, isLoggedIn, privateIptvVod.length, nav, searchScope, searchFormat])
+
+  const loadMoreFreeSearch = async () => {
+    const trimmed = searchQuery.trim()
+    if (!trimmed || freeSearchLoadingMore || !freeSearchHasMore || privateIptvVod.length > 0) return
+    const nextPage = freeSearchPage + 1
+    setFreeSearchLoadingMore(true)
+    try {
+      const freeRes = await ApiClient.searchFreeStreams(trimmed, searchFormat, nextPage)
+      if (freeRes?.ok && Array.isArray(freeRes.items)) {
+        setRemoteFreeItems((prev) => deduplicateCatalogItems([...prev, ...freeRes.items]))
+        setFreeSearchPage(freeRes.page ?? nextPage)
+        setFreeSearchHasMore(Boolean(freeRes.hasMore))
+        if (freeRes.totalResults) setFreeSearchTotalResults(freeRes.totalResults)
+        setSearchLimit((c) => c + freeRes.items.length)
+      } else {
+        setFreeSearchHasMore(false)
+      }
+    } catch {
+      // Preserve loaded items on transient error
+    } finally {
+      setFreeSearchLoadingMore(false)
+    }
+  }
 
   const togglePinChannel = (id: string) => {
     setPinnedChannelIds((prev) => {
@@ -2391,7 +2428,9 @@ export default function BrowseApp({
                   <span class="section-count">
                     {searchLoading
                       ? 'Searching full Viu, IPTV & catalog VOD…'
-                      : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
+                      : freeSearchTotalResults > searchResults.length && privateIptvVod.length === 0
+                        ? `${searchResults.length} loaded (${freeSearchTotalResults.toLocaleString()} total matches)`
+                        : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
                 <div class="poster-grid">
@@ -2409,11 +2448,22 @@ export default function BrowseApp({
                 No matching live channels found across Viu, IPTV, or public feeds for “{searchQuery.trim()}”.
               </p>
             )}
-            {searchResults.length > searchLimit && (
+            {(searchResults.length > searchLimit || (freeSearchHasMore && searchScope !== 'live' && privateIptvVod.length === 0)) && (
               <div class="grid-load-more-wrap">
-                <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 30)}>
-                  Load More ({searchResults.length - searchLimit} remaining)
-                </button>
+                {searchResults.length > searchLimit ? (
+                  <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 30)}>
+                    Load More ({searchResults.length - searchLimit} remaining)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    class="btn-secondary"
+                    disabled={freeSearchLoadingMore}
+                    onClick={() => void loadMoreFreeSearch()}
+                  >
+                    {freeSearchLoadingMore ? 'Loading more from CineHD…' : 'Load More from CineHD / TMDB'}
+                  </button>
+                )}
               </div>
             )}
           </section>

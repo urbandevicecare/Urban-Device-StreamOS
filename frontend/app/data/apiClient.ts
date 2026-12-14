@@ -868,10 +868,33 @@ export const ApiClient = {
     }>(`/api/v1/free-streams/season?${params.toString()}`)
   },
 
-  searchFreeStreams: (q: string, format?: string) => {
-    const params = new URLSearchParams({ q })
+  searchFreeStreams: (q: string, format?: string, page = 1) => {
+    const params = new URLSearchParams({ q, page: String(Math.max(1, page)) })
     if (format) params.set('format', format)
-    return apiFetch<{ ok: boolean; items: ApiMediaItem[] }>(`/api/v1/free-streams/search?${params.toString()}`)
+    return apiFetch<{
+      ok: boolean
+      items: ApiMediaItem[]
+      page?: number
+      totalPages?: number
+      totalResults?: number
+      hasMore?: boolean
+    }>(`/api/v1/free-streams/search?${params.toString()}`)
+  },
+
+  discoverFreeStreams: (opts: { format: 'movie' | 'series'; preset: string; page?: number }) => {
+    const params = new URLSearchParams({
+      format: opts.format,
+      preset: opts.preset,
+      page: String(Math.max(1, opts.page ?? 1)),
+    })
+    return apiFetch<{
+      ok: boolean
+      items: ApiMediaItem[]
+      page?: number
+      totalPages?: number
+      totalResults?: number
+      hasMore?: boolean
+    }>(`/api/v1/free-streams/discover?${params.toString()}`)
   },
 
   // Master Admin API

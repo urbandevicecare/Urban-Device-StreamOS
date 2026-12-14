@@ -754,17 +754,28 @@ func (s *Server) HandleFreeStreamSeason(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// HandleFreeStreamSearch searches TMDB movies and TV series with ready-to-play CineHD servers.
-// GET /api/v1/free-streams/search?q=...&format=movie|series|all
+// HandleFreeStreamSearch searches TMDB movies and TV series with ready-to-play CineHD servers and pagination.
+// GET /api/v1/free-streams/search?q=...&format=movie|series|all&page=1
 func (s *Server) HandleFreeStreamSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	formatFilter := strings.TrimSpace(r.URL.Query().Get("format"))
+	page, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("page")))
+	if page <= 0 {
+		page = 1
+	}
 	if q == "" {
-		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": []MediaItemDTO{}})
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"items":        []MediaItemDTO{},
+			"page":         page,
+			"totalPages":   1,
+			"totalResults": 0,
+			"hasMore":      false,
+		})
 		return
 	}
 
-	cacheKey := "free:search:v1:" + strings.ToLower(formatFilter) + ":" + strings.ToLower(q)
+	cacheKey := fmt.Sprintf("free:search:v2:%s:%d:%s", strings.ToLower(formatFilter), page, strings.ToLower(q))
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -776,28 +787,145 @@ func (s *Server) HandleFreeStreamSearch(w http.ResponseWriter, r *http.Request) 
 
 	cfg := s.EffectiveConfig()
 	if cfg.TMDBAPIKey == "" {
-		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": []MediaItemDTO{}})
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"items":        []MediaItemDTO{},
+			"page":         page,
+			"totalPages":   1,
+			"totalResults": 0,
+			"hasMore":      false,
+		})
 		return
 	}
 
-	searchCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
-	results, err := metadata.SearchTMDBCatalog(searchCtx, cfg.TMDBAPIKey, q, formatFilter, 24)
+	searchCtx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+	res, err := metadata.SearchTMDBCatalogPaged(searchCtx, cfg.TMDBAPIKey, q, formatFilter, page, 40)
 	cancel()
 	if err != nil {
-		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": []MediaItemDTO{}})
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"items":        []MediaItemDTO{},
+			"page":         page,
+			"totalPages":   1,
+			"totalResults": 0,
+			"hasMore":      false,
+		})
 		return
 	}
 
-	items := make([]MediaItemDTO, 0, len(results))
-	for i := range results {
-		det := &results[i]
+	items := make([]MediaItemDTO, 0, len(res.Items))
+	for i := range res.Items {
+		det := &res.Items[i]
 		id := fmt.Sprintf("tmdb_%s_%d", det.Format, det.TMDBID)
 		items = append(items, tmdbDetailsToMediaItem(id, det, nil))
 	}
 
-	payload, _ := json.Marshal(map[string]any{"ok": true, "items": items})
+	payload, _ := json.Marshal(map[string]any{
+		"ok":           true,
+		"items":        items,
+		"page":         res.Page,
+		"totalPages":   res.TotalPages,
+		"totalResults": res.TotalResults,
+		"hasMore":      res.Page < res.TotalPages,
+	})
 	if s.Cache != nil && len(items) > 0 {
 		s.Cache.Set(r.Context(), cacheKey, string(payload), 15*time.Minute)
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(payload)
+}
+
+// HandleFreeStreamDiscover returns paginated TMDB browse feeds (popular, top_rated, now_playing, action, comedy, drama, africa) for free CineHD playback.
+// GET /api/v1/free-streams/discover?format=movie|series&preset=popular&page=1
+func (s *Server) HandleFreeStreamDiscover(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	format := strings.ToLower(strings.TrimSpace(q.Get("format")))
+	if format != "series" && format != "tv" {
+		format = "movie"
+	} else {
+		format = "series"
+	}
+	preset := strings.ToLower(strings.TrimSpace(q.Get("preset")))
+	if preset == "" {
+		preset = "popular"
+	}
+	page, _ := strconv.Atoi(strings.TrimSpace(q.Get("page")))
+	if page <= 0 {
+		page = 1
+	}
+
+	cacheKey := fmt.Sprintf("free:discover:v1:%s:%s:%d", format, preset, page)
+	if s.Cache != nil {
+		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(raw))
+			return
+		}
+	}
+
+	cfg := s.EffectiveConfig()
+	if cfg.TMDBAPIKey == "" {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"items":        []MediaItemDTO{},
+			"page":         page,
+			"totalPages":   1,
+			"totalResults": 0,
+			"hasMore":      false,
+		})
+		return
+	}
+
+	discCtx, cancel := context.WithTimeout(r.Context(), 7*time.Second)
+	res, err := metadata.DiscoverTMDBCatalog(discCtx, cfg.TMDBAPIKey, format, preset, page, 36)
+	cancel()
+	if err != nil {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{
+			"ok":           true,
+			"items":        []MediaItemDTO{},
+			"page":         page,
+			"totalPages":   1,
+			"totalResults": 0,
+			"hasMore":      false,
+		})
+		return
+	}
+
+	items := make([]MediaItemDTO, 0, len(res.Items))
+	for i := range res.Items {
+		det := &res.Items[i]
+		id := fmt.Sprintf("tmdb_%s_%d", det.Format, det.TMDBID)
+		dto := tmdbDetailsToMediaItem(id, det, nil)
+		if preset == "africa" {
+			dto.IsAfrican = true
+			dto.IsLocalOrigin = true
+			dto.Badge = "POPULAR LOCALLY"
+		} else if preset == "top_rated" {
+			dto.Badge = "TOP RATED • CINEHD"
+		} else if preset == "now_playing" {
+			if format == "movie" {
+				dto.Badge = "IN THEATERS • CINEHD"
+			} else {
+				dto.Badge = "ON THE AIR • CINEHD"
+			}
+		} else if preset == "airing_today" {
+			dto.Badge = "NEW RELEASE • CINEHD"
+		}
+		items = append(items, dto)
+	}
+
+	payload, _ := json.Marshal(map[string]any{
+		"ok":           true,
+		"items":        items,
+		"page":         res.Page,
+		"totalPages":   res.TotalPages,
+		"totalResults": res.TotalResults,
+		"hasMore":      res.Page < res.TotalPages,
+	})
+	if s.Cache != nil && len(items) > 0 {
+		s.Cache.Set(r.Context(), cacheKey, string(payload), 20*time.Minute)
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

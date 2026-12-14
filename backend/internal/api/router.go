@@ -39,6 +39,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/free-streams/sources", s.HandleFreeStreamSources)
 	mux.HandleFunc("GET /api/v1/free-streams/season", s.HandleFreeStreamSeason)
 	mux.HandleFunc("GET /api/v1/free-streams/search", s.HandleFreeStreamSearch)
+	mux.HandleFunc("GET /api/v1/free-streams/discover", s.HandleFreeStreamDiscover)
 	mux.HandleFunc("GET /api/v1/media/episode-info", s.HandleMediaEpisodeInfo)
 	mux.HandleFunc("GET /api/v1/stream/proxy", s.HandleStreamProxy)
 	mux.HandleFunc("GET /api/v1/image/proxy", s.HandleImageProxy)

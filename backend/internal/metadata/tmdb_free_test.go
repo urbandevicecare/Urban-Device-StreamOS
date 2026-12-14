@@ -30,18 +30,58 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 				]
 			}`))
 		case "/search/multi":
+			page := r.URL.Query().Get("page")
+			switch page {
+			case "3":
+				_, _ = w.Write([]byte(`{
+					"total_pages": 4,
+					"total_results": 80,
+					"results": [
+						{
+							"id": 315635,
+							"media_type": "movie",
+							"title": "Spider-Man: Homecoming",
+							"overview": "Peter balances high school and hero work.",
+							"poster_path": "/hc.jpg",
+							"release_date": "2017-07-05",
+							"vote_average": 7.3,
+							"genre_ids": [28, 12]
+						}
+					]
+				}`))
+			case "4":
+				_, _ = w.Write([]byte(`{"total_pages": 4, "total_results": 80, "results": []}`))
+			default:
+				_, _ = w.Write([]byte(`{
+					"total_pages": 4,
+					"total_results": 80,
+					"results": [
+						{
+							"id": 634649,
+							"media_type": "movie",
+							"title": "Spider-Man: No Way Home",
+							"overview": "Multiverse mayhem.",
+							"poster_path": "/spidey.jpg",
+							"release_date": "2021-12-15",
+							"vote_average": 8.0,
+							"genre_ids": [28, 12]
+						}
+					]
+				}`))
+			}
+		case "/movie/top_rated":
 			_, _ = w.Write([]byte(`{
-				"total_pages": 1,
+				"total_pages": 2,
+				"total_results": 40,
 				"results": [
 					{
-						"id": 634649,
-						"media_type": "movie",
-						"title": "Spider-Man: No Way Home",
-						"overview": "Multiverse mayhem.",
-						"poster_path": "/spidey.jpg",
-						"release_date": "2021-12-15",
-						"vote_average": 8.0,
-						"genre_ids": [28, 12]
+						"id": 278,
+						"title": "The Shawshank Redemption",
+						"overview": "Hope in prison.",
+						"poster_path": "/shawshank.jpg",
+						"release_date": "1994-09-23",
+						"vote_average": 8.7,
+						"genre_ids": [18, 80]
 					}
 				]
 			}`))
@@ -69,5 +109,21 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].TMDBID != 634649 || items[0].Format != "movie" || items[0].Genres[0] != "Action" {
 		t.Fatalf("unexpected SearchTMDBCatalog result: %+v", items)
+	}
+
+	paged2, err := SearchTMDBCatalogPaged(context.Background(), "test-key", "spider", "", 2, 10)
+	if err != nil {
+		t.Fatalf("SearchTMDBCatalogPaged err: %v", err)
+	}
+	if paged2.Page != 2 || paged2.TotalPages != 2 || paged2.TotalResults != 80 || len(paged2.Items) != 1 || paged2.Items[0].TMDBID != 315635 {
+		t.Fatalf("unexpected SearchTMDBCatalogPaged page 2 result: %+v", paged2)
+	}
+
+	disc, err := DiscoverTMDBCatalog(context.Background(), "test-key", "movie", "top_rated", 1, 10)
+	if err != nil {
+		t.Fatalf("DiscoverTMDBCatalog err: %v", err)
+	}
+	if len(disc.Items) != 1 || disc.Items[0].TMDBID != 278 || disc.Items[0].Genres[0] != "Drama" {
+		t.Fatalf("unexpected DiscoverTMDBCatalog result: %+v", disc)
 	}
 }

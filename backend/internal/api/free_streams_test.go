@@ -82,3 +82,26 @@ func TestHandleFreeStreamSourcesHTTP(t *testing.T) {
 		t.Fatalf("unexpected sources: %+v", payload.Sources)
 	}
 }
+
+func TestHandleFreeStreamDiscoverEmptyKeyGraceful(t *testing.T) {
+	srv := &Server{}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/free-streams/discover?format=movie&preset=top_rated&page=2", nil)
+	rec := httptest.NewRecorder()
+
+	srv.HandleFreeStreamDiscover(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		OK      bool           `json:"ok"`
+		Page    int            `json:"page"`
+		HasMore bool           `json:"hasMore"`
+		Items   []MediaItemDTO `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !payload.OK || payload.Page != 2 || payload.HasMore || len(payload.Items) != 0 {
+		t.Fatalf("unexpected discover response without key: %+v", payload)
+	}
+}
