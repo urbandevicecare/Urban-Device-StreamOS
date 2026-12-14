@@ -30,3 +30,10 @@ test('stage image upgrades small TMDB art without changing thumbnails, signed or
   }
   assert.equal(sanitizeImageUrl(small), small)
 })
+
+test('legacy seed thumbnails resolve to matching poster and stage variants', () => {
+  assert.equal(stageImageUrl('/static/assets/series_severance.jpg'), '/static/assets/posters/severance.jpg')
+  assert.equal(stageImageUrl('/static/assets/poster_solo.jpg'), '/static/assets/posters/solo_leveling_banner.jpg')
+  assert.equal(sanitizeImageUrl('/static/assets/poster_solo.jpg'), '/static/assets/posters/solo_leveling.jpg')
+  assert.equal(stageImageUrl('/custom/series_severance.jpg'), '/custom/series_severance.jpg')
+})
