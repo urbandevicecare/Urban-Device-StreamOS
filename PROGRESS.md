@@ -43,3 +43,19 @@ Tested fe5a916 on Android TV 14 at 1920 × 1080 with the 1.2.17 debug app and lo
 Movies, Series, Anime, My List and the demo profile rendered. Search for “severance” returned one matching card. Android Home and resume retained the query. Five cold activity launches took 1.62–3.13 seconds and one hot resume took 218 ms. These Android timings exclude catalogue readiness. No crash or ANR appeared in the debug package exit history at the check.
 
 The static sample server has no title handler or list write endpoint. Its failures do not establish production API behavior. Playback never reached a first frame, so seeking, buffering, picture quality and stream recovery remain unverified.
+
+## Backend-connected TV test · 15 December 2026
+
+Tested the built frontend and Android debug app on a 1080p API 34 emulator. A local test entry point ran the Go router with an isolated PostgreSQL cluster, an approved sample viewer, development OTP and no background provider sync. The test server exposed a single generated station and a 100-second 720p HLS test pattern in place of external media. The local launcher, binaries, video and screenshots stay outside Git.
+
+| Scenario | Result |
+|---|---|
+| Home → My List → Play → cold restart | List toggle and watch progress returned HTTP 200. Home retained In My List and Continue Watching. |
+| Pause → Right → Play | The paused clock moved from 0:05 to 0:15. Playback advanced past 0:20. |
+| Simulated HTTP 404 on a title | One Back press restored Home. |
+| Left from the first Home action | Home received focus. The expanded menu obscured the underlying text so the labels stayed readable. |
+| Empty guide | A settled empty message and Refresh channels appeared. |
+| Rolling HLS station | Returned one synthetic HTTP 503 for a segment. The player retried the same segment, fetched subsequent segments and displayed moving frames. |
+| Build verification | 88 frontend tests, TypeScript, production frontend build, 26 Android tests and debug APK build passed. No crash or ANR in the debug exit history at the final check. |
+
+The static preview remains separate. Use the local TV Lab launcher for backend-connected checks. Do not infer real-provider quality from loopback playback. Audio output, sustained network impairment, YouTube behavior, provider accounts and physical TV playback remain unverified.
