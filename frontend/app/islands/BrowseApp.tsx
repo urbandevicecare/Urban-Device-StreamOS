@@ -191,6 +191,7 @@ export default function BrowseApp({
 }: BrowseAppProps) {
   const [nav, setNav] = useState<NavTab>(initialNav)
   const [catalog, setCatalog] = useState<ApiMediaItem[]>(initialCatalog)
+  const [channelState, setChannelState] = useState<'pending' | 'ready' | 'error'>(initialLiveChannels.length ? 'ready' : 'pending')
   const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
   const [privateIptvLive, setPrivateIptvLive] = useState<LiveChannelDTO[]>([])
   const [privateIptvVod, setPrivateIptvVod] = useState<ApiMediaItem[]>([])
@@ -530,16 +531,26 @@ export default function BrowseApp({
     setPrivateIptvVod(deduplicateCatalogItems(vod.map(mapPrivateItemToMedia)))
   }
 
+  const refreshChannels = async () => {
+    try {
+      const result = await ApiClient.getLiveChannels('', 120, 0)
+      if (!result.ok || !Array.isArray(result.channels)) {
+        setChannelState('error')
+        return
+      }
+      setLiveChannels(result.channels)
+      setChannelState('ready')
+    } catch {
+      setChannelState('error')
+    }
+  }
+
   const refreshLiveAndPrivateEPG = async () => {
     lastEpgRefreshRef.current = Date.now()
     const u = currentUserRef.current
     const approved = Boolean(u && u.status !== 'rejected')
     const fetches: Promise<unknown>[] = [
-      ApiClient.getLiveChannels('', 120, 0)
-        .then((chRes) => {
-          if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
-        })
-        .catch(() => {}),
+      refreshChannels(),
       ApiClient.getLiveEPG()
         .then((epgRes) => {
           if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
@@ -620,14 +631,14 @@ export default function BrowseApp({
     lastCatalogRefreshRef.current = Date.now()
     setRotationEpoch(getRotationEpoch())
     try {
-      const [catRes, chRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
+      const [catRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
-        ApiClient.getLiveChannels('', 120, 0),
         ApiClient.getLiveEPG(),
         ApiClient.getLivePopularUpcoming().catch(() => null),
         ApiClient.getCuratedCatalog().catch(() => null),
         ApiClient.getSportsReplays({ limit: 120 }).catch(() => null),
         ApiClient.getTraktTrending().catch(() => null),
+        refreshChannels(),
       ])
       if (catRes.ok && Array.isArray(catRes.items)) {
         const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
@@ -635,9 +646,6 @@ export default function BrowseApp({
           const preservedSaved = prev.filter((item) => savedSet.has(item.id))
           return mergeCatalogExtras(catRes.items, preservedSaved)
         })
-      }
-      if (chRes.ok && Array.isArray(chRes.channels)) {
-        setLiveChannels(chRes.channels)
       }
       if (epgRes.ok && Array.isArray(epgRes.rows)) {
         setLiveEpgRows(epgRes.rows)
@@ -1472,8 +1480,8 @@ export default function BrowseApp({
             })
           }
         })
-        .catch((err) => {
-          console.error('[MyList] toggle failed:', err)
+        .catch(() => {
+          setPreviewResolveNotice('Could not update My List. Please try again.')
           setMyList((prev) => {
             const has = prev.includes(id)
             if (wasInList && !has) return [id, ...prev]
@@ -2959,6 +2967,11 @@ export default function BrowseApp({
         {/* Dedicated Minimalist Pages for Each Menu Item */}
         {nav === 'channels' && !q && (
           <LiveTvView
+            channelState={hasPrivateLiveAccount ? 'ready' : channelState}
+            onRetryChannels={() => {
+              setChannelState('pending')
+              void refreshChannels()
+            }}
             allChannels={allLiveChannels}
             liveChannels={mergedLiveChannels}
             liveEpgRows={effectiveEpgRows}
