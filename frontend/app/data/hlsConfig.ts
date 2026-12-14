@@ -27,7 +27,8 @@ export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsC
     lowLatencyMode: false,
     liveSyncDuration: 22,
     liveMaxLatencyDuration: 36,
-    liveDurationInfinity: true,
+    liveDurationInfinity: opts.isLive,
+    capLevelOnFPSDrop: opts.isTV,
     maxBufferLength: opts.isLive ? 30 : 45,
     maxMaxBufferLength: opts.isLive ? 60 : 90,
     backBufferLength: opts.isTV ? 20 : 30,
@@ -106,4 +107,14 @@ export function shouldIgnoreSpuriousMediaElementError(opts: {
   if (!opts.hasSrc) return true
   if (opts.isHlsManaged && !opts.mediaErrorCode) return true
   return false
+}
+
+// Before the first playlist, startLoad alone has no levels to resume.
+export function retryPlaylist(player: {
+  levels: readonly unknown[]
+  loadSource: (url: string) => void
+  startLoad: () => void
+}, url: string): void {
+  if (player.levels.length === 0) player.loadSource(url)
+  else player.startLoad()
 }
