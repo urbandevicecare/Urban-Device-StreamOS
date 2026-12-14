@@ -188,7 +188,10 @@ class MainActivity : Activity() {
         configureWebView()
 
         // Load YouTube TV Leanback by default
-        if (savedInstanceState == null) {
+        val preview = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        if (savedInstanceState == null && preview && intent.getBooleanExtra("open_streamos", false)) {
+            switchToAnimeHub(forceReload = true)
+        } else if (savedInstanceState == null) {
             updateScrollLock(YOUTUBE_TV_URL)
             webView.loadUrl(YOUTUBE_TV_URL)
         } else {
@@ -199,7 +202,7 @@ class MainActivity : Activity() {
             updateScrollLock(webView.url)
         }
 
-        mainHandler.postDelayed({ checkAppUpdates(manual = false) }, 4000L)
+        if (!preview) mainHandler.postDelayed({ checkAppUpdates(manual = false) }, 4000L)
     }
 
     private fun preventInsetOffset(root: View) {
