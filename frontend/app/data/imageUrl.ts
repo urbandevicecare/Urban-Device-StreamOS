@@ -35,3 +35,11 @@ export function hideIfFallbackImage(img: HTMLImageElement): void {
     img.style.display = 'none'
   }
 }
+
+/** Only request larger renditions for the full-size stage. */
+export function stageImageUrl(raw?: string | null): string {
+  return sanitizeImageUrl(raw).replace(
+    /^(https:\/\/image\.tmdb\.org\/t\/p\/)w(?:92|154|185|300|342|500|780)\/(?=[^?#]+$)/,
+    '$1w1280/',
+  )
+}

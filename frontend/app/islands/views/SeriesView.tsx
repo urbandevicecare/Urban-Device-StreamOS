@@ -1,5 +1,5 @@
 import { useEffect, useState, type Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { sanitizeImageUrl, stageImageUrl } from '../../data/imageUrl'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems, isAfricanSpotlightItem, selectRealSeriesForView } from '../../data/mediaSeparation'
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
@@ -163,7 +163,7 @@ export default function SeriesView({
         >
           <img
             key={`ser-bg-${featured.id}`}
-            src={sanitizeImageUrl(featured.backdrop || featured.poster)}
+            src={stageImageUrl(featured.backdrop || featured.poster)}
             alt={featured.title}
             class="series-showcase-bg spotlight-fade-stage"
             decoding="async"
