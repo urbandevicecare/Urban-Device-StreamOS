@@ -6356,3 +6356,64 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
     padding: 84px 0 22px;
   }
 }
+
+/* StreamOS TV stage */
+:root {
+  --bg: #090b12;
+  --sunset: #ff805f;
+  --peach: #ffad8c;
+}
+.stage-brand {
+  display: inline-flex;
+  gap: .4em;
+  align-items: center;
+  font-size: clamp(18px, 1.65vw, 26px);
+  font-weight: 800;
+  letter-spacing: -.045em;
+  margin-bottom: 1em;
+}
+.stage-brand svg { width: 1.4em; height: 1.2em; }
+.hero .hero-desc {
+  max-width: min(46vw, 57ch);
+  color: #e1e4ee;
+  text-shadow: 0 1px 5px #090b12;
+}
+.hero .hero-art img {
+  filter: none;
+  mask-image: linear-gradient(to right, transparent, #0006 25%, black 58%),
+              linear-gradient(to bottom, black 60%, transparent);
+  mask-composite: intersect;
+}
+.hero .hero-badge-row { color: var(--peach); }
+.tv-rail-item.active::before { background: var(--sunset); }
+.tv-rail-item.active:not(:focus) { color: var(--peach); background: #ff805f1f; }
+.hero-actions :is(.btn-primary, .btn-secondary, .btn-ghost),
+.auth-social-btn { border-radius: 999px; }
+html .hero-actions .btn-primary, .btn-primary.auth-social-btn {
+  background: var(--sunset);
+  color: #120d13;
+  border-color: transparent;
+  font-weight: 800;
+}
+html .hero-actions .btn-primary:is(:hover, :focus) {
+  background: var(--peach);
+  color: #120d13;
+}
+html.tv-mode .hero-actions .btn-primary:focus {
+  background: var(--sunset) !important;
+  border-color: var(--sunset) !important;
+  color: #120d13 !important;
+}
+.cinema-marquee, .anime-spotlight-split {
+  background: linear-gradient(115deg, #202335, #121421 65%, #291b21);
+}
+.hero-actions { gap: 18px; }
+html.tv-mode .hero-actions button:focus {
+  outline: 3px solid white;
+  outline-offset: 4px;
+  border-radius: 999px;
+}
+@media (max-width: 700px) {
+  html:not(.tv-mode) .stage-brand { display: none; }
+  .hero .hero-desc { max-width: 90%; }
+}

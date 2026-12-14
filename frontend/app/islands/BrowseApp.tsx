@@ -24,7 +24,7 @@ import {
   switchToYouTubeTvApp,
   tvScrollBehavior,
 } from '../data/tvEnv'
-import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { hideIfFallbackImage, sanitizeImageUrl, stageImageUrl } from '../data/imageUrl'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import {
@@ -1761,18 +1761,8 @@ export default function BrowseApp({
     if (nav === 'channels' || nav === 'sports') {
       return effectiveEpgRows[0]?.slots?.[0]?.backdrop || heroItem?.backdrop || ''
     }
-    if (nav === 'anime') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.origin === 'anime'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'series') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'series'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'movies') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'movie'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
+    // These carousels select and rotate their own artwork.
+    if (nav === 'movies' || nav === 'series' || nav === 'anime') return ''
     if (nav === 'mylist') {
       const topId = activeCW[0]?.id ?? myList[0] ?? favorites[0]
       const top = topId ? byId(topId) : undefined
@@ -2267,7 +2257,7 @@ export default function BrowseApp({
         )}
         {nav !== 'all' && nav !== 'channels' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
-            <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
+            <img src={stageImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
@@ -2289,9 +2279,10 @@ export default function BrowseApp({
             }}
           >
             <div key={`art-${heroItem.id}`} class="hero-art spotlight-fade-stage">
-              <img src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
+              <img src={stageImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
             </div>
             <div key={`content-${heroItem.id}`} class="hero-content spotlight-fade-stage">
+              <div class="stage-brand" aria-hidden="true"><svg viewBox="0 0 40 34"><path fill="#ff805f" d="M9 1h30l-7 9H11l-6 7H0zM8 23h21l6-7h5l-9 16H1z"/><path fill="#ffcca4" d="M10 12h23l-6 9H4z"/></svg>StreamOS</div>
               <div class="hero-badge-row">
                 <span class="badge-tag">{heroBadgeLabel}</span>
                 <span class="badge-genre">{(heroItem.genres ?? []).join(' • ').toUpperCase()}</span>
