@@ -1,5 +1,6 @@
 import { ApiClient, type ApiMediaItem, type StreamResolutionDTO } from './apiClient'
 import type { Episode } from './catalog'
+import { buildCineHdSources, isFreeCineHdItem } from './freeStreams'
 import { isAnimeHeavenDecoyUrl } from './streamProxy'
 
 async function resolveEpisodeViaAndroidHub(
@@ -189,6 +190,81 @@ export async function resolveEpisodePlayback(opts: {
 
   const matchedSources =
     mediaItem?.sources?.filter((s) => s.episode === epNum && (s.season === undefined || s.season === season)) ?? []
+
+  if (isFreeCineHdItem(mediaItem) || provider === 'cinehd' || provider === 'trakt_preview') {
+    const isExactMatch =
+      matchedSources.length > 0 &&
+      matchedSources.every((s) => s.url.trim() !== '') &&
+      (mediaItem?.format === 'movie' || matchedSources.some((s) => (s.season || 1) === season && s.episode === epNum))
+    if (isExactMatch) {
+      if (mediaItem?.id && recordProgress) {
+        void ApiClient.recordProgress({
+          mediaItemId: mediaItem.id,
+          season,
+          episode: epNum,
+          progressPct: 15,
+        }).catch(() => {})
+      }
+      return {
+        ok: true,
+        urls: matchedSources.map((s) => s.url),
+        mirrorLabels: matchedSources.map((s) => s.label).filter(Boolean),
+        sourceType: 'iframe',
+      }
+    }
+
+    const fmt = mediaItem?.format === 'movie' ? 'movie' : 'series'
+    if (mediaItem?.tmdbId && mediaItem.tmdbId > 0) {
+      const built = buildCineHdSources(fmt, mediaItem.tmdbId, season, epNum)
+      if (built.length > 0) {
+        if (mediaItem.id && recordProgress) {
+          void ApiClient.recordProgress({
+            mediaItemId: mediaItem.id,
+            season,
+            episode: epNum,
+            progressPct: 15,
+          }).catch(() => {})
+        }
+        return {
+          ok: true,
+          urls: built.map((b) => b.url),
+          mirrorLabels: built.map((b) => b.label),
+          sourceType: 'iframe',
+        }
+      }
+    }
+
+    try {
+      const freeRes = await ApiClient.getFreeStreamSources({
+        mediaId: mediaItem?.id,
+        tmdbId: mediaItem?.tmdbId,
+        title: mediaItem?.title,
+        format: fmt,
+        season,
+        episode: epNum,
+        year: mediaItem?.year,
+      })
+      if (freeRes?.ok && Array.isArray(freeRes.sources) && freeRes.sources.length > 0) {
+        if (mediaItem?.id && recordProgress) {
+          void ApiClient.recordProgress({
+            mediaItemId: mediaItem.id,
+            season,
+            episode: epNum,
+            progressPct: 15,
+          }).catch(() => {})
+        }
+        return {
+          ok: true,
+          urls: freeRes.sources.map((s) => s.url),
+          mirrorLabels: freeRes.sources.map((s) => s.label).filter(Boolean),
+          sourceType: 'iframe',
+        }
+      }
+    } catch {
+      // Fall through cleanly to generic error
+    }
+  }
+
   const fallbackSources = matchedSources.length > 0 ? matchedSources : mediaItem?.sources ?? []
   const validSources = fallbackSources.filter((s) => Boolean(s.url) && !isAnimeHeavenDecoyUrl(s.url, target))
 

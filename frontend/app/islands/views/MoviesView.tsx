@@ -6,6 +6,8 @@ import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, 
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildTitleDetailUrl } from '../../data/freeStreams'
+import type { ApiMediaItem } from '../../data/apiClient'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
@@ -76,22 +78,6 @@ export default function MoviesView({
 
   return (
     <div class="page-stack">
-      {selection.mode === 'trakt_preview' && (
-        <section class="account-connect-banner">
-          <div class="account-connect-copy">
-            <div class="eyebrow-tag">TRAKT TRENDING PREVIEW • REAL MOVIES</div>
-            <h2 class="account-connect-title">Connect Viu or SkyCast to Stream Real Movies</h2>
-            <p class="account-connect-desc">
-              Movies are powered by your personal Viu or SkyCast (Xtream / M3U) account. Browse trending Trakt movies below — sign in and connect your account to populate playable feeds prioritized by Trakt.
-            </p>
-          </div>
-          {onConnectAccount && (
-            <button type="button" class="btn-primary" onClick={() => onConnectAccount?.()}>
-              Connect Viu / SkyCast Account
-            </button>
-          )}
-        </section>
-      )}
       {/* Theatrical Marquee */}
       {marquee && (
         <section
@@ -113,14 +99,14 @@ export default function MoviesView({
           <a
             key={`mq-art-${marquee.id}`}
             href={
-              (marquee as { provider?: string }).provider === 'trakt_preview'
+              (marquee as { provider?: string }).provider === 'trakt_preview' && hasPrivateAccount
                 ? '#'
-                : `/title/${marquee.id}`
+                : buildTitleDetailUrl(marquee as ApiMediaItem)
             }
             tabIndex={0}
             class="cinema-marquee-poster interactive-card spotlight-fade-stage"
             onClick={
-              (marquee as { provider?: string }).provider === 'trakt_preview'
+              (marquee as { provider?: string }).provider === 'trakt_preview' && hasPrivateAccount
                 ? (e) => {
                     e.preventDefault()
                     onConnectAccount?.(marquee)
@@ -168,12 +154,12 @@ export default function MoviesView({
                   {myList.includes(marquee.id) ? '✓ SAVED' : '+ MY LIST'}
                 </button>
               )}
-              {(marquee as { provider?: string }).provider === 'trakt_preview' ? (
+              {(marquee as { provider?: string }).provider === 'trakt_preview' && hasPrivateAccount ? (
                 <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.(marquee)}>
-                  {hasPrivateAccount ? 'Watch / Details' : 'Connect Account'}
+                  Watch / Details
                 </button>
               ) : (
-                <a href={`/title/${marquee.id}`} class="btn-ghost">
+                <a href={buildTitleDetailUrl(marquee as ApiMediaItem)} class="btn-ghost">
                   Details
                 </a>
               )}

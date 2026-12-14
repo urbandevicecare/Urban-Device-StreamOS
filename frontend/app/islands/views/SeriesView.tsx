@@ -6,6 +6,8 @@ import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, 
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildTitleDetailUrl } from '../../data/freeStreams'
+import type { ApiMediaItem } from '../../data/apiClient'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
@@ -75,22 +77,6 @@ export default function SeriesView({
 
   return (
     <div class="page-stack">
-      {selection.mode === 'trakt_preview' && (
-        <section class="account-connect-banner">
-          <div class="account-connect-copy">
-            <div class="eyebrow-tag">TRAKT TRENDING PREVIEW • REAL SERIES</div>
-            <h2 class="account-connect-title">Connect Viu or SkyCast to Stream Real Series</h2>
-            <p class="account-connect-desc">
-              Series are powered by your personal Viu or SkyCast (Xtream / M3U) account. Browse trending Trakt series below — sign in and connect your account to populate full episodes prioritized by Trakt.
-            </p>
-          </div>
-          {onConnectAccount && (
-            <button type="button" class="btn-primary" onClick={() => onConnectAccount?.()}>
-              Connect Viu / SkyCast Account
-            </button>
-          )}
-        </section>
-      )}
       {/* Widescreen Series Showcase */}
       {featured && (
         <section
@@ -150,12 +136,12 @@ export default function SeriesView({
                 </svg>
                 PLAY EPISODE 1
               </button>
-              {(featured as { provider?: string }).provider === 'trakt_preview' ? (
+              {(featured as { provider?: string }).provider === 'trakt_preview' && hasPrivateAccount ? (
                 <button type="button" class="btn-ghost" onClick={() => onConnectAccount?.(featured)}>
-                  {hasPrivateAccount ? 'Watch / Details' : 'Connect Account'}
+                  Watch / Details
                 </button>
               ) : (
-                <a href={`/title/${featured.id}`} class="btn-ghost">
+                <a href={buildTitleDetailUrl(featured as ApiMediaItem)} class="btn-ghost">
                   All Episodes
                 </a>
               )}

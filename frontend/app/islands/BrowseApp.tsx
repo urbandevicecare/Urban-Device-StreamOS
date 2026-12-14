@@ -32,6 +32,7 @@ import {
   dismissProviderAlert,
   isProviderAlertDismissed,
 } from '../data/providerAlerts'
+import { buildTitleDetailUrl } from '../data/freeStreams'
 import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
@@ -218,6 +219,7 @@ export default function BrowseApp({
   const [searchQuery, setSearchQuery] = useState('')
   const [searchLoading, setSearchLoading] = useState(false)
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
+  const [remoteFreeItems, setRemoteFreeItems] = useState<ApiMediaItem[]>([])
   const [remoteCatalogItems, setRemoteCatalogItems] = useState<ApiMediaItem[]>([])
   const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
   const [remoteIptvLive, setRemoteIptvLive] = useState<LiveChannelDTO[]>([])
@@ -955,6 +957,7 @@ export default function BrowseApp({
     if (trimmed.length < 2) {
       setSearchLoading(false)
       setRemoteSearchItems([])
+      setRemoteFreeItems([])
       setRemoteCatalogItems([])
       setRemoteIptvVod([])
       setRemoteIptvLive([])
@@ -1018,6 +1021,21 @@ export default function BrowseApp({
       } else {
         setRemoteCatalogItems([])
         setRemoteSearchItems([])
+        setRemoteFreeItems([])
+      }
+
+      if (searchScope !== 'live' && privateIptvVod.length === 0) {
+        tasks.push(
+          ApiClient.searchFreeStreams(trimmed, searchFormat)
+            .then((freeRes) => {
+              if (!cancelled && freeRes?.ok && Array.isArray(freeRes.items)) {
+                setRemoteFreeItems(freeRes.items)
+              }
+            })
+            .catch(() => {}),
+        )
+      } else {
+        setRemoteFreeItems([])
       }
 
       if (searchScope !== 'vod') {
@@ -1054,7 +1072,7 @@ export default function BrowseApp({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [searchQuery, isLoggedIn, nav, searchScope, searchFormat])
+  }, [searchQuery, isLoggedIn, privateIptvVod.length, nav, searchScope, searchFormat])
 
   const togglePinChannel = (id: string) => {
     setPinnedChannelIds((prev) => {
@@ -1227,6 +1245,7 @@ export default function BrowseApp({
           ...remoteCatalogItems,
           ...(remoteIptvVod as ApiMediaItem[]),
           ...remoteSearchItems,
+          ...remoteFreeItems,
         ]).filter((item) => {
           if (nav === 'movies') return item.format === 'movie' && item.origin !== 'anime'
           if (nav === 'series') return item.format === 'series' && item.origin !== 'anime'
@@ -1432,10 +1451,20 @@ export default function BrowseApp({
   }
 
   const openOrResolveTraktPreview = async (item: TitleItem, autoplay = true) => {
-    const hasConnectedAccount = hasPrivateVodAccount || remoteIptvLive.length > 0 || iptvSourceCount > 0
-    if (!isLoggedIn) {
-      setLoginPrompt('Sign in and connect your Viu or SkyCast account in Settings to stream real movies and series.')
-      switchNav('account')
+    const launchId = (id: string, useFreeUrl = false) => {
+      setWatchPrefs((prev) => {
+        const next = recordTitleWatch(prev, item)
+        saveWatchPrefs(next)
+        return next
+      })
+      if (typeof window !== 'undefined') {
+        window.location.href = useFreeUrl
+          ? buildTitleDetailUrl(item as ApiMediaItem, autoplay)
+          : `/title/${id}${autoplay ? '?autoplay=1' : ''}`
+      }
+    }
+    if (!isLoggedIn || !hasPrivateVodAccount) {
+      launchId(item.id, true)
       return
     }
     const localHit = findBestPlayableSearchMatch(
@@ -1443,16 +1472,6 @@ export default function BrowseApp({
       item.format,
       resolvedPrivateVod.map((v) => ({ id: v.id, name: v.title, format: v.format })),
     )
-    const launchId = (id: string) => {
-      setWatchPrefs((prev) => {
-        const next = recordTitleWatch(prev, item)
-        saveWatchPrefs(next)
-        return next
-      })
-      if (typeof window !== 'undefined') {
-        window.location.href = `/title/${id}${autoplay ? '?autoplay=1' : ''}`
-      }
-    }
     if (localHit) {
       launchId(localHit.id)
       return
@@ -1474,11 +1493,6 @@ export default function BrowseApp({
       }
       if (matched) {
         launchId(matched.id)
-        return
-      }
-      if (!hasConnectedAccount) {
-        setLoginPrompt('Connect your Viu or SkyCast account in Settings to stream real movies and series.')
-        switchNav('account')
         return
       }
       setPreviewResolveNotice(`"${item.title}" is not currently available on your connected Viu/SkyCast account.`)
@@ -1623,14 +1637,18 @@ export default function BrowseApp({
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
     const cardDesc = resolveItemDesc(item)
     const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
+    const shouldResolvePrivate = isTraktPreview && hasPrivateVodAccount
+    const detailHref = isTraktPreview || (item as ApiMediaItem).provider === 'cinehd'
+      ? buildTitleDetailUrl(item as ApiMediaItem)
+      : `/title/${item.id}`
     return (
       <a
         key={item.id}
-        href={isTraktPreview ? '#' : `/title/${item.id}`}
+        href={shouldResolvePrivate ? '#' : detailHref}
         tabIndex={0}
         class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
         onClick={
-          isTraktPreview
+          shouldResolvePrivate
             ? (e) => {
                 e.preventDefault()
                 void openOrResolveTraktPreview(item, true)
@@ -2276,16 +2294,16 @@ export default function BrowseApp({
                     <span>{myList.includes(heroItem.id) ? 'IN MY LIST' : 'MY LIST'}</span>
                   </button>
                 )}
-                {(heroItem as ApiMediaItem).provider === 'trakt_preview' ? (
+                {(heroItem as ApiMediaItem).provider === 'trakt_preview' && hasPrivateVodAccount ? (
                   <button
                     type="button"
                     class="btn-ghost"
                     onClick={() => void openOrResolveTraktPreview(heroItem, false)}
                   >
-                    {hasPrivateVodAccount ? 'Details' : 'Connect Account'}
+                    Details
                   </button>
                 ) : (
-                  <a href={`/title/${heroItem.id}`} class="btn-ghost">
+                  <a href={buildTitleDetailUrl(heroItem as ApiMediaItem)} class="btn-ghost">
                     Details
                   </a>
                 )}

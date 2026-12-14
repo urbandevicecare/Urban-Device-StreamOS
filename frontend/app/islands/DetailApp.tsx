@@ -131,6 +131,7 @@ export default function DetailApp({
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
   const preloadingKeyRef = useRef<string>('')
   const myListBusyRef = useRef<boolean>(false)
+  const hydratedCineHdSeasonsRef = useRef<Set<string>>(new Set())
   const playerSlotRef = useRef<HTMLDivElement | null>(null)
   const lastLauncherFocusRef = useRef<HTMLElement | null>(null)
 
@@ -278,6 +279,39 @@ export default function DetailApp({
   }, [item.id, item.title, item.format, item.origin, item.desc])
 
   const loadSeasonGroupEpisodes = async (group: SeasonAccordionGroup) => {
+    if (group.provider === 'cinehd') {
+      if (hydratedCineHdSeasonsRef.current.has(group.key)) return
+      hydratedCineHdSeasonsRef.current.add(group.key)
+      setLoadingSeasonKey(group.key)
+      try {
+        const res = await ApiClient.getFreeStreamSeason({
+          mediaId: group.mediaItemId,
+          tmdbId: item.tmdbId,
+          title: item.title,
+          season: group.seasonNumber,
+        })
+        if (res?.ok && Array.isArray(res.episodes) && res.episodes.length > 0) {
+          const mapped: SeasonEpisode[] = res.episodes.map((ep) => ({
+            season: ep.season || group.seasonNumber,
+            seasonLabel: group.label,
+            ep: ep.ep,
+            title: ep.title,
+            description: ep.description,
+            duration: ep.duration || item.duration || '45m',
+            progress: 0,
+            mediaItemId: group.mediaItemId,
+            provider: 'cinehd',
+            detailUrl: group.detailUrl,
+          }))
+          setSeasonEpsCache((prev) => ({ ...prev, [group.key]: mapped }))
+        }
+      } catch {
+        // Keep seeded episode slots gracefully
+      } finally {
+        setLoadingSeasonKey((prev) => (prev === group.key ? null : prev))
+      }
+      return
+    }
     if (group.episodes.length > 0) return
     if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld' && group.provider !== 'ha')) return
     setLoadingSeasonKey(group.key)

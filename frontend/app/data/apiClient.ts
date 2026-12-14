@@ -223,6 +223,7 @@ export interface ApiMediaItem extends TitleItem {
   priorityTags?: string[]
   latestEpisode?: number
   latestReleaseAt?: string
+  tmdbId?: number
   isAfrican?: boolean
   isLocalOrigin?: boolean
   originCountry?: string
@@ -812,6 +813,65 @@ export const ApiClient = {
     if (meta?.episode && meta.episode > 0) params.set('episode', String(meta.episode))
     if (meta?.episodeTitle) params.set('episodeTitle', meta.episodeTitle)
     return apiFetch<{ ok: boolean; stream: StreamResolutionDTO }>(`/api/v1/anime/stream?${params.toString()}`)
+  },
+
+  getFreeStreamSources: (opts: {
+    mediaId?: string
+    tmdbId?: number
+    title?: string
+    format?: string
+    season?: number
+    episode?: number
+    year?: number
+  }) => {
+    const params = new URLSearchParams()
+    if (opts.mediaId) params.set('mediaId', opts.mediaId)
+    if (opts.tmdbId && opts.tmdbId > 0) params.set('tmdbId', String(opts.tmdbId))
+    if (opts.title) params.set('title', opts.title)
+    if (opts.format) params.set('format', opts.format)
+    if (opts.season && opts.season > 0) params.set('season', String(opts.season))
+    if (opts.episode && opts.episode > 0) params.set('episode', String(opts.episode))
+    if (opts.year && opts.year > 0) params.set('year', String(opts.year))
+    return apiFetch<{
+      ok: boolean
+      tmdbId: number
+      format: string
+      season: number
+      episode: number
+      sources: MediaSourceDTO[]
+    }>(`/api/v1/free-streams/sources?${params.toString()}`)
+  },
+
+  getFreeStreamSeason: (opts: {
+    mediaId?: string
+    tmdbId?: number
+    title?: string
+    season: number
+  }) => {
+    const params = new URLSearchParams({ season: String(Math.max(1, opts.season)) })
+    if (opts.mediaId) params.set('mediaId', opts.mediaId)
+    if (opts.tmdbId && opts.tmdbId > 0) params.set('tmdbId', String(opts.tmdbId))
+    if (opts.title) params.set('title', opts.title)
+    return apiFetch<{
+      ok: boolean
+      tmdbId: number
+      season: number
+      episodes: Array<{
+        season: number
+        ep: number
+        title: string
+        description?: string
+        duration: string
+        stillUrl?: string
+        sources: MediaSourceDTO[]
+      }>
+    }>(`/api/v1/free-streams/season?${params.toString()}`)
+  },
+
+  searchFreeStreams: (q: string, format?: string) => {
+    const params = new URLSearchParams({ q })
+    if (format) params.set('format', format)
+    return apiFetch<{ ok: boolean; items: ApiMediaItem[] }>(`/api/v1/free-streams/search?${params.toString()}`)
   },
 
   // Master Admin API

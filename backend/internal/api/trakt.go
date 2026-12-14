@@ -1322,7 +1322,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v5"
+	const cacheKey = "trakt:trending:preview:v6"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1460,6 +1460,17 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			poster := strings.TrimSpace(cand.PosterURL)
 			backdrop := strings.TrimSpace(cand.BackdropURL)
 			desc := strings.TrimSpace(cand.Overview)
+			if cand.TMDBID == 0 && cfg.TMDBAPIKey != "" {
+				sem <- struct{}{}
+				format := "series"
+				if cand.Category == "movies" {
+					format = "movie"
+				}
+				if resolvedID, rErr := metadata.ResolveTMDBID(r.Context(), cfg.TMDBAPIKey, format, cand.Title, 0); rErr == nil && resolvedID > 0 {
+					cand.TMDBID = resolvedID
+				}
+				<-sem
+			}
 			if (poster == "" || backdrop == "" || desc == "") && cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
 				sem <- struct{}{}
 				format := "series"
@@ -1635,6 +1646,7 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			"backdrop":          backdrop,
 			"ambient":           "rgba(229, 9, 20, 0.28)",
 			"trendingScore":     c.Score,
+			"tmdbId":            c.TMDBID,
 			"isAfrican":         bucketRole == "local",
 			"isLocalOrigin":     c.IsLocalOrigin,
 			"originCountry":     c.OriginCountry,

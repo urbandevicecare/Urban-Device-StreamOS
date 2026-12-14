@@ -38,10 +38,19 @@ export default createRoute(async (c) => {
   let initialSeasons: SeasonGroupDTO[] = []
   let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
 
+  const detailQuery = new URLSearchParams()
+  const qTmdbId = c.req.query('tmdbId')
+  const qTitle = c.req.query('title')
+  const qFormat = c.req.query('format')
+  if (qTmdbId) detailQuery.set('tmdbId', qTmdbId)
+  if (qTitle) detailQuery.set('title', qTitle)
+  if (qFormat) detailQuery.set('format', qFormat)
+  const detailQs = detailQuery.toString()
+
   try {
     const reqInit: RequestInit | undefined = cookieHeader ? { headers: { cookie: cookieHeader } } : undefined
     const [itemRes, catRes] = await Promise.all([
-      fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}`, reqInit),
+      fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}${detailQs ? `?${detailQs}` : ''}`, reqInit),
       fetch(`${goUrl}/api/v1/catalog`, reqInit),
     ])
     if (itemRes.ok) {
