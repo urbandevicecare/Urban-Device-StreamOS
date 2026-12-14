@@ -28,3 +28,18 @@ The starting point is 2733346, Android version 1.2.17. The preview uses a separa
 ### Recording future changes
 
 Keep one change per commit. Explain the reason, observable effect, tests and outstanding limits. Update this log for each milestone and use a review branch before integrating changes. Keep keys, environment files and generated packages out of Git.
+
+## Android TV remote test · 15 December 2026
+
+Tested fe5a916 on Android TV 14 at 1920 × 1080 with the 1.2.17 debug app and local static sample server. No live provider or production account was used.
+
+| Priority | Reproduction | Observed result | Next check |
+|---|---|---|---|
+| High | Cold launch → Play on Severance → Back | GET /title/severance?autoplay=1 returned 404. One Back press left the raw error visible. | Serve title routes in the preview and provide a recovery path independent of page scripts. |
+| High | Anime → add Chainsaw Man to My List | POST /api/v1/lists/toggle returned 501 on the static server. The button reverted without a visible error. | Test list persistence with a local backend and show save failures. |
+| Medium | Open Live TV with an empty catalogue | Loading persisted for over a minute with 0 of 0 channels. LiveTvView treats an empty array as loading. | Render separate pending, empty and failure states. |
+| Medium | Cold launch → Left from Play → OK | Movies took focus while Home remained marked as current. OK opened Movies. | Focus the current section when entering the rail and increase the opacity behind labels. |
+
+Movies, Series, Anime, My List and the demo profile rendered. Search for “severance” returned one matching card. Android Home and resume retained the query. Five cold activity launches took 1.62–3.13 seconds and one hot resume took 218 ms. These Android timings exclude catalogue readiness. No crash or ANR appeared in the debug package exit history at the check.
+
+The static sample server has no title handler or list write endpoint. Its failures do not establish production API behavior. Playback never reached a first frame, so seeking, buffering, picture quality and stream recovery remain unverified.
