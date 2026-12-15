@@ -41,6 +41,7 @@ import {
   interleaveAllSources,
   isAfricanSpotlightItem,
   matchesGenreKeywords,
+  rankCatalogSearch,
   normalizeCatalogTitle,
   rankDirectoryChannels,
   selectAfricanItemsForHome,
@@ -223,7 +224,6 @@ export default function BrowseApp({
   const [remoteFreeItems, setRemoteFreeItems] = useState<ApiMediaItem[]>([])
   const [freeSearchPage, setFreeSearchPage] = useState<number>(1)
   const [freeSearchHasMore, setFreeSearchHasMore] = useState<boolean>(false)
-  const [freeSearchTotalResults, setFreeSearchTotalResults] = useState<number>(0)
   const [freeSearchLoadingMore, setFreeSearchLoadingMore] = useState<boolean>(false)
   const [remoteCatalogItems, setRemoteCatalogItems] = useState<ApiMediaItem[]>([])
   const [remoteIptvVod, setRemoteIptvVod] = useState<ApiMediaItem[]>([])
@@ -982,7 +982,6 @@ export default function BrowseApp({
       setRemoteFreeItems([])
       setFreeSearchPage(1)
       setFreeSearchHasMore(false)
-      setFreeSearchTotalResults(0)
       setFreeSearchLoadingMore(false)
       setRemoteCatalogItems([])
       setRemoteIptvVod([])
@@ -1058,7 +1057,6 @@ export default function BrowseApp({
                 setRemoteFreeItems(freeRes.items)
                 setFreeSearchPage(freeRes.page ?? 1)
                 setFreeSearchHasMore(Boolean(freeRes.hasMore))
-                setFreeSearchTotalResults(freeRes.totalResults ?? freeRes.items.length)
               }
             })
             .catch(() => {}),
@@ -1067,7 +1065,6 @@ export default function BrowseApp({
         setRemoteFreeItems([])
         setFreeSearchPage(1)
         setFreeSearchHasMore(false)
-        setFreeSearchTotalResults(0)
       }
 
       if (searchScope !== 'vod') {
@@ -1117,7 +1114,6 @@ export default function BrowseApp({
         setRemoteFreeItems((prev) => deduplicateCatalogItems([...prev, ...freeRes.items]))
         setFreeSearchPage(freeRes.page ?? nextPage)
         setFreeSearchHasMore(Boolean(freeRes.hasMore))
-        if (freeRes.totalResults) setFreeSearchTotalResults(freeRes.totalResults)
         setSearchLimit((c) => c + freeRes.items.length)
       } else {
         setFreeSearchHasMore(false)
@@ -1274,7 +1270,6 @@ export default function BrowseApp({
   const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
 
   const q = searchQuery.trim().toLowerCase()
-  const normQ = normalizeCatalogTitle(searchQuery)
   const searchableCatalogPool = mergeCatalogExtras(
     effectiveCatalog,
     [
@@ -1282,31 +1277,20 @@ export default function BrowseApp({
       ...traktLists.flatMap((l) => l.items ?? []),
     ],
   )
-  const localSearchResults =
-    q && searchScope !== 'live'
-      ? searchableCatalogPool.filter(
-          (item) =>
-            (item.title ?? '').toLowerCase().includes(q) ||
-            (normQ.length >= 2 && normalizeCatalogTitle(item.title ?? '').includes(normQ)) ||
-            (Array.isArray(item.genres) && item.genres.some((g) => (g ?? '').toLowerCase().includes(q))) ||
-            (item.type ?? '').toLowerCase().includes(q) ||
-            (item.studio ?? '').toLowerCase().includes(q),
-        )
-      : []
   const searchResults =
     q && searchScope !== 'live'
-      ? deduplicateCatalogItems([
-          ...localSearchResults,
+      ? deduplicateCatalogItems(rankCatalogSearch([
+          ...searchableCatalogPool,
           ...remoteCatalogItems,
           ...(remoteIptvVod as ApiMediaItem[]),
           ...remoteSearchItems,
           ...remoteFreeItems,
-        ]).filter((item) => {
+        ].filter((item) => {
           if (nav === 'movies') return item.format === 'movie' && item.origin !== 'anime'
           if (nav === 'series') return item.format === 'series' && item.origin !== 'anime'
           if (nav === 'anime') return item.origin === 'anime'
           return true
-        })
+        }), q))
       : []
 
   const liveSearchChannels =
@@ -2449,9 +2433,7 @@ export default function BrowseApp({
                   <span class="section-count">
                     {searchLoading
                       ? 'Searching full Viu, IPTV & catalog VOD…'
-                      : freeSearchTotalResults > searchResults.length && privateIptvVod.length === 0
-                        ? `${searchResults.length} loaded (${freeSearchTotalResults.toLocaleString()} total matches)`
-                        : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
+                      : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
                   </span>
                 </div>
                 <div class="poster-grid">

@@ -649,3 +649,23 @@ export function selectEpgChannelsWithPinnedPriority<T extends LiveChannelLike>(
   const remainingDefaultSlots = Math.max(0, limit - pinned.length)
   return [...pinned, ...defaults.slice(0, remainingDefaultSlots)]
 }
+
+// Apply one relevance policy to local titles and all provider pages.
+export function rankCatalogSearch<T extends TitleItem>(items: T[], query: string): T[] {
+  const fold = (s: string) => s.toLowerCase().normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  const term = fold(query)
+  if (!term) return []
+  const words = term.split(' ')
+  return items.map(item => {
+    const title = fold(item.title || '')
+    const score = title === term ? 0
+      : title.startsWith(term) ? 1
+      : title.includes(' ' + term) ? 2
+      : words.every(word => title.split(' ').includes(word)) ? 3
+      : term.length >= 3 && title.includes(term) ? 4
+      : [item.type, item.studio, ...(item.genres || [])].some(value =>
+          value && (' ' + fold(value) + ' ').includes(' ' + term + ' ')) ? 5 : -1
+    return { item, score }
+  }).filter(hit => hit.score >= 0).sort((a, b) => a.score - b.score).map(hit => hit.item)
+}

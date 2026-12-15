@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import type { ApiMediaItem } from './apiClient.ts'
 import type { TitleItem } from './catalog.ts'
 import {
+  rankCatalogSearch,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
   interleaveAllSources,
@@ -397,5 +398,17 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       { id: 'viu_series_101', name: 'From Pole to Pole', format: 'series' },
     ])
     assert.equal(noMatch, undefined)
+  })
+})
+
+describe('catalog relevance', () => {
+  const pool = ['Other', 'After Severance', 'Severance 2', 'Severance', 'Café Tokyo', '東京'].map(title => mkItem({title}))
+  it('rejects unrelated provider hits and prefers exact matches', () => {
+    assert.deepEqual(rankCatalogSearch(pool, 'severance').map(i => i.title), ['Severance', 'Severance 2', 'After Severance'])
+  })
+  it('retains accented and non-Latin matches without matching empty terms', () => {
+    assert.equal(rankCatalogSearch(pool, 'tokyo cafe')[0].title, 'Café Tokyo')
+    assert.equal(rankCatalogSearch(pool, '東京').length, 1)
+    assert.deepEqual(rankCatalogSearch(pool, '...'), [])
   })
 })
