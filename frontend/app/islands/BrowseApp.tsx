@@ -24,7 +24,7 @@ import {
   switchToYouTubeTvApp,
   tvScrollBehavior,
 } from '../data/tvEnv'
-import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { hideIfFallbackImage, sanitizeImageUrl, stageImageUrl } from '../data/imageUrl'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import {
@@ -191,6 +191,7 @@ export default function BrowseApp({
 }: BrowseAppProps) {
   const [nav, setNav] = useState<NavTab>(initialNav)
   const [catalog, setCatalog] = useState<ApiMediaItem[]>(initialCatalog)
+  const [channelState, setChannelState] = useState<'pending' | 'ready' | 'error'>(initialLiveChannels.length ? 'ready' : 'pending')
   const [liveChannels, setLiveChannels] = useState<LiveChannelDTO[]>(initialLiveChannels)
   const [privateIptvLive, setPrivateIptvLive] = useState<LiveChannelDTO[]>([])
   const [privateIptvVod, setPrivateIptvVod] = useState<ApiMediaItem[]>([])
@@ -530,16 +531,26 @@ export default function BrowseApp({
     setPrivateIptvVod(deduplicateCatalogItems(vod.map(mapPrivateItemToMedia)))
   }
 
+  const refreshChannels = async () => {
+    try {
+      const result = await ApiClient.getLiveChannels('', 120, 0)
+      if (!result.ok || !Array.isArray(result.channels)) {
+        setChannelState('error')
+        return
+      }
+      setLiveChannels(result.channels)
+      setChannelState('ready')
+    } catch {
+      setChannelState('error')
+    }
+  }
+
   const refreshLiveAndPrivateEPG = async () => {
     lastEpgRefreshRef.current = Date.now()
     const u = currentUserRef.current
     const approved = Boolean(u && u.status !== 'rejected')
     const fetches: Promise<unknown>[] = [
-      ApiClient.getLiveChannels('', 120, 0)
-        .then((chRes) => {
-          if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
-        })
-        .catch(() => {}),
+      refreshChannels(),
       ApiClient.getLiveEPG()
         .then((epgRes) => {
           if (epgRes.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
@@ -620,14 +631,14 @@ export default function BrowseApp({
     lastCatalogRefreshRef.current = Date.now()
     setRotationEpoch(getRotationEpoch())
     try {
-      const [catRes, chRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
+      const [catRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
         ApiClient.getCatalog(),
-        ApiClient.getLiveChannels('', 120, 0),
         ApiClient.getLiveEPG(),
         ApiClient.getLivePopularUpcoming().catch(() => null),
         ApiClient.getCuratedCatalog().catch(() => null),
         ApiClient.getSportsReplays({ limit: 120 }).catch(() => null),
         ApiClient.getTraktTrending().catch(() => null),
+        refreshChannels(),
       ])
       if (catRes.ok && Array.isArray(catRes.items)) {
         const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
@@ -635,9 +646,6 @@ export default function BrowseApp({
           const preservedSaved = prev.filter((item) => savedSet.has(item.id))
           return mergeCatalogExtras(catRes.items, preservedSaved)
         })
-      }
-      if (chRes.ok && Array.isArray(chRes.channels)) {
-        setLiveChannels(chRes.channels)
       }
       if (epgRes.ok && Array.isArray(epgRes.rows)) {
         setLiveEpgRows(epgRes.rows)
@@ -928,10 +936,20 @@ export default function BrowseApp({
       if (searchOpen || searchQuery.trim() !== '') {
         setSearchOpen(false)
         setSearchQuery('')
+        if (isTvUi) requestAnimationFrame(() => document.querySelector<HTMLElement>('.tv-dock [aria-current="page"]')?.focus())
         return true
+      }
+      if (isTvUi && !document.activeElement?.closest('.tv-dock')) {
+        const tab = document.querySelector<HTMLElement>('.tv-dock [aria-current="page"]')
+        if (tab) {
+          tab.focus({ preventScroll: true })
+          window.scrollTo({ top: 0, behavior: 'auto' })
+          return true
+        }
       }
       if (nav !== 'all') {
         switchNav('all')
+        if (isTvUi) requestAnimationFrame(() => focusInitialTvTarget())
         return true
       }
       return false
@@ -939,7 +957,7 @@ export default function BrowseApp({
     return () => {
       delete window.handleBack
     }
-  }, [activeWatch, searchOpen, searchQuery, nav])
+  }, [activeWatch, searchOpen, searchQuery, nav, isTvUi])
 
   useEffect(() => {
     if (!authResolved || !isTvEnvironment()) return
@@ -1472,8 +1490,8 @@ export default function BrowseApp({
             })
           }
         })
-        .catch((err) => {
-          console.error('[MyList] toggle failed:', err)
+        .catch(() => {
+          setPreviewResolveNotice('Could not update My List. Please try again.')
           setMyList((prev) => {
             const has = prev.includes(id)
             if (wasInList && !has) return [id, ...prev]
@@ -1641,6 +1659,7 @@ export default function BrowseApp({
       return
     }
     if (nextNav === nav) {
+      if (isTvUi) window.scrollTo({ top: 0, behavior: 'auto' })
       if (nextNav === 'mylist' && isLoggedIn) {
         void refreshUserLists()
       }
@@ -1705,9 +1724,12 @@ export default function BrowseApp({
         onBlur={() => setAmbient(DEFAULT_AMBIENT)}
       >
         <div class={`card-frame ${opts.frameClass}`}>
+          {isTvUi && !opts.showSeriesOverlay && (
+            <span class="tv-art-fallback" aria-hidden="true">{item.title}</span>
+          )}
           {item.poster && (
             <img
-              src={sanitizeImageUrl(item.poster)}
+              src={isTvUi && opts.showSeriesOverlay ? stageImageUrl(item.backdrop || item.poster) : sanitizeImageUrl(item.poster)}
               alt={item.title}
               loading="lazy"
               decoding="async"
@@ -1761,19 +1783,10 @@ export default function BrowseApp({
     if (nav === 'channels' || nav === 'sports') {
       return effectiveEpgRows[0]?.slots?.[0]?.backdrop || heroItem?.backdrop || ''
     }
-    if (nav === 'anime') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.origin === 'anime'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'series') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'series'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'movies') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'movie'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
+    // These carousels select and rotate their own artwork.
+    if (nav === 'movies' || nav === 'series' || nav === 'anime') return ''
     if (nav === 'mylist') {
+      if (isTvUi) return ''
       const topId = activeCW[0]?.id ?? myList[0] ?? favorites[0]
       const top = topId ? byId(topId) : undefined
       return top?.backdrop || top?.poster || heroItem?.backdrop || ''
@@ -1941,59 +1954,65 @@ export default function BrowseApp({
     <>
       {isTvUi && !activeWatch && (
         <>
-          <nav class="tv-side-rail" aria-label="TV navigation">
+          <nav class="tv-dock" aria-label="TV navigation">
+            <div class="tv-signature" aria-hidden="true"><svg viewBox="0 0 40 34"><path fill="#fa183d" d="M9 1h30l-7 9H11l-6 7H0zM8 23h21l6-7h5l-9 16H1z"/><path fill="#ff7179" d="M10 12h23l-6 9H4z"/></svg>StreamOS</div>
             <button
               type="button"
-              class={`tv-rail-item${searchOpen ? ' active' : ''}`}
+              class={`tv-tab${searchOpen ? ' active' : ''}`}
               aria-label="Search"
+              aria-current={searchOpen ? 'page' : undefined}
               onClick={() => {
                 if (searchOpen) setSearchQuery('')
                 setSearchOpen(!searchOpen)
               }}
             >
-              <span class="tv-rail-icon">{renderTvRailIcon('search')}</span>
-              <span class="tv-rail-label">Search</span>
+              <span class="tv-tab-icon">{renderTvRailIcon('search')}</span>
+
             </button>
             {navTabs.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
-                class={`tv-rail-item${nav === key ? ' active' : ''}`}
+                class={`tv-tab${!searchOpen && nav === key ? ' active' : ''}`}
                 aria-label={label}
-                aria-current={nav === key ? 'page' : undefined}
-                onClick={() => switchNav(key)}
+                aria-current={!searchOpen && nav === key ? 'page' : undefined}
+                onClick={() => {
+                  if (nav === key && !searchOpen) {
+                    focusInitialTvTarget()
+                  } else {
+                    switchNav(key)
+                  }
+                }}
               >
-                <span class="tv-rail-icon">{renderTvRailIcon(key)}</span>
-                <span class="tv-rail-label">{label}</span>
+                <span class="tv-tab-label">{label}</span>
               </button>
             ))}
             {inAndroidHub && (
               <button
                 type="button"
-                class="tv-rail-item"
+                class="tv-tab tv-youtube"
                 aria-label="Switch to YouTube"
                 onClick={() => switchToYouTubeTvApp()}
               >
-                <span class="tv-rail-icon">{renderTvRailIcon('yt')}</span>
-                <span class="tv-rail-label">YouTube</span>
+                <span class="tv-tab-icon" aria-hidden="true">{renderTvRailIcon('yt')}</span>
+                <span>YouTube</span>
+
               </button>
             )}
             <button
               type="button"
-              class={`tv-rail-item tv-rail-account${nav === 'account' ? ' active' : ''}`}
+              class={`tv-tab tv-profile${nav === 'account' ? ' active' : ''}`}
+              aria-current={!searchOpen && nav === 'account' ? 'page' : undefined}
               aria-label={currentUser ? currentUser.displayName || 'Account' : 'Sign In'}
               onClick={() => switchNav('account')}
             >
-              <span class="tv-rail-icon">
-                {renderTvRailIcon('account')}
+              <span class="tv-tab-icon">
+                {(currentUser?.displayName?.trim()?.[0] || 'S').toUpperCase()}
                 {providerAlerts.length > 0 && !providerAlertDismissed && (
                   <span class="account-notif-bubble tv-rail-alert-dot" aria-label={`${providerAlerts.length} provider connection alert`}>
                     {providerAlerts.length}
                   </span>
                 )}
-              </span>
-              <span class="tv-rail-label">
-                {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
               </span>
             </button>
           </nav>
@@ -2003,6 +2022,7 @@ export default function BrowseApp({
                 ref={searchInputRef}
                 type="search"
                 class="search-input"
+                aria-label="Search StreamOS"
                 placeholder={
                   nav === 'channels'
                     ? 'Search all live channels (Viu & IPTV)…'
@@ -2125,7 +2145,7 @@ export default function BrowseApp({
       </header>
       )}
 
-      <main class={`view-container${!isTvUi && !activeWatch && ((nav !== 'all' && nav !== 'channels') || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
+      <main class={`view-container${isTvUi && !activeWatch ? ' tv-browse' : ''}${!isTvUi && !activeWatch && ((nav !== 'all' && nav !== 'channels') || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
         {previewResolveNotice && (
           <div
             role="status"
@@ -2267,7 +2287,7 @@ export default function BrowseApp({
         )}
         {nav !== 'all' && nav !== 'channels' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
-            <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
+            <img src={stageImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
@@ -2289,11 +2309,12 @@ export default function BrowseApp({
             }}
           >
             <div key={`art-${heroItem.id}`} class="hero-art spotlight-fade-stage">
-              <img src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
+              <img src={stageImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
             </div>
             <div key={`content-${heroItem.id}`} class="hero-content spotlight-fade-stage">
+              {!isTvUi && (<div class="stage-brand" aria-hidden="true"><svg viewBox="0 0 40 34"><path fill="#ff805f" d="M9 1h30l-7 9H11l-6 7H0zM8 23h21l6-7h5l-9 16H1z"/><path fill="#ffcca4" d="M10 12h23l-6 9H4z"/></svg>StreamOS</div>)}
               <div class="hero-badge-row">
-                <span class="badge-tag">{heroBadgeLabel}</span>
+                <span class="badge-tag">{isTvUi ? (heroItem.format === 'movie' ? 'Film' : 'Series') : heroBadgeLabel}</span>
                 <span class="badge-genre">{(heroItem.genres ?? []).join(' • ').toUpperCase()}</span>
               </div>
               <h1 class="hero-title">{heroItem.title}</h1>
@@ -2323,12 +2344,12 @@ export default function BrowseApp({
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
-                  PLAY
+                  {isTvUi ? (activeCW.some((entry) => entry.id === heroItem.id) ? 'Resume' : 'Play') : 'PLAY'}
                 </button>
                 {isLoggedIn && (
                   <button type="button" class="btn-secondary" onClick={() => toggleMyList(heroItem.id)}>
                     <span>{myList.includes(heroItem.id) ? '✓' : '+'}</span>{' '}
-                    <span>{myList.includes(heroItem.id) ? 'IN MY LIST' : 'MY LIST'}</span>
+                    <span>{myList.includes(heroItem.id) ? (isTvUi ? 'In My List' : 'IN MY LIST') : (isTvUi ? 'My List' : 'MY LIST')}</span>
                   </button>
                 )}
                 {(heroItem as ApiMediaItem).provider === 'trakt_preview' && hasPrivateVodAccount ? (
@@ -2494,7 +2515,11 @@ export default function BrowseApp({
                       onFocus={() => setAmbient(item.ambient)}
                       onBlur={() => setAmbient(DEFAULT_AMBIENT)}
                     >
-                      <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
+                      <img src={stageImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
+                      {isTvUi && <span class="tv-resume-title">
+                        {item.title}
+                        <span class="tv-resume-meta">{[item.year, item.rating, item.genres?.[0]].filter(Boolean).join('  •  ')}</span>
+                      </span>}
                       <div class="cw-play-dot">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
                           <polygon points="6 4 20 12 6 20 6 4" />
@@ -2521,7 +2546,7 @@ export default function BrowseApp({
                       ×
                     </button>
                     <div class="cw-label">
-                      <span>{cw.label}</span>
+                      <span>{isTvUi ? (item.format === 'movie' ? 'Film' : cw.label.split('•')[1]?.trim() || 'Series') : cw.label}</span>
                       <span class="cw-sub">{cw.remaining}</span>
                     </div>
                   </div>
@@ -2968,6 +2993,11 @@ export default function BrowseApp({
         {/* Dedicated Minimalist Pages for Each Menu Item */}
         {nav === 'channels' && !q && (
           <LiveTvView
+            channelState={hasPrivateLiveAccount ? 'ready' : channelState}
+            onRetryChannels={() => {
+              setChannelState('pending')
+              void refreshChannels()
+            }}
             allChannels={allLiveChannels}
             liveChannels={mergedLiveChannels}
             liveEpgRows={effectiveEpgRows}

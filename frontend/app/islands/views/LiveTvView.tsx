@@ -30,6 +30,8 @@ export interface PlayerLaunchPayload {
 }
 
 interface LiveTvViewProps {
+  channelState: 'pending' | 'ready' | 'error'
+  onRetryChannels: () => void
   allChannels: ChannelItem[]
   liveChannels?: LiveChannelDTO[]
   liveEpgRows?: EpgRowDTO[]
@@ -80,6 +82,8 @@ const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
 ]
 
 export default function LiveTvView({
+  channelState,
+  onRetryChannels,
   liveChannels = [],
   liveEpgRows = [],
   popularUpcomingItems = [],
@@ -655,9 +659,13 @@ export default function LiveTvView({
         <div class="epg-shell hulu-epg-shell">
           {epgRows.length === 0 ? (
             <div class="cinema-epg-empty">
-              {liveChannels.length === 0
-                ? 'Loading verified Live TV channels & online EPG schedules…'
-                : 'No channels match this category filter right now. Switch tabs or open a station below.'}
+              {liveChannels.length > 0 ? 'No guide entries for this category. Try another tab or choose a station below.'
+                : channelState === 'pending' ? 'Loading channels…'
+                : channelState === 'error' ? 'Could not load channels.'
+                : 'No stations are available yet.'}
+              {!liveChannels.length && channelState !== 'pending' && (
+                <button type="button" class="btn-secondary compact-btn" onClick={onRetryChannels}>Refresh channels</button>
+              )}
             </div>
           ) : (
             <div class="epg-grid-wrap">

@@ -1,5 +1,5 @@
 import { useEffect, useState, type Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { stageImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems, isAfricanSpotlightItem, selectRealMoviesForView } from '../../data/mediaSeparation'
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
@@ -180,7 +180,7 @@ export default function MoviesView({
                 : undefined
             }
           >
-            <img src={sanitizeImageUrl(marquee.poster)} alt={marquee.title} decoding="async" />
+            <img src={stageImageUrl(marquee.poster)} alt={marquee.title} decoding="async" />
           </a>
           <div key={`mq-info-${marquee.id}`} class="cinema-marquee-info spotlight-fade-stage">
             <div class="hero-badge-row">

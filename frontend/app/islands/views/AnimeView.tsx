@@ -1,5 +1,5 @@
 import { useState, type Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { stageImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
@@ -170,7 +170,7 @@ export default function AnimeView({
             tabIndex={0}
             class="anime-split-art interactive-card spotlight-fade-stage"
           >
-            <img src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)} alt={spotlight.title} decoding="async" />
+            <img src={stageImageUrl(spotlight.backdrop || spotlight.poster)} alt={spotlight.title} decoding="async" />
           </a>
           <SpotlightDots
             total={spotlightCarousel.total}

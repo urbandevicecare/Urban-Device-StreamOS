@@ -14,6 +14,7 @@ import {
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
 import {
   buildHlsPlayerConfig,
+  retryPlaylist,
   decideHlsFatalRecovery,
   shouldIgnoreSpuriousMediaElementError,
 } from '../data/hlsConfig'
@@ -260,13 +261,17 @@ export default function MediaPlayerStage({
 
   const armStallWatchdog = (activeUrl: string) => {
     if (serverLockedRef.current || !canAutoSwitchRef.current || stallWatchdogRef.current !== null) return
+    const current = videoRef.current
+    if (!current || current.played.length === 0 || current.seeking || current.readyState >= 3) return
+    const stalledAt = current.currentTime
     stallWatchdogRef.current = window.setTimeout(() => {
       stallWatchdogRef.current = null
       const v = videoRef.current
       if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
+      if (v !== current || v.seeking || v.readyState >= 3 || v.currentTime !== stalledAt) return
       setStreamErr('Buffering too long — switching server…')
       reportFailedOnce('buffering_stalled', activeUrl)
-    }, 11000)
+    }, hlsManagedRef.current ? 21000 : 11000)
   }
 
   const updateHudVisible = (visible: boolean) => {
@@ -864,30 +869,29 @@ export default function MediaPlayerStage({
     let cancelled = false
     const isLiveChannel = Boolean(playerData?.channelId)
 
+    const playbackUrl = resolvePlayableVideoUrl(url)
+    const isHls = st === 'hls' || playbackUrl.toLowerCase().includes('.m3u8')
+    const startupMs = isHls || serverLockedRef.current || isLiveChannel ? 25000 : 12000
     watchdogRef.current = window.setTimeout(() => {
       if (cancelled) return
       const v = videoRef.current
-      if (v && (v.readyState >= 2 || v.buffered.length > 0 || (!v.paused && v.currentTime > 0))) {
-        return
-      }
-      if ((serverLockedRef.current || isLiveChannel) && v && v.networkState === 2) {
-        return
-      }
+      if (v && (v.readyState >= 2 || v.buffered.length > 0 || (!v.paused && v.currentTime > 0))) return
       setStreamErr('Stream timed out while loading.')
-      reportFailedOnce('playback_timeout_12s', url)
-    }, serverLockedRef.current || isLiveChannel ? 25000 : 12000)
+      reportFailedOnce(`playback_timeout_${startupMs / 1000}s`, url)
+    }, startupMs)
 
     const setup = async () => {
-      const playbackUrl = resolvePlayableVideoUrl(url)
-      if (st === 'hls' || playbackUrl.toLowerCase().includes('.m3u8')) {
+      if (isHls) {
         try {
           const mod = await import('hls.js')
           const Hls = mod.default
-          if (!cancelled && Hls.isSupported()) {
+          if (cancelled) return
+          if (Hls.isSupported()) {
             const hls = new Hls(buildHlsPlayerConfig({ isLive: isLiveChannel, isTV: tvMode }))
             let networkRecoveries = 0
             let mediaRecoveries = 0
             hlsManagedRef.current = true
+            hlsInstance = hls
             hlsInstanceRef.current = hls
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
@@ -951,7 +955,7 @@ export default function MediaPlayerStage({
                   if (retryTimer !== null) window.clearTimeout(retryTimer)
                   retryTimer = window.setTimeout(() => {
                     retryTimer = null
-                    if (!cancelled) hls.startLoad()
+                    if (!cancelled) retryPlaylist(hls, playbackUrl)
                   }, decision.delayMs)
                   return
                 }
@@ -1016,11 +1020,14 @@ export default function MediaPlayerStage({
                 reportFailedOnce(httpCode === 511 ? 'http_511' : detail, url)
               },
             )
-            hlsInstance = hls
             return
           }
         } catch {
-          // Fall through to native HLS / direct video
+          if (cancelled) return
+          hlsInstance?.destroy()
+          hlsInstance = null
+          hlsInstanceRef.current = null
+          hlsManagedRef.current = false
         }
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
           video.src = playbackUrl
@@ -1781,9 +1788,10 @@ export default function MediaPlayerStage({
             triggerEndedOnce()
           }}
           onTimeUpdate={() => {
-            clearStallWatchdog()
-            if (videoRef.current && videoRef.current.currentTime > 0) {
-              clearWatchdog()
+            if ((videoRef.current?.readyState ?? 0) >= 3) clearStallWatchdog()
+            if (videoRef.current && videoRef.current.currentTime > 0 && watchdogRef.current !== null) {
+              window.clearTimeout(watchdogRef.current)
+              watchdogRef.current = null
             }
             syncVideoState()
             emitProgress('start', true)

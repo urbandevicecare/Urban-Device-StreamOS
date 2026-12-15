@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   buildHlsPlayerConfig,
+  retryPlaylist,
   decideHlsFatalRecovery,
   shouldIgnoreSpuriousMediaElementError,
 } from './hlsConfig.ts'
@@ -83,4 +84,20 @@ test('shouldIgnoreSpuriousMediaElementError ignores teardown, empty-src, and unt
     shouldIgnoreSpuriousMediaElementError({ tearingDown: false, hasSrc: true, isHlsManaged: false, mediaErrorCode: 4 }),
     false,
   )
+})
+
+test('TV playback can adapt to frame drops and VOD keeps a finite duration', () => {
+  const config = buildHlsPlayerConfig({ isLive: false, isTV: true })
+  assert.equal(config.liveDurationInfinity, false)
+  assert.equal(config.capLevelOnFPSDrop, true)
+})
+
+test('retry loads a missing manifest but resumes a parsed playlist', () => {
+  const calls: string[] = []
+  const levels: number[] = []
+  const player = { levels, loadSource: (url: string) => calls.push(url), startLoad: () => calls.push('resume') }
+  retryPlaylist(player, 'demo.m3u8')
+  levels.push(1)
+  retryPlaylist(player, 'demo.m3u8')
+  assert.deepEqual(calls, ['demo.m3u8', 'resume'])
 })

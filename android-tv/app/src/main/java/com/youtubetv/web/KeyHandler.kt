@@ -235,6 +235,9 @@ class KeyHandler(
                     window.__yt_root_back_ts = 0;
                     return 'handled';
                 }
+                if (typeof window.handleBack !== 'function' && window.location.pathname.startsWith('/title/')) {
+                    return 'title_fallback';
+                }
                 const hash = window.location.hash || '';
                 const isSubView = hash.startsWith('#/watch') ||
                     hash.includes('search') ||
@@ -284,6 +287,13 @@ class KeyHandler(
         webView.evaluateJavascript(jsBack) { result ->
             when (result?.trim('"')) {
                 "handled" -> lastBackPressTime = 0L
+                "title_fallback" -> {
+                    if (isStreamOsActive?.invoke() == true) {
+                        lastBackPressTime = 0L
+                        if (webView.canGoBack()) webView.goBack()
+                        else webView.evaluateJavascript("location.replace('/')", null)
+                    }
+                }
                 "open_sidebar" -> {
                     backToast?.cancel()
                     lastBackPressTime = 0L
