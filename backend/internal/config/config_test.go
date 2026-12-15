@@ -2,7 +2,17 @@ package config
 
 import "testing"
 
+func TestPrivateInstallation(t *testing.T) {
+	t.Setenv("STREAMOS_OWNER_EMAIL", " owner@example.org ")
+	t.Setenv("STREAMOS_DISABLE_PROVIDER_JOBS", "true")
+	cfg := Load()
+	if cfg.MasterAdminEmail != "owner@example.org" || !cfg.DisableProviderJobs {
+		t.Fatal("private installation did not apply owner and provider settings")
+	}
+}
+
 func TestMasterAdminEmailIsCanonicalAdmin(t *testing.T) {
+	t.Setenv("STREAMOS_OWNER_EMAIL", "")
 	for _, envVal := range []string{"", "admin@streamos.local", "old-admin@example.com", "urbandevice.care@gmail.com"} {
 		t.Setenv("MASTER_ADMIN_EMAIL", envVal)
 		cfg := Load()

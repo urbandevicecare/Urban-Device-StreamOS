@@ -47,8 +47,13 @@ func main() {
 		SportsEngine: sportsEng,
 	}
 	srv.LoadRuntimeSettings(ctx)
-	srv.RecoverFalsePositiveCatalogSweeps(ctx)
+	if !cfg.DisableProviderJobs {
+		srv.RecoverFalsePositiveCatalogSweeps(ctx)
+	}
 	go func() {
+		if cfg.DisableProviderJobs {
+			return
+		}
 		recCtx, recCancel := context.WithTimeout(context.Background(), 15*time.Minute)
 		defer recCancel()
 		srv.RecoverHiddenEpisodes(recCtx, 40)
@@ -63,6 +68,9 @@ func main() {
 
 	// Warm AnimeCatalogEngine + Trending APIs & XMLTV EPG into DB asynchronously so startup is instant
 	go func() {
+		if cfg.DisableProviderJobs {
+			return
+		}
 		warmCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if res, err := animeEng.SyncCatalogDeep(warmCtx, pool, false); err != nil {
@@ -94,6 +102,9 @@ func main() {
 	}()
 
 	go func() {
+		if cfg.DisableProviderJobs {
+			return
+		}
 		// Seed tracked channel database and warm XMLTV + web guide schedules on startup
 		// so both Postgres and the in-memory popularEPGByNormKey index stay populated.
 		_ = iptv.EnsureTrackedChannelsSeeded(context.Background(), pool)
@@ -127,6 +138,9 @@ func main() {
 	monitorCtx, cancelMonitor := context.WithCancel(context.Background())
 	defer cancelMonitor()
 	go func() {
+		if cfg.DisableProviderJobs {
+			return
+		}
 		chTicker := time.NewTicker(30 * time.Minute)
 		sportsTicker := time.NewTicker(15 * time.Minute)
 		animeTicker := time.NewTicker(1 * time.Hour)

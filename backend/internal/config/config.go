@@ -8,16 +8,17 @@ import (
 )
 
 type Config struct {
-	Host              string
-	Port              string
-	AppEnv            string
-	DatabaseURL       string
-	RedisURL          string
-	JWTSecret         string
-	MasterAdminEmail  string
-	SupabaseURL       string
-	SupabaseAnonKey   string
-	SupabaseJWTSecret string
+	DisableProviderJobs    bool
+	Host                   string
+	Port                   string
+	AppEnv                 string
+	DatabaseURL            string
+	RedisURL               string
+	JWTSecret              string
+	MasterAdminEmail       string
+	SupabaseURL            string
+	SupabaseAnonKey        string
+	SupabaseJWTSecret      string
 	TMDBAPIKey             string
 	TraktClientID          string
 	TraktClientSecret      string
@@ -73,21 +74,21 @@ func Load() Config {
 		}
 	}
 
-	// Enforce urbandevice.care@gmail.com as the canonical Master Admin login regardless of stale VPS .env defaults.
-	masterAdmin := "urbandevice.care@gmail.com"
-	_ = envOr("MASTER_ADMIN_EMAIL", masterAdmin)
+	// Existing installations retain their owner. New private instances opt in explicitly.
+	masterAdmin := envOr("STREAMOS_OWNER_EMAIL", "urbandevice.care@gmail.com")
 
 	return Config{
-		Host:              envOr("HOST", "127.0.0.1"),
-		Port:              envOr("PORT", "8080"),
-		AppEnv:            envOr("APP_ENV", "development"),
-		DatabaseURL:       envOr("DATABASE_URL", "postgres://slyb.@127.0.0.1:5432/streamflix?sslmode=disable"),
-		RedisURL:          strings.TrimSpace(os.Getenv("REDIS_URL")),
-		JWTSecret:         envOr("JWT_SECRET", "dev-streamos-local-secret-change-in-prod"),
-		MasterAdminEmail:  masterAdmin,
-		SupabaseURL:       NormalizeSupabaseURL(os.Getenv("SUPABASE_URL")),
-		SupabaseAnonKey:   strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
-		SupabaseJWTSecret: strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
+		DisableProviderJobs:    envBool("STREAMOS_DISABLE_PROVIDER_JOBS"),
+		Host:                   envOr("HOST", "127.0.0.1"),
+		Port:                   envOr("PORT", "8080"),
+		AppEnv:                 envOr("APP_ENV", "development"),
+		DatabaseURL:            envOr("DATABASE_URL", "postgres://slyb.@127.0.0.1:5432/streamflix?sslmode=disable"),
+		RedisURL:               strings.TrimSpace(os.Getenv("REDIS_URL")),
+		JWTSecret:              envOr("JWT_SECRET", "dev-streamos-local-secret-change-in-prod"),
+		MasterAdminEmail:       masterAdmin,
+		SupabaseURL:            NormalizeSupabaseURL(os.Getenv("SUPABASE_URL")),
+		SupabaseAnonKey:        strings.TrimSpace(os.Getenv("SUPABASE_ANON_KEY")),
+		SupabaseJWTSecret:      strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
 		TMDBAPIKey:             strings.TrimSpace(os.Getenv("TMDB_API_KEY")),
 		TraktClientID:          strings.TrimSpace(os.Getenv("TRAKT_CLIENT_ID")),
 		TraktClientSecret:      strings.TrimSpace(os.Getenv("TRAKT_CLIENT_SECRET")),

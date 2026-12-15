@@ -1,0 +1,38 @@
+name: streamos-private
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: streamos
+      POSTGRES_USER: streamos
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set a random hexadecimal database password}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "streamos"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    restart: unless-stopped
+  api:
+    build: ../backend
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18080:8080"
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgres://streamos:${DB_PASSWORD:?required}@db:5432/streamos?sslmode=disable
+      JWT_SECRET: ${JWT_SECRET:?set an independent random signing secret}
+      STREAMOS_OWNER_EMAIL: ${STREAMOS_OWNER_EMAIL:?set your email}
+      STREAMOS_DISABLE_PROVIDER_JOBS: "true"
+      ALLOWED_ORIGINS: ${TV_ORIGIN:?set your HTTPS frontend origin}
+      SMTP_HOST: ${SMTP_HOST:?required}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:?required}
+      SMTP_PASS: ${SMTP_PASS:?required}
+      SMTP_FROM: ${SMTP_FROM:?required}
+    restart: unless-stopped
+volumes:
+  data:
