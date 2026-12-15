@@ -69,3 +69,27 @@ Design references included [Netflix’s TV experience announcement](https://abou
 - 89 frontend tests passed. TypeScript and the production frontend build passed.
 - Checked Home, Continue Watching, Anime, Series, Movies, My List, Search and Back with remote inputs on the Android TV 14 emulator. Saved a 31-second silent walkthrough and screenshots locally.
 - Search returned unrelated suggestions alongside the exact title in the lab. A separate browser test blocked all images and confirmed the Severance title remained visible in Search. The emulator also showed a YouTube unsupported-device screen between takes. External playback and physical TVs were outside this design check.
+
+## Playback branch · 1.2.18
+
+- 979567c ranks combined search results. On the lab snapshot, Severance returned one title instead of 14.
+- d0fe88a and 507e3b6 add HLS audio selection to the full hub. On a two-tone test signal Down, Right ×3 and OK selected High (2/2) from Low (1/2). The previous focus reset caused accidental seeks. The sample playlist was restored.
+- c4cc924 adds Open cinema. A fresh launch on the Android TV 14 review emulator displayed the built-in page. Big Buck Bunny, Llamigos, Morevna and DW Live displayed changing frames over the internet. The first two resumed after seeking. Llamigos took over ten seconds on one seek. These are short checks, not continuous playback measurements. Artwork credits are in android-tv/app/src/main/assets/library/CREDITS.txt.
+- The YouTube button opened the official Android TV app. The app refused this emulator. YouTube playback, artwork and buffering remain unverified. Sound quality, sync and hardware decoding need a physical TV.
+
+### Build and test
+
+Run npm test, npm run typecheck and npm run build in frontend. Run go test ./... and go vet ./... in backend. In android-tv run sh gradlew :app:assembleDebug :app:assembleStandalone :app:assembleRelease :app:testDebugUnitTest. This pass had 91 frontend, 98 top-level Go and 27 Android tests passing. Gradle used a temporary Maven Central mirror on the test Mac.
+
+The standalone APK has the .standalone suffix and a local debug signature for testing. Use that file for a fresh TV test. The release build uses the original application ID. Without owner signing settings it produces an unsigned file. Use a private release keystore with KEYSTORE_PATH, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD via a secure build environment. Never commit keys. A differently signed original installation cannot be updated in place.
+
+### Optional private hub
+
+The four Open cinema links require internet only. Full accounts, provider search and HLS audio controls belong to the hosted hub. The Mac lab still uses the debug launch flag and test data.
+
+1. For a **fresh** installation only, use deploy/private.compose.yml with a new database. Supply DB_PASSWORD (hexadecimal), JWT_SECRET (independent random value), STREAMOS_OWNER_EMAIL, TV_ORIGIN (HTTPS origin), SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and SMTP_FROM outside git. Never rely on the legacy owner default. Changing email does not revoke previous administrators.
+2. Check docker compose -f deploy/private.compose.yml config --quiet. The private API targets 127.0.0.1:18080 behind your own HTTPS reverse proxy. Its health endpoint is /api/v1/health. Scheduled provider jobs are disabled. Existing on-demand integrations still need provider rights and review before use.
+3. Build frontend, use a separate local copy of frontend/wrangler.private.jsonc in that directory, supply your own HTTPS GO_API_URL and configure a private frontend hostname. The template has no public routes. Avoid the original deployment configuration. Check the resulting worker with wrangler deploy --dry-run --config followed by the local config filename.
+4. Once privately hosted, choose Connect server on the TV and enter only your own trusted HTTPS frontend URL. Reset Default returns a standalone installation to Open cinema.
+
+Only configuration validation and a local worker dry run were performed. No hosted service, production credentials or channel subscription were provisioned.
