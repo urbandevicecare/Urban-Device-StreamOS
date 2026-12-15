@@ -68,4 +68,4 @@ Design references included [Netflix’s TV experience announcement](https://abou
 
 - 89 frontend tests passed. TypeScript and the production frontend build passed.
 - Checked Home, Continue Watching, Anime, Series, Movies, My List, Search and Back with remote inputs on the Android TV 14 emulator. Saved a 31-second silent walkthrough and screenshots locally.
-- Search returned unrelated suggestions alongside the exact title in the lab. The last run loaded posters, so the missing-image fallback still needs an explicit failure test. The emulator also showed a YouTube unsupported-device screen between takes. External playback and physical TVs were outside this design check.
+- Search returned unrelated suggestions alongside the exact title in the lab. A separate browser test blocked all images and confirmed the Severance title remained visible in Search. The emulator also showed a YouTube unsupported-device screen between takes. External playback and physical TVs were outside this design check.
