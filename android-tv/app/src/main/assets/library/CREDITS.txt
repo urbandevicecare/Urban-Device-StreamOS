@@ -1,0 +1,15 @@
+Artwork is a resized JPEG frame from 00:35 of each film. The films stream from Wikimedia Commons.
+
+Big Buck Bunny — Blender Foundation, CC BY 3.0
+https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm
+https://creativecommons.org/licenses/by/3.0/
+
+Caminandes 3 — Llamigos, Blender Foundation, CC BY 3.0
+https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm
+https://creativecommons.org/licenses/by/3.0/
+
+Morevna, episode 3.0.2 (English) — Morevna Project. Frame shared under CC BY-SA 4.0 per the film description.
+https://commons.wikimedia.org/wiki/File:Morevna_Episode_3.0.2_(English).webm
+https://creativecommons.org/licenses/by-sa/4.0/
+
+DW Live links to a public Deutsche Welle stream. No DW footage is bundled.

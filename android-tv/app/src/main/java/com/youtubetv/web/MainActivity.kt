@@ -187,13 +187,8 @@ class MainActivity : Activity() {
         setupOfflineOverlay()
         configureWebView()
 
-        // Load YouTube TV Leanback by default
-        val preview = (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        if (savedInstanceState == null && preview && intent.getBooleanExtra("open_streamos", false)) {
+        if (savedInstanceState == null) {
             switchToAnimeHub(forceReload = true)
-        } else if (savedInstanceState == null) {
-            updateScrollLock(YOUTUBE_TV_URL)
-            webView.loadUrl(YOUTUBE_TV_URL)
         } else {
             webView.restoreState(savedInstanceState)
             if (isAnimeHubUrl(webView.url)) {
@@ -202,7 +197,7 @@ class MainActivity : Activity() {
             updateScrollLock(webView.url)
         }
 
-        if (!preview) mainHandler.postDelayed({ checkAppUpdates(manual = false) }, 4000L)
+
     }
 
     private fun preventInsetOffset(root: View) {
@@ -374,25 +369,12 @@ class MainActivity : Activity() {
     }
 
     private fun defaultStreamOsUrl(): String {
-        return if (isRunningOnEmulator()) {
+        val debug = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        return if (debug && intent.getBooleanExtra("open_streamos", false)) {
             DEFAULT_EMULATOR_STREAMOS_URL
         } else {
-            DEFAULT_LAN_STREAMOS_URL
+            LIBRARY_URL
         }
-    }
-
-    private fun isRunningOnEmulator(): Boolean {
-        val fp = Build.FINGERPRINT.lowercase()
-        val model = Build.MODEL.lowercase()
-        val hw = Build.HARDWARE.lowercase()
-        val prod = Build.PRODUCT.lowercase()
-        return fp.contains("generic") ||
-            fp.contains("emulator") ||
-            model.contains("sdk") ||
-            model.contains("emulator") ||
-            hw.contains("ranchu") ||
-            hw.contains("goldfish") ||
-            prod.contains("sdk")
     }
 
     private fun isAnimeHubUrl(url: String?): Boolean {
@@ -401,25 +383,28 @@ class MainActivity : Activity() {
 
     private fun showStreamOsUrlDialog() {
         val input = EditText(this).apply {
-            setText(resolveStreamOsUrl())
+            setText(prefs.getString(KEY_STREAMOS_URL, ""))
             setTextColor(Color.WHITE)
             setHintTextColor(Color.GRAY)
-            hint = "http://192.168.1.2:8787"
+            hint = "https://your-server.example"
             setSingleLine(true)
             setPadding(40, 28, 40, 28)
         }
         AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("StreamOS Live TV & Entertainment URL")
-            .setMessage("Enter your StreamOS server URL (e.g. http://192.168.1.2:8787 on Wi-Fi, http://10.0.2.2:8787 on Emulator, or https://...):")
+            .setMessage("Use only your own trusted StreamOS HTTPS server. Reset restores Open cinema.")
             .setView(input)
             .setPositiveButton("Save & Open") { _, _ ->
                 var nextUrl = input.text?.toString()?.trim().orEmpty()
                 if (nextUrl.isNotEmpty() && !nextUrl.startsWith("http://") && !nextUrl.startsWith("https://")) {
-                    nextUrl = "http://$nextUrl"
+                    nextUrl = "https://$nextUrl"
                 }
-                if (nextUrl.isNotEmpty()) {
+                val uri = android.net.Uri.parse(nextUrl)
+                if (uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
                     prefs.edit().putString(KEY_STREAMOS_URL, nextUrl.trimEnd('/')).apply()
                     switchToAnimeHub(forceReload = true)
+                } else {
+                    android.widget.Toast.makeText(this, "Enter a valid HTTPS server address", android.widget.Toast.LENGTH_LONG).show()
                 }
             }
             .setNeutralButton("Reset Default") { _, _ ->
@@ -525,14 +510,21 @@ class MainActivity : Activity() {
 
     private fun switchToYouTube() {
         keyHandler.cancelPending()
-        val wasOffline = offlineOverlay.visibility == View.VISIBLE
-        hideOfflineOverlay()
-        val currentUrl = webView.url ?: ""
-        if (!isYouTubeHostUrl(currentUrl) || wasOffline) {
-            webView.settings.userAgentString = COBALT_USER_AGENT
-            updateScrollLock(YOUTUBE_TV_URL)
-            webView.loadUrl(YOUTUBE_TV_URL)
-        }
+        val youtube = "com.google.android.youtube.tv"
+        val launch = packageManager.getLeanbackLaunchIntentForPackage(youtube)
+            ?: packageManager.getLaunchIntentForPackage(youtube)
+        if (launch != null && runCatching { startActivity(launch) }.isSuccess) return
+        AlertDialog.Builder(this)
+            .setTitle("YouTube for Android TV")
+            .setMessage("Install or update the official YouTube app on a supported TV.")
+            .setPositiveButton("Play Store") { _, _ ->
+                val store = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$youtube"))
+                runCatching { startActivity(store) }.onFailure {
+                    android.widget.Toast.makeText(this, "Play Store unavailable", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Back", null)
+            .show()
     }
 
     private fun switchToAnimeHub(forceReload: Boolean = false) {
@@ -1159,7 +1151,7 @@ class MainActivity : Activity() {
         const val YOUTUBE_TV_URL = "https://www.youtube.com/tv"
         const val APP_ASSETS_HOST = "appassets.androidplatform.net"
         const val DEFAULT_EMULATOR_STREAMOS_URL = "http://10.0.2.2:8787"
-        const val DEFAULT_LAN_STREAMOS_URL = "http://192.168.1.2:8787"
+        const val LIBRARY_URL = "https://appassets.androidplatform.net/assets/library/index.html"
         private val CALLBACK_ID_RE = Regex("^[a-zA-Z0-9_]{1,64}$")
 
         /**

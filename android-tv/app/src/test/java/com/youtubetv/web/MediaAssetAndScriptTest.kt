@@ -8,6 +8,19 @@ import java.io.File
 
 class MediaAssetAndScriptTest {
 
+    @Test
+    fun bundledLibraryHasAllArtworkAndRemoteControls() {
+        val library = resolveAssetsDir().resolve("library")
+        val script = library.resolve("library.js").readText()
+        for (asset in listOf("index.html", "library.css", "Big.jpg", "Morevna.jpg", "series.jpg")) {
+            assertTrue(asset, library.resolve(asset).length() > 0)
+        }
+        for (hook in listOf("__streamos_dpad", "__streamos_activate", "handleBack")) {
+            assertTrue(hook, script.contains("window.$hook"))
+        }
+        assertFalse(script.contains("http://"))
+    }
+
     private fun resolveAssetsDir(): File {
         val candidates = listOf(
             File("src/main/assets"),

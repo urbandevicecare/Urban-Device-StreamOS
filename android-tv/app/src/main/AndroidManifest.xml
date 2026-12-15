@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <queries>
+        <package android:name="com.google.android.youtube.tv" />
+    </queries>
+
     <!-- Leanback TV and Touchscreen Feature Declarations -->
     <uses-feature
         android:name="android.software.leanback"
