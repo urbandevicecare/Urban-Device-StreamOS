@@ -1,3 +1,4 @@
+import type HlsPlayer from 'hls.js'
 import { useEffect, useRef, useState } from 'hono/jsx'
 import { ApiClient, type ApiMediaItem } from '../data/apiClient'
 import type { Episode } from '../data/catalog'
@@ -192,7 +193,9 @@ export default function MediaPlayerStage({
   serverDropupOpenRef.current = serverDropupOpen
   const qualityDropupOpenRef = useRef<boolean>(false)
   qualityDropupOpenRef.current = qualityDropupOpen
-  const hlsInstanceRef = useRef<{ currentLevel: number; levels?: Array<{ height?: number; bitrate?: number }> } | null>(null)
+  const [audioTracks, setAudioTracks] = useState<string[]>([])
+  const [audioIndex, setAudioIndex] = useState(-1)
+  const hlsInstanceRef = useRef<HlsPlayer | null>(null)
   const skipShieldTimerRef = useRef<number | null>(null)
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
@@ -863,6 +866,8 @@ export default function MediaPlayerStage({
     reportedRef.current = null
     setHlsLevels([])
     setSelectedHlsLevel(-1)
+    setAudioTracks([])
+    setAudioIndex(-1)
     hlsInstanceRef.current = null
     let hlsInstance: { destroy: () => void } | null = null
     let retryTimer: number | null = null
@@ -893,6 +898,14 @@ export default function MediaPlayerStage({
             hlsManagedRef.current = true
             hlsInstance = hls
             hlsInstanceRef.current = hls
+            const refreshAudio = () => {
+              if (hlsInstanceRef.current !== hls) return
+              setAudioTracks(hls.audioTracks.map((track, i) => track.name || track.lang || String(i + 1)))
+              setAudioIndex(hls.audioTrack)
+            }
+            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, refreshAudio)
+            hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, refreshAudio)
+            hls.on(Hls.Events.MANIFEST_PARSED, refreshAudio)
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
@@ -1387,9 +1400,20 @@ export default function MediaPlayerStage({
                   ? 'Auto'
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
               const showFullscreenBtn = Boolean(onToggleFullscreen && !inTvApp)
-              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0 && !hasHlsQuality) return null
+              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0 && !hasHlsQuality && audioTracks.length < 2) return null
               return (
                 <div class="yt-controls-right">
+                  {audioTracks.length > 1 && (
+                    <button type="button" class="yt-tv-server-chip" onClick={() => {
+                      bumpTvHud(true)
+                      const player = hlsInstanceRef.current
+                      if (player && player.audioTracks.length > 1) {
+                        player.audioTrack = (player.audioTrack + 1) % player.audioTracks.length
+                      }
+                    }}>
+                      Audio · {audioTracks[audioIndex] || 'Auto'} ({Math.max(0, audioIndex + 1)}/{audioTracks.length})
+                    </button>
+                  )}
                   {hasHlsQuality && (
                     <div
                       ref={qualityDropupRef}
