@@ -127,7 +127,7 @@ export default function MyListView({
                     ×
                   </button>
                   <div class="cw-label">
-                    <span>{cw.label}</span>
+                    <span>{item.format === 'movie' ? item.title : cw.label}</span>
                     <span class="cw-sub">{cw.remaining}</span>
                   </div>
                 </div>

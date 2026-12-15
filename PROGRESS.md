@@ -59,3 +59,13 @@ Tested the built frontend and Android debug app on a 1080p API 34 emulator. A lo
 | Build verification | 88 frontend tests, TypeScript, production frontend build, 26 Android tests and debug APK build passed. No crash or ANR in the debug exit history at the final check. |
 
 The static preview remains separate. Use the local TV Lab launcher for backend-connected checks. Do not infer real-provider quality from loopback playback. Audio output, sustained network impairment, YouTube behavior, provider accounts and physical TV playback remain unverified.
+
+## StreamOS TV redesign · 15 December 2026
+
+The TV browser now uses top navigation. Press Up from the first row or Back from browsing to reach the current section. Move horizontally, press OK to select a section and Down to enter content. Continue Watching cards expand on focus. The redesign is served by the frontend. The Android package and player were unchanged.
+
+Design references included [Netflix’s TV experience announcement](https://about.netflix.com/en/news/unveiling-our-innovative-new-tv-experience), [Norigin spatial navigation](https://github.com/NoriginMedia/Norigin-Spatial-Navigation) and [Android TV samples](https://github.com/android/tv-samples). StreamOS retains its own identity and navigation implementation. No new library was added.
+
+- 89 frontend tests passed. TypeScript and the production frontend build passed.
+- Checked Home, Continue Watching, Anime, Series, Movies, My List, Search and Back with remote inputs on the Android TV 14 emulator. Saved a 31-second silent walkthrough and screenshots locally.
+- Search returned unrelated suggestions alongside the exact title in the lab. A separate browser test blocked all images and confirmed the Severance title remained visible in Search. The emulator also showed a YouTube unsupported-device screen between takes. External playback and physical TVs were outside this design check.
