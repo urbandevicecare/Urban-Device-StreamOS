@@ -732,6 +732,7 @@ export default function MediaPlayerStage({
   useEffect(() => {
     if (!tvMode || loading || !playerData?.streamUrl || passthroughMode) return
     const focusTimer = window.setTimeout(() => {
+      if (tvControlsRowRef.current?.contains(document.activeElement)) return
       const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
       target?.focus()
     }, 120)

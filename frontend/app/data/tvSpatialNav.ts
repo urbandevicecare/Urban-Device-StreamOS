@@ -620,6 +620,21 @@ export function installTvSpatialNav(): void {
 
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
     const active = document.activeElement as HTMLElement | null
+    // Keep horizontal movement on the controls row, even across large visual gaps.
+    const row = active?.closest('.player-tv-controls-row')
+    if (row && !active?.closest('.yt-tv-server-dropup-menu')) {
+      if (dir === 'up') {
+        row.parentElement?.querySelector<HTMLElement>('.player-tv-scrubber')?.focus()
+        return true
+      }
+      if (dir === 'left' || dir === 'right') {
+        const buttons = Array.from(row.querySelectorAll<HTMLButtonElement>('button:enabled'))
+          .filter(button => !button.closest('.yt-tv-server-dropup-menu') && button.offsetWidth)
+        const index = buttons.findIndex(button => button === active)
+        buttons[index + (dir === 'right' ? 1 : -1)]?.focus({ preventScroll: true })
+        return true
+      }
+    }
     if (isPlayerStageHandlingArrows(active, dir)) {
       const spec = ARROW_KEY_MAP[dir]
       const targetEl: EventTarget = active ?? window
