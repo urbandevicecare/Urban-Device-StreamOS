@@ -210,3 +210,18 @@ test('Left returns to the current section even when another rail item is closer'
     assert.equal(findNextSpatialTarget(play, [movies, home, play], 'left', 960)?.el, 'home')
   }
 })
+
+test('TV top tabs follow menu order and Up returns to the active section', () => {
+  const search = { ...makeNode('search', 100, 0, 48, 40), topTab: true }
+  const home = { ...makeNode('home', 160, 0, 68, 40), topTab: true, currentSection: true }
+  const play = makeNode('play', 40, 240, 90, 40)
+  const list = makeNode('list', 150, 240, 105, 40)
+  const nodes = [search, home, play, list]
+  assert.equal(findNextSpatialTarget(home, nodes, 'left', 960)?.el, 'search')
+  assert.equal(findNextSpatialTarget(search, nodes, 'right', 960)?.el, 'home')
+  assert.equal(findNextSpatialTarget(home, nodes, 'right', 960), null)
+  assert.equal(findNextSpatialTarget(home, nodes, 'down', 960)?.el, 'play')
+  assert.equal(findNextSpatialTarget(play, nodes, 'up', 960)?.el, 'home')
+  assert.equal(findNextSpatialTarget(list, nodes, 'up', 960)?.el, 'home')
+  assert.equal(findNextSpatialTarget(play, nodes, 'right', 960)?.el, 'list')
+})

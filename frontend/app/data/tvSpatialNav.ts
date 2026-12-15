@@ -19,6 +19,7 @@ export interface SpatialNode<T = HTMLElement> {
   columnContainerId?: string | null
   columnKind?: 'rail'
   currentSection?: boolean
+  topTab?: boolean
 }
 
 interface VisualRow<T> {
@@ -137,8 +138,21 @@ export function findNextSpatialTarget<T>(
   direction: SpatialDirection,
   viewportWidth: number,
 ): SpatialNode<T> | null {
+  // Fixed tabs must not enter the geometry of content that scrolls underneath.
+  const tabs = candidates.filter((node) => node.topTab)
+  if (current.topTab) {
+    if (direction === 'up') return null
+    if (direction === 'down') {
+      const firstRow = groupNodesIntoRows(candidates.filter((node) => !node.topTab && node.rect.right > 0 && node.rect.left < viewportWidth))[0]
+      return firstRow?.nodes.slice().sort((a, b) => a.rect.left - b.rect.left)[0] ?? null
+    }
+    const index = tabs.findIndex((node) => node.el === current.el)
+    return tabs[index + (direction === 'right' ? 1 : -1)] ?? null
+  }
+  candidates = candidates.filter((node) => !node.topTab)
+  const goToTabs = () => tabs.find((node) => node.currentSection) ?? tabs[0] ?? null
   const others = candidates.filter((c) => c.el !== current.el)
-  if (others.length === 0) return null
+  if (others.length === 0) return direction === 'up' ? goToTabs() : null
 
   const curCx = centerX(current.rect)
   const curCy = centerY(current.rect)
@@ -252,7 +266,7 @@ export function findNextSpatialTarget<T>(
         .reverse()
         .find((r) => r.nodes.some((n) => n.el !== current.el) && (r.cy < curCy - 4 || r.minTop < current.rect.top - 8))
 
-  if (!targetRow) return null
+  if (!targetRow) return isDown ? null : goToTabs()
 
   const rowChoices = targetRow.nodes.filter((n) => n.el !== current.el)
   if (rowChoices.length === 0) return null
@@ -344,6 +358,7 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
         'col',
         colMap,
       ),
+      topTab: !!el.closest('.tv-dock'),
       currentSection: el.getAttribute('aria-current') === 'page',
       columnKind: el.closest('.tv-side-rail') ? 'rail' : undefined,
     })
@@ -415,7 +430,7 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
   if (target.closest('.tv-side-rail')) {
     return
   }
-  if (target.closest('.topbar')) {
+  if (target.closest('.topbar, .tv-dock')) {
     if (window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'auto' })
     }
