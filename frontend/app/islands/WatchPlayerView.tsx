@@ -186,16 +186,8 @@ export default function WatchPlayerView({
       rawCandidateLabels && filteredCandidates.labels.length === candidateUrls.length
         ? filteredCandidates.labels
         : undefined
-    const hasLazyPrivate = candidateUrls.some(
-      (u) => u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play'),
-    )
-    const initBasePayload = hasLazyPrivate
-      ? { ...initial, resumeSeconds: initResumeSec > 0 ? initResumeSec : initial.resumeSeconds, streamUrl: undefined, mirrors: undefined }
-      : initResumeSec > 0
-        ? { ...initial, resumeSeconds: initResumeSec }
-        : initial
-    const initChannelMirrors =
-      !hasLazyPrivate && initial.channelId && initial.streamUrl && candidateUrls.length <= 1
+    const rawExpandedMirrors =
+      initial.channelId && initial.streamUrl && candidateUrls.length <= 1
         ? buildLiveChannelMirrors(
             liveChannels.find((c) => c.id === initial.channelId) ?? {
               id: initial.channelId,
@@ -205,23 +197,33 @@ export default function WatchPlayerView({
             liveChannels,
           )
         : null
-    const resolvedMirrors = hasLazyPrivate
-      ? []
-      : initChannelMirrors && initChannelMirrors.mirrors.length > 0
-        ? initChannelMirrors.mirrors
+    const mergedCandidateUrls =
+      rawExpandedMirrors && rawExpandedMirrors.mirrors.length > candidateUrls.length
+        ? rawExpandedMirrors.mirrors
         : candidateUrls
+    const mergedCandidateLabels =
+      rawExpandedMirrors && rawExpandedMirrors.mirrors.length > candidateUrls.length
+        ? rawExpandedMirrors.labels
+        : candidateLabels
+    const hasLazyPrivate = mergedCandidateUrls.some(
+      (u) => u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play'),
+    )
+    const initBasePayload = hasLazyPrivate
+      ? { ...initial, resumeSeconds: initResumeSec > 0 ? initResumeSec : initial.resumeSeconds, streamUrl: undefined, mirrors: undefined }
+      : initResumeSec > 0
+        ? { ...initial, resumeSeconds: initResumeSec }
+        : initial
+    const resolvedMirrors = hasLazyPrivate ? [] : mergedCandidateUrls
     setPlayerState(
-      !hasLazyPrivate && initChannelMirrors && initChannelMirrors.mirrors.length > 1
-        ? { ...initBasePayload, streamUrl: initChannelMirrors.mirrors[0], mirrors: initChannelMirrors.mirrors, mirrorLabels: initChannelMirrors.labels }
-        : !hasLazyPrivate && candidateUrls.length > 0
-          ? {
-              ...initBasePayload,
-              streamUrl: candidateUrls[0],
-              mirrors: candidateUrls,
-              mirrorLabels: candidateLabels,
-              sourceType: initBasePayload.sourceType ?? inferMediaSourceType(candidateUrls[0], 'direct_url'),
-            }
-          : initBasePayload,
+      !hasLazyPrivate && mergedCandidateUrls.length > 0
+        ? {
+            ...initBasePayload,
+            streamUrl: mergedCandidateUrls[0],
+            mirrors: mergedCandidateUrls,
+            mirrorLabels: mergedCandidateLabels,
+            sourceType: initBasePayload.sourceType ?? inferMediaSourceType(mergedCandidateUrls[0], 'direct_url'),
+          }
+        : initBasePayload,
     )
     setEpisodes(initial.episodes ?? [])
     setActiveEpNum(initial.activeEpNum ?? 1)
@@ -240,10 +242,11 @@ export default function WatchPlayerView({
       let cancelled = false
       const run = async () => {
         setResolving(true)
+        let lastErrMsg = ''
         try {
           const settled = await Promise.all(
-            candidateUrls.map(async (u, idx) => {
-              const lbl = candidateLabels?.[idx] || (u.includes('/viu/') ? 'Viu' : 'SkyCast')
+            mergedCandidateUrls.map(async (u, idx) => {
+              const lbl = mergedCandidateLabels?.[idx] || (u.includes('/viu/') ? 'Viu' : 'SkyCast')
               if (u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play')) {
                 try {
                   const res = await ApiClient.resolveViuPlay(u)
@@ -251,7 +254,10 @@ export default function WatchPlayerView({
                     const st: 'hls' | 'direct_url' = res.sourceType === 'hls' ? 'hls' : 'direct_url'
                     return { url: res.streamUrl, label: lbl, sourceType: st }
                   }
-                } catch {
+                } catch (err) {
+                  if (err instanceof Error && err.message) {
+                    lastErrMsg = err.message
+                  }
                   return null
                 }
                 return null
@@ -278,7 +284,11 @@ export default function WatchPlayerView({
             setResolving(false)
             return
           }
-          setErrorMsg('Unable to load stream from any connected server.')
+          setErrorMsg(
+            lastErrMsg
+              ? `Channel stream unavailable from provider (${lastErrMsg}).`
+              : 'Unable to load stream from any connected server.',
+          )
         } catch (err) {
           if (!cancelled) {
             setErrorMsg(err instanceof Error ? err.message : 'Unable to load Viu stream.')

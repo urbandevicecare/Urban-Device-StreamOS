@@ -1094,7 +1094,7 @@ export default function MediaPlayerStage({
                   setStreamErr('')
                   setAbrSwitching(true)
                   hls.destroy()
-                  void ApiClient.startABRStream(url)
+                  void ApiClient.startABRStream(url, undefined, 'compat')
                     .then((res) => {
                       if (cancelled) return
                       if (res.ok && res.masterUrl) {
@@ -1103,12 +1103,22 @@ export default function MediaPlayerStage({
                         return
                       }
                       setAbrSwitching(false)
+                      if (canAutoSwitchRef.current && !serverLockedRef.current) {
+                        setStreamErr('')
+                        reportFailedOnce(detail, url)
+                        return
+                      }
                       setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
                       reportFailedOnce(detail, url)
                     })
                     .catch(() => {
                       if (cancelled) return
                       setAbrSwitching(false)
+                      if (canAutoSwitchRef.current && !serverLockedRef.current) {
+                        setStreamErr('')
+                        reportFailedOnce(detail, url)
+                        return
+                      }
                       setStreamErr(`Stream error (${detail}). Try switching mirror or channel.`)
                       reportFailedOnce(detail, url)
                     })
@@ -1123,7 +1133,9 @@ export default function MediaPlayerStage({
                 setStreamErr(
                   httpCode === 511
                     ? 'IPTV provider rejected stream (HTTP 511 — max connections reached, IP restriction, or expired line). Try switching server or channel.'
-                    : `Stream error (${detail}). Try switching mirror or channel.`,
+                    : httpCode && httpCode >= 400
+                      ? `Channel stream offline or rejected by upstream provider (HTTP ${httpCode}).`
+                      : `Stream error (${detail}). Try switching mirror or channel.`,
                 )
                 reportFailedOnce(httpCode === 511 ? 'http_511' : detail, url)
               },
@@ -1990,14 +2002,14 @@ export default function MediaPlayerStage({
             const codeStr = mapMediaErrorCode(errCode)
             const rawUrl = playerData?.streamUrl ?? ''
             if (
-              codeStr === 'MEDIA_ERR_SRC_NOT_SUPPORTED' &&
+              (codeStr === 'MEDIA_ERR_SRC_NOT_SUPPORTED' || codeStr === 'MEDIA_ERR_DECODE') &&
               canAutoTranscodeUnsupportedMedia(activeUrl, abrAttemptedRef.current === rawUrl)
             ) {
               abrAttemptedRef.current = rawUrl
               clearWatchdog()
               setStreamErr('')
               setAbrSwitching(true)
-              void ApiClient.startABRStream(activeUrl)
+              void ApiClient.startABRStream(activeUrl, undefined, 'compat')
                 .then((res) => {
                   if (res.ok && res.masterUrl) {
                     setAbrFallbackUrl(res.masterUrl)

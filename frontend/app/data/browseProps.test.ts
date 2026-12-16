@@ -144,6 +144,15 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     const browseSrc = fs.readFileSync(path.resolve(testDir, '../islands/BrowseApp.tsx'), 'utf8')
     const stylesSrc = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
 
+    const rendererSrc = fs.readFileSync(path.resolve(testDir, '../routes/_renderer.tsx'), 'utf8')
+    const apiClientSrc = fs.readFileSync(path.resolve(testDir, './apiClient.ts'), 'utf8')
+
+    assert.ok(
+      rendererSrc.includes("c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private')") &&
+        rendererSrc.includes("c.header('Vary', 'Cookie')"),
+      '_renderer.tsx must prevent browser/edge caching of SSR HTML',
+    )
+    assert.ok(apiClientSrc.includes("cache: 'no-store'"), 'apiFetch must bypass browser cache on reloads')
     assert.ok(detailSrc.includes('desktop-only-topbar'), 'DetailApp must render desktop-only top menu')
     assert.ok(detailSrc.includes('resolveTopbarVisibilityOnScroll'), 'DetailApp must auto-hide topbar on desktop scroll')
     assert.ok(browseSrc.includes('isDesktop: isDesktopViewport()'), 'BrowseApp must gate scroll auto-hide to PC/desktop')

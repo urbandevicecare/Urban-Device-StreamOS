@@ -49,7 +49,7 @@ func NewABRManager() *ABRManager {
 		sessions:    make(map[string]*abrSession),
 		byInput:     make(map[string]string),
 		baseDir:     baseDir,
-		maxSessions: 2,
+		maxSessions: 4,
 		idleTimeout: 60 * time.Second,
 	}
 }
@@ -67,26 +67,50 @@ func BuildFFmpegABRArgs(inputURL, outDir string) []string {
 		"-hide_banner",
 		"-loglevel", "warning",
 		"-y",
-		"-re",
+		"-fflags", "+genpts+discardcorrupt",
 		"-i", inputURL,
 		"-filter_complex",
 		`[0:v]split=3[v1][v2][v3];[v1]scale=-2:min(ih\,360)[v1out];[v2]scale=-2:min(ih\,720)[v2out];[v3]scale=-2:min(ih\,1080)[v3out]`,
 		"-map", "[v1out]", "-map", "0:a?",
 		"-map", "[v2out]", "-map", "0:a?",
 		"-map", "[v3out]", "-map", "0:a?",
-		"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-g", "48", "-sc_threshold", "0",
+		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "48", "-sc_threshold", "0",
 		"-b:v:0", "800k", "-maxrate:v:0", "900k", "-bufsize:v:0", "1600k",
 		"-b:v:1", "2200k", "-maxrate:v:1", "2500k", "-bufsize:v:1", "4400k",
 		"-b:v:2", "4500k", "-maxrate:v:2", "5000k", "-bufsize:v:2", "9000k",
 		"-c:a", "aac", "-b:a", "128k", "-ac", "2",
 		"-f", "hls",
-		"-hls_time", "4",
-		"-hls_list_size", "0",
-		"-hls_flags", "independent_segments",
+		"-hls_time", "2",
+		"-hls_list_size", "12",
+		"-hls_flags", "delete_segments+independent_segments",
 		"-master_pl_name", "master.m3u8",
 		"-var_stream_map", "v:0,a:0 v:1,a:1 v:2,a:2",
 		"-hls_segment_filename", filepath.Join(outDir, "v%v", "seg_%03d.ts"),
 		filepath.Join(outDir, "v%v", "index.m3u8"),
+	}
+}
+
+// BuildFFmpegCompatHLSArgs returns lightweight single-stream FFmpeg arguments to convert raw MPEG-TS,
+// HEVC, or AC-3/EAC-3 IPTV live streams into fast-starting browser-compatible H.264/AAC HLS.
+func BuildFFmpegCompatHLSArgs(inputURL, outDir string) []string {
+	return []string{
+		"-hide_banner",
+		"-loglevel", "warning",
+		"-y",
+		"-fflags", "+genpts+discardcorrupt",
+		"-i", inputURL,
+		"-map", "0:v:0", "-map", "0:a:0?",
+		"-vf", `scale=-2:min(ih\,720)`,
+		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-pix_fmt", "yuv420p", "-g", "48", "-sc_threshold", "0",
+		"-b:v", "2200k", "-maxrate", "2600k", "-bufsize", "4400k",
+		"-c:a", "aac", "-b:a", "128k", "-ac", "2",
+		"-f", "hls",
+		"-hls_time", "2",
+		"-hls_list_size", "12",
+		"-hls_flags", "delete_segments+independent_segments",
+		"-master_pl_name", "master.m3u8",
+		"-hls_segment_filename", filepath.Join(outDir, "v0", "seg_%03d.ts"),
+		filepath.Join(outDir, "v0", "index.m3u8"),
 	}
 }
 
@@ -125,14 +149,19 @@ func (m *ABRManager) evictIdleLocked(now time.Time) {
 	}
 }
 
-func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string) (string, error) {
+func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string, mode ...string) (string, error) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return "", fmt.Errorf("ffmpeg_unavailable")
 	}
+	selectedMode := "abr"
+	if len(mode) > 0 && strings.EqualFold(strings.TrimSpace(mode[0]), "compat") {
+		selectedMode = "compat"
+	}
+	cacheKey := selectedMode + "|" + inputURL
 	now := time.Now()
 	m.mu.Lock()
 	m.evictIdleLocked(now)
-	if existingID, ok := m.byInput[inputURL]; ok {
+	if existingID, ok := m.byInput[cacheKey]; ok {
 		if sess, exists := m.sessions[existingID]; exists {
 			sess.lastAccess = now
 			masterPath := filepath.Join(sess.dir, "master.m3u8")
@@ -149,7 +178,11 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string) (string,
 
 	id := randomABRSessionID()
 	sessDir := filepath.Join(m.baseDir, id)
-	for _, sub := range []string{"v0", "v1", "v2"} {
+	subDirs := []string{"v0", "v1", "v2"}
+	if selectedMode == "compat" {
+		subDirs = []string{"v0"}
+	}
+	for _, sub := range subDirs {
 		if err := os.MkdirAll(filepath.Join(sessDir, sub), 0o755); err != nil {
 			m.mu.Unlock()
 			return "", err
@@ -157,7 +190,11 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string) (string,
 	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(procCtx, "ffmpeg", BuildFFmpegABRArgs(inputURL, sessDir)...)
+	args := BuildFFmpegABRArgs(inputURL, sessDir)
+	if selectedMode == "compat" {
+		args = BuildFFmpegCompatHLSArgs(inputURL, sessDir)
+	}
+	cmd := exec.CommandContext(procCtx, "ffmpeg", args...)
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = os.RemoveAll(sessDir)
@@ -167,14 +204,14 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string) (string,
 
 	sess := &abrSession{
 		id:         id,
-		inputURL:   inputURL,
+		inputURL:   cacheKey,
 		dir:        sessDir,
 		cancel:     cancel,
 		lastAccess: now,
 		done:       make(chan struct{}),
 	}
 	m.sessions[id] = sess
-	m.byInput[inputURL] = id
+	m.byInput[cacheKey] = id
 	m.mu.Unlock()
 
 	go func() {
@@ -255,7 +292,8 @@ func (s *Server) resolveSafeABRInputURL(rawURL string) (string, bool) {
 
 func (s *Server) HandleABRStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		URL string `json:"url"`
+		URL  string `json:"url"`
+		Mode string `json:"mode,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "fallback": true, "error": "invalid_json"})
@@ -266,7 +304,7 @@ func (s *Server) HandleABRStart(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "fallback": true, "error": "invalid_abr_source"})
 		return
 	}
-	sessID, err := s.getABRManager().StartOrReuse(r.Context(), inputURL)
+	sessID, err := s.getABRManager().StartOrReuse(r.Context(), inputURL, body.Mode)
 	if err != nil {
 		log.Printf("[abr] start fallback for %s: %v", body.URL, err)
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "fallback": true, "error": err.Error()})

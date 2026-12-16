@@ -590,25 +590,25 @@ export default function BrowseApp({
     setRotationEpoch(getRotationEpoch())
     try {
       const [catRes, chRes, epgRes, popUpRes, curRes, replaysRes, traktTrendRes] = await Promise.all([
-        ApiClient.getCatalog(),
-        ApiClient.getLiveChannels('', 120, 0),
-        ApiClient.getLiveEPG(),
+        ApiClient.getCatalog().catch(() => null),
+        ApiClient.getLiveChannels('', 120, 0).catch(() => null),
+        ApiClient.getLiveEPG().catch(() => null),
         ApiClient.getLivePopularUpcoming().catch(() => null),
         ApiClient.getCuratedCatalog().catch(() => null),
         ApiClient.getSportsReplays({ limit: 120 }).catch(() => null),
         ApiClient.getTraktTrending().catch(() => null),
       ])
-      if (catRes.ok && Array.isArray(catRes.items)) {
+      if (catRes?.ok && Array.isArray(catRes.items)) {
         const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
         setCatalog((prev) => {
           const preservedSaved = prev.filter((item) => savedSet.has(item.id))
           return mergeCatalogExtras(catRes.items, preservedSaved)
         })
       }
-      if (chRes.ok && Array.isArray(chRes.channels)) {
+      if (chRes?.ok && Array.isArray(chRes.channels)) {
         setLiveChannels(chRes.channels)
       }
-      if (epgRes.ok && Array.isArray(epgRes.rows)) {
+      if (epgRes?.ok && Array.isArray(epgRes.rows)) {
         setLiveEpgRows(epgRes.rows)
       }
       if (popUpRes && popUpRes.ok && Array.isArray(popUpRes.items)) {
@@ -626,7 +626,7 @@ export default function BrowseApp({
         if (Array.isArray(replaysRes.fixtures)) setMatchFixtures(replaysRes.fixtures)
         if (Array.isArray(replaysRes.leagues)) setReplayLeagues(replaysRes.leagues)
       }
-      if (hasApprovedUser || (currentUser && currentUser.status !== 'rejected')) {
+      if (hasApprovedUser || (currentUserRef.current && currentUserRef.current.status !== 'rejected')) {
         await refreshPrivateIPTV()
       }
     } catch {

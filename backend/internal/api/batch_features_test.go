@@ -733,3 +733,54 @@ func TestTrackedChannelCurationAndFreeLocalFallbacks(t *testing.T) {
 		t.Fatalf("expected NTV YouTube Live and Inooro direct HLS fallback channels injected cleanly")
 	}
 }
+
+func TestHandleUserIPTVStreamRewritesExtensionlessHLSAndRetriesUA(t *testing.T) {
+	seenUAs := make([]string, 0, 3)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live/token123" {
+			seenUAs = append(seenUAs, r.UserAgent())
+			if r.UserAgent() != viuUserAgent {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write([]byte("#EXTM3U\n#EXTINF:4.0,\nseg_001.ts\n"))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	resp, err := doProxyIPTVUpstream(context.Background(), upstream.Client(), http.MethodGet, upstream.URL+"/live/token123", "", "")
+	if err != nil {
+		t.Fatalf("unexpected proxy upstream error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected HTTP 200 after Viu UA retry, got %d (UAs seen: %v)", resp.StatusCode, seenUAs)
+	}
+	rawBody := make([]byte, 512)
+	n, _ := resp.Body.Read(rawBody)
+	playlistText := string(rawBody[:n])
+	if !strings.HasPrefix(strings.TrimSpace(playlistText), "#EXTM3U") {
+		t.Fatalf("expected #EXTM3U body, got %q", playlistText)
+	}
+	srv := &Server{}
+	rewritten := rewriteUserIPTVHLSPlaylist(playlistText, upstream.URL+"/live/token123", srv.sportsProxySecret())
+	if !strings.Contains(rewritten, "/api/v1/user/iptv/stream?") || !strings.Contains(rewritten, "seg_001.ts") {
+		t.Fatalf("expected segment URL rewritten via IPTV proxy, got: %s", rewritten)
+	}
+}
+
+func TestBuildFFmpegCompatHLSArgsProducesSingleTierFastHLS(t *testing.T) {
+	args := BuildFFmpegCompatHLSArgs("http://127.0.0.1:8080/api/v1/user/iptv/stream?url=test", "/tmp/abr/compat1")
+	joined := strings.Join(args, " ")
+	for _, want := range []string{"ultrafast", "zerolatency", "libx264", "aac", "master.m3u8"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in compat HLS args: %s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "-re ") {
+		t.Fatalf("compat HLS args must not use -re on live network streams: %s", joined)
+	}
+}

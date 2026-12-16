@@ -713,7 +713,7 @@ export function getCSRFCookie(): string {
 
 async function refreshCsrfToken(): Promise<string> {
   try {
-    const res = await fetch('/api/v1/auth/me', { credentials: 'include' })
+    const res = await fetch('/api/v1/auth/me', { credentials: 'include', cache: 'no-store' })
     if (!res.ok) return getCSRFCookie()
     const data = (await res.json()) as Partial<AuthMeResponse>
     if (typeof data.csrfToken === 'string' && data.csrfToken.trim() !== '') {
@@ -741,6 +741,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     }
 
     const res = await fetch(path, {
+      cache: 'no-store',
       ...init,
       headers,
       credentials: 'include',
@@ -1297,9 +1298,9 @@ export const ApiClient = {
     const sep = playPath.includes('?') ? '&' : '?'
     return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
   },
-  startABRStream: (url: string, referer?: string) =>
+  startABRStream: (url: string, referer?: string, mode?: 'abr' | 'compat') =>
     apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {
       method: 'POST',
-      body: JSON.stringify({ url, referer }),
+      body: JSON.stringify({ url, referer, mode }),
     }),
 }

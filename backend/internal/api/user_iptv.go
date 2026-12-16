@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -3299,8 +3300,9 @@ func doProxyIPTVUpstream(ctx context.Context, client *http.Client, method, upstr
 			uaCandidates = append(uaCandidates, "okhttp/4.9.3")
 		}
 		if primaryUA != viuUserAgent {
-			uaCandidates = append(uaCandidates, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+			uaCandidates = append(uaCandidates, viuUserAgent)
 		}
+		uaCandidates = append(uaCandidates, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	}
 	isManifest := strings.Contains(strings.ToLower(upstreamURL), ".m3u8")
 	var lastErr error
@@ -3367,18 +3369,37 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	isHLS := strings.Contains(ct, "mpegurl") || strings.Contains(strings.ToLower(upstreamURL), ".m3u8")
+	finalURL := upstreamURL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	isHLS := strings.Contains(ct, "mpegurl") ||
+		strings.Contains(strings.ToLower(upstreamURL), ".m3u8") ||
+		strings.Contains(strings.ToLower(finalURL), ".m3u8")
+
+	var bodyReader io.Reader = resp.Body
+	if !isHLS && resp.StatusCode >= 200 && resp.StatusCode < 300 && r.Method != http.MethodHead {
+		peek := make([]byte, 512)
+		n, peekErr := io.ReadAtLeast(resp.Body, peek, 7)
+		if n > 0 {
+			peek = peek[:n]
+			if bytes.HasPrefix(bytes.TrimSpace(peek), []byte("#EXTM3U")) {
+				isHLS = true
+			}
+			bodyReader = io.MultiReader(bytes.NewReader(peek), resp.Body)
+		} else if peekErr != nil && peekErr != io.EOF && peekErr != io.ErrUnexpectedEOF {
+			auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "upstream_read_error"})
+			return
+		}
+	}
+
 	if isHLS && resp.StatusCode >= 200 && resp.StatusCode < 300 && r.Method != http.MethodHead {
-		rawPlaylist, rErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		rawPlaylist, rErr := io.ReadAll(io.LimitReader(bodyReader, 4*1024*1024))
 		if rErr != nil {
 			auth.WriteJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": "playlist_read_error"})
 			return
 		}
-		finalBase := upstreamURL
-		if resp.Request != nil && resp.Request.URL != nil {
-			finalBase = resp.Request.URL.String()
-		}
-		rewritten := rewriteUserIPTVHLSPlaylist(string(rawPlaylist), finalBase, s.sportsProxySecret())
+		rewritten := rewriteUserIPTVHLSPlaylist(string(rawPlaylist), finalURL, s.sportsProxySecret())
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusOK)
@@ -3397,7 +3418,7 @@ func (s *Server) HandleUserIPTVStream(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
-		_, _ = io.Copy(w, resp.Body)
+		_, _ = io.Copy(w, bodyReader)
 	}
 }
 

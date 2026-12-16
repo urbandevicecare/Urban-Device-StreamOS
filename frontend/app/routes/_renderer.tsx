@@ -21,6 +21,10 @@ function resolveBuildCssHref(): string {
 }
 
 export default jsxRenderer(({ children, title }, c) => {
+  // Never allow browser or edge caching of SSR HTML so hashed client JS bundles & user sessions stay fresh across reloads.
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private')
+  c.header('Pragma', 'no-cache')
+  c.header('Vary', 'Cookie')
   const ua = c.req.header('user-agent') ?? ''
   const tvQuery = c.req.query('tv')
   const isServerTv = tvQuery === '1' || (tvQuery !== '0' && isTvUserAgent(ua))

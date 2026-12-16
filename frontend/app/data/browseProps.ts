@@ -150,7 +150,7 @@ export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
   const fetchJson = async <T,>(path: string): Promise<T | null> => {
     try {
       const ctrl = new AbortController()
-      const t = setTimeout(() => ctrl.abort(), 3000)
+      const t = setTimeout(() => ctrl.abort(), 6000)
       const res = await fetch(`${goUrl}${path}`, { headers, signal: ctrl.signal })
       clearTimeout(t)
       if (!res.ok) return null
