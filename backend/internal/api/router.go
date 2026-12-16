@@ -88,6 +88,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/livetv/channels", s.HandleLiveTVChannels)
 	mux.HandleFunc("GET /api/v1/livetv/epg", s.HandleLiveTVEPG)
 	mux.HandleFunc("GET /api/v1/livetv/popular-upcoming", s.HandleLiveTVPopularUpcoming)
+	mux.HandleFunc("GET /api/v1/livetv/program-meta", s.HandleLiveTVProgramMeta)
 	mux.HandleFunc("GET /api/v1/sports/replays", s.HandleSportsReplays)
 	mux.HandleFunc("GET /api/v1/sports/replays/stream", s.HandleSportsReplayStream)
 	mux.HandleFunc("GET /api/v1/sports/highlights", s.HandleSportsHighlights)

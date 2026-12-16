@@ -867,3 +867,182 @@ export function selectEpgChannelsWithPinnedPriority<T extends LiveChannelLike>(
   const remainingDefaultSlots = Math.max(0, limit - pinned.length)
   return [...pinned, ...defaults.slice(0, remainingDefaultSlots)]
 }
+
+export type LiveTabCategory =
+  | 'News'
+  | 'Sports'
+  | 'Kids'
+  | 'Movies'
+  | 'Entertainment'
+  | 'Documentary'
+  | 'Music'
+
+/**
+ * Classifies a Live TV channel into one of the canonical Live TV tabs accurately
+ * using tracked group metadata, normalized category aliases, and station brand keywords.
+ */
+export function classifyLiveChannelTabCategory(ch: {
+  name?: string
+  category?: string
+  trackGroup?: string
+}): LiveTabCategory {
+  const tg = (ch.trackGroup ?? '').trim()
+  if (
+    tg === 'English_Premier_League' ||
+    tg === 'UEFA_Champions_League_And_Europe' ||
+    tg === 'La_Liga_Serie_A_Bundesliga_Domestic' ||
+    tg === 'Formula_1' ||
+    tg === 'Boxing' ||
+    tg === 'Wrestling_WWE_AEW'
+  ) {
+    return 'Sports'
+  }
+  if (tg === 'Global_News') return 'News'
+  if (tg === 'Cartoons_And_Kids') return 'Kids'
+  if (tg === 'Documentaries_And_Wildlife') return 'Documentary'
+  if (tg === 'Music') return 'Music'
+
+  const catLow = (ch.category ?? '').trim().toLowerCase()
+  const nameLow = (ch.name ?? '').trim().toLowerCase()
+  const isDiscoveryPlus = nameLow.includes('discovery+') || nameLow.includes('discovery plus')
+
+  if (catLow === 'sports' || catLow.includes('sport') || catLow.includes('football') || catLow.includes('racing') || catLow.includes('boxing')) {
+    return 'Sports'
+  }
+  if (catLow === 'music' || catLow.includes('music')) return 'Music'
+  if (catLow === 'kids' || catLow.includes('kid') || catLow.includes('cartoon') || catLow.includes('child') || catLow.includes('anim')) {
+    return 'Kids'
+  }
+  if (catLow === 'news' || catLow.includes('news') || catLow.includes('current affairs') || catLow.includes('business')) {
+    return 'News'
+  }
+  if (catLow === 'movies' || catLow.includes('movie') || catLow.includes('cinema') || catLow.includes('film')) {
+    return 'Movies'
+  }
+  if (catLow === 'documentary' || catLow.includes('doc') || catLow.includes('nature') || catLow.includes('wildlife') || catLow.includes('science') || catLow.includes('history')) {
+    return 'Documentary'
+  }
+
+  if (catLow === 'entertainment' || catLow.includes('entertain') || catLow.includes('drama') || catLow.includes('series') || catLow.includes('comedy') || catLow.includes('reality') || catLow.includes('soap')) {
+    return 'Entertainment'
+  }
+
+  // Fallback inference from station name when raw category is empty or generic ("Live", "General", region tags)
+  if (
+    isDiscoveryPlus ||
+    /\b(espn|bein|dazn|supersport|tnt sport|bt sport|sky sport|fox sport|fs1|fs2|eurosport|optus|tsn|motorsport|f1|ufc|wwe)\b/.test(nameLow)
+  ) {
+    return 'Sports'
+  }
+  if (/\b(mtv|vh1|trace|channel o|bet soul|kiss tv|kerrang|now 80s|now 90s|now 70s|clubland|music)\b/.test(nameLow)) {
+    return 'Music'
+  }
+  if (/\b(cartoon|nickelodeon|nick jr|nicktoons|disney|cbeebies|cbbc|boomerang|babytv|baby tv|jimjam|akili|kids)\b/.test(nameLow)) {
+    return 'Kids'
+  }
+  if (/\b(news|cnn|msnbc|cnbc|al jazeera|bloomberg|euronews|france 24|dw|cgtn|nhk world)\b/.test(nameLow)) {
+    return 'News'
+  }
+  if (/\b(sky cinema|m-?net movies|mmovies|hbo|showtime|starz|cinemax|tcm|film4|movie)\b/.test(nameLow)) {
+    return 'Movies'
+  }
+  if (!isDiscoveryPlus && /\b(discovery|nat geo|national geographic|animal planet|history|curiosity|smithsonian|love nature|tlc|hgtv)\b/.test(nameLow)) {
+    return 'Documentary'
+  }
+  return 'Entertainment'
+}
+
+/**
+ * Selects channels for the Live TV "RECENT" tab: recently watched channels first,
+ * followed by pinned favourites, then popular active stations with live EPG data.
+ */
+export function selectRecentChannels<T extends LiveChannelLike>(
+  channels: readonly T[],
+  topChannels: readonly string[] = [],
+  pinnedChannelIds: readonly string[] = [],
+): T[] {
+  const byId = new Map(channels.filter((c) => c?.id).map((c) => [c.id, c]))
+  const out: T[] = []
+  const seen = new Set<string>()
+  const push = (ch?: T) => {
+    if (!ch || !ch.id || seen.has(ch.id)) return
+    seen.add(ch.id)
+    out.push(ch)
+  }
+
+  for (const id of topChannels) push(byId.get(id))
+  for (const id of pinnedChannelIds) push(byId.get(id))
+
+  const activeRest = channels
+    .filter((c) => c?.id && !seen.has(c.id) && (c.hasLiveEpg || Boolean((c.nowPlaying ?? '').trim()) || c.popular))
+    .sort((a, b) => scorePopularLiveChannel(b, topChannels) - scorePopularLiveChannel(a, topChannels))
+  for (const ch of activeRest) push(ch)
+  return out
+}
+
+/**
+ * Ranks Live TV "ALL CHANNELS" with pinned stations first, then a balanced mix prioritizing
+ * Entertainment (largest share), Sports, and a curated slice of News before filling remaining categories.
+ */
+export function rankAllChannelsWithPriority<T extends LiveChannelLike>(
+  channels: readonly T[],
+  pinnedChannelIds: readonly string[],
+  topChannels: readonly string[] = [],
+): T[] {
+  const pinned = selectPinnedHomeChannels(channels, pinnedChannelIds)
+  const pinnedSet = new Set(pinned.map((c) => c.id))
+
+  const buckets: Record<'entertainment' | 'sports' | 'news' | 'other', T[]> = {
+    entertainment: [],
+    sports: [],
+    news: [],
+    other: [],
+  }
+  for (const ch of channels) {
+    if (!ch?.id || pinnedSet.has(ch.id)) continue
+    const tabCat = classifyLiveChannelTabCategory(ch)
+    if (tabCat === 'Entertainment' || tabCat === 'Movies') {
+      buckets.entertainment.push(ch)
+    } else if (tabCat === 'Sports') {
+      buckets.sports.push(ch)
+    } else if (tabCat === 'News') {
+      buckets.news.push(ch)
+    } else {
+      buckets.other.push(ch)
+    }
+  }
+  for (const key of ['entertainment', 'sports', 'news', 'other'] as const) {
+    buckets[key].sort((a, b) => scorePopularLiveChannel(b, topChannels) - scorePopularLiveChannel(a, topChannels))
+  }
+
+  // Weighted 20-slot repeating mix: 9 Entertainment (45%), 7 Sports (35%), 3 News (15%), 1 Other (5%)
+  const cadence: Array<'entertainment' | 'sports' | 'news' | 'other'> = [
+    'entertainment', 'sports', 'entertainment', 'news', 'entertainment',
+    'sports', 'entertainment', 'sports', 'entertainment', 'other',
+    'entertainment', 'sports', 'news', 'entertainment', 'sports',
+    'entertainment', 'sports', 'entertainment', 'sports', 'news',
+  ]
+  const fallback: Array<'entertainment' | 'sports' | 'news' | 'other'> = ['entertainment', 'sports', 'news', 'other']
+  const cursors = { entertainment: 0, sports: 0, news: 0, other: 0 }
+  const take = (key: 'entertainment' | 'sports' | 'news' | 'other'): T | undefined => {
+    const list = buckets[key]
+    if (cursors[key] >= list.length) return undefined
+    return list[cursors[key]++]
+  }
+
+  const orderedRest: T[] = []
+  const totalRest = buckets.entertainment.length + buckets.sports.length + buckets.news.length + buckets.other.length
+  for (let i = 0; orderedRest.length < totalRest; i++) {
+    const target = cadence[i % cadence.length]
+    let next = take(target)
+    if (!next) {
+      for (const fb of fallback) {
+        next = take(fb)
+        if (next) break
+      }
+    }
+    if (!next) break
+    orderedRest.push(next)
+  }
+  return [...pinned, ...orderedRest]
+}

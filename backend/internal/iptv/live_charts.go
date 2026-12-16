@@ -65,6 +65,7 @@ type LivePopularUpcomingDTO struct {
 	TimeLabel      string `json:"timeLabel"`
 	IsLiveNow      bool   `json:"isLiveNow"`
 	Description    string `json:"description,omitempty"`
+	PosterURL      string `json:"posterUrl,omitempty"`
 	Backdrop       string `json:"backdrop,omitempty"`
 	Ambient        string `json:"ambient,omitempty"`
 	Popularity     int    `json:"popularity"`
@@ -836,6 +837,7 @@ func MatchChartsAndSportsToChannels(
 							TimeLabel:      slotTimeLabel(sl),
 							IsLiveNow:      sl.IsLiveNow,
 							Description:    firstNonEmptyGuide(sl.Description, cs.Description),
+							PosterURL:      firstNonEmptyGuide(cs.ImageURL, sl.Backdrop),
 							Backdrop:       firstNonEmptyGuide(sl.Backdrop, cs.ImageURL, ch.LogoURL),
 							Ambient:        amb,
 							Popularity:     cs.Score + boolBoost(sl.IsLiveNow, 40),
@@ -1008,6 +1010,7 @@ func MatchChartsAndSportsToChannels(
 				TimeLabel:      timeLbl,
 				IsLiveNow:      isLive,
 				Description:    desc,
+				PosterURL:      firstNonEmptyGuide(cs.ImageURL, backdrop),
 				Backdrop:       backdrop,
 				Ambient:        "rgba(56, 102, 184, 0.28)",
 				Popularity:     cs.Score - 15 + boolBoost(isLive, 40) + boolBoost(chosenSlot != nil, 25),

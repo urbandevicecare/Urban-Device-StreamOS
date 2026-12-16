@@ -4,12 +4,14 @@ import type { ApiMediaItem } from './apiClient.ts'
 import type { TitleItem } from './catalog.ts'
 import {
   classifyLiveChannelFamily,
+  classifyLiveChannelTabCategory,
   dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
   interleaveAllSources,
   isLocalLiveChannel,
   normalizeCatalogTitle,
+  rankAllChannelsWithPriority,
   rankDirectoryChannels,
   selectAfricanItemsForHome,
   selectEpgChannelsWithPinnedPriority,
@@ -18,6 +20,7 @@ import {
   selectPopularConnectedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
+  selectRecentChannels,
   sourceBucketKey,
 } from './mediaSeparation.ts'
 
@@ -431,5 +434,40 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       guidePicks.map((c) => c.id),
       ['bbc_uk', 'cnn_intl'],
     )
+  })
+
+  it('populates Live TV tabs accurately and prioritizes Entertainment, Sports, and News in All Channels', () => {
+    assert.equal(classifyLiveChannelTabCategory({ name: 'UK: Sky Cinema Premiere', category: 'Movies' }), 'Movies')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'UK: MTV 90s', category: 'Live' }), 'Music')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'Cartoon Network HD', category: 'Children' }), 'Kids')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'France 24 English', category: 'World' }), 'News')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'Discovery Channel', category: 'Docs' }), 'Documentary')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'discovery+', category: 'Live' }), 'Sports')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'HBO East', category: 'Drama & Series' }), 'Entertainment')
+
+    const pool = [
+      { id: 'sp1', name: 'Sky Sports Premier League', category: 'Sports', popular: true, popularityScore: 220 },
+      { id: 'sp2', name: 'TNT Sports 1', category: 'Sports', popular: true, popularityScore: 215 },
+      { id: 'sp3', name: 'ESPN', category: 'Sports', popular: true, popularityScore: 210 },
+      { id: 'sp4', name: 'beIN Sports 1', category: 'Sports', popular: true, popularityScore: 205 },
+      { id: 'ent1', name: 'BBC One', category: 'Entertainment', popular: true, popularityScore: 150 },
+      { id: 'ent2', name: 'ITV 1', category: 'Entertainment', popular: true, popularityScore: 148 },
+      { id: 'ent3', name: 'FX', category: 'Entertainment', popular: true, popularityScore: 145 },
+      { id: 'ent4', name: 'AMC', category: 'Entertainment', popular: true, popularityScore: 142 },
+      { id: 'ent5', name: 'HBO', category: 'Movies', popular: true, popularityScore: 140 },
+      { id: 'news1', name: 'CNN', category: 'News', popular: true, popularityScore: 138 },
+      { id: 'news2', name: 'BBC News', category: 'News', popular: true, popularityScore: 136 },
+      { id: 'kid1', name: 'Cartoon Network', category: 'Kids', popular: true, popularityScore: 132 },
+    ]
+    const allRanked = rankAllChannelsWithPriority(pool, [], [])
+    const top10Cats = allRanked.slice(0, 10).map((c) => classifyLiveChannelTabCategory(c))
+    const entCount = top10Cats.filter((c) => c === 'Entertainment' || c === 'Movies').length
+    const spCount = top10Cats.filter((c) => c === 'Sports').length
+    const newsCount = top10Cats.filter((c) => c === 'News').length
+    assert.ok(entCount > spCount && spCount >= newsCount && newsCount >= 1, `unexpected mix: ${top10Cats.join(',')}`)
+
+    const recent = selectRecentChannels(pool, ['kid1'], ['news2'])
+    assert.equal(recent[0].id, 'kid1')
+    assert.equal(recent[1].id, 'news2')
   })
 })

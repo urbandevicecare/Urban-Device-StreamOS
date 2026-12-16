@@ -102,3 +102,54 @@ func TestHandleAdminAuditEPGReturnsCleanReportWithoutPool(t *testing.T) {
 		t.Fatalf("expected 0 tracked collisions in audit report, got %+v", payload.Audit.TrackedCollisions)
 	}
 }
+
+func TestHandleLiveTVProgramMetaReturnsCachedShowArt(t *testing.T) {
+	iptv.StoreShowArtworkForTest(
+		"SpongeBob SquarePants",
+		"The underwater adventures of an optimistic sea sponge in Bikini Bottom.",
+		"https://img.example.com/sb-poster.jpg",
+		"https://img.example.com/sb-backdrop.jpg",
+	)
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/livetv/program-meta?title=SpongeBob+SquarePants&category=Kids", nil)
+	rec := httptest.NewRecorder()
+	s.HandleLiveTVProgramMeta(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected HTTP 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Ok          bool   `json:"ok"`
+		PosterURL   string `json:"posterUrl"`
+		BackdropURL string `json:"backdropUrl"`
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("invalid JSON response: %v", err)
+	}
+	if !payload.Ok || payload.PosterURL != "https://img.example.com/sb-poster.jpg" || payload.Description == "" {
+		t.Fatalf("unexpected program-meta payload: %+v", payload)
+	}
+}
+
+func TestClassifyPrivateChannelCategoryAccurateTabs(t *testing.T) {
+	cases := []struct {
+		name  string
+		group string
+		want  string
+	}{
+		{"UK: Sky Cinema Premiere", "Movies", "Movies"},
+		{"US: TNT HD", "Drama Series", "Entertainment"},
+		{"UK: TNT Sports 1 HD", "Sports", "Sports"},
+		{"discovery+", "Streaming", "Sports"},
+		{"UK: Discovery Channel HD", "Documentaries", "Documentary"},
+		{"UK: MTV 90s", "Live TV", "Music"},
+		{"Trace Urban Africa", "Music Videos", "Music"},
+		{"France 24 English", "International", "News"},
+		{"Nick Jr. UK", "Family", "Kids"},
+	}
+	for _, tc := range cases {
+		if got := ClassifyPrivateChannelCategory(tc.name, tc.group); got != tc.want {
+			t.Fatalf("ClassifyPrivateChannelCategory(%q, %q) = %q, want %q", tc.name, tc.group, got, tc.want)
+		}
+	}
+}

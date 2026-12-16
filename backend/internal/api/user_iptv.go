@@ -186,29 +186,53 @@ func CanonicalChannelKey(name string) string {
 
 // ClassifyPrivateChannelCategory maps raw IPTV tags/names into standard StreamOS channel categories.
 func ClassifyPrivateChannelCategory(name, group string) string {
-	combined := strings.ToLower(name + " " + group)
+	lowName := strings.ToLower(strings.TrimSpace(name))
+	lowGroup := strings.ToLower(strings.TrimSpace(group))
+	combined := lowName + " " + lowGroup
+	isDiscoveryPlus := strings.Contains(combined, "discovery+") || strings.Contains(combined, "discovery plus")
+
+	// Check explicit Sports networks before generic checks (keeping "TNT" drama & "Cinema Premiere" separate from Sports).
 	switch {
-	case strings.Contains(combined, "sport") || strings.Contains(combined, "espn") || strings.Contains(combined, "bein") ||
-		strings.Contains(combined, "dazn") || strings.Contains(combined, "premier") || strings.Contains(combined, "epl") ||
-		strings.Contains(combined, "nba") || strings.Contains(combined, "nfl") || strings.Contains(combined, "ufc") ||
-		strings.Contains(combined, "tnt") || strings.Contains(combined, "eurosport") || strings.Contains(combined, "tsn") ||
-		strings.Contains(combined, "f1") || strings.Contains(combined, "golf") || strings.Contains(combined, "tennis") ||
-		strings.Contains(combined, "arena") || strings.Contains(combined, "peacock") || strings.Contains(combined, "optus"):
+	case isDiscoveryPlus ||
+		strings.Contains(combined, "sport") || strings.Contains(combined, "espn") || strings.Contains(combined, "bein") ||
+		strings.Contains(combined, "dazn") || strings.Contains(combined, "premier league") || strings.Contains(combined, "premier sports") ||
+		strings.Contains(combined, "epl") || strings.Contains(combined, "nba") || strings.Contains(combined, "nfl") ||
+		strings.Contains(combined, "ufc") || strings.Contains(combined, "tnt sport") || strings.Contains(combined, "bt sport") ||
+		strings.Contains(combined, "eurosport") || strings.Contains(combined, "tsn") || strings.Contains(combined, "f1") ||
+		strings.Contains(combined, "formula 1") || strings.Contains(combined, "golf") || strings.Contains(combined, "tennis") ||
+		strings.Contains(combined, "arena") || strings.Contains(combined, "peacock") || strings.Contains(combined, "optus") ||
+		strings.Contains(combined, "boxing") || strings.Contains(combined, "wwe") || strings.Contains(combined, "wrestling") ||
+		strings.Contains(combined, "paramount+") || strings.Contains(combined, "paramount plus"):
 		return "Sports"
+	case strings.Contains(combined, "mtv") || strings.Contains(combined, "vh1") || strings.Contains(combined, "trace") ||
+		strings.Contains(combined, "channel o") || strings.Contains(combined, "bet soul") || strings.Contains(combined, "kiss tv") ||
+		strings.Contains(combined, "kerrang") || strings.Contains(combined, "music") || strings.Contains(combined, "now 80s") ||
+		strings.Contains(combined, "now 90s") || strings.Contains(combined, "now 70s") || strings.Contains(combined, "clubland"):
+		return "Music"
+	case strings.Contains(combined, "kid") || strings.Contains(combined, "cartoon") || strings.Contains(combined, "disney") ||
+		strings.Contains(combined, "nick") || strings.Contains(combined, "cbeebies") || strings.Contains(combined, "cbbc") ||
+		strings.Contains(combined, "boomerang") || strings.Contains(combined, "babytv") || strings.Contains(combined, "baby tv") ||
+		strings.Contains(combined, "jimjam") || strings.Contains(combined, "akili"):
+		return "Kids"
 	case strings.Contains(combined, "news") || strings.Contains(combined, "cnn") || strings.Contains(combined, "bbc world") ||
-		strings.Contains(combined, "msnbc") || strings.Contains(combined, "cnbc") || strings.Contains(combined, "fox news") ||
-		strings.Contains(combined, "al jazeera") || strings.Contains(combined, "bloomberg"):
+		strings.Contains(combined, "msnbc") || strings.Contains(combined, "cnbc") || strings.Contains(combined, "fox business") ||
+		strings.Contains(combined, "al jazeera") || strings.Contains(combined, "bloomberg") || strings.Contains(combined, "euronews") ||
+		strings.Contains(combined, "france 24") || strings.Contains(combined, "dw ") || strings.Contains(combined, "deutsche welle") ||
+		strings.Contains(combined, "cgtn") || strings.Contains(combined, "nhk world") || strings.Contains(combined, "newsmax"):
 		return "News"
 	case strings.Contains(combined, "movie") || strings.Contains(combined, "cinema") || strings.Contains(combined, "film") ||
 		strings.Contains(combined, "hbo") || strings.Contains(combined, "showtime") || strings.Contains(combined, "starz") ||
-		strings.Contains(combined, "cinemax"):
+		strings.Contains(combined, "cinemax") || strings.Contains(combined, "tcm") || strings.Contains(combined, "turner classic") ||
+		strings.Contains(combined, "mmovies") || strings.Contains(combined, "hallmark") || strings.Contains(combined, "amc"):
 		return "Movies"
-	case strings.Contains(combined, "doc") || strings.Contains(combined, "discovery") || strings.Contains(combined, "nat geo") ||
-		strings.Contains(combined, "national geographic") || strings.Contains(combined, "history") || strings.Contains(combined, "animal planet"):
+	case strings.Contains(combined, "doc") || (!isDiscoveryPlus && strings.Contains(combined, "discovery")) ||
+		strings.Contains(combined, "nat geo") || strings.Contains(combined, "national geographic") ||
+		strings.Contains(combined, "history") || strings.Contains(combined, "animal planet") ||
+		strings.Contains(combined, "curiosity") || strings.Contains(combined, "smithsonian") ||
+		strings.Contains(combined, "love nature") || strings.Contains(combined, "viasat explore") ||
+		strings.Contains(combined, "viasat nature") || strings.Contains(combined, "tlc") || strings.Contains(combined, "hgtv") ||
+		strings.Contains(combined, "food network") || strings.Contains(combined, "travel channel"):
 		return "Documentary"
-	case strings.Contains(combined, "kid") || strings.Contains(combined, "cartoon") || strings.Contains(combined, "disney") ||
-		strings.Contains(combined, "nick") || strings.Contains(combined, "cbeebies"):
-		return "Kids"
 	default:
 		return "Entertainment"
 	}

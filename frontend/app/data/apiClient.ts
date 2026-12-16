@@ -285,9 +285,19 @@ export interface LivePopularUpcomingItemDTO {
   timeLabel: string
   isLiveNow: boolean
   description?: string
+  posterUrl?: string
   backdrop?: string
   ambient?: string
   popularity: number
+}
+
+export interface LiveProgramMetaDTO {
+  ok: boolean
+  title: string
+  description?: string
+  posterUrl?: string
+  backdropUrl?: string
+  source?: string
 }
 
 export interface EpgSlotDTO {
@@ -840,6 +850,11 @@ export const ApiClient = {
   getLiveEPG: () => apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>('/api/v1/livetv/epg'),
   getLivePopularUpcoming: () =>
     apiFetch<{ ok: boolean; items: LivePopularUpcomingItemDTO[] }>('/api/v1/livetv/popular-upcoming'),
+  getLiveProgramMeta: (title: string, category = '') => {
+    const qs = new URLSearchParams({ title })
+    if (category.trim()) qs.set('category', category.trim())
+    return apiFetch<LiveProgramMetaDTO>(`/api/v1/livetv/program-meta?${qs.toString()}`)
+  },
   getLiveEPGBatch: (channelIds: string[]) =>
     apiFetch<{ ok: boolean; rows: EpgRowDTO[] }>(
       `/api/v1/livetv/epg?channelIds=${encodeURIComponent(channelIds.slice(0, 30).join(','))}`,

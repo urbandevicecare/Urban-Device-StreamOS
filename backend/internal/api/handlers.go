@@ -3269,10 +3269,33 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 
 	snap := iptv.GetChartsAndSportsSnapshot(ctx)
 	items := iptv.MatchChartsAndSportsToChannels(candidates, snap, extraSports, time.Now().UTC())
+	iptv.EnrichPopularUpcomingArtwork(ctx, items, s.Cfg.TMDBAPIKey)
 	if items == nil {
 		items = []iptv.LivePopularUpcomingDTO{}
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "items": items})
+}
+
+// HandleLiveTVProgramMeta resolves cover/poster artwork and synopsis on demand for any highlighted live/upcoming EPG show.
+func (s *Server) HandleLiveTVProgramMeta(w http.ResponseWriter, r *http.Request) {
+	title := strings.TrimSpace(r.URL.Query().Get("title"))
+	if title == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing title"})
+		return
+	}
+	cat := strings.TrimSpace(r.URL.Query().Get("category"))
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	res := iptv.LookupShowArtworkAndDesc(ctx, title, cat, s.Cfg.TMDBAPIKey)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"title":       res.Title,
+		"description": res.Description,
+		"posterUrl":   res.PosterURL,
+		"backdropUrl": res.BackdropURL,
+		"source":      res.Source,
+	})
 }
 
 func preferredBroadcasterKeysForCompetition(comp string) []string {

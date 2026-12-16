@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
-import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type MatchFixtureDTO } from '../../data/apiClient'
+import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type LiveProgramMetaDTO, type MatchFixtureDTO } from '../../data/apiClient'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
 import {
   classifyLiveChannelFamily,
+  classifyLiveChannelTabCategory,
   dedupeChannelsByFamily,
   dedupeLiveHighlightsByFamily,
   isLocalLiveChannel,
+  rankAllChannelsWithPriority,
   rankDirectoryChannels,
   scoreChannelFamilyRepresentative,
   selectEpgChannelsWithPinnedPriority,
+  selectRecentChannels,
 } from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
 import { rankProgramsByTaste } from '../../data/personalization'
@@ -62,8 +65,10 @@ interface LiveSpotlightSlide {
   title: string
   metaLine: string
   description: string
+  category?: string
   progressPct: number
   backdrop: string
+  posterUrl?: string
   isLogoBackdrop?: boolean
   channelName: string
   channelLogo?: string
@@ -71,8 +76,25 @@ interface LiveSpotlightSlide {
   launch: () => void
 }
 
+function isGenericLiveDescription(desc: string | undefined, chName?: string): boolean {
+  const d = (desc ?? '').trim().toLowerCase()
+  if (!d || d.length < 12) return true
+  if (
+    d.startsWith('streaming live now on') ||
+    d.startsWith('streaming live on') ||
+    d.startsWith('live broadcast on') ||
+    d.startsWith('broadcast on ') ||
+    d.startsWith('no epg schedule') ||
+    d === 'live tv' ||
+    d === (chName ?? '').trim().toLowerCase()
+  ) {
+    return true
+  }
+  return false
+}
+
 const DIRECTORY_INITIAL_VISIBLE = 10
-const DIRECTORY_MAX_CHANNELS = 30
+const DIRECTORY_MAX_CHANNELS = 48
 const DEFAULT_EPG_CHANNEL_COUNT = 10
 
 const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
@@ -106,7 +128,9 @@ export default function LiveTvView({
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
   const [highlightedSlide, setHighlightedSlide] = useState<LiveSpotlightSlide | null>(null)
   const [lazyEpgByChannelId, setLazyEpgByChannelId] = useState<Record<string, EpgRowDTO>>({})
+  const [programMetaMap, setProgramMetaMap] = useState<Record<string, LiveProgramMetaDTO>>({})
   const lazyEpgFetchedRef = useRef<Set<string>>(new Set())
+  const programMetaRequestedRef = useRef<Set<string>>(new Set())
   const FIXED_CYCLES = 1
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const tvRowRef = useRef<HTMLDivElement | null>(null)
@@ -201,10 +225,15 @@ export default function LiveTvView({
       return { channel: ch, slots: [syntheticSlot] }
     }
 
+    const recentSet = useMemo(() => {
+      if (activeTab !== 'recent') return null
+      return new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id))
+    }, [activeTab, effectiveChannels, profile.topChannels, pinnedChannelIds])
+
     const filteredCandidates = effectiveChannels.filter((ch) => {
       if (activeTab === 'all') return true
-      if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id) || pinnedChannelIds.includes(ch.id))
-      if ((ch.category ?? '').toLowerCase() === activeTab.toLowerCase()) return true
+      if (activeTab === 'recent') return Boolean(recentSet?.has(ch.id))
+      if (classifyLiveChannelTabCategory(ch) === activeTab) return true
       const existing = rowByChId.get(ch.id)
       return Boolean(existing?.slots?.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase())))
     })
@@ -248,8 +277,10 @@ export default function LiveTvView({
       title: progTitle,
       metaLine: `${ch.name} • ${slot?.category || ch.category || 'Live TV'}`,
       description: slot?.description || ch.nowDescription || `Streaming live now on ${ch.name}.`,
+      category: slot?.category || ch.category || 'Entertainment',
       progressPct: slot?.progressPct ?? ch.nowProgressPct ?? 35,
       backdrop: art.url,
+      posterUrl: art.isLogoOnly ? '' : art.url,
       isLogoBackdrop: art.isLogoOnly,
       channelName: ch.name,
       channelLogo: ch.logoUrl,
@@ -325,7 +356,63 @@ export default function LiveTvView({
 
   const heroSpotlight = useRotatingSpotlight(spotlightSlides, 8000)
   const activeSlide = heroSpotlight.activeItem ?? spotlightSlides[0] ?? null
-  const displaySlide = highlightedSlide ?? activeSlide
+  const baseDisplaySlide = highlightedSlide ?? activeSlide
+  const resolvedDisplaySlide = useMemo<LiveSpotlightSlide | null>(() => {
+    if (!baseDisplaySlide) return null
+    const key = baseDisplaySlide.title.trim().toLowerCase()
+    const meta = key ? programMetaMap[key] : undefined
+    if (!meta) return baseDisplaySlide
+    const nextBackdrop =
+      meta.backdropUrl?.trim() ||
+      meta.posterUrl?.trim() ||
+      baseDisplaySlide.backdrop
+    const nextPoster =
+      meta.posterUrl?.trim() ||
+      baseDisplaySlide.posterUrl ||
+      (!baseDisplaySlide.isLogoBackdrop ? baseDisplaySlide.backdrop : '')
+    const hasResolvedCover = Boolean(meta.backdropUrl?.trim() || meta.posterUrl?.trim())
+    const nextDesc =
+      !isGenericLiveDescription(meta.description, baseDisplaySlide.channelName) &&
+      (isGenericLiveDescription(baseDisplaySlide.description, baseDisplaySlide.channelName) || !baseDisplaySlide.description)
+        ? meta.description!.trim()
+        : baseDisplaySlide.description
+    return {
+      ...baseDisplaySlide,
+      backdrop: hasResolvedCover ? nextBackdrop : baseDisplaySlide.backdrop,
+      posterUrl: nextPoster || '',
+      isLogoBackdrop: hasResolvedCover ? false : baseDisplaySlide.isLogoBackdrop,
+      description: nextDesc,
+    }
+  }, [baseDisplaySlide, programMetaMap])
+  const displaySlide = resolvedDisplaySlide
+
+  useEffect(() => {
+    const target = baseDisplaySlide
+    if (!target) return
+    const rawTitle = target.title.trim()
+    const key = rawTitle.toLowerCase()
+    if (!key || rawTitle.toLowerCase() === `${target.channelName.trim().toLowerCase()} live`) return
+    const needsArt = !target.backdrop || Boolean(target.isLogoBackdrop) || !target.posterUrl
+    const needsDesc = isGenericLiveDescription(target.description, target.channelName)
+    if ((!needsArt && !needsDesc) || programMetaRequestedRef.current.has(key)) return
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      programMetaRequestedRef.current.add(key)
+      void ApiClient.getLiveProgramMeta(rawTitle, target.category || '')
+        .then((res) => {
+          if (cancelled || !res?.ok) return
+          if (res.posterUrl || res.backdropUrl || res.description) {
+            setProgramMetaMap((prev) => (prev[key] ? prev : { ...prev, [key]: res }))
+          }
+        })
+        .catch(() => {})
+    }, 110)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [baseDisplaySlide?.id, baseDisplaySlide?.title])
 
   const highlightStation = (slide: LiveSpotlightSlide) => {
     setHighlightedSlide(slide)
@@ -375,15 +462,20 @@ export default function LiveTvView({
 
   const filteredPopularUpcoming = useMemo(() => {
     const valid = popularUpcomingItems.filter((item) => item.channelId && matchedChannelIdSet.has(item.channelId))
+    const recentIds = activeTab === 'recent' ? new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id)) : null
     const tabFiltered = valid.filter((item) => {
       if (activeTab === 'all') return true
-      if (activeTab === 'recent') return Boolean(item.isLiveNow)
-      return (item.category ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
-        (item.channelName ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
-        (item.sourceBadge ?? '').toLowerCase().includes(activeTab.toLowerCase())
+      if (activeTab === 'recent') return Boolean(item.isLiveNow || recentIds?.has(item.channelId))
+      const ch = channelById.get(item.channelId)
+      const itemCat = classifyLiveChannelTabCategory({
+        name: item.channelName,
+        category: item.category || ch?.category,
+        trackGroup: ch?.trackGroup,
+      })
+      return itemCat === activeTab || (item.category ?? '').toLowerCase() === activeTab.toLowerCase()
     })
     return dedupeLiveHighlightsByFamily(tabFiltered, channelById)
-  }, [popularUpcomingItems, matchedChannelIdSet, activeTab, channelById])
+  }, [popularUpcomingItems, matchedChannelIdSet, activeTab, channelById, effectiveChannels, profile.topChannels, pinnedChannelIds])
 
   const popularHighlightFamilies = useMemo(() => {
     const fams = new Set<string>()
@@ -396,8 +488,9 @@ export default function LiveTvView({
   }, [filteredPopularUpcoming, channelById])
 
   const primarySportsCards = useMemo(() => {
+    if (activeTab !== 'all' && activeTab !== 'Sports') return []
     const liveSports = [...effectiveChannels]
-      .filter((c) => (c.category ?? '').toLowerCase() === 'sports')
+      .filter((c) => classifyLiveChannelTabCategory(c) === 'Sports')
       .sort((a, b) => scoreChannelFamilyRepresentative(b) - scoreChannelFamilyRepresentative(a))
     return dedupeChannelsByFamily(liveSports, profile.topChannels)
       .filter((ch) => {
@@ -405,7 +498,7 @@ export default function LiveTvView({
         return !fam || !popularHighlightFamilies.has(fam)
       })
       .slice(0, 4)
-  }, [effectiveChannels, profile.topChannels, popularHighlightFamilies])
+  }, [effectiveChannels, profile.topChannels, popularHighlightFamilies, activeTab])
 
   const orderedPrograms = useMemo(() => {
     const usedFamilies = new Set<string>(popularHighlightFamilies)
@@ -413,21 +506,29 @@ export default function LiveTvView({
       const fam = classifyLiveChannelFamily(ch.name ?? ch.id)
       if (fam) usedFamilies.add(fam)
     }
+    const recentIds = activeTab === 'recent' ? new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id)) : null
     const tabFiltered = rankProgramsByTaste(liveGuideFromEpg, profile).filter((p) => {
       if (activeTab === 'all') return true
-      if (activeTab === 'recent') return Boolean(p.isLiveNow)
-      return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
-        p.channelName.toLowerCase().includes(activeTab.toLowerCase())
+      if (activeTab === 'recent') return Boolean(p.isLiveNow || recentIds?.has(p.channelId))
+      const ch = channelById.get(p.channelId)
+      const tabCat = classifyLiveChannelTabCategory({
+        name: p.channelName,
+        category: ch?.category || p.category,
+        trackGroup: ch?.trackGroup,
+      })
+      return tabCat === activeTab || p.category.toLowerCase() === activeTab.toLowerCase()
     })
     return dedupeLiveHighlightsByFamily(tabFiltered, channelById, usedFamilies).slice(0, isTvEnv ? 16 : 60)
-  }, [popularHighlightFamilies, primarySportsCards, liveGuideFromEpg, profile, activeTab, isTvEnv, channelById])
+  }, [popularHighlightFamilies, primarySportsCards, liveGuideFromEpg, profile, activeTab, isTvEnv, channelById, effectiveChannels, pinnedChannelIds])
 
   const directoryPool = useMemo(() => {
-    const filtered = effectiveChannels.filter((ch) => {
-      if (activeTab === 'all') return true
-      if (activeTab === 'recent') return Boolean(ch.popular || profile.topChannels.includes(ch.id) || pinnedChannelIds.includes(ch.id))
-      return (ch.category ?? '').toLowerCase() === activeTab.toLowerCase()
-    })
+    if (activeTab === 'recent') {
+      return selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+    }
+    if (activeTab === 'all') {
+      return rankAllChannelsWithPriority(effectiveChannels, pinnedChannelIds, profile.topChannels).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+    }
+    const filtered = effectiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === activeTab)
     return rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
   }, [effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels])
 
@@ -652,6 +753,22 @@ export default function LiveTvView({
               )}
             </div>
           </div>
+
+          {(displaySlide.posterUrl || (!displaySlide.isLogoBackdrop && displaySlide.backdrop)) && (
+            <div key={`hulu-poster-${displaySlide.id}`} class="hulu-hero-poster-card spotlight-fade-stage" aria-hidden="true">
+              <img
+                src={sanitizeImageUrl(displaySlide.posterUrl || displaySlide.backdrop)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                onError={(e: Event) => {
+                  const box = (e.currentTarget as HTMLImageElement).parentElement
+                  if (box) box.style.display = 'none'
+                }}
+              />
+            </div>
+          )}
         </section>
       )}
 
@@ -824,7 +941,19 @@ export default function LiveTvView({
               {filteredPopularUpcoming.map((item) => {
                 const matchedCh = effectiveChannels.find((c) => c.id === item.channelId)
                 const chLogo = item.channelLogoUrl || matchedCh?.logoUrl || ''
-                const bgArt = item.backdrop || matchedCh?.nowIcon || chLogo || ''
+                const resolvedMeta = programMetaMap[item.title.trim().toLowerCase()]
+                const bgArt =
+                  item.backdrop ||
+                  item.posterUrl ||
+                  resolvedMeta?.backdropUrl ||
+                  resolvedMeta?.posterUrl ||
+                  matchedCh?.nowIcon ||
+                  chLogo ||
+                  ''
+                const showDesc =
+                  (!isGenericLiveDescription(item.description, item.channelName) && item.description) ||
+                  resolvedMeta?.description ||
+                  ''
                 const logoText = matchedCh?.logoText || item.channelName.slice(0, 3).toUpperCase()
                 const logoClass = matchedCh?.logoClass || 'c-blue'
                 return (
@@ -839,7 +968,7 @@ export default function LiveTvView({
                           buildChannelSpotlightSlide(matchedCh, {
                             id: item.id,
                             title: item.title,
-                            description: item.description || item.subtitle,
+                            description: showDesc || item.description || item.subtitle,
                             category: item.category,
                             startOffsetMins: 0,
                             durationMins: 60,
@@ -908,6 +1037,7 @@ export default function LiveTvView({
                           <span class="guide-station-name">{item.channelName}</span>
                         </div>
                         <div class="guide-program-title">{item.title}</div>
+                        {showDesc && <div class="guide-program-desc">{showDesc}</div>}
                       </div>
                     </div>
                   </button>
@@ -1044,6 +1174,9 @@ export default function LiveTvView({
                           <span class="guide-station-name">{prog.channelName}</span>
                         </div>
                         <div class="guide-program-title">{prog.title}</div>
+                        {prog.description && !isGenericLiveDescription(prog.description, prog.channelName) && (
+                          <div class="guide-program-desc">{prog.description}</div>
+                        )}
                       </div>
                     </div>
                   </button>

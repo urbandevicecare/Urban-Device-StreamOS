@@ -208,3 +208,34 @@ func TestLiveUpcomingBalancedMixPrioritizesEntertainmentAndTopMensFootball(t *te
 		t.Fatalf("expected EPL & Champions League men's matches ranked before non-men's match, got %v", footTitles)
 	}
 }
+
+func TestShowArtworkLookupAndUpcomingEnrichment(t *testing.T) {
+	StoreShowArtworkForTest(
+		"The Last of Us",
+		"Joel and Ellie travel across a post-apocalyptic America in search of hope.",
+		"https://img.example.com/tlou-poster.jpg",
+		"https://img.example.com/tlou-backdrop.jpg",
+	)
+	items := []LivePopularUpcomingDTO{
+		{
+			ID:             "epg-1",
+			Title:          "New: The Last of Us (S02E01)",
+			Category:       "Entertainment",
+			SourceKind:     "epg",
+			ChannelName:    "HBO",
+			ChannelLogoURL: "https://img.example.com/hbo-logo.png",
+			Backdrop:       "https://img.example.com/hbo-logo.png",
+			Description:    "Streaming live on HBO.",
+		},
+	}
+	EnrichPopularUpcomingArtwork(context.Background(), items, "")
+	if items[0].PosterURL != "https://img.example.com/tlou-poster.jpg" {
+		t.Fatalf("expected PosterURL enriched, got %q", items[0].PosterURL)
+	}
+	if items[0].Backdrop != "https://img.example.com/tlou-backdrop.jpg" {
+		t.Fatalf("expected Backdrop upgraded from logo, got %q", items[0].Backdrop)
+	}
+	if items[0].Description == "Streaming live on HBO." || items[0].Description == "" {
+		t.Fatalf("expected generic description replaced with show synopsis, got %q", items[0].Description)
+	}
+}
