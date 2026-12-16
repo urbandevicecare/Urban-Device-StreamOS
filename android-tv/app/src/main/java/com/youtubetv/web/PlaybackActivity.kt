@@ -85,7 +85,16 @@ class PlaybackActivity : Activity() {
     }
 
     private lateinit var item: JSONObject
-    private val history by lazy { getSharedPreferences("library-progress", MODE_PRIVATE) }
+    private val viewer by lazy { Viewer(settings.getInt("viewer", 0)) }
+    private val history by lazy { getSharedPreferences(viewer.progress, MODE_PRIVATE) }
+    private val watched by lazy { getSharedPreferences(viewer.watched, MODE_PRIVATE) }
+    private val clock = WatchClock()
+
+    private fun recordTime(playing: Boolean) {
+        val elapsed = clock.sample(now(), playing)
+        if (elapsed > 0) watched.edit().putLong(id, watched.getLong(id, 0) + elapsed).apply()
+    }
+
     private val settings by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
@@ -116,7 +125,7 @@ class PlaybackActivity : Activity() {
         titles = (0 until catalog.length()).map { catalog.getJSONObject(it) }
         val selected = state?.getString("episode") ?: intent.getStringExtra("id")
         item = titles.firstOrNull { it.getString("id") == selected } ?: return finish()
-        settings.edit().putString("lastPlayed", id).apply()
+        settings.edit().putString(viewer.lastPlayed, id).apply()
         playNext = settings.getBoolean("playNext", true)
         autoQuality = settings.getBoolean("adaptiveFiles", !settings.contains("quality"))
         quality = if (autoQuality) 480 else settings.getInt("quality", 480)
@@ -210,8 +219,9 @@ class PlaybackActivity : Activity() {
                 val selected = titles.firstOrNull { it.getString("id") == mediaItem.mediaId } ?: return
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) history.edit().remove(id).apply()
                 // Close any open menu and discard delayed seeks belonging to the old episode.
+                recordTime(p.isPlaying)
                 item = selected
-                settings.edit().putString("lastPlayed", id).apply()
+                settings.edit().putString(viewer.lastPlayed, id).apply()
                 handler.removeCallbacks(seek)
                 pending = null
                 dialog?.dismiss()
@@ -232,6 +242,8 @@ class PlaybackActivity : Activity() {
                 }
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (player !== p) return
+                recordTime(isPlaying)
                 video.keepScreenOn = isPlaying
             }
             override fun onPlaybackStateChanged(state: Int) {
@@ -321,6 +333,7 @@ class PlaybackActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         dialog?.dismiss()
         player?.let { p ->
+            recordTime(false)
             autoPlay = p.playWhenReady
             save(p)
             video.player = null
@@ -339,6 +352,7 @@ class PlaybackActivity : Activity() {
         override fun run() {
             val p = player ?: return
             if (now() - lastSave >= 5000) {
+                recordTime(p.isPlaying)
                 save(p)
                 lastSave = now()
             }

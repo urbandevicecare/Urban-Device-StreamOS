@@ -509,13 +509,18 @@ class MainActivity : Activity() {
     }
 
     private fun sendLibraryProgress() {
+        val prefs = getSharedPreferences("playback", MODE_PRIVATE)
+        val viewer = Viewer(prefs.getInt("viewer", 0))
         val data = org.json.JSONObject()
-        getSharedPreferences("library-progress", MODE_PRIVATE).all.forEach { (id, raw) ->
+        getSharedPreferences(viewer.progress, MODE_PRIVATE).all.forEach { (id, raw) ->
             if (raw is String) data.put(id, org.json.JSONObject(raw))
         }
-        val prefs = getSharedPreferences("playback", MODE_PRIVATE)
-        val last = org.json.JSONObject.quote(prefs.getString("lastPlayed", ""))
-        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last)", null)
+        val watched = org.json.JSONObject()
+        getSharedPreferences(viewer.watched, MODE_PRIVATE).all.forEach { (id, ms) ->
+            if (ms is Long) watched.put(id, ms)
+        }
+        val last = org.json.JSONObject.quote(prefs.getString(viewer.lastPlayed, ""))
+        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last, ${viewer.slot}, $watched)", null)
     }
 
     private fun openYoutubeStore() {
@@ -568,6 +573,15 @@ class MainActivity : Activity() {
     private var launchingPlayer = false
 
     inner class AndroidHubInterface {
+        @JavascriptInterface
+        fun chooseViewer(slot: Int) {
+            runOnUiThread {
+                if (webView.url != LIBRARY_URL || launchingPlayer || slot !in 0..4) return@runOnUiThread
+                getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("viewer", slot).apply()
+                sendLibraryProgress()
+            }
+        }
+
         @JavascriptInterface
         fun playLibraryItem(id: String, restart: Boolean) {
             runOnUiThread {

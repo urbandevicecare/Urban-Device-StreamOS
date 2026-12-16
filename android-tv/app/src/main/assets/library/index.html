@@ -5,6 +5,7 @@
 <title>StreamOS</title>
 <link rel="stylesheet" href="library.css">
 <body>
+<template id="iconTemplate"><svg></svg></template>
 <div id="art"></div>
 <div id="trailer" hidden><div id="caption"></div><div id="meter"></div></div>
 <div id="intro" aria-hidden="true"><strong><i></i>StreamOS</strong></div>
@@ -14,6 +15,7 @@
   <nav></nav>
   <button id="youtube"><b>▶</b> YouTube</button>
   <button id="settings" aria-label="Settings">⚙</button>
+  <button id="profile" aria-label="Profiles"></button>
 </header>
 <main>
   <div id="meta"><div id="category"></div><div id="duration"></div></div>
@@ -37,9 +39,12 @@
     <div id="hint"></div>
   </div>
 </div>
+<div id="ambient" hidden></div>
 <aside hidden><div id="sheet"></div></aside>
 <script src="library.js"></script>
 <script src="search.js"></script>
 <script src="cinema.js"></script>
+<script src="viewers.js"></script>
+<script src="ambience.js"></script>
 </body>
 </html>

@@ -145,3 +145,68 @@ h1 { font-size:5.65vw; margin:1.45vh 0 }
   #finder:not([hidden]) { animation:findIn .19s ease-out }
   @keyframes findIn { from { opacity:0; transform:translateY(1vh) } }
 }
+
+/* Full-bleed motion with a stable reading area and shelf backdrop. */
+#art { height:100vh }
+#art video,#art img { inset:0; width:100%; height:100%; object-fit:cover }
+#art:after { background:linear-gradient(90deg,#08090ff5 0%,#08090fd9 32%,transparent 71%),linear-gradient(#090a0ef5,transparent 24%,transparent 37%,#090a0ef5 74%,#090a0e) }
+#art .live { height:68%; width:70%; left:30% }
+#shelves .card:focus { transform:scale(1.085); box-shadow:0 .65vw 2vw #000c; z-index:2 }
+#shelves .card:focus img { transform:scale(1.08) }
+#shelves .card:focus label { padding-bottom:1.05vw }
+.rank { position:absolute; left:.35vw; bottom:-.32vw; font-size:6.4vw; line-height:1;
+  color:#0e0f13; -webkit-text-stroke:.14vw white; letter-spacing:-.09em; text-shadow:0 0 1vw #000 }
+.ranked label { padding-left:5vw; font-size:1.26vw }
+.ranked:nth-child(10) label { padding-left:7.5vw }
+@media(prefers-reduced-motion:no-preference) {
+  #shelves .card { transition:transform .2s ease,box-shadow .2s }
+  #shelves .card img { transition:transform .55s ease-out }
+  #shelves .card label { transition:padding .2s ease-out }
+  .ranked:focus .rank { animation:rise .32s ease-out }
+  @keyframes rise { from { opacity:.3; transform:translateY(20%) } }
+}
+#sheet.people:not(.detail) { text-align:center; width:78vw; padding:3.4vh 2vw; background:linear-gradient(160deg,#23232d,#0e0f14); border:1px solid #ffffff20 }
+#sheet.people h2 { font-size:3vw; margin:1vh 0 }
+#sheet.people p { color:#c3c5ce; margin:.6vh auto 2.6vh; font-size:1.36vw }
+.profiles,.portraits,.editActions { display:flex; justify-content:center; gap:1.4vw }
+#sheet .profiles button { display:flex; align-items:center; flex-direction:column; width:12vw;
+  background:none; padding:0; color:white; margin:2.5vh 0; height:14vw; font-size:1.2vw; overflow-wrap:anywhere }
+.profiles small { color:#ff708b; margin-top:.5vw }
+.face { display:block; position:relative; width:8.5vw; height:8.5vw; border-radius:21%; margin:.45vw auto 1.2vw; padding:0;
+  background:linear-gradient(140deg,var(--light),var(--dark)); box-shadow:inset 0 .28vw .35vw #ffffff26 }
+.face0 { --light:#ff647c; --dark:#c90035 }
+.face1 { --light:#3bcdf3; --dark:#2852ce }
+.face2 { --light:#9bf6c8; --dark:#008170 }
+.face3 { --light:#ffa164; --dark:#ec4515 }
+.face4 { --light:#df95ff; --dark:#6835ce }
+.face5 { --light:#fff8aa; --dark:#f09b0d }
+.face .eyes { position:absolute; inset:20% 15% 30%; border-radius:45%; background:#10142b }
+.face .eyes:before,.face .eyes:after { content:""; position:absolute; left:24%; top:31%; width:13%; height:35%; background:white; border-radius:50% }
+.face .eyes:after { left:63% }
+.face .smile { position:absolute; left:37%; top:70%; width:26%; height:14%; border-radius:50%; border-bottom:.36vw solid #141528 }
+.face1 .eyes,.face4 .eyes { transform:rotate(-10deg); border-radius:30% }
+.face2 .eyes:after,.face5 .eyes:before { height:10%; top:48% }
+.face3 .eyes,.face5 .eyes { border-radius:50% 50% 20% 20% }
+.face.more { background:#363743; font-size:6vw; line-height:8.5vw }
+#profile { width:2.7vw; height:2.7vw; margin:0; flex:none }
+#profile .smile { border-width:.13vw }
+#sheet .face:focus,#profile:focus { background:linear-gradient(140deg,var(--light),var(--dark)) }
+#profile:focus,#sheet .face:focus,.profiles button:focus .face { outline:.25vw solid white; outline-offset:.26vw }
+#sheet .portraits button { width:5.3vw; height:5.3vw; margin:.5vw }
+.portraits button[aria-pressed=true] { box-shadow:0 .45vw #ff244e }
+.nameField { margin:1vw auto .4vw; width:34vw; padding:.6vw; background:#07080c; font-size:1.7vw; border-bottom:.18vw solid #ff244e }
+#sheet .editActions button { padding:.65vw .95vw; font-size:1.2vw; margin:.5vw 0 }
+#sheet .letters { display:grid; grid-template-columns:repeat(9,1fr); gap:.33vw; width:40vw; margin:.6vw auto }
+#sheet .letters button { padding:.7vw; margin:0 }
+#ambient { position:fixed; inset:0; z-index:15; background:black; overflow:hidden }
+.slide,.slide img,.slide:after { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+.slide:after { content:""; background:linear-gradient(transparent 15%,#05060b24 42%,#05060be8) }
+.slide div { position:absolute; left:7vw; bottom:12vh; z-index:1 }
+.slide:nth-child(even) div { left:auto; right:7vw; text-align:right }
+.slide h2 { font-size:5vw; margin:1vw 0 }
+.slide small { text-transform:uppercase; letter-spacing:.2em; font-weight:bold }
+@media(prefers-reduced-motion:no-preference) {
+  .slide { animation:appear 1.5s both }
+  .slide img { animation:drift 16s linear both }
+  @keyframes appear { from {opacity:0} to {opacity:1} }
+}

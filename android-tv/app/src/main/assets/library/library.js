@@ -20,7 +20,7 @@ const paths = {
   search: 'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14M15 15l6 6'
 }
 function withIcon(node, name) {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+  const svg = $('#iconTemplate').content.firstElementChild.cloneNode(false)
   const path = document.createElementNS(svg.namespaceURI,'path')
   svg.setAttribute('viewBox','0 0 24 24')
   svg.setAttribute('aria-hidden','true')
@@ -36,7 +36,7 @@ const header = tabs.map(name => button($('nav'), name, () => {
   else browse(name)
 }))
 withIcon(header[0], 'search')
-header.push($('#youtube'), $('#settings'))
+header.push($('#youtube'), $('#settings'), $('#profile'))
 let catalog = [], progress = {}, rows = [], active, section = 'Home', query = ''
 let modal = null
 const images = new Map()
@@ -54,9 +54,15 @@ function stopPreview() {
   $('#trailer').hidden = true
   if (!old) return
   old.pause()
-  old.removeAttribute('src')
-  old.load()
-  old.remove()
+  const release = () => {
+    old.removeAttribute('src')
+    old.load()
+    old.remove()
+  }
+  if (old.parentElement === $('#art') && !reduced.matches && old.classList.contains('ready')) {
+    old.classList.remove('ready')
+    setTimeout(release,420)
+  } else release()
 }
 function preview(item, expanded) {
   stopPreview()
@@ -75,7 +81,7 @@ function preview(item, expanded) {
       if (clip === node && node.duration) $('#meter').style.transform = 'scaleX(' + node.currentTime / node.duration + ')'
     }
   } else $('#art').append(node)
-  node.onplaying = () => node.classList.add('ready')
+  node.onplaying = () => { if (clip === node) node.classList.add('ready') }
   node.onended = () => {
     if (clip !== node) return
     if (expanded) stopPreview()
@@ -140,7 +146,7 @@ function feature(item) {
   button($('#actions'), 'My List', () => {
     if (saved.has(item.id)) saved.delete(item.id)
     else saved.add(item.id)
-    localStorage.setItem('watchlist', JSON.stringify([...saved]))
+    localStorage.setItem(listKey(), JSON.stringify([...saved]))
     browse(section, item.id, 1)
   })
   if (item.preview) button($('#actions'), 'Preview', () => preview(item, true))
@@ -171,7 +177,7 @@ function browse(name, preferred, actionIndex = 0) {
     return item.section === name
   })
   const ongoing = items.filter(resume).sort((a,b) => resume(b).updated - resume(a).updated)
-  const shelf = (heading, titles) => {
+  const shelf = (heading, titles, ranked = false) => {
     if (!titles.length) return
     const group = make(shelves, 'section')
     make(group, 'h2', heading)
@@ -180,6 +186,10 @@ function browse(name, preferred, actionIndex = 0) {
     const nodes = titles.map((item, index) => {
       const card = button(cards, '', () => play(item))
       decorateCard(card, item)
+      if (ranked) {
+        card.classList.add('ranked')
+        make(card,'strong',String(index+1),'rank')
+      }
       card.onfocus = () => {
         shelves.style.transform = 'translateY(-' + (rowIndex - 2) * 31 + 'vh)'
         cards.style.transform = 'translateX(-' + Math.max(0,index-3) * 23 + 'vw)'
@@ -193,6 +203,7 @@ function browse(name, preferred, actionIndex = 0) {
   shelf(name === 'Home' ? 'Watch now' : name === 'Search' ? 'Results for “' + query + '”' : name, items)
   if (name === 'Home') {
     shelf('Continue watching', ongoing)
+    personalRows(items,shelf)
     shelf('My List', items.filter(item => saved.has(item.id)))
   }
   const featured = items.find(i => i.id === preferred) || ongoing[0] || items[0]
@@ -204,6 +215,7 @@ function closeSheet() {
   if (!modal) return
   const node = modal.returnTo
   modal = null
+  $("#sheet").classList.remove("people")
   $('#finder').hidden = true
   $('aside').hidden = true
   nodeFocus(node)
@@ -212,7 +224,7 @@ function sheet(title, text, choices) {
   stopPreview()
   const box = $('#sheet')
   const returnTo = document.activeElement
-  box.classList.remove('detail')
+  box.className = ''
   box.replaceChildren()
   make(box, 'h2', title)
   make(box, 'p', text)
@@ -232,11 +244,13 @@ $('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Righ
     localStorage.setItem('previews', localStorage.getItem('previews') === 'off' ? 'on' : 'off')
     $('#settings').click()
   }],
+  ['Picture & sound', () => ambienceSettings()],
   ['Connect server', () => AndroidHub.configureStreamOsUrl()],
   ['YouTube updates', () => AndroidHub.youtubeStore()],
   ['Close', () => {}]
 ])
 window.__streamos_dpad = dir => {
+  if (wake()) return true
   cancelSpotlight()
   if (!$('#trailer').hidden) return
   if (modal?.finder) return moveSearch(dir)
@@ -260,8 +274,9 @@ window.__streamos_dpad = dir => {
   if (!modal && y === 2 && dy === -1) return nodeFocus(rows[1][0])
   nodeFocus(next[Math.min(next.length - 1, Math.max(0,x + dx))])
 }
-window.__streamos_activate = () => { cancelSpotlight(); $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
+window.__streamos_activate = () => { if (wake()) return 'handled'; cancelSpotlight(); $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
 window.handleBack = () => {
+  if (wake()) return true
   cancelSpotlight()
   if (!$('#trailer').hidden) stopPreview()
   else if (modal) closeSheet()
@@ -272,16 +287,12 @@ window.handleBack = () => {
   } else AndroidHub.libraryBack()
   return true
 }
-window.updateProgress = (data, lastPlayed) => {
-  progress = data
-  if (catalog.length && !modal && !header.includes(document.activeElement)) browse(section, lastPlayed || active?.id)
-}
 window.addEventListener('DOMContentLoaded', loadLibrary)
 function loadLibrary() {
   fetch('catalog.json').then(res => res.json()).then(data => {
-  catalog = data
-  catalog.forEach(item => images.set(item.id, picture($('#art'), item)))
-  browse('Home')
-  startSpotlight()
-}).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })
+    catalog = data
+    catalog.forEach(item => images.set(item.id, picture($('#art'), item)))
+    browse('Home')
+    startSpotlight()
+  }).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })
 }
