@@ -114,3 +114,13 @@ The shared catalogue is android-tv/app/src/main/assets/library/catalog.json. Kee
 On the Android TV 14 review emulator, all 31 Android unit tests passed in debug and standalone variants. Standalone and unsigned release builds succeeded. The test APK upgraded the previous standalone package, preserving saved items. Verified search, shelf focus, pause, seek, resume, quality menu and live track options.
 
 Single observations, subject to network and emulator load. Morevna showed a first frame in 15.589 seconds on initial playback and 1.308 seconds on cached resume. DW Live showed a first frame in 9.002 seconds before tuning and 3.442 seconds in the final short run. That run showed one 2.801-second rebuffer and 26 dropped frames on the displayed decoder. The film host returned HTTP 429 on an earlier Big Buck Bunny request. The app reports this and avoids immediately retrying. Physical TV, audio sync and sustained playback still need testing.
+
+## Standalone 1.2.20 · 16 December 2026
+
+The library includes three silent 10-second local preview montages. See the bundled CREDITS.txt for source timings and licences. After focus settles for 1.75 seconds the hero can play once. Settings controls automatic previews. Reduced motion disables automatic playback. Preview opens the larger view, OK launches the title and Back closes the preview.
+
+For an episodic entry in android-tv/app/src/main/assets/library/catalog.json use a stable id, a shared nonempty seriesId and positive integer season and episode fields. The next item must be the only matching episode numbered exactly one higher in the same season. Live channels, gaps and duplicate choices do not autoplay. The player queues via Media3, shows Up next in the last 12 seconds and offers Next episode and autoplay control under Down. Add a local preview filename with the optional preview field and document rights for the clip.
+
+Auto starts existing multi-resolution VP9 files at 480p and can step down after a prolonged stall or two rebuffer events. Explicit quality choices remain fixed during slowdowns. HLS keeps its own adaptive selection. This does not modify the external YouTube app.
+
+The 33 Android tests passed under debug and standalone. The Android TV review emulator played local previews and the full-screen preview. An isolated debug-only fixture served two 23-second silent samples with a bandwidth drop. The last run used cached segments, stepped down to 240p and recorded one 5.020-second stall. Playback continued into episode two without another recorded stall. The regular APKs were checked against the four-entry catalogue afterwards. No adjacent real episodes are bundled. Physical TV performance, audio continuity and real provider handovers remain unverified.
