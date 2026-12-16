@@ -1,7 +1,7 @@
 package com.youtubetv.web
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -150,7 +150,7 @@ class PlaybackActivity : Activity() {
         menu("Subtitle style",names.mapIndexed { i,name ->
             name+"   ·   "+values[i][settings.getInt(prefs[i],if (i==1) 0 else 1)]
         }) { i ->
-            menu(names[i],values[i]) { j ->
+            menu(names[i],values[i],settings.getInt(prefs[i],if (i==1) 0 else 1)) { j ->
                 settings.edit().putInt(prefs[i],j).apply()
                 captionStyle()
             }
@@ -202,7 +202,7 @@ class PlaybackActivity : Activity() {
     private fun extraOptions(p: ExoPlayer, actions: LinkedHashMap<String, () -> Unit>) {
         if (!live) actions["Speed   ·   ${speed}×"] = {
             val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
-            menu("Playback speed",speeds.map { "$it×" }) {
+            menu("Playback speed",speeds.map { "$it×" },speeds.indexOf(speed)) {
                 speed = speeds[it]
                 p.setPlaybackSpeed(speed)
             }
@@ -239,7 +239,7 @@ class PlaybackActivity : Activity() {
                 if(it==0) {
                     audio.night=!audio.night
                     settings.edit().putBoolean("night",audio.night).apply()
-                } else menu("Audio delay",offsets.map { "$it ms" }) { i ->
+                } else menu("Audio delay",offsets.map { "$it ms" },offsets.indexOf(audio.offset)) { i ->
                     audio.offset=offsets[i]
                     settings.edit().putInt("audioOffset",audio.offset).apply()
                 }
@@ -345,7 +345,7 @@ class PlaybackActivity : Activity() {
     private var recovering = false
     private var autoPlay = true
     private var seeking = false
-    private var dialog: AlertDialog? = null
+    private var dialog: PlaybackPanel? = null
     private val live get() = item.getBoolean("live")
     private val id get() = item.getString("id")
     private fun now() = SystemClock.elapsedRealtime()
@@ -690,7 +690,7 @@ class PlaybackActivity : Activity() {
         val countdown = PlaybackPolicy.countdown(remaining,p.playbackParameters.speed)
         val next = if (p.hasNextMediaItem() && countdown != null && p.duration > 0) nextTitle() else null
         val skipNow = skipAction(p)
-        val show = !isInPictureInPictureMode && (skipNow != null || next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying)
+        val show = dialog?.isShowing != true && !isInPictureInPictureMode && (skipNow != null || next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying)
         hud.visibility = if (show) View.VISIBLE else View.GONE
         shade.visibility = hud.visibility
         bar.visibility = if (show && !live) View.VISIBLE else View.GONE
@@ -714,7 +714,7 @@ class PlaybackActivity : Activity() {
                 bar.secondaryProgress = (1000 * p.bufferedPosition / duration).toInt()
             }
         }
-        info.visibility = if (details) View.VISIBLE else View.GONE
+        info.visibility = if (details && dialog?.isShowing != true) View.VISIBLE else View.GONE
         if (details) {
             val height = p.videoFormat?.height ?: 0
             val dropped = p.videoDecoderCounters?.droppedBufferCount ?: 0
@@ -773,20 +773,11 @@ class PlaybackActivity : Activity() {
         return true
     }
 
-    private fun menu(title: String, rows: List<String>, select: (Int) -> Unit): AlertDialog {
-        val d = AlertDialog.Builder(this).setTitle(title)
-            .setItems(rows.toTypedArray()) { _, index -> select(index) }.show()
-        d.window?.setBackgroundDrawable(GradientDrawable().apply {
-            setColor(Color.rgb(24, 25, 31))
-            cornerRadius = dp(14).toFloat()
-        })
-        d.listView.selector = GradientDrawable().apply {
-            setColor(Color.rgb(167, 17, 51))
-            cornerRadius = dp(8).toFloat()
-        }
-        d.listView.setPadding(dp(12), dp(6), dp(12), dp(12))
-        dialog = d
-        return d
+    private fun menu(title:String, rows:List<String>, initial:Int=0, select:(Int)->Unit):Dialog {
+        val panel = dialog?.takeIf { it.isShowing } ?: PlaybackPanel(this,item.getString("title"))
+        dialog = panel
+        panel.push(title,rows,initial,select)
+        return panel
     }
 
     private fun options(p: ExoPlayer) {
@@ -803,7 +794,7 @@ class PlaybackActivity : Activity() {
         if (!live) {
             if (variants && !dataSaver) actions["Quality   ·   " + (if (autoQuality) "Auto · " else "") + "${quality}p"] = {
                 val levels = listOf(480, 480, 1080, 240)
-                menu("Video quality", listOf("Auto   Adapt to slow connections", "480p   Balanced", "1080p   HD", "240p   Data saver")) {
+                menu("Video quality", listOf("Auto   Adapt to slow connections", "480p   Balanced", "1080p   HD", "240p   Data saver"),if(autoQuality) 0 else levels.lastIndexOf(quality)) {
                     autoQuality = it == 0
                     settings.edit().putBoolean("adaptiveFiles", autoQuality).putInt("quality", levels[it]).apply()
                     if (quality == levels[it]) return@menu
