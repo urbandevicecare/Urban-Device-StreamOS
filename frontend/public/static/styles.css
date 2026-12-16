@@ -1342,11 +1342,12 @@ input:focus-visible,
 
 .detail-hero {
   position: relative;
-  min-height: 440px;
-  padding-top: 16px;
+  min-height: 420px;
+  padding-top: 24px;
+  padding-bottom: 12px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-end;
 }
 
 .detail-header-bar {
