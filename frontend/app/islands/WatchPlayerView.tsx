@@ -27,7 +27,6 @@ import {
   persistPlaybackProgress,
 } from '../data/watchHistory'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
-import ServerControlMenu from './ServerControlMenu'
 
 export function isTVDevice(): boolean {
   if (isTvEnvironment()) return true
@@ -1180,37 +1179,6 @@ export default function WatchPlayerView({
                 </button>
               </>
             )}
-            {showServerControls && (
-              <ServerControlMenu
-                mirrors={mirrors}
-                mirrorLabels={playerState.mirrorLabels}
-                activeIdx={activeMirrorIdx}
-                serverLocked={serverLocked}
-                isLive={isLive}
-                abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
-                abrLoading={abrLoading}
-                onEnableABR={
-                  playerState.streamUrl &&
-                  playerState.sourceType !== 'iframe' &&
-                  (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
-                    playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
-                    playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
-                    playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
-                    ? () => void handleEnableABR()
-                    : undefined
-                }
-                onSelectMirror={(idx) => selectMirror(idx, false)}
-                onToggleLock={() => {
-                  autoSwitchedFromIdxRef.current = null
-                  setServerLocked((prev) => {
-                    const next = !prev
-                    setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
-                    return next
-                  })
-                }}
-                onReloadCurrent={reloadCurrentMirror}
-              />
-            )}
             {!isLive && mediaItem?.id && (
               <button
                 type="button"
@@ -1284,6 +1252,27 @@ export default function WatchPlayerView({
               activeMirrorIdx={activeMirrorIdx}
               hideServerChips={!showServerControls}
               onSelectMirror={(idx) => selectMirror(idx, false)}
+              onToggleLock={() => {
+                autoSwitchedFromIdxRef.current = null
+                setServerLocked((prev) => {
+                  const next = !prev
+                  setMirrorSwitchNote(showServerControls && next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
+                  return next
+                })
+              }}
+              onReloadCurrent={reloadCurrentMirror}
+              abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
+              abrLoading={abrLoading}
+              onEnableABR={
+                playerState.streamUrl &&
+                playerState.sourceType !== 'iframe' &&
+                (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
+                  playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
+                  playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
+                  playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
+                  ? () => void handleEnableABR()
+                  : undefined
+              }
               skipIntervals={skipIntervals}
               autoSkipEnabled={autoSkipEnabled}
               onToggleAutoSkip={() => {

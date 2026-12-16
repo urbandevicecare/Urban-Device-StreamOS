@@ -510,7 +510,7 @@ function recoverLostFocus(): boolean {
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const openDialog = document.querySelector('dialog[open]')
   const active = document.activeElement as HTMLElement | null
-  const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .cinema-server-popover') ?? null
+  const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover') ?? null
   const scope: Document | Element = openPlayerMenu ?? openDialog ?? document
   const nodes = collectFocusableNodes(scope)
   if (nodes.length === 0) return false
@@ -587,7 +587,7 @@ export function installTvSpatialNav(): void {
     if (
       document.querySelector('.watch-tv-fullscreen, .player-stage') &&
       !active.closest(
-        '.cinema-topbar, .player-tv-controls-row, .skip-oped-bar, .yt-tv-server-dropup-menu, .cinema-server-popover, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row',
+        '.cinema-topbar, .player-tv-controls-row, .skip-oped-bar, .yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row',
       )
     ) {
       return true

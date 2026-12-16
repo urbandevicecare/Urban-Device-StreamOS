@@ -22,7 +22,6 @@ import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
 import {
-  buildCompactServerChips,
   resolvePlaybackWatchdogTimeouts,
   shouldDeferStallSwitch,
 } from '../data/serverSwitch'
@@ -73,6 +72,11 @@ interface MediaPlayerStageProps {
   activeMirrorIdx?: number
   hideServerChips?: boolean
   onSelectMirror?: (idx: number) => void
+  onToggleLock?: () => void
+  onReloadCurrent?: () => void
+  abrActive?: boolean
+  abrLoading?: boolean
+  onEnableABR?: () => void
   skipIntervals?: SkipIntervalDTO[]
   autoSkipEnabled?: boolean
   onToggleAutoSkip?: () => void
@@ -154,6 +158,11 @@ export default function MediaPlayerStage({
   activeMirrorIdx = 0,
   hideServerChips = false,
   onSelectMirror,
+  onToggleLock,
+  onReloadCurrent,
+  abrActive = false,
+  abrLoading = false,
+  onEnableABR,
   skipIntervals = [],
   autoSkipEnabled = false,
   onToggleAutoSkip,
@@ -183,20 +192,15 @@ export default function MediaPlayerStage({
   const [passthroughMode, setPassthroughMode] = useState<boolean>(false)
   const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
   const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
-  const [serverDropupOpen, setServerDropupOpen] = useState<boolean>(false)
-  const [qualityDropupOpen, setQualityDropupOpen] = useState<boolean>(false)
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
   const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; label: string }>>([])
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
   const [skipShieldActive, setSkipShieldActive] = useState<boolean>(false)
   const abrAttemptedRef = useRef<string>('')
-  const serverDropupRef = useRef<HTMLDivElement | null>(null)
-  const qualityDropupRef = useRef<HTMLDivElement | null>(null)
-  const serverChipRef = useRef<HTMLButtonElement | null>(null)
-  const qualityChipRef = useRef<HTMLButtonElement | null>(null)
-  const serverDropupOpenRef = useRef<boolean>(false)
-  serverDropupOpenRef.current = serverDropupOpen
-  const qualityDropupOpenRef = useRef<boolean>(false)
-  qualityDropupOpenRef.current = qualityDropupOpen
+  const settingsDropupRef = useRef<HTMLDivElement | null>(null)
+  const settingsBtnRef = useRef<HTMLButtonElement | null>(null)
+  const settingsOpenRef = useRef<boolean>(false)
+  settingsOpenRef.current = settingsOpen
   const hlsInstanceRef = useRef<{ currentLevel: number; levels?: Array<{ height?: number; bitrate?: number }> } | null>(null)
   const skipShieldTimerRef = useRef<number | null>(null)
 
@@ -312,8 +316,7 @@ export default function MediaPlayerStage({
   const updateHudVisible = (visible: boolean) => {
     setHudVisible(visible)
     if (!visible) {
-      setServerDropupOpen(false)
-      setQualityDropupOpen(false)
+      setSettingsOpen(false)
     }
     onTvHudVisibilityChange?.(visible)
   }
@@ -328,9 +331,8 @@ export default function MediaPlayerStage({
       hudTimerRef.current = window.setTimeout(() => {
         const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
         const menuBusy =
-          serverDropupOpenRef.current ||
-          qualityDropupOpenRef.current ||
-          Boolean(active?.closest('.yt-tv-server-dropup, .cinema-server-popover'))
+          settingsOpenRef.current ||
+          Boolean(active?.closest('.yt-settings-dropup, .yt-settings-glass-menu, .cinema-server-popover'))
         if (menuBusy) {
           bumpTvHud(true)
           return
@@ -739,6 +741,18 @@ export default function MediaPlayerStage({
       }
     }
   }, [playerData?.streamUrl, playerData?.sourceType, tvMode])
+
+  // Close the glassy settings menu when clicking/tapping outside it
+  useEffect(() => {
+    if (!settingsOpen || typeof document === 'undefined') return
+    const onPointerDown = (e: PointerEvent) => {
+      if (settingsDropupRef.current && !settingsDropupRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false)
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [settingsOpen])
 
   // Expose real transport controls to Android TV KeyHandler media keys (Play/Pause, Rewind, Fast-Forward)
   useEffect(() => {
@@ -1300,7 +1314,7 @@ export default function MediaPlayerStage({
             onFocusCapture={() => bumpTvHud(true)}
             onKeyDown={(e) => {
               bumpTvHud(true)
-              if (e.key === 'ArrowUp' && !serverDropupOpenRef.current && !qualityDropupOpenRef.current) {
+              if (e.key === 'ArrowUp' && !settingsOpenRef.current) {
                 e.preventDefault()
                 e.stopPropagation()
                 tvScrubberRef.current?.focus()
@@ -1376,87 +1390,249 @@ export default function MediaPlayerStage({
 
             {(() => {
               const inTvApp = isTvEnvironment()
-              const compactChips =
-                !hideServerChips && (tvMode || inTvApp || opts.forceServerChips) && mirrors.length > 1 && onSelectMirror
-                  ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
-                  : []
-              const activeChip = compactChips[activeMirrorIdx] ?? compactChips[0] ?? 'S1'
+              const hasServers = mirrors.length > 1 && Boolean(onSelectMirror)
               const hasHlsQuality = hlsLevels.length > 1 && hlsInstanceRef.current !== null
+              const showFullscreenIcon = Boolean(onToggleFullscreen && !inTvApp)
+              const hasSettingsOptions = Boolean(
+                hasServers ||
+                hasHlsQuality ||
+                onToggleLock ||
+                onReloadCurrent ||
+                onEnableABR ||
+                onToggleAutoSkip ||
+                opts.onEnterEmbedUi,
+              )
+              if (!hasSettingsOptions && !showFullscreenIcon) return null
               const activeQualityLabel =
                 selectedHlsLevel === -1
                   ? 'Auto'
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
-              if (!opts.onEnterEmbedUi && compactChips.length === 0 && !hasHlsQuality) return null
               return (
                 <div class="yt-controls-right">
-                  {hasHlsQuality && (
+                  {hasSettingsOptions && (
                     <div
-                      ref={qualityDropupRef}
-                      class="yt-tv-server-dropup"
+                      ref={settingsDropupRef}
+                      class="yt-tv-server-dropup yt-settings-dropup"
                       onKeyDown={(e) => {
                         if (e.key === 'Escape') {
                           e.preventDefault()
                           e.stopPropagation()
-                          setQualityDropupOpen(false)
-                          focusHudControl(qualityChipRef.current)
+                          setSettingsOpen(false)
+                          focusHudControl(settingsBtnRef.current)
                         }
                       }}
                     >
-                      {qualityDropupOpen && (
-                        <div class="yt-tv-server-dropup-menu" role="menu" aria-label="Select stream quality">
-                          <button
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selectedHlsLevel === -1}
-                            class={`yt-tv-server-dropup-item${selectedHlsLevel === -1 ? ' active' : ''}`}
-                            onClick={() => {
-                              if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
-                              setSelectedHlsLevel(-1)
-                              setQualityDropupOpen(false)
-                              flashCustomToast('Quality: Auto')
-                              focusHudControl(qualityChipRef.current)
-                            }}
-                          >
-                            <span>Auto</span>
-                            {selectedHlsLevel === -1 && <span aria-hidden="true">✓</span>}
-                          </button>
-                          {hlsLevels.map((lvl) => (
-                            <button
-                              key={`q-${lvl.index}`}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={selectedHlsLevel === lvl.index}
-                              class={`yt-tv-server-dropup-item${selectedHlsLevel === lvl.index ? ' active' : ''}`}
-                              onClick={() => {
-                                if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
-                                setSelectedHlsLevel(lvl.index)
-                                setQualityDropupOpen(false)
-                                flashCustomToast(`Quality: ${lvl.label}`)
-                                focusHudControl(qualityChipRef.current)
-                              }}
-                            >
-                              <span>{lvl.label}</span>
-                              {selectedHlsLevel === lvl.index && <span aria-hidden="true">✓</span>}
-                            </button>
-                          ))}
+                      {settingsOpen && (
+                        <div class="yt-settings-glass-menu" role="menu" aria-label="Player settings">
+                          <div class="yt-settings-header">
+                            <span>Settings</span>
+                            {(hasServers || onToggleLock) && (
+                              <span class={`yt-settings-status${serverLocked ? ' is-locked' : ''}`}>
+                                {serverLocked
+                                  ? `Pinned${hasServers ? ` S${activeMirrorIdx + 1}` : ''}`
+                                  : hasServers
+                                    ? `Auto · S${activeMirrorIdx + 1}/${mirrors.length}`
+                                    : 'Auto'}
+                              </span>
+                            )}
+                          </div>
+
+                          {hasServers && onSelectMirror && (
+                            <div class="yt-settings-section">
+                              <div class="yt-settings-section-label">Server</div>
+                              <div class="yt-settings-list">
+                                {mirrors.map((_, idx) => {
+                                  const isActive = idx === activeMirrorIdx
+                                  const customLabel = mirrorLabels?.[idx]?.trim()
+                                  const display =
+                                    customLabel && !/^mirror\s*\d+$/i.test(customLabel) && !/^server\s*\d+$/i.test(customLabel)
+                                      ? `Server ${idx + 1} · ${customLabel}`
+                                      : `Server ${idx + 1}`
+                                  return (
+                                    <button
+                                      key={`srv-${idx}`}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={isActive}
+                                      class={`yt-settings-item${isActive ? ' active' : ''}`}
+                                      onClick={() => {
+                                        setSettingsOpen(false)
+                                        focusHudControl(settingsBtnRef.current)
+                                        onSelectMirror(idx)
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-left">
+                                        <span class="yt-settings-dot" aria-hidden="true" />
+                                        <span class="yt-settings-item-label">{display}</span>
+                                      </span>
+                                      {isActive && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          {hasHlsQuality && (
+                            <div class="yt-settings-section">
+                              <div class="yt-settings-section-label">Quality · {activeQualityLabel}</div>
+                              <div class="yt-settings-list">
+                                <button
+                                  type="button"
+                                  role="menuitemradio"
+                                  aria-checked={selectedHlsLevel === -1}
+                                  class={`yt-settings-item${selectedHlsLevel === -1 ? ' active' : ''}`}
+                                  onClick={() => {
+                                    if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
+                                    setSelectedHlsLevel(-1)
+                                    setSettingsOpen(false)
+                                    flashCustomToast('Quality: Auto')
+                                    focusHudControl(settingsBtnRef.current)
+                                  }}
+                                >
+                                  <span class="yt-settings-item-left">
+                                    <span class="yt-settings-dot" aria-hidden="true" />
+                                    <span class="yt-settings-item-label">Auto</span>
+                                  </span>
+                                  {selectedHlsLevel === -1 && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                </button>
+                                {hlsLevels.map((lvl) => (
+                                  <button
+                                    key={`q-${lvl.index}`}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={selectedHlsLevel === lvl.index}
+                                    class={`yt-settings-item${selectedHlsLevel === lvl.index ? ' active' : ''}`}
+                                    onClick={() => {
+                                      if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
+                                      setSelectedHlsLevel(lvl.index)
+                                      setSettingsOpen(false)
+                                      flashCustomToast(`Quality: ${lvl.label}`)
+                                      focusHudControl(settingsBtnRef.current)
+                                    }}
+                                  >
+                                    <span class="yt-settings-item-left">
+                                      <span class="yt-settings-dot" aria-hidden="true" />
+                                      <span class="yt-settings-item-label">{lvl.label}</span>
+                                    </span>
+                                    {selectedHlsLevel === lvl.index && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {(onToggleLock || onEnableABR || onToggleAutoSkip || onReloadCurrent || opts.onEnterEmbedUi) && (
+                            <div class="yt-settings-section yt-settings-actions">
+                              {onToggleLock && (
+                                <button
+                                  type="button"
+                                  role="menuitemcheckbox"
+                                  aria-checked={serverLocked}
+                                  class={`yt-settings-item${serverLocked ? ' active' : ''}`}
+                                  onClick={() => {
+                                    bumpTvHud(true)
+                                    onToggleLock()
+                                  }}
+                                >
+                                  <span class="yt-settings-item-label">
+                                    {serverLocked ? 'Stay on this server' : 'Auto-switch if stalled'}
+                                  </span>
+                                  <span class={`yt-settings-pill${serverLocked ? ' is-on' : ''}`}>
+                                    {serverLocked ? 'Locked' : 'Auto'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {onEnableABR && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  class={`yt-settings-item${abrActive ? ' active' : ''}`}
+                                  disabled={abrLoading || abrActive}
+                                  onClick={() => {
+                                    setSettingsOpen(false)
+                                    onEnableABR()
+                                    focusHudControl(settingsBtnRef.current)
+                                  }}
+                                >
+                                  <span class="yt-settings-item-label">
+                                    {abrActive ? 'ABR Adaptive Quality' : abrLoading ? 'Starting ABR…' : 'ABR Auto (360p–1080p)'}
+                                  </span>
+                                  <span class={`yt-settings-pill${abrActive ? ' is-on' : ''}`}>
+                                    {abrActive ? 'ON' : 'Enable'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {onToggleAutoSkip && (
+                                <button
+                                  type="button"
+                                  role="menuitemcheckbox"
+                                  aria-checked={autoSkipEnabled}
+                                  class={`yt-settings-item${autoSkipEnabled ? ' active' : ''}`}
+                                  onClick={() => {
+                                    bumpTvHud(true)
+                                    onToggleAutoSkip()
+                                  }}
+                                >
+                                  <span class="yt-settings-item-label">Auto-Skip Intro / Outro</span>
+                                  <span class={`yt-settings-pill${autoSkipEnabled ? ' is-on' : ''}`}>
+                                    {autoSkipEnabled ? 'ON' : 'OFF'}
+                                  </span>
+                                </button>
+                              )}
+
+                              {onReloadCurrent && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  class="yt-settings-item"
+                                  onClick={() => {
+                                    setSettingsOpen(false)
+                                    focusHudControl(settingsBtnRef.current)
+                                    onReloadCurrent()
+                                  }}
+                                >
+                                  <span class="yt-settings-item-label">Reload current feed</span>
+                                  <span class="yt-settings-pill">↻</span>
+                                </button>
+                              )}
+
+                              {opts.onEnterEmbedUi && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  class="yt-settings-item"
+                                  onClick={() => {
+                                    setSettingsOpen(false)
+                                    opts.onEnterEmbedUi?.()
+                                  }}
+                                >
+                                  <span class="yt-settings-item-label">Embed Player UI</span>
+                                  <span class="yt-settings-pill">↗</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                       <button
-                        ref={qualityChipRef}
+                        ref={settingsBtnRef}
                         type="button"
-                        class={`yt-tv-server-chip${selectedHlsLevel !== -1 ? ' active' : ''}${qualityDropupOpen ? ' is-open' : ''}`}
+                        class={`yt-tv-icon-btn yt-settings-btn${settingsOpen ? ' is-open' : ''}${serverLocked ? ' is-locked' : ''}`}
                         aria-haspopup="menu"
-                        aria-expanded={qualityDropupOpen}
-                        aria-label={`Stream quality: ${activeQualityLabel}`}
+                        aria-expanded={settingsOpen}
+                        aria-label="Player settings"
+                        title="Settings"
                         onClick={() => {
-                          setServerDropupOpen(false)
-                          setQualityDropupOpen((prev) => {
+                          setSettingsOpen((prev) => {
                             const next = !prev
                             bumpTvHud(true)
                             if (next && typeof window !== 'undefined') {
                               window.requestAnimationFrame(() => {
-                                const target = qualityDropupRef.current?.querySelector<HTMLButtonElement>(
-                                  '.yt-tv-server-dropup-item.active, .yt-tv-server-dropup-item',
+                                const target = settingsDropupRef.current?.querySelector<HTMLButtonElement>(
+                                  '.yt-settings-item.active, .yt-settings-item',
                                 )
                                 target?.focus({ preventScroll: true })
                               })
@@ -1465,85 +1641,40 @@ export default function MediaPlayerStage({
                           })
                         }}
                       >
-                        <span>{activeQualityLabel}</span>
-                        <span class="yt-tv-server-caret" aria-hidden="true">
-                          {qualityDropupOpen ? '▾' : '▴'}
-                        </span>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="3" />
+                          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                        </svg>
                       </button>
                     </div>
                   )}
-                  {compactChips.length > 0 && (
-                    <div
-                      ref={serverDropupRef}
-                      class="yt-tv-server-dropup"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape') {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setServerDropupOpen(false)
-                          focusHudControl(serverChipRef.current)
-                        }
-                      }}
-                    >
-                      {serverDropupOpen && (
-                        <div class="yt-tv-server-dropup-menu" role="menu" aria-label="Select stream server">
-                          {compactChips.map((chip, idx) => (
-                            <button
-                              key={`${chip}-${idx}`}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={idx === activeMirrorIdx}
-                              class={`yt-tv-server-dropup-item${idx === activeMirrorIdx ? ' active' : ''}`}
-                              onClick={() => {
-                                setServerDropupOpen(false)
-                                focusHudControl(serverChipRef.current)
-                                onSelectMirror?.(idx)
-                              }}
-                            >
-                              <span>{chip}</span>
-                              {idx === activeMirrorIdx && <span aria-hidden="true">✓</span>}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                      <button
-                        ref={serverChipRef}
-                        type="button"
-                        class={`yt-tv-server-chip active${serverDropupOpen ? ' is-open' : ''}`}
-                        aria-haspopup="menu"
-                        aria-expanded={serverDropupOpen}
-                        aria-label={`Stream server: ${activeChip}`}
-                        onClick={() => {
-                          setQualityDropupOpen(false)
-                          setServerDropupOpen((prev) => {
-                            const next = !prev
-                            bumpTvHud(true)
-                            if (next && typeof window !== 'undefined') {
-                              window.requestAnimationFrame(() => {
-                                const target = serverDropupRef.current?.querySelector<HTMLButtonElement>(
-                                  '.yt-tv-server-dropup-item.active, .yt-tv-server-dropup-item',
-                                )
-                                target?.focus({ preventScroll: true })
-                              })
-                            }
-                            return next
-                          })
-                        }}
-                      >
-                        <span>{activeChip}</span>
-                        <span class="yt-tv-server-caret" aria-hidden="true">
-                          {serverDropupOpen ? '▾' : '▴'}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                  {opts.onEnterEmbedUi && (
+                  {showFullscreenIcon && onToggleFullscreen && (
                     <button
                       type="button"
-                      class="yt-tv-pill-btn"
-                      onClick={opts.onEnterEmbedUi}
+                      class="yt-tv-icon-btn yt-fullscreen-btn"
+                      aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                      title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                      onClick={() => {
+                        setSettingsOpen(false)
+                        bumpTvHud(true)
+                        onToggleFullscreen()
+                      }}
                     >
-                      Embed UI
+                      {isFullscreen ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                          <polyline points="20 10 14 10 14 4" />
+                          <line x1="21" y1="3" x2="14" y2="10" />
+                          <polyline points="4 14 10 14 10 20" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                          <polyline points="14 3 21 3 21 10" />
+                          <line x1="14" y1="10" x2="21" y2="3" />
+                          <polyline points="10 21 3 21 3 14" />
+                          <line x1="10" y1="14" x2="3" y2="21" />
+                        </svg>
+                      )}
                     </button>
                   )}
                 </div>

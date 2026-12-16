@@ -132,5 +132,14 @@ describe('serverSwitch auto-switch vs lock balance', () => {
       false,
       'MediaPlayerStage.tsx must not render duplicate top info overlay',
     )
+    assert.ok(stageSrc.includes('yt-settings-glass-menu'), 'MediaPlayerStage.tsx must render glassy settings menu')
+    assert.ok(stageSrc.includes('yt-settings-btn'), 'MediaPlayerStage.tsx must render gear settings icon button')
+    assert.ok(stageSrc.includes('yt-fullscreen-btn'), 'MediaPlayerStage.tsx must render fullscreen icon button')
+
+    for (const islandName of ['DetailApp.tsx', 'WatchPlayerView.tsx']) {
+      const src = fs.readFileSync(path.resolve(testDir, `../islands/${islandName}`), 'utf8')
+      assert.ok(src.includes('onToggleLock='), `${islandName} must pass onToggleLock to MediaPlayerStage`)
+      assert.ok(src.includes('onReloadCurrent='), `${islandName} must pass onReloadCurrent to MediaPlayerStage`)
+    }
   })
 })
