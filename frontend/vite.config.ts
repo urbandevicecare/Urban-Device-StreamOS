@@ -7,15 +7,16 @@ export default defineConfig(({ mode }) => {
   if (mode === 'client') {
     return {
       build: {
+        manifest: true,
         rollupOptions: {
           input: ['/app/client.ts'],
           output: {
-            entryFileNames: 'static/client.js',
+            entryFileNames: 'static/assets/client-[hash].js',
             chunkFileNames: 'static/assets/[name]-[hash].js',
             assetFileNames: 'static/assets/[name]-[hash][extname]',
           },
         },
-        emptyOutDir: false,
+        emptyOutDir: true,
       },
     }
   }

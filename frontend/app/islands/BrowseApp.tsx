@@ -243,7 +243,7 @@ export default function BrowseApp({
   const isLoggedIn = Boolean(currentUser)
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
-  const [clock, setClock] = useState('8:14 PM')
+  const [clock, setClock] = useState('')
   const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
   const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
   const [searchLimit, setSearchLimit] = useState<number>(30)
@@ -2170,16 +2170,21 @@ export default function BrowseApp({
 
           <div class="nav-pills" role="tablist">
             {navTabs.map(([key, label]) => (
-              <button
+              <a
                 key={key}
-                type="button"
+                href={NAV_PATHS[key]}
                 class={`nav-pill${nav === key ? ' active' : ''}`}
                 role="tab"
                 aria-selected={nav === key}
-                onClick={() => switchNav(key)}
+                onClick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                    e.preventDefault()
+                    switchNav(key)
+                  }
+                }}
               >
                 {label}
-              </button>
+              </a>
             ))}
             {inAndroidHub && (
               <button
@@ -2198,10 +2203,15 @@ export default function BrowseApp({
         </nav>
 
         <div class="status-right">
-          <button
-            type="button"
+          <a
+            href={NAV_PATHS.account}
             class={`nav-pill account-nav-pill${nav === 'account' ? ' active' : ''}`}
-            onClick={() => switchNav('account')}
+            onClick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault()
+                switchNav('account')
+              }
+            }}
           >
             {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
             {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
@@ -2210,8 +2220,8 @@ export default function BrowseApp({
                 {providerAlerts.length}
               </span>
             )}
-          </button>
-          <span>{clock}</span>
+          </a>
+          {clock && <span>{clock}</span>}
         </div>
       </header>
       )}

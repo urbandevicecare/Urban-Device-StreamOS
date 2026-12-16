@@ -2,10 +2,29 @@ import { jsxRenderer } from 'hono/jsx-renderer'
 import { Script } from 'honox/server'
 import { isTvUserAgent } from '../data/tvEnv'
 
+function resolveBuildCssHref(): string {
+  if (!import.meta.env.PROD) return '/static/styles.css'
+  try {
+    const manifests = import.meta.glob('/dist/.vite/manifest.json', { eager: true }) as Record<
+      string,
+      { default?: Record<string, { file?: string }> }
+    >
+    for (const mod of Object.values(manifests)) {
+      const clientFile = mod?.default?.['app/client.ts']?.file
+      const m = clientFile?.match(/client-([a-zA-Z0-9_-]+)\.js/)
+      if (m?.[1]) return `/static/styles.css?v=${m[1]}`
+    }
+  } catch {
+    // fallback to default unversioned path
+  }
+  return '/static/styles.css'
+}
+
 export default jsxRenderer(({ children, title }, c) => {
   const ua = c.req.header('user-agent') ?? ''
   const tvQuery = c.req.query('tv')
   const isServerTv = tvQuery === '1' || (tvQuery !== '0' && isTvUserAgent(ua))
+  const cssHref = resolveBuildCssHref()
 
   return (
     <html lang="en" class={isServerTv ? 'tv-mode' : undefined}>
@@ -23,12 +42,8 @@ export default jsxRenderer(({ children, title }, c) => {
               "(function(){try{var p=new URLSearchParams(window.location.search||'').get('tv');if(p==='0'){document.documentElement.classList.remove('tv-mode');return;}var ua=(navigator.userAgent||'').toLowerCase();if(p==='1'||window.AndroidHub||/streamostv|android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player/.test(ua)){document.documentElement.classList.add('tv-mode');}}catch(e){}})();",
           }}
         />
-        <link rel="stylesheet" href="/static/styles.css" />
-        {import.meta.env.PROD ? (
-          <script type="module" src="/static/client.js" async />
-        ) : (
-          <Script src="/app/client.ts" async />
-        )}
+        <link rel="stylesheet" href={cssHref} />
+        <Script src="/app/client.ts" async />
       </head>
       <body>
         <div class="ambient-backdrop" id="ambientBackdrop" aria-hidden="true" />

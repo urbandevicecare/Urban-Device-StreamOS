@@ -111,7 +111,7 @@ export default function DetailApp({
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(Boolean(initialUser))
   const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
-  const [clock, setClock] = useState<string>('8:14 PM')
+  const [clock, setClock] = useState<string>('')
   const [detailSearchOpen, setDetailSearchOpen] = useState<boolean>(false)
   const [detailSearchQuery, setDetailSearchQuery] = useState<string>('')
   const detailSearchInputRef = useRef<HTMLInputElement | null>(null)
@@ -1070,7 +1070,7 @@ export default function DetailApp({
               {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
               {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
             </a>
-            <span>{clock}</span>
+            {clock && <span>{clock}</span>}
           </div>
         </header>
       )}

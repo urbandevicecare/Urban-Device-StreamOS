@@ -4,6 +4,16 @@ import { isAllowedAnimeHeavenVideoUrl, parseAnimeHeavenGateStreams } from './dat
 
 const app = createApp()
 
+// Ensure SSR HTML pages always fetch fresh state per user session instead of stale cached snapshots.
+app.use('*', async (c, next) => {
+  await next()
+  const ct = (c.res.headers.get('content-type') ?? '').toLowerCase()
+  if (ct.includes('text/html')) {
+    c.res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate')
+    c.res.headers.set('Vary', 'Cookie')
+  }
+})
+
 const STREAM_PROXY_HEADERS = [
   'content-type',
   'content-length',
@@ -240,6 +250,9 @@ app.all('/api/v1/*', async (c) => {
     const outHeaders = new Headers()
     const contentType = upstream.headers.get('content-type')
     if (contentType) outHeaders.set('content-type', contentType)
+    const cacheControl = upstream.headers.get('cache-control')
+    outHeaders.set('cache-control', cacheControl || 'no-store, no-cache, must-revalidate')
+    outHeaders.set('vary', 'Cookie')
 
     // Preserve multiple Set-Cookie headers cleanly across Cloudflare Workers / Fetch
     const getSetCookie = (upstream.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie
