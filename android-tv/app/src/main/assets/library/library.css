@@ -60,3 +60,34 @@ aside { position:fixed; inset:0; background:#000a; z-index:5 }
   .card:focus { transition:transform .16s cubic-bezier(.16,.8,.3,1) }
 }
 @media (prefers-reduced-motion:reduce) { #art video, #meter { transition:none } }
+
+/* Keep the title and remote actions readable against bright moving footage. */
+#art:after { background:linear-gradient(90deg,#090a0e 22%,#090a0ed9 34%,#090a0e66 50%,transparent 76%),linear-gradient(#090a0ee6,transparent 31%,transparent 54%,#090a0e 99%) }
+#meta { display:flex; align-items:center; gap:1.2vw }
+#duration { font-size:1.17vw; font-weight:bold; color:#e1e1e5 }
+#duration:not(:empty) { padding-left:1.1vw; border-left:1px solid #ffffff80 }
+main { top:18vh }
+h1 { margin:1.35vh 0; letter-spacing:-.045em }
+#summary { letter-spacing:.005em; max-width:38vw }
+#actions button, nav button { display:inline-flex; align-items:center; gap:.55vw }
+#actions button { padding:1vw 1.36vw; border-radius:.65vw; font-size:1.32vw }
+#actions button:first-child { padding-inline:1.85vw }
+#actions button[aria-pressed=true]:not(:focus) svg { color:#ff6378 }
+svg { width:1.45vw; height:1.45vw; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round }
+nav svg { width:1.25vw; height:1.25vw }
+#watchProgress { margin-top:2.3vh; background:#ffffff38; height:.32vw; border-radius:1vw; width:20vw; overflow:hidden }
+#watchProgress span { display:block; height:100%; background:#ff244e }
+.card em { display:flex; position:absolute; right:.65vw; top:.65vw; border-radius:50%; padding:.35vw; background:#13151cdc; color:white }
+.card em svg { width:1.12vw; height:1.12vw }
+.card small { border:1px solid #ffffff24; padding:.32vw .58vw }
+.card label { font-size:1.46vw }
+.card:focus { box-shadow:0 .6vw 2.3vw #000a }
+#sheet.detail { width:63vw; overflow:hidden; padding:4vw 3vw; background:#101116; isolation:isolate }
+.backdrop,.backdrop:after,.backdrop img { position:absolute; inset:0 }
+.backdrop { z-index:-1 }
+.backdrop img { object-fit:cover; margin-left:23%; width:77%; height:100% }
+.backdrop:after { content:""; background:linear-gradient(90deg,#101116 24%,#101116ba 53%,transparent 97%),linear-gradient(transparent 10%,#101116f5 96%) }
+#sheet.detail small { font-size:1.06vw; letter-spacing:.12em; text-transform:uppercase; font-weight:bold }
+#sheet.detail h2 { font-size:3.5vw; margin:1.2vw 0 }
+#sheet.detail p { width:32vw; font-size:1.32vw; margin-bottom:2vw }
+#sheet.detail button { font-size:1.23vw; padding-inline:1.4vw }

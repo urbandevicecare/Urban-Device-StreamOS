@@ -11,12 +11,31 @@ const button = (parent, title, click) => {
   node.onclick = click
   return node
 }
+const paths = {
+  play: 'M6 4l14 8-14 8Z',
+  add: 'M12 4v16M4 12h16',
+  saved: 'M4 12l5 5L20 6',
+  preview: 'M2 5h20v14H2ZM10 9l5 3-5 3Z',
+  details: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20M12 11v5M12 7.5v.5',
+  search: 'M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14M15 15l6 6'
+}
+function withIcon(node, name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg')
+  const path = document.createElementNS(svg.namespaceURI,'path')
+  svg.setAttribute('viewBox','0 0 24 24')
+  svg.setAttribute('aria-hidden','true')
+  path.setAttribute('d', paths[name])
+  if (name === 'play') path.setAttribute('fill','currentColor')
+  svg.append(path)
+  node.prepend(svg)
+}
 const saved = new Set(JSON.parse(localStorage.getItem('watchlist') || '[]'))
 const tabs = ['Search', 'Home', 'Live TV', 'Movies', 'Series', 'Anime', 'My List']
 const header = tabs.map(name => button($('nav'), name, () => {
   if (name === 'Search') search()
   else browse(name)
 }))
+withIcon(header[0], 'search')
 header.push($('#youtube'), $('#settings'))
 let catalog = [], progress = {}, rows = [], active, section = 'Home', query = ''
 let modal = null
@@ -93,8 +112,18 @@ function picture(parent, item) {
   return image
 }
 function feature(item) {
+  if (active !== item && !reduced.matches && $('main').animate) {
+    $('main').animate([{opacity:.55, transform:'translateY(6px)'},{opacity:1, transform:'none'}],
+      {duration:210, easing:'ease-out'})
+  }
   active = item
   schedulePreview(item)
+  const watched = item && resume(item)
+  const seconds = item?.durationSeconds
+  const duration = seconds ? Math.floor(seconds/60) + 'm ' + (seconds % 60) + 's' : ''
+  $('#duration').textContent = watched ? minutes(item) + ' min left' : duration
+  $('#watchProgress').hidden = !watched
+  if (watched) $('#watchProgress span').style.width = 100 * watched.position / watched.duration + '%'
   images.forEach((img, id) => img.classList.toggle('selected', id === item?.id))
   $('#actions').replaceChildren()
   $('#category').textContent = item ? item.category : section
@@ -106,20 +135,30 @@ function feature(item) {
       () => section === 'Search' ? search() : browse('Home'))
     return
   }
-  button($('#actions'), item.live ? '▶  Watch live' : resume(item) ? '▶  Resume' : '▶  Play', () => play(item))
-  button($('#actions'), saved.has(item.id) ? '✓  My List' : '＋  My List', () => {
+  button($('#actions'), item.live ? 'Watch live' : resume(item) ? 'Resume' : 'Play', () => play(item))
+  button($('#actions'), 'My List', () => {
     if (saved.has(item.id)) saved.delete(item.id)
     else saved.add(item.id)
     localStorage.setItem('watchlist', JSON.stringify([...saved]))
     browse(section, item.id, 1)
   })
-  if (item.preview) button($('#actions'), '▷  Preview', () => preview(item, true))
-  button($('#actions'), 'ⓘ  Details', () => {
+  if (item.preview) button($('#actions'), 'Preview', () => preview(item, true))
+  button($('#actions'), 'Details', () => {
     const choices = [[resume(item) ? 'Resume' : 'Play', () => play(item)]]
     if (resume(item)) choices.push(['Start over', () => play(item, true)])
+    if (item.preview) choices.push(['Preview', () => preview(item, true)])
     choices.push(['Close', () => {}])
-    sheet(item.title, [item.category, item.summary, item.credit].join('\n\n'), choices)
+    sheet(item.title, [item.summary, item.credit].join('\n\n'), choices)
+    const box = $('#sheet')
+    box.classList.add('detail')
+    const backdrop = make(box, 'div', '', 'backdrop')
+    picture(backdrop, item)
+    const meta = make(box, 'small', [item.category, duration].filter(Boolean).join('   •   '))
+    box.prepend(backdrop,meta)
   })
+  const icons = ['play', saved.has(item.id) ? 'saved' : 'add', ...(item.preview ? ['preview'] : []), 'details']
+  Array.from($('#actions').children).forEach((node,i) => withIcon(node,icons[i]))
+  $('#actions').children[1].setAttribute('aria-pressed', String(saved.has(item.id)))
 }
 function browse(name, preferred, actionIndex = 0) {
   section = name
@@ -151,6 +190,7 @@ function browse(name, preferred, actionIndex = 0) {
       picture(card, item)
       make(card, 'label', item.title)
       make(card, 'small', item.live ? '● LIVE' : resume(item) ? minutes(item) + ' min left' : item.section)
+      if (saved.has(item.id)) withIcon(make(card, 'em'), 'saved')
       if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
       card.onfocus = () => {
         shelves.style.transform = 'translateY(-' + (rowIndex - 2) * 31 + 'vh)'
@@ -183,6 +223,7 @@ function sheet(title, text, choices, keyboard = false) {
   stopPreview()
   const box = $('#sheet')
   const returnTo = document.activeElement
+  box.classList.remove('detail')
   box.replaceChildren()
   make(box, 'h2', title)
   const description = make(box, 'p', text)
@@ -199,7 +240,15 @@ function sheet(title, text, choices, keyboard = false) {
   }
   const controls = choices.map(([name, fn]) => button(box, name, () => { closeSheet(); fn() }))
   if (keyboard) grid[grid.length - 1].push(...controls)
-  else grid.push(controls)
+  else {
+    const byLine = new Map()
+    $('aside').hidden = false
+    for (const control of controls) {
+      if (!byLine.has(control.offsetTop)) byLine.set(control.offsetTop, [])
+      byLine.get(control.offsetTop).push(control)
+    }
+    grid.push(...byLine.values())
+  }
   modal = { rows:grid, returnTo, keyboard }
   $('aside').hidden = false
   nodeFocus(grid[0][0])

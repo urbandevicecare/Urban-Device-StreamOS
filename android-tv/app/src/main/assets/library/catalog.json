@@ -9,7 +9,8 @@
     "art": "Big.jpg",
     "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm",
     "live": false,
-    "preview": "Big.mp4"
+    "preview": "Big.mp4",
+    "durationSeconds": 635
   },
   {
     "id": "llamigos",
@@ -24,7 +25,8 @@
     "preview": "series.mp4",
     "seriesId": "caminandes",
     "season": 1,
-    "episode": 3
+    "episode": 3,
+    "durationSeconds": 150
   },
   {
     "id": "morevna",
@@ -39,7 +41,8 @@
     "preview": "Morevna.mp4",
     "seriesId": "morevna",
     "season": 1,
-    "episode": 3
+    "episode": 3,
+    "durationSeconds": 618
   },
   {
     "id": "dw",
