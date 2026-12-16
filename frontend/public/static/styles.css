@@ -1737,6 +1737,98 @@ input:focus-visible,
   width: clamp(300px, 23vw, 390px);
 }
 
+/* Netflix-inspired Expanding Card (reveals description & meta inline smoothly on hover/focus) */
+.row-track .poster-card.netflix-expand-card {
+  flex: 0 0 clamp(250px, 19.5vw, 315px);
+  width: auto;
+  transition: flex-basis 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .row-track .poster-card.netflix-expand-card:hover,
+  .row-track .poster-card.netflix-expand-card:focus-visible {
+    flex-basis: clamp(355px, 28vw, 440px);
+    z-index: 15;
+    transform: translateY(-6px);
+  }
+}
+
+.netflix-expand-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(9, 10, 13, 0.08) 12%, rgba(9, 10, 13, 0.72) 56%, rgba(9, 10, 13, 0.96) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 14px 16px;
+  gap: 6px;
+}
+
+.netflix-expand-title {
+  font-size: 16px;
+  font-weight: 750;
+  color: #ffffff;
+  line-height: 1.18;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.netflix-expand-sub {
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.7);
+  margin-top: 2px;
+}
+
+.netflix-expand-details {
+  max-height: 0;
+  opacity: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: max-height 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.24s ease;
+}
+
+.netflix-expand-card:hover .netflix-expand-details,
+.netflix-expand-card:focus-visible .netflix-expand-details {
+  max-height: 140px;
+  opacity: 1;
+}
+
+.netflix-expand-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nf-mini-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.nf-mini-pill.play {
+  background: #ffffff;
+  color: #090a0d;
+}
+
+.netflix-expand-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.84);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .row-track .sport-card {
   flex: 0 0 clamp(290px, 23vw, 390px);
 }

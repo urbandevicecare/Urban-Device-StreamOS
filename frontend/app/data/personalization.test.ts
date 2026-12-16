@@ -5,6 +5,9 @@ import {
   balanceAnimeProviders,
   computeTasteProfile,
   emptyWatchPrefs,
+  orderGenreBucketsByPreference,
+  rankAdaptiveForYouTitles,
+  rankLatestAndPopular,
   rankSimilarDetailTitles,
   rankTitlesByTaste,
   recordTitleWatch,
@@ -191,4 +194,56 @@ test('rankSimilarDetailTitles prioritizes matching genres, format, and learned t
     signalStrength: 8,
   })
   assert.equal(ranked[0].id, 'ser_match')
+})
+
+test('rankLatestAndPopular, rankAdaptiveForYouTitles, and orderGenreBucketsByPreference blend freshness with watchlist/likes', () => {
+  const freshComedy: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('mov_comedy_new', 'tmdb', 130, ['latest_release', 'popular_today']),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Comedy'],
+    year: 2026,
+  }
+  const freshSciFi: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('mov_scifi_new', 'tmdb', 128, ['latest_release', 'popular_today']),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Sci-Fi', 'Thriller'],
+    year: 2026,
+  }
+  const staleSciFi: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('mov_scifi_old', 'tmdb', 40),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Sci-Fi'],
+    year: 2012,
+  }
+  const likedSample: ReturnType<typeof makeAnimeTitle> = {
+    ...makeAnimeTitle('liked_scifi', 'tmdb', 100),
+    format: 'movie',
+    origin: 'real',
+    genres: ['Sci-Fi'],
+  }
+
+  const profile = computeTasteProfile([likedSample], emptyWatchPrefs(), [], ['liked_scifi'], ['liked_scifi'])
+  assert.equal(profile.topGenres[0], 'Sci-Fi')
+
+  const latestRanked = rankLatestAndPopular([staleSciFi, freshSciFi, freshComedy], profile, 2026)
+  assert.equal(latestRanked[0].id, 'mov_comedy_new')
+  assert.equal(latestRanked[2].id, 'mov_scifi_old')
+
+  const adapted = rankAdaptiveForYouTitles([freshComedy, staleSciFi, freshSciFi], { ...profile, signalStrength: 8 }, new Set(['liked_scifi']), 2026)
+  assert.equal(adapted[0].id, 'mov_scifi_new')
+  // Fresh/popular films must still beat low-scoring old library items even with genre overlap
+  assert.ok(adapted.findIndex((x) => x.id === 'mov_comedy_new') < adapted.findIndex((x) => x.id === 'mov_scifi_old'))
+
+  const buckets = orderGenreBucketsByPreference(
+    [
+      { label: 'Comedy & Family', keywords: ['comedy'] },
+      { label: 'Sci-Fi & Thriller', keywords: ['sci-fi', 'thriller'] },
+      { label: 'Action & Adventure', keywords: ['action'] },
+    ],
+    profile,
+  )
+  assert.equal(buckets[0].label, 'Sci-Fi & Thriller')
 })

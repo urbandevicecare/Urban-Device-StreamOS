@@ -80,6 +80,7 @@ import {
 } from '../data/watchHistory'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
 import WatchPlayerView from './WatchPlayerView'
+import { ScrollableRow } from './views/ScrollableRow'
 import AccountView from './views/AccountView'
 import AnimeView from './views/AnimeView'
 import LiveTvView, { type PlayerLaunchPayload } from './views/LiveTvView'
@@ -136,42 +137,6 @@ function setAmbient(color: string) {
     if (isTvEnvironment()) return
     document.documentElement.style.setProperty('--ambient-color', color || DEFAULT_AMBIENT)
   }
-}
-
-function ScrollableRow({ children, label }: { children: Child; label: string }) {
-  const trackRef = useRef<HTMLDivElement | null>(null)
-
-  const scrollByDir = (dir: -1 | 1) => {
-    const el = trackRef.current
-    if (!el) return
-    const behavior = tvScrollBehavior()
-    const step = Math.max(320, el.clientWidth * 0.78)
-    if (dir === 1 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 8) {
-      el.scrollTo({ left: 0, behavior })
-    } else if (dir === -1 && el.scrollLeft <= 8) {
-      el.scrollTo({ left: el.scrollWidth, behavior })
-    } else {
-      el.scrollBy({ left: dir * step, behavior })
-    }
-  }
-
-  return (
-    <div class="row-carousel">
-      <button type="button" tabIndex={-1} class="row-arrow prev" aria-label={`Scroll ${label} left`} onClick={() => scrollByDir(-1)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m15 18-6-6 6-6" />
-        </svg>
-      </button>
-      <div ref={trackRef} class="row-track">
-        {children}
-      </div>
-      <button type="button" tabIndex={-1} class="row-arrow next" aria-label={`Scroll ${label} right`} onClick={() => scrollByDir(1)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-          <path d="m9 18 6-6-6-6" />
-        </svg>
-      </button>
-    </div>
-  )
 }
 
 export default function BrowseApp({
@@ -1758,8 +1723,17 @@ export default function BrowseApp({
 
   const renderPosterCard = (
     item: TitleItem,
-    opts: { frameClass: string; showHeart?: boolean; isSpotlight?: boolean; showSeriesOverlay?: boolean; onHighlight?: () => void },
+    opts: {
+      frameClass: string
+      cardStyle?: 'normal' | 'netflix-expand' | 'wide'
+      showHeart?: boolean
+      isSpotlight?: boolean
+      showSeriesOverlay?: boolean
+      onHighlight?: () => void
+    },
   ) => {
+    const isNetflixExpand = opts.cardStyle === 'netflix-expand'
+    const isWide = opts.showSeriesOverlay || opts.cardStyle === 'wide'
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
     const cardDesc = resolveItemDesc(item)
     const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
@@ -1767,12 +1741,14 @@ export default function BrowseApp({
     const detailHref = isTraktPreview || (item as ApiMediaItem).provider === 'cinehd'
       ? buildTitleDetailUrl(item as ApiMediaItem)
       : `/title/${item.id}`
+    const artSrc = isNetflixExpand || isWide ? item.backdrop || item.poster : item.poster
+    const frameCls = isNetflixExpand ? 'series-wide-frame' : opts.frameClass
     return (
       <a
         key={item.id}
         href={shouldResolvePrivate ? '#' : detailHref}
         tabIndex={0}
-        class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${opts.showSeriesOverlay ? ' series-wide-card' : ''}`}
+        class={`poster-card interactive-card${opts.isSpotlight ? ' spotlight' : ''}${isWide ? ' series-wide-card' : ''}${isNetflixExpand ? ' netflix-expand-card' : ''}`}
         onClick={
           shouldResolvePrivate
             ? (e) => {
@@ -1793,10 +1769,10 @@ export default function BrowseApp({
         }}
         onBlur={() => setAmbient(DEFAULT_AMBIENT)}
       >
-        <div class={`card-frame ${opts.frameClass}`}>
-          {item.poster && (
+        <div class={`card-frame ${frameCls}`}>
+          {artSrc && (
             <img
-              src={sanitizeImageUrl(item.poster)}
+              src={sanitizeImageUrl(artSrc)}
               alt={item.title}
               loading="lazy"
               decoding="async"
@@ -1818,7 +1794,24 @@ export default function BrowseApp({
             <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>
           ) : null}
 
-          {opts.showSeriesOverlay ? (
+          {isNetflixExpand ? (
+            <div class="netflix-expand-overlay">
+              <div class="netflix-expand-rest">
+                <div class="netflix-expand-title">{item.title}</div>
+                <div class="netflix-expand-sub">
+                  {item.year} • {item.quality} • {(item.genres ?? []).slice(0, 2).join(' • ') || detailText}
+                </div>
+              </div>
+              <div class="netflix-expand-details">
+                <div class="netflix-expand-actions">
+                  <span class="nf-mini-pill play">▶ Watch</span>
+                  <span class="nf-mini-pill">{item.rating || item.year}</span>
+                  <span class="nf-mini-pill">{detailText}</span>
+                </div>
+                {cardDesc && <div class="netflix-expand-desc">{cardDesc}</div>}
+              </div>
+            </div>
+          ) : isWide ? (
             <div class="series-wide-overlay">
               <div class="series-wide-title">{item.title}</div>
               <div class="series-wide-meta">
@@ -3130,9 +3123,11 @@ export default function BrowseApp({
         {nav === 'anime' && !q && (
           <AnimeView
             catalog={catalog}
+            continueWatching={activeCW}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
+            favorites={favorites}
             onToggleMyList={toggleMyList}
             onPlay={openPlayer}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
@@ -3147,6 +3142,10 @@ export default function BrowseApp({
             hasPrivateAccount={hasPrivateVodAccount}
             continueWatching={activeCW}
             profile={tasteProfile}
+            isLoggedIn={isLoggedIn}
+            myList={myList}
+            favorites={favorites}
+            onToggleMyList={toggleMyList}
             onConnectAccount={(item) =>
               item
                 ? void openOrResolveTraktPreview(item, true)
@@ -3165,9 +3164,11 @@ export default function BrowseApp({
             catalog={realReferenceCatalog}
             privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
+            continueWatching={activeCW}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
+            favorites={favorites}
             onToggleMyList={toggleMyList}
             onConnectAccount={(item) =>
               item

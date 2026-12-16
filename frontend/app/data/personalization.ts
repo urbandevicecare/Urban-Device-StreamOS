@@ -423,3 +423,120 @@ export function rankProgramsByTaste(programs: TvGuideProgram[], profile: TastePr
     return bLive + bPref - (aLive + aPref)
   })
 }
+
+/**
+ * Scores a title by release recency and current popularity signals without discarding library classics.
+ */
+export function computeLatestPopularScore(
+  item: ScorableTitle,
+  currentYear = new Date().getUTCFullYear(),
+): number {
+  let score = 0
+  const tags = item.priorityTags ?? []
+  if (tags.includes('popular_today')) score += 42
+  if (tags.includes('latest_release')) score += 36
+  if (tags.includes('new_series')) score += 22
+  if (item.badgeType === 'new') score += 16
+  if (typeof item.trendingScore === 'number' && item.trendingScore > 0) {
+    score += Math.min(60, (item.trendingScore / 152) * 56)
+  }
+  if (item.year >= currentYear) score += 30
+  else if (item.year === currentYear - 1) score += 22
+  else if (item.year >= currentYear - 3) score += 10
+  else if (item.year > 1900) {
+    score -= Math.min(18, 2.2 * Math.log2(Math.max(1, currentYear - item.year)))
+  }
+  return score
+}
+
+/**
+ * Ranks titles strictly by Latest & Popular metrics (newest releases, popular_today, trendingScore),
+ * with adaptive Anime/Donghua provider balancing preserved.
+ */
+export function rankLatestAndPopular<T extends ScorableTitle>(
+  items: readonly T[],
+  profile?: TasteProfile | null,
+  currentYear = new Date().getUTCFullYear(),
+): T[] {
+  const sorted = [...items].sort((a, b) => computeLatestPopularScore(b, currentYear) - computeLatestPopularScore(a, currentYear))
+  return balanceAnimeProviders(sorted, profile?.donghuaAffinity)
+}
+
+/**
+ * Blends Latest & Popular ranking with learned preference signals from watch history, likes/favorites,
+ * and My List additions so "Picked For You" surfaces more preferred genres without burying new releases.
+ */
+export function rankAdaptiveForYouTitles<T extends ScorableTitle>(
+  items: readonly T[],
+  profile: TasteProfile,
+  likedAndListedIds: ReadonlySet<string> = new Set(),
+  currentYear = new Date().getUTCFullYear(),
+): T[] {
+  const weight = computeAdaptiveTasteWeight(profile)
+  const scored = items.map((item) => {
+    const baseFresh = computeLatestPopularScore(item, currentYear)
+    let prefBonus = 0
+    for (let i = 0; i < profile.topGenres.length; i++) {
+      if ((item.genres ?? []).includes(profile.topGenres[i])) {
+        prefBonus += 34 - i * 9
+      }
+    }
+    if (profile.genreWeights) {
+      for (const g of item.genres ?? []) {
+        const w = profile.genreWeights[g] ?? 0
+        if (w > 0 && !profile.topGenres.includes(g)) {
+          prefBonus += Math.min(16, w * 4)
+        }
+      }
+    }
+    if (profile.preferredOrigin && item.origin === profile.preferredOrigin) {
+      prefBonus += 14
+    }
+    // Slight nudge for fresh/unadded discoveries in preferred genres over stale repeats
+    const alreadySaved = likedAndListedIds.has(item.id)
+    const discoveryOffset = alreadySaved ? -6 : 6
+    const total = baseFresh + prefBonus * (0.35 + weight * 0.65) + discoveryOffset
+    return { item, total }
+  })
+  scored.sort((a, b) => b.total - a.total)
+  return balanceAnimeProviders(
+    scored.map((s) => s.item),
+    profile.donghuaAffinity,
+  )
+}
+
+/**
+ * Orders genre containers automatically so genres matching the user's watched, liked, and My List
+ * preferences appear earlier while keeping every curated genre accessible.
+ */
+export function orderGenreBucketsByPreference<T extends { label: string; keywords?: readonly string[] }>(
+  buckets: readonly T[],
+  profile?: TasteProfile | null,
+): T[] {
+  if (!profile || (profile.topGenres.length === 0 && !profile.genreWeights)) {
+    return [...buckets]
+  }
+  const scored = buckets.map((bucket, idx) => {
+    const hay = `${bucket.label} ${(bucket.keywords ?? []).join(' ')}`.toLowerCase()
+    let affinity = 0
+    for (let i = 0; i < profile.topGenres.length; i++) {
+      const gLow = profile.topGenres[i].toLowerCase()
+      if (hay.includes(gLow)) {
+        affinity += 30 - i * 8
+      }
+    }
+    if (profile.genreWeights) {
+      for (const [g, count] of Object.entries(profile.genreWeights)) {
+        if (count > 0 && hay.includes(g.toLowerCase())) {
+          affinity += Math.min(18, count * 3)
+        }
+      }
+    }
+    return { bucket, idx, affinity }
+  })
+  scored.sort((a, b) => {
+    if (b.affinity !== a.affinity) return b.affinity - a.affinity
+    return a.idx - b.idx
+  })
+  return scored.map((s) => s.bucket)
+}

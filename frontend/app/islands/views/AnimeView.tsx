@@ -1,30 +1,53 @@
 import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
-import type { TitleItem } from '../../data/catalog'
-import type { TasteProfile } from '../../data/personalization'
-import { balanceAnimeProviders, rankTitlesByTaste } from '../../data/personalization'
+import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
+import { deduplicateCatalogItems } from '../../data/mediaSeparation'
+import {
+  balanceAnimeProviders,
+  orderGenreBucketsByPreference,
+  rankAdaptiveForYouTitles,
+  rankLatestAndPopular,
+  rankTitlesByTaste,
+  resolveAnimeProviderBucket,
+  type TasteProfile,
+} from '../../data/personalization'
 import { isPlaceholderDescription } from '../../data/playerMeta'
-import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../../data/spotlightCarousel'
+import { buildTitleDetailUrl } from '../../data/freeStreams'
+import {
+  buildRotatingSpotlightPool,
+  getRotationEpoch,
+  isFocusLeavingSpotlight,
+  rotateWindowSlice,
+  useRotatingSpotlight,
+} from '../../data/spotlightCarousel'
 import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
+import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
 
 interface AnimeViewProps {
   catalog: ApiMediaItem[]
+  continueWatching?: ContinueWatchingItem[]
   profile: TasteProfile
   myList: string[]
+  favorites?: string[]
   isLoggedIn?: boolean
   onToggleMyList: (id: string) => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient: (color: string) => void
-  renderCard: (item: TitleItem, opts: { frameClass: string; isSpotlight?: boolean }) => Child
+  renderCard: (
+    item: TitleItem,
+    opts: { frameClass: string; cardStyle?: 'normal' | 'netflix-expand' | 'wide'; isSpotlight?: boolean; showSeriesOverlay?: boolean },
+  ) => Child
 }
 
 export default function AnimeView({
   catalog,
+  continueWatching = [],
   profile,
   myList,
+  favorites = [],
   isLoggedIn = false,
   onToggleMyList,
   onPlay,
@@ -34,22 +57,43 @@ export default function AnimeView({
   const [mood, setMood] = useState<string>('All')
   const [format, setFormat] = useState<'all' | 'series' | 'movie'>('all')
   const [visibleLimit, setVisibleLimit] = useState<number>(30)
-  const [moviesLimit, setMoviesLimit] = useState<number>(18)
 
-  const animeAll = rankTitlesByTaste(
-    catalog.filter((item) => item.origin === 'anime'),
-    profile,
-  )
-  const animeMovies = balanceAnimeProviders(
-    animeAll.filter((i) => i.format === 'movie'),
-    profile.donghuaAffinity,
-  )
+  const animeRaw = deduplicateCatalogItems(catalog.filter((item) => item.origin === 'anime')) as ApiMediaItem[]
+  const animeAll = rankTitlesByTaste(animeRaw, profile)
+  const likedAndListed = new Set<string>([...myList, ...favorites])
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
-  // Rotate across balanced active Popular Today / Latest Release Anime & Donghua series
+
+  const latestPopularPool = rankLatestAndPopular(animeRaw, profile)
+  const latestAnimeRow = rotateWindowSlice(latestPopularPool, epoch, adaptivePinFirst, 3, 28).slice(0, 18)
+
+  const adaptivePool = rankAdaptiveForYouTitles(animeRaw, profile, likedAndListed)
+  const forYouAnimeRow = rotateWindowSlice(adaptivePool, epoch, adaptivePinFirst, 3, 28).slice(0, 18)
+
+  const japaneseAnimeRow = rankLatestAndPopular(
+    animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ah' || !(i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
+    profile,
+  ).slice(0, 18)
+  const donghuaRow = rankLatestAndPopular(
+    animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
+    profile,
+  ).slice(0, 18)
+  const animeMovies = balanceAnimeProviders(
+    rankLatestAndPopular(
+      animeRaw.filter((i) => i.format === 'movie'),
+      profile,
+    ),
+    profile.donghuaAffinity,
+  ).slice(0, 18)
+
+  const animeCw = continueWatching
+    .map((cw) => ({ cw, item: animeAll.find((t) => t.id === cw.id) }))
+    .filter((x): x is { cw: ContinueWatchingItem; item: ApiMediaItem } => Boolean(x.item))
+
+  // Rotate across balanced Popular Today / Latest Release Anime & Donghua
   const animeSpotlightCandidates = balanceAnimeProviders(
-    animeAll.filter(
+    latestPopularPool.filter(
       (i) =>
         i.format === 'series' &&
         (i.priorityTags?.includes('popular_today') || i.priorityTags?.includes('latest_release')),
@@ -76,8 +120,63 @@ export default function AnimeView({
   const spotlightCarousel = useRotatingSpotlight(animePool, 7500)
   const spotlight = spotlightCarousel.activeItem ?? animeAll[0]
 
-  const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
+  const matchGenre = (item: TitleItem, keywords: string[]) => {
+    const hay = `${(item.genres ?? []).join(' ')} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
+    return keywords.some((kw) => hay.includes(kw))
+  }
 
+  const rawGenreBuckets: AdaptiveGenreBucket<ApiMediaItem>[] = [
+    {
+      label: 'Action & Shonen',
+      keywords: ['action', 'adventure', 'martial', 'shonen'],
+      items: rankAdaptiveForYouTitles(
+        animeRaw.filter((i) => matchGenre(i, ['action', 'adventure', 'shonen', 'martial'])),
+        profile,
+        likedAndListed,
+      ).slice(0, 18),
+    },
+    {
+      label: 'Dark Fantasy',
+      keywords: ['dark fantasy', 'fantasy', 'supernatural'],
+      items: rankAdaptiveForYouTitles(
+        animeRaw.filter((i) => matchGenre(i, ['dark fantasy', 'fantasy', 'supernatural', 'demon'])),
+        profile,
+        likedAndListed,
+      ).slice(0, 18),
+    },
+    {
+      label: 'Donghua Cultivation',
+      keywords: ['donghua', 'cultivation', 'wuxia'],
+      items: donghuaRow,
+    },
+    {
+      label: 'Sci-Fi & Thriller',
+      keywords: ['sci-fi', 'mecha', 'thriller', 'cyber'],
+      items: rankAdaptiveForYouTitles(
+        animeRaw.filter((i) => matchGenre(i, ['sci-fi', 'mecha', 'thriller', 'mystery', 'cyber'])),
+        profile,
+        likedAndListed,
+      ).slice(0, 18),
+    },
+    {
+      label: 'Drama & Romance',
+      keywords: ['drama', 'romance', 'slice of life'],
+      items: rankAdaptiveForYouTitles(
+        animeRaw.filter((i) => matchGenre(i, ['drama', 'romance', 'slice of life', 'comedy'])),
+        profile,
+        likedAndListed,
+      ).slice(0, 18),
+    },
+    {
+      label: 'All Anime & Films',
+      keywords: ['anime'],
+      items: animeAll.slice(0, 18),
+    },
+  ].filter((b) => b.items.length > 0)
+
+  const orderedGenreBuckets = orderGenreBucketsByPreference(rawGenreBuckets, profile)
+
+  const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
   const filtered = rotateWindowSlice(
     balanceAnimeProviders(
       animeAll.filter((item) => {
@@ -102,10 +201,11 @@ export default function AnimeView({
 
   return (
     <div class="page-stack">
-      {/* Asymmetric Editorial Spotlight */}
+      {/* Homepage-Style Full-Bleed Rotating Hero */}
       {spotlight && (
         <section
-          class="anime-spotlight-split"
+          class="hero"
+          aria-label="Featured Anime & Donghua"
           aria-roledescription="carousel"
           onMouseEnter={() => {
             onHoverAmbient(spotlight.ambient)
@@ -120,12 +220,20 @@ export default function AnimeView({
             if (isFocusLeavingSpotlight(e)) spotlightCarousel.resume()
           }}
         >
-          <div key={`an-info-${spotlight.id}`} class="anime-split-info spotlight-fade-stage">
+          <div key={`an-art-${spotlight.id}`} class="hero-art spotlight-fade-stage">
+            <img
+              src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)}
+              alt={spotlight.title}
+              decoding="async"
+              fetchPriority="high"
+            />
+          </div>
+          <div key={`an-info-${spotlight.id}`} class="hero-content spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="badge-tag">{spotlightBadge}</span>
               <span class="badge-genre">{(spotlight.genres ?? []).join(' • ').toUpperCase()}</span>
             </div>
-            <h1 class="split-hero-title">{spotlight.title}</h1>
+            <h1 class="hero-title">{spotlight.title}</h1>
             <div class="hero-meta">
               {spotlight.studio} &nbsp;•&nbsp; {spotlight.year} &nbsp;•&nbsp;{' '}
               {spotlight.format === 'series' && spotlightEp > 1 ? `Episode ${spotlightEp} • ` : ''}
@@ -159,24 +267,11 @@ export default function AnimeView({
                   {myList.includes(spotlight.id) ? '✓ IN MY LIST' : '+ MY LIST'}
                 </button>
               )}
-              <a href={`/title/${spotlight.id}`} class="btn-ghost">
+              <a href={buildTitleDetailUrl(spotlight)} class="btn-ghost">
                 Episodes &amp; Info
               </a>
             </div>
           </div>
-          <a
-            key={`an-art-${spotlight.id}`}
-            href={`/title/${spotlight.id}`}
-            tabIndex={0}
-            class="anime-split-art interactive-card spotlight-fade-stage"
-          >
-            <img
-              src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)}
-              alt={spotlight.title}
-              decoding="async"
-              fetchPriority="high"
-            />
-          </a>
           <SpotlightDots
             total={spotlightCarousel.total}
             activeIndex={spotlightCarousel.activeIndex}
@@ -188,16 +283,135 @@ export default function AnimeView({
         </section>
       )}
 
-      {/* Personalized Taste + Popular Today / Latest Release Collection */}
+      {/* Jump Back In */}
+      {animeCw.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <h2 class="section-title">Continue Watching Anime</h2>
+          </div>
+          <ScrollableRow label="Continue Watching Anime">
+            {animeCw.map(({ cw, item }) => (
+              <a
+                key={item.id}
+                href={`/title/${item.id}`}
+                class="cw-card interactive-card"
+                onMouseEnter={() => onHoverAmbient(item.ambient)}
+                onMouseLeave={() => onHoverAmbient('')}
+              >
+                <div class="cw-thumb">
+                  <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
+                  <div class="cw-play-dot">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </svg>
+                  </div>
+                  <div class="cw-progress-track">
+                    <div class="cw-progress-fill" style={`width: ${cw.progress}%`} />
+                  </div>
+                </div>
+                <div class="cw-label">
+                  <span>{cw.label}</span>
+                  <span class="cw-sub">{cw.remaining}</span>
+                </div>
+              </a>
+            ))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 1. Latest Releases & Trending (Netflix Expanding Cards) */}
+      {latestAnimeRow.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">LATEST EPISODES &amp; POPULAR TODAY</div>
+              <h2 class="section-title">Latest &amp; Trending Now</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Latest and Trending Anime">
+            {latestAnimeRow.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' }))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 2. Picked For You (Normal Portrait Cards — auto-adapts to watched/liked/My List while keeping Latest/Popular) */}
+      {forYouAnimeRow.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">
+                {profile.topGenres.length > 0
+                  ? `ADAPTED TO YOUR WATCHLIST & LIKES: ${profile.topGenres.join(' • ').toUpperCase()}`
+                  : 'POPULAR ANIME & TOP RATINGS'}
+              </div>
+              <h2 class="section-title">Recommended For You</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Recommended Anime For You">
+            {forYouAnimeRow.map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 3. Japanese Anime Flagships (Normal Cards) */}
+      {japaneseAnimeRow.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">INTERNATIONAL • JAPANESE SIMULCASTS</div>
+              <h2 class="section-title">Anime Series</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Anime Series">
+            {japaneseAnimeRow.map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 4. Donghua & Cultivation Features (Netflix Expanding Cards) */}
+      {donghuaRow.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">CHINESE ANIMATION &amp; MARTIAL FANTASY</div>
+              <h2 class="section-title">Donghua &amp; Fantasy</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Donghua and Fantasy">
+            {donghuaRow.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' }))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 5. Anime Movies & Films (Tall 2:3 Posters) */}
+      {animeMovies.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">THEATRICAL ANIME &amp; DONGHUA FEATURES</div>
+              <h2 class="section-title">Anime Movies &amp; Films</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Anime Movies and Films">
+            {animeMovies.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* 6. Explore by Genre (Auto-ordered by Watch History, Favorites & My List) */}
+      <AdaptiveGenreCarouselSection
+        title="Explore Anime by Genre"
+        eyebrow={profile.topGenres.length > 0 ? 'AUTO-SORTED BY YOUR PREFERENCES' : 'BROWSE BY MOOD & STYLE'}
+        buckets={orderedGenreBuckets}
+        renderItem={(item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
+      />
+
+      {/* 7. Full Filterable Catalog Grid */}
       <section class="content-section">
         <div class="section-header">
           <div>
-            <div class="eyebrow-tag">
-              {profile.topGenres.length > 0
-                ? `ADAPTED TO YOUR TASTE: ${profile.topGenres.join(' • ').toUpperCase()}`
-                : 'POPULAR TODAY & LATEST RELEASES FIRST'}
-            </div>
-            <h2 class="section-title">Anime &amp; Donghua Collection</h2>
+            <div class="eyebrow-tag">FULL CATALOG • LATEST &amp; POPULAR</div>
+            <h2 class="section-title">Browse All Anime &amp; Donghua</h2>
           </div>
           <div class="tv-filter-controls">
             <FilterSelect
@@ -226,7 +440,7 @@ export default function AnimeView({
         </div>
 
         <div class="poster-grid">
-          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'poster-frame' }))}
+          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
         </div>
         {filtered.length > visibleLimit && (
           <div class="grid-load-more-wrap">
@@ -236,28 +450,6 @@ export default function AnimeView({
           </div>
         )}
       </section>
-
-      {/* Dedicated Anime & Donghua Movies Section */}
-      {animeMovies.length > 0 && (
-        <section class="content-section">
-          <div class="section-header">
-            <div>
-              <div class="eyebrow-tag">THEATRICAL ANIME &amp; DONGHUA FEATURES</div>
-              <h2 class="section-title">Anime Movies &amp; Films</h2>
-            </div>
-          </div>
-          <div class="poster-grid">
-            {animeMovies.slice(0, moviesLimit).map((item) => renderCard(item, { frameClass: 'movie-tall-frame' }))}
-          </div>
-          {animeMovies.length > moviesLimit && (
-            <div class="grid-load-more-wrap">
-              <button type="button" class="btn-secondary" onClick={() => setMoviesLimit((c) => c + 18)}>
-                Load More Anime Films ({animeMovies.length - moviesLimit} remaining)
-              </button>
-            </div>
-          )}
-        </section>
-      )}
     </div>
   )
 }
