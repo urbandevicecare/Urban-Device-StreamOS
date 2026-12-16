@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   buildCompactServerChips,
   buildLiveChannelMirrors,
@@ -106,5 +109,20 @@ describe('serverSwitch auto-switch vs lock balance', () => {
       shouldDeferStallSwitch({ startBufferedEnd: 12.0, currentBufferedEnd: 20.0, graceUsed: true }),
       false,
     )
+  })
+
+  it('keeps stable keys on cinema-theater-wrap children so HUD auto-hide never remounts the player stage', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    for (const islandName of ['DetailApp.tsx', 'WatchPlayerView.tsx']) {
+      const src = fs.readFileSync(path.resolve(testDir, `../islands/${islandName}`), 'utf8')
+      assert.ok(src.includes('key="hover-zone"'), `${islandName} must key hover-zone`)
+      assert.ok(src.includes('key="topbar"'), `${islandName} must key topbar`)
+      assert.ok(src.includes('key="stage"'), `${islandName} must key stage`)
+      assert.equal(
+        src.includes('{!tvHudVisible && !isTvEnvironment() && ('),
+        false,
+        `${islandName} must not conditionally mount hover-zone ahead of cinema-theater-stage`,
+      )
+    }
   })
 })

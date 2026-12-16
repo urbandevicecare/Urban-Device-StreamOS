@@ -3637,6 +3637,11 @@ input:focus-visible,
   height: 28px;
   z-index: 11;
   background: transparent;
+  pointer-events: none;
+}
+
+.cinema-topbar-hover-zone.is-active {
+  pointer-events: auto;
 }
 
 .cinema-icon-btn {

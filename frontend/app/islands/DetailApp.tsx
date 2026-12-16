@@ -1019,14 +1019,14 @@ export default function DetailApp({
         >
           {isPlayingInline && playerState && (
             <div class="cinema-theater-wrap">
-              {!tvHudVisible && !isTvEnvironment() && (
-                <div
-                  class="cinema-topbar-hover-zone"
-                  aria-hidden="true"
-                  onMouseEnter={() => setTvHudVisible(true)}
-                />
-              )}
               <div
+                key="hover-zone"
+                class={`cinema-topbar-hover-zone${!tvHudVisible && !isTvEnvironment() ? ' is-active' : ''}`}
+                aria-hidden="true"
+                onMouseEnter={() => setTvHudVisible(true)}
+              />
+              <div
+                key="topbar"
                 class={`cinema-topbar tv-hud-overlay cinema-topbar-netflix${tvHudVisible ? '' : ' is-hidden'}`}
                 onMouseEnter={() => setTvHudVisible(true)}
                 onMouseMove={() => setTvHudVisible(true)}
@@ -1074,7 +1074,7 @@ export default function DetailApp({
                 </div>
               </div>
 
-              <div class="cinema-theater-stage">
+              <div key="stage" class="cinema-theater-stage">
                 <MediaPlayerStage
                   playerData={enrichedPlayerState}
                   isTV={playerFullscreen || isTvEnvironment()}
