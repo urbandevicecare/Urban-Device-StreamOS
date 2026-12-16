@@ -3,6 +3,7 @@ package iptv
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 )
@@ -41,8 +42,15 @@ var (
 			Description: "NTV Kenya • Live Kenyan breaking news, business & entertainment (Official Free YouTube Live).",
 			Primary: FreeLocalStreamMirror{
 				Label:      "NTV Kenya • YouTube Live",
-				StreamURL:  "https://www.youtube.com/embed/live_stream?channel=UCqBJ47FjJcl61fmSbcadAVg&autoplay=1&rel=0",
+				StreamURL:  "https://www.youtube.com/embed/7e7oWCy-U8U?autoplay=1&rel=0",
 				SourceType: "iframe",
+			},
+			Backups: []FreeLocalStreamMirror{
+				{
+					Label:      "NTV Kenya • Channel Live",
+					StreamURL:  "https://www.youtube.com/embed/live_stream?channel=UCqBJ47FjJcl61fmSbcadAVg&autoplay=1&rel=0",
+					SourceType: "iframe",
+				},
 			},
 		},
 		{
@@ -228,25 +236,58 @@ func RefreshFreeLocalStreamsFromWild(ctx context.Context, client *http.Client) {
 			}
 		}
 	}
-	if len(discovered) == 0 {
-		return
+	if len(discovered) > 0 {
+		freeLocalMu.Lock()
+		for i := range freeLocalSources {
+			src := &freeLocalSources[i]
+			hit, ok := discovered[src.Canonical]
+			if !ok {
+				continue
+			}
+			if hit.logo != "" && src.LogoURL == "" {
+				src.LogoURL = hit.logo
+			}
+			if strings.HasSuffix(strings.ToLower(hit.url), ".m3u8") && src.Primary.SourceType == "hls" {
+				src.Primary.StreamURL = hit.url
+			}
+		}
+		freeLocalMu.Unlock()
 	}
 
-	freeLocalMu.Lock()
-	defer freeLocalMu.Unlock()
-	for i := range freeLocalSources {
-		src := &freeLocalSources[i]
-		hit, ok := discovered[src.Canonical]
-		if !ok {
-			continue
+	if freshNTVEmbed := fetchYouTubeHandleLiveEmbedURL(ctx, client, "https://www.youtube.com/@ntvkenyaonline/live"); freshNTVEmbed != "" {
+		freeLocalMu.Lock()
+		for i := range freeLocalSources {
+			if freeLocalSources[i].ID == "free_local_ntv" {
+				freeLocalSources[i].Primary.StreamURL = freshNTVEmbed
+				break
+			}
 		}
-		if hit.logo != "" && src.LogoURL == "" {
-			src.LogoURL = hit.logo
-		}
-		if strings.HasSuffix(strings.ToLower(hit.url), ".m3u8") && src.Primary.SourceType == "hls" {
-			src.Primary.StreamURL = hit.url
-		}
+		freeLocalMu.Unlock()
 	}
+}
+
+var ytLiveCanonicalRe = regexp.MustCompile(`<link[^>]+rel=["']canonical["'][^>]+href=["']https://www\.youtube\.com/(?:watch\?v=|live/)([a-zA-Z0-9_-]{11})`)
+var ytLiveWatchVideoRe = regexp.MustCompile(`https://www\.youtube\.com/(?:watch\?v=|live/)([a-zA-Z0-9_-]{11})`)
+
+func extractYouTubeLiveEmbedFromHTML(htmlBody string) string {
+	if m := ytLiveCanonicalRe.FindStringSubmatch(htmlBody); len(m) == 2 && m[1] != "" {
+		return "https://www.youtube.com/embed/" + m[1] + "?autoplay=1&rel=0"
+	}
+	if m := ytLiveWatchVideoRe.FindStringSubmatch(htmlBody); len(m) == 2 && m[1] != "" {
+		return "https://www.youtube.com/embed/" + m[1] + "?autoplay=1&rel=0"
+	}
+	return ""
+}
+
+func fetchYouTubeHandleLiveEmbedURL(ctx context.Context, client *http.Client, handleLiveURL string) string {
+	if client == nil {
+		return ""
+	}
+	body, err := fetchGuideBody(ctx, client, handleLiveURL, 512*1024)
+	if err != nil {
+		return ""
+	}
+	return extractYouTubeLiveEmbedFromHTML(string(body))
 }
 
 func extractExtinfAttr(line, attr string) string {

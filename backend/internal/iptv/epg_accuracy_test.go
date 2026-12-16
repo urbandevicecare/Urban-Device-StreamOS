@@ -239,3 +239,24 @@ func TestShowArtworkLookupAndUpcomingEnrichment(t *testing.T) {
 		t.Fatalf("expected generic description replaced with show synopsis, got %q", items[0].Description)
 	}
 }
+
+func TestNTVKenyaUsesRequestedYouTubeLiveStreamAndHandleExtractor(t *testing.T) {
+	var found bool
+	for _, src := range ListFreeLocalChannelSources() {
+		if src.ID == "free_local_ntv" {
+			found = true
+			want := "https://www.youtube.com/embed/7e7oWCy-U8U?autoplay=1&rel=0"
+			if src.Primary.StreamURL != want || src.Primary.SourceType != "iframe" {
+				t.Fatalf("unexpected NTV Kenya primary stream: %+v, want %q", src.Primary, want)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("free_local_ntv not found in ListFreeLocalChannelSources")
+	}
+	got := extractYouTubeLiveEmbedFromHTML(`<link rel="canonical" href="https://www.youtube.com/live/7e7oWCy-U8U">`)
+	if got != "https://www.youtube.com/embed/7e7oWCy-U8U?autoplay=1&rel=0" {
+		t.Fatalf("unexpected extracted live embed URL: %q", got)
+	}
+}
