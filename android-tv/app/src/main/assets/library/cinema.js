@@ -1,5 +1,5 @@
 // Keep the current title stable as soon as the viewer operates the remote.
-let rotation, interacted = false, railOrigin
+let rotation, interacted = false
 const intro = $('#intro')
 function cancelSpotlight() {
   interacted = true
@@ -31,21 +31,6 @@ function showSpotlight(item) {
     make(strip,'span','',title === item ? 'current' : '')
   }
 }
-function leaveRail() {
-  nodeFocus(railOrigin?.isConnected ? railOrigin : rows[1][0])
-}
-Object.assign(paths, {
-  Home:'M3 10l9-8 9 8v11h-6v-8H9v8H3Z',
-  'Live TV':'M3 7h18v14H3ZM8 2l4 5 4-5M9 11l6 3-6 3Z',
-  Movies:'M2 8h20v13H2ZM2 8l19-4-.5-3-19 4ZM8 8l2-4M15 6l2-4',
-  Series:'M2 10h20v11H2ZM5 6h14M8 2h8',
-  Anime:'M10 3l2.5 7L20 13l-7.5 2.5L10 23l-2.5-7.5L1 13l6.5-3ZM19 1v6M16 4h6',
-  'My List':'M5 3h14v18l-7-5-7 5Z',
-  YouTube:'M2 5h20v14H2ZM10 9l5 3-5 3Z',
-  Settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 5h4v4H7ZM13 15h4v4h-4Z'
-})
-header.slice(1).forEach(node => withIcon(node,node.textContent))
-
 function details(item, duration) {
   stopPreview()
   const returnTo = document.activeElement

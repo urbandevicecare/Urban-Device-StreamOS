@@ -247,15 +247,11 @@ window.__streamos_dpad = dir => {
   const x = grid[y].indexOf(current)
   const dy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
   const dx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  if (!modal && y === 0) {
-    if (dx === 1) return leaveRail()
-    if (dy) nodeFocus(header[x+dy])
-    return
-  }
-  if (!modal && ((x === 0 && dx === -1) || (y === 1 && dy === -1))) {
-    railOrigin = current
+  if (!modal && y === 1 && dy === -1) {
+    $('#shelves').style.transform = ''
     return nodeFocus(header[tabs.indexOf(section)])
   }
+  if (!modal && y === 0 && dy === 1) return nodeFocus(rows[1][0])
   const next = grid[y + dy]
   if (!next) return
   if (!modal && y === 1 && dy === 1) {
@@ -269,7 +265,7 @@ window.handleBack = () => {
   cancelSpotlight()
   if (!$('#trailer').hidden) stopPreview()
   else if (modal) closeSheet()
-  else if (header.includes(document.activeElement)) leaveRail()
+  else if (header.includes(document.activeElement)) nodeFocus(rows[1][0])
   else if (section !== 'Home') browse('Home')
   else if (document.activeElement !== rows[1]?.[0]) {
     browse('Home', active?.id)
