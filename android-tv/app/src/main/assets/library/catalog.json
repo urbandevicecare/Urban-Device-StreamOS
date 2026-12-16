@@ -8,7 +8,8 @@
     "credit": "Blender Foundation · CC BY 3.0",
     "art": "Big.jpg",
     "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm",
-    "live": false
+    "live": false,
+    "preview": "Big.mp4"
   },
   {
     "id": "llamigos",
@@ -19,7 +20,11 @@
     "credit": "Blender Foundation · CC BY 3.0",
     "art": "series.jpg",
     "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.480p.vp9.webm",
-    "live": false
+    "live": false,
+    "preview": "series.mp4",
+    "seriesId": "caminandes",
+    "season": 1,
+    "episode": 3
   },
   {
     "id": "morevna",
@@ -30,7 +35,11 @@
     "credit": "Morevna Project · CC BY-SA 4.0",
     "art": "Morevna.jpg",
     "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a7/Morevna_Episode_3.0.2_%28English%29.webm/Morevna_Episode_3.0.2_%28English%29.webm.480p.vp9.webm",
-    "live": false
+    "live": false,
+    "preview": "Morevna.mp4",
+    "seriesId": "morevna",
+    "season": 1,
+    "episode": 3
   },
   {
     "id": "dw",

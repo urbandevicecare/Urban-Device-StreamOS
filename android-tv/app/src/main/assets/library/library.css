@@ -43,3 +43,20 @@ aside { position:fixed; inset:0; background:#000a; z-index:5 }
 #sheet .keyboard { display:grid; grid-template-columns:repeat(9,1fr) }
 .keyboard button { padding:.46vw }
 @media(prefers-reduced-motion:reduce) { * { transition:none!important } }
+
+#art video { position:absolute; inset:0 0 0 22%; width:78%; height:100%; object-fit:cover; opacity:0; transition:opacity .38s }
+#art video.ready { opacity:1 }
+#trailer { position:absolute; inset:0; z-index:4; background:#06070a }
+#trailer video { width:100%; height:100%; object-fit:contain }
+#caption { position:absolute; inset:auto 0 0; padding:7vw 5vw 3vw; background:linear-gradient(transparent,#04050aee); font-weight:bold }
+#meter { position:absolute; bottom:0; height:.4vw; background:#ff234e; width:100%; transform-origin:left; transform:scaleX(0); transition:transform .24s linear }
+#actions { gap:.75vw; white-space:nowrap }
+#actions button { padding:.9vw 1.2vw }
+@media (prefers-reduced-motion:no-preference) {
+  #art img.selected { animation:drift 10s ease-out both }
+  @keyframes drift { from {transform:scale(1)} to {transform:scale(1.045)} }
+  #sheet { animation:enter .18s ease-out }
+  @keyframes enter { from {opacity:0; transform:translate(-50%,-44%)} }
+  .card:focus { transition:transform .16s cubic-bezier(.16,.8,.3,1) }
+}
+@media (prefers-reduced-motion:reduce) { #art video, #meter { transition:none } }

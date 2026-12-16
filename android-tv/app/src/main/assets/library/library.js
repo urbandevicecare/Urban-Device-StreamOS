@@ -22,7 +22,67 @@ let catalog = [], progress = {}, rows = [], active, section = 'Home', query = ''
 let modal = null
 const images = new Map()
 const resume = item => progress[item.id]
-const play = (item, restart = false) => AndroidHub.playLibraryItem(item.id, restart)
+const play = (item, restart = false) => {
+  stopPreview()
+  AndroidHub.playLibraryItem(item.id, restart)
+}
+let clip = null, previewTimer = null
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+function stopPreview() {
+  clearTimeout(previewTimer)
+  const old = clip
+  clip = null
+  $('#trailer').hidden = true
+  if (!old) return
+  old.pause()
+  old.removeAttribute('src')
+  old.load()
+  old.remove()
+}
+function preview(item, expanded) {
+  stopPreview()
+  if (active !== item || modal || document.hidden || !item.preview) return
+  const node = document.createElement('video')
+  clip = node
+  node.muted = true
+  node.playsInline = true
+  node.tabIndex = -1
+  if (expanded) {
+    $('#caption').textContent = item.title + '    •    Preview     |     OK  Play title     •     Back  Close'
+    $('#meter').style.transform = 'scaleX(0)'
+    $('#trailer').hidden = false
+    $('#trailer').prepend(node)
+    node.ontimeupdate = () => {
+      if (clip === node && node.duration) $('#meter').style.transform = 'scaleX(' + node.currentTime / node.duration + ')'
+    }
+  } else $('#art').append(node)
+  node.onplaying = () => node.classList.add('ready')
+  node.onended = () => {
+    if (clip !== node) return
+    if (expanded) stopPreview()
+    else {
+      node.classList.remove('ready')
+      previewTimer = setTimeout(stopPreview, 420)
+    }
+  }
+  const failed = () => {
+    if (clip !== node) return
+    stopPreview()
+    if (expanded) sheet('Preview unavailable', item.title, [['Close', () => {}]])
+  }
+  node.onerror = failed
+  node.src = item.preview
+  node.play().catch(failed)
+}
+function schedulePreview(item) {
+  stopPreview()
+  if (item?.preview && !reduced.matches && localStorage.getItem('previews') !== 'off') {
+    previewTimer = setTimeout(() => preview(item, false), 1750)
+  }
+}
+document.addEventListener('visibilitychange', stopPreview)
+window.addEventListener('pagehide', stopPreview)
+header.forEach(node => node.addEventListener('focus', stopPreview))
 const minutes = item => Math.ceil((resume(item).duration - resume(item).position) / 60000)
 function nodeFocus(node) { if (node) node.focus({preventScroll:true}) }
 function picture(parent, item) {
@@ -34,6 +94,7 @@ function picture(parent, item) {
 }
 function feature(item) {
   active = item
+  schedulePreview(item)
   images.forEach((img, id) => img.classList.toggle('selected', id === item?.id))
   $('#actions').replaceChildren()
   $('#category').textContent = item ? item.category : section
@@ -52,6 +113,7 @@ function feature(item) {
     localStorage.setItem('watchlist', JSON.stringify([...saved]))
     browse(section, item.id, 1)
   })
+  if (item.preview) button($('#actions'), '▷  Preview', () => preview(item, true))
   button($('#actions'), 'ⓘ  Details', () => {
     const choices = [[resume(item) ? 'Resume' : 'Play', () => play(item)]]
     if (resume(item)) choices.push(['Start over', () => play(item, true)])
@@ -118,6 +180,7 @@ function closeSheet() {
   nodeFocus(node)
 }
 function sheet(title, text, choices, keyboard = false) {
+  stopPreview()
   const box = $('#sheet')
   const returnTo = document.activeElement
   box.replaceChildren()
@@ -157,11 +220,16 @@ document.addEventListener('keydown', event => {
 })
 $('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
 $('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Right skip 10 seconds. Down opens quality, audio and available subtitles. Up shows performance.\n\nYouTube opens the official TV app. If unsupported, check for an update in Google Play.', [
+  ['Previews ' + (localStorage.getItem('previews') === 'off' ? 'off' : 'on'), () => {
+    localStorage.setItem('previews', localStorage.getItem('previews') === 'off' ? 'on' : 'off')
+    $('#settings').click()
+  }],
   ['Connect server', () => AndroidHub.configureStreamOsUrl()],
   ['YouTube updates', () => AndroidHub.youtubeStore()],
   ['Close', () => {}]
 ])
 window.__streamos_dpad = dir => {
+  if (!$('#trailer').hidden) return
   const grid = modal?.rows || rows
   const current = document.activeElement
   const y = grid.findIndex(row => row.includes(current))
@@ -181,18 +249,19 @@ window.__streamos_dpad = dir => {
   if (!modal && y === 2 && dy === -1) return nodeFocus(rows[1][0])
   nodeFocus(next[Math.min(next.length - 1, Math.max(0,x + dx))])
 }
-window.__streamos_activate = () => { document.activeElement?.click(); return 'handled' }
+window.__streamos_activate = () => { $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
 window.handleBack = () => {
-  if (modal) closeSheet()
+  if (!$('#trailer').hidden) stopPreview()
+  else if (modal) closeSheet()
   else if (section !== 'Home') browse('Home')
   else if (document.activeElement !== rows[1]?.[0]) {
     browse('Home', active?.id)
   } else AndroidHub.libraryBack()
   return true
 }
-window.updateProgress = data => {
+window.updateProgress = (data, lastPlayed) => {
   progress = data
-  if (catalog.length && !modal && !header.includes(document.activeElement)) browse(section, active?.id)
+  if (catalog.length && !modal && !header.includes(document.activeElement)) browse(section, lastPlayed || active?.id)
 }
 fetch('catalog.json').then(res => res.json()).then(data => {
   catalog = data

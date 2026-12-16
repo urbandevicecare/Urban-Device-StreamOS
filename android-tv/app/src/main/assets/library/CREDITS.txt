@@ -13,3 +13,8 @@ https://commons.wikimedia.org/wiki/File:Morevna_Episode_3.0.2_(English).webm
 https://creativecommons.org/licenses/by-sa/4.0/
 
 DW Live links to a public Deutsche Welle stream. No DW footage is bundled.
+
+Previews are silent, resized excerpt montages with cuts and fades, made from the films linked above. Each file retains the following licence.
+Big.mp4 — Blender Foundation, CC BY 3.0. 00:21–24, 00:31–34, 00:51–55.
+series.mp4 — Blender Foundation, CC BY 3.0. 00:12–15, 00:20–23, 00:51–55.
+Morevna.mp4 — Morevna Project, CC BY-SA 4.0. 00:12–15, 00:25–28, 00:39–43.
