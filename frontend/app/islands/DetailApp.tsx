@@ -7,6 +7,7 @@ import {
   type TraktNextEpisodeDTO,
 } from '../data/apiClient'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
+import { filterCineHdMirrors } from '../data/freeStreams'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import { isAnimeHeavenDecoyUrl } from '../data/streamProxy'
 import {
@@ -44,7 +45,6 @@ import {
   shouldTriggerNextPreload,
 } from '../data/nextEpisodePreload'
 import MediaPlayerStage, { type ActivePlayerPayload } from './MediaPlayerStage'
-import ServerControlMenu from './ServerControlMenu'
 
 interface DetailAppProps {
   item: ApiMediaItem
@@ -112,7 +112,6 @@ export default function DetailApp({
   const [mirrors, setMirrors] = useState<string[]>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
   const [serverLocked, setServerLocked] = useState<boolean>(false)
-  const [mirrorSwitchNote, setMirrorSwitchNote] = useState<string>('')
   const [resolving, setResolving] = useState<boolean>(false)
   const [playerError, setPlayerError] = useState<string>('')
   const [playerFullscreen, setPlayerFullscreen] = useState<boolean>(false)
@@ -125,7 +124,6 @@ export default function DetailApp({
   )
   const [rankedSuggestions, setRankedSuggestions] = useState<ApiMediaItem[]>(suggestions)
   const epMetaReqRef = useRef<string>('')
-  const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
@@ -489,7 +487,6 @@ export default function DetailApp({
     retriedAhRef.current = false
     autoSwitchedFromIdxRef.current = null
     setServerLocked(false)
-    setMirrorSwitchNote('')
     setSkipIntervals([])
     setFetchedEpMeta(null)
     setActiveEpNum(epNum)
@@ -635,16 +632,19 @@ export default function DetailApp({
         }
       }
       if ((!outcome.ok || outcome.urls.length === 0) && item.sources && item.sources.length > 0) {
-        const srcUrls = item.sources
-          .map((s) => s.url)
-          .filter((u) => Boolean(u) && !isAnimeHeavenDecoyUrl(u))
-        if (srcUrls.length > 0) {
+        const validSources = item.sources.filter((s) => Boolean(s.url) && !isAnimeHeavenDecoyUrl(s.url))
+        if (validSources.length > 0) {
+          const filtered = filterCineHdMirrors(
+            validSources.map((s) => s.url),
+            validSources.map((s) => s.label).filter(Boolean),
+          )
           outcome = {
             ok: true,
-            urls: srcUrls,
-            sourceType: item.sources[0].sourceType,
+            urls: filtered.urls,
+            mirrorLabels: filtered.labels.length === filtered.urls.length ? filtered.labels : undefined,
+            sourceType: validSources[0].sourceType,
           }
-          const srcEp = item.sources[0].episode ?? epNum
+          const srcEp = validSources[0].episode ?? epNum
           setActiveEpNum(srcEp)
         }
       }
@@ -757,7 +757,6 @@ export default function DetailApp({
       autoSwitchedFromIdxRef.current = null
       setActiveMirrorIdx(sel.nextIdx)
       setServerLocked(sel.nextLocked)
-      setMirrorSwitchNote(sel.autoPinned ? `Pinned to Server ${sel.nextIdx + 1}` : '')
     }
     const nextUrl = mirrors[idx]
     setPlayerState((prev) =>
@@ -766,43 +765,8 @@ export default function DetailApp({
   }
 
   const reloadCurrentMirror = () => {
-    setMirrorSwitchNote('')
     setPlayerError('')
     setPlayerState((prev) => (prev ? { ...prev, reloadKey: (prev.reloadKey ?? 0) + 1 } : prev))
-  }
-
-  const canOfferABR =
-    Boolean(playerState?.streamUrl) &&
-    playerState?.sourceType !== 'iframe' &&
-    (playerState?.streamUrl?.startsWith('/api/v1/sports/proxy?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/stream/proxy?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/user/iptv/stream?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/stream/abr/'))
-
-  const handleEnableABR = async () => {
-    const curUrl = playerState?.streamUrl
-    if (!curUrl || curUrl.startsWith('/api/v1/stream/abr/') || abrLoading) return
-    setAbrLoading(true)
-    try {
-      const res = await ApiClient.startABRStream(curUrl)
-      if (res.ok && res.masterUrl) {
-        setMirrorSwitchNote('ABR Auto (360p–1080p)')
-        setPlayerState((prev) =>
-          prev
-            ? {
-                ...prev,
-                streamUrl: res.masterUrl,
-                sourceType: 'hls',
-                mirrors: [res.masterUrl!, ...(prev.mirrors ?? [])],
-              }
-            : prev,
-        )
-      }
-    } catch {
-      // Keep original stream smoothly if transcoder busy
-    } finally {
-      setAbrLoading(false)
-    }
   }
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
@@ -811,11 +775,6 @@ export default function DetailApp({
     }
     if (shouldAutoSwitchServer({ locked: serverLocked, activeIdx: activeMirrorIdx, totalMirrors: mirrors.length })) {
       const nextIdx = activeMirrorIdx + 1
-      setMirrorSwitchNote(
-        reason === 'buffering_stalled'
-          ? `S${activeMirrorIdx + 1} buffered too long → S${nextIdx + 1}`
-          : `S${activeMirrorIdx + 1} failed → S${nextIdx + 1}`,
-      )
       selectMirror(nextIdx, true)
       return
     }
@@ -915,7 +874,12 @@ export default function DetailApp({
         <div class={`detail-stage-panel${isPlayingInline ? ' is-exited' : ''}`} aria-hidden={isPlayingInline}>
           <div class="detail-hero">
             <div class="detail-backdrop">
-              <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} decoding="async" />
+              <img
+                src={sanitizeImageUrl(item.backdrop || item.poster)}
+                alt={item.title}
+                decoding="async"
+                fetchPriority="high"
+              />
             </div>
 
             <div class="detail-header-bar">
@@ -1055,53 +1019,56 @@ export default function DetailApp({
         >
           {isPlayingInline && playerState && (
             <div class="cinema-theater-wrap">
-              <div class={playerFullscreen ? `cinema-topbar tv-hud-overlay${tvHudVisible ? '' : ' is-hidden'}` : 'cinema-topbar'}>
+              {!tvHudVisible && !isTvEnvironment() && (
+                <div
+                  class="cinema-topbar-hover-zone"
+                  aria-hidden="true"
+                  onMouseEnter={() => setTvHudVisible(true)}
+                />
+              )}
+              <div
+                class={`cinema-topbar tv-hud-overlay cinema-topbar-netflix${tvHudVisible ? '' : ' is-hidden'}`}
+                onMouseEnter={() => setTvHudVisible(true)}
+                onMouseMove={() => setTvHudVisible(true)}
+              >
                 <div class="cinema-topbar-left">
                   <button
                     type="button"
-                    class="btn-secondary compact-btn"
+                    class="cinema-icon-btn cinema-back-btn"
+                    aria-label="Back"
+                    title="Back"
                     onClick={() => (playerFullscreen && !isTvEnvironment() ? toggleFullscreen() : closePlayer())}
                   >
-                    ← Back
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M19 12H5" />
+                      <path d="m12 19-7-7 7-7" />
+                    </svg>
                   </button>
                   <div class="cinema-topbar-titles">
                     <span class="cinema-now-title">{playerState.title}</span>
-                    <span class="cinema-now-sub">
-                      {mirrorSwitchNote ? `${playerState.subtitle} • ${mirrorSwitchNote}` : playerState.subtitle}
-                    </span>
+                    {playerState.subtitle && <span class="cinema-now-sub">{playerState.subtitle}</span>}
                   </div>
                 </div>
                 <div class="cinema-topbar-right">
-                  <ServerControlMenu
-                    mirrors={mirrors}
-                    activeIdx={activeMirrorIdx}
-                    serverLocked={serverLocked}
-                    abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
-                    abrLoading={abrLoading}
-                    onEnableABR={canOfferABR ? () => void handleEnableABR() : undefined}
-                    onSelectMirror={(idx) => selectMirror(idx, false)}
-                    onToggleLock={() => {
-                      autoSwitchedFromIdxRef.current = null
-                      setServerLocked((prev) => {
-                        const next = !prev
-                        setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
-                        return next
-                      })
-                    }}
-                    onReloadCurrent={reloadCurrentMirror}
-                  />
                   {isLoggedIn && (
                     <button
                       type="button"
-                      class="btn-secondary compact-btn"
+                      class={`cinema-icon-btn cinema-mylist-icon-btn${inMyList ? ' is-active' : ''}`}
+                      aria-label={inMyList ? 'Remove from My List' : 'Add to My List'}
+                      title={inMyList ? 'In My List' : 'Add to My List'}
+                      aria-pressed={inMyList}
                       onClick={() => void handleToggleMyList()}
                     >
-                      {inMyList ? '✓ In My List' : '+ My List'}
-                    </button>
-                  )}
-                  {!isTvEnvironment() && (
-                    <button type="button" class="btn-secondary compact-btn" onClick={toggleFullscreen}>
-                      {playerFullscreen ? 'Cinema View' : 'Fullscreen'}
+                      {inMyList ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <line x1="12" y1="5" x2="12" y2="19" />
+                          <line x1="5" y1="12" x2="19" y2="12" />
+                        </svg>
+                      )}
                     </button>
                   )}
                 </div>
@@ -1120,7 +1087,14 @@ export default function DetailApp({
                   mirrors={mirrors}
                   mirrorLabels={playerState.mirrorLabels}
                   activeMirrorIdx={activeMirrorIdx}
+                  hideServerChips={true}
                   onSelectMirror={(idx) => selectMirror(idx, false)}
+                  actionLabel={mirrors.length > 1 ? 'Try Another Source' : 'Retry Stream'}
+                  onAction={
+                    mirrors.length > 1
+                      ? () => selectMirror((activeMirrorIdx + 1) % mirrors.length, false)
+                      : reloadCurrentMirror
+                  }
                   skipIntervals={skipIntervals}
                   autoSkipEnabled={autoSkipEnabled}
                   onToggleAutoSkip={() => {

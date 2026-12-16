@@ -1,6 +1,6 @@
 import { ApiClient, type ApiMediaItem, type StreamResolutionDTO } from './apiClient'
 import type { Episode } from './catalog'
-import { buildCineHdSources, isFreeCineHdItem } from './freeStreams'
+import { buildCineHdSources, filterCineHdMirrors, isFreeCineHdItem } from './freeStreams'
 import { isAnimeHeavenDecoyUrl } from './streamProxy'
 
 async function resolveEpisodeViaAndroidHub(
@@ -205,10 +205,14 @@ export async function resolveEpisodePlayback(opts: {
           progressPct: 15,
         }).catch(() => {})
       }
+      const filtered = filterCineHdMirrors(
+        matchedSources.map((s) => s.url),
+        matchedSources.map((s) => s.label).filter(Boolean),
+      )
       return {
         ok: true,
-        urls: matchedSources.map((s) => s.url),
-        mirrorLabels: matchedSources.map((s) => s.label).filter(Boolean),
+        urls: filtered.urls,
+        mirrorLabels: filtered.labels,
         sourceType: 'iframe',
       }
     }
@@ -253,10 +257,14 @@ export async function resolveEpisodePlayback(opts: {
             progressPct: 15,
           }).catch(() => {})
         }
+        const filtered = filterCineHdMirrors(
+          freeRes.sources.map((s) => s.url),
+          freeRes.sources.map((s) => s.label).filter(Boolean),
+        )
         return {
           ok: true,
-          urls: freeRes.sources.map((s) => s.url),
-          mirrorLabels: freeRes.sources.map((s) => s.label).filter(Boolean),
+          urls: filtered.urls,
+          mirrorLabels: filtered.labels,
           sourceType: 'iframe',
         }
       }

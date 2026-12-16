@@ -167,6 +167,7 @@ export default function SeriesView({
             alt={featured.title}
             class="series-showcase-bg spotlight-fade-stage"
             decoding="async"
+            fetchPriority="high"
           />
           <div class="series-showcase-scrim" />
           <div key={`ser-content-${featured.id}`} class="series-showcase-content spotlight-fade-stage">

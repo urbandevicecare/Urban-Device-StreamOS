@@ -14,9 +14,9 @@ func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	}
 	wantMovieURLs := []string{
 		"https://vidcore.net/movie/550",
+		"https://cinesrc.st/embed/movie/550",
 		"https://cinemaos.tech/player/550",
 		"https://vidlink.pro/movie/550",
-		"https://cinesrc.st/embed/movie/550",
 	}
 	for i, want := range wantMovieURLs {
 		if movieSources[i].URL != want {
@@ -33,9 +33,9 @@ func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	}
 	wantSeriesURLs := []string{
 		"https://vidcore.net/tv/1396/2/4",
+		"https://cinesrc.st/embed/tv/1396?s=2&e=4",
 		"https://cinemaos.tech/player/1396/2/4",
 		"https://vidlink.pro/tv/1396/2/4",
-		"https://cinesrc.st/embed/tv/1396?s=2&e=4",
 	}
 	for i, want := range wantSeriesURLs {
 		if tvSources[i].URL != want {

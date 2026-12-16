@@ -21,7 +21,11 @@ import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
-import { buildCompactServerChips } from '../data/serverSwitch'
+import {
+  buildCompactServerChips,
+  resolvePlaybackWatchdogTimeouts,
+  shouldDeferStallSwitch,
+} from '../data/serverSwitch'
 
 export interface ActivePlayerPayload {
   title: string
@@ -67,6 +71,7 @@ interface MediaPlayerStageProps {
   mirrors?: string[]
   mirrorLabels?: string[]
   activeMirrorIdx?: number
+  hideServerChips?: boolean
   onSelectMirror?: (idx: number) => void
   skipIntervals?: SkipIntervalDTO[]
   autoSkipEnabled?: boolean
@@ -147,6 +152,7 @@ export default function MediaPlayerStage({
   mirrors = [],
   mirrorLabels,
   activeMirrorIdx = 0,
+  hideServerChips = false,
   onSelectMirror,
   skipIntervals = [],
   autoSkipEnabled = false,
@@ -258,15 +264,49 @@ export default function MediaPlayerStage({
     }
   }
 
+  const getBufferedEnd = (v: HTMLVideoElement | null): number => {
+    if (!v) return 0
+    try {
+      if (v.buffered && v.buffered.length > 0) {
+        return v.buffered.end(v.buffered.length - 1)
+      }
+    } catch {
+      // ignore invalid buffered range
+    }
+    return 0
+  }
+
   const armStallWatchdog = (activeUrl: string) => {
     if (serverLockedRef.current || !canAutoSwitchRef.current || stallWatchdogRef.current !== null) return
+    const timeouts = resolvePlaybackWatchdogTimeouts({
+      isLive: Boolean(playerData?.channelId) || playerData?.timeText === 'LIVE',
+      serverLocked: serverLockedRef.current,
+    })
+    const startBuffered = getBufferedEnd(videoRef.current)
+    const triggerFailover = () => {
+      stallWatchdogRef.current = null
+      const v = videoRef.current
+      if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
+      setStreamErr(hideServerChips ? 'Reconnecting stream…' : 'Buffering too long — switching server…')
+      reportFailedOnce('buffering_stalled', activeUrl)
+    }
     stallWatchdogRef.current = window.setTimeout(() => {
       stallWatchdogRef.current = null
       const v = videoRef.current
       if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
-      setStreamErr('Buffering too long — switching server…')
-      reportFailedOnce('buffering_stalled', activeUrl)
-    }, 11000)
+      const curBuffered = getBufferedEnd(v)
+      if (
+        shouldDeferStallSwitch({
+          startBufferedEnd: startBuffered,
+          currentBufferedEnd: curBuffered,
+          graceUsed: false,
+        })
+      ) {
+        stallWatchdogRef.current = window.setTimeout(triggerFailover, timeouts.stallProgressGraceMs)
+        return
+      }
+      triggerFailover()
+    }, timeouts.stallSwitchMs)
   }
 
   const updateHudVisible = (visible: boolean) => {
@@ -295,10 +335,18 @@ export default function MediaPlayerStage({
           bumpTvHud(true)
           return
         }
+        const iframeLoadedOpaque = Boolean(
+          playerData?.sourceType === 'iframe' &&
+          playerData.streamUrl &&
+          !loading &&
+          !errorMsg &&
+          !streamErr &&
+          !telemetryRef.current?.ready,
+        )
         const iframePlaying = Boolean(telemetryRef.current?.ready && !telemetryRef.current.paused)
         const v = videoRef.current
         const videoPlaying = Boolean(v && v.readyState >= 1 && !v.paused && !v.ended)
-        if (iframePlaying || videoPlaying) {
+        if (iframePlaying || iframeLoadedOpaque || videoPlaying) {
           updateHudVisible(false)
           if (active && active.closest('.player-tv-controls-row')) {
             tvScrubberRef.current?.focus()
@@ -864,6 +912,10 @@ export default function MediaPlayerStage({
     let cancelled = false
     const isLiveChannel = Boolean(playerData?.channelId)
 
+    const loadTimeouts = resolvePlaybackWatchdogTimeouts({
+      isLive: isLiveChannel,
+      serverLocked: serverLockedRef.current,
+    })
     watchdogRef.current = window.setTimeout(() => {
       if (cancelled) return
       const v = videoRef.current
@@ -874,8 +926,8 @@ export default function MediaPlayerStage({
         return
       }
       setStreamErr('Stream timed out while loading.')
-      reportFailedOnce('playback_timeout_12s', url)
-    }, serverLockedRef.current || isLiveChannel ? 25000 : 12000)
+      reportFailedOnce('playback_timeout', url)
+    }, loadTimeouts.initialLoadMs)
 
     const setup = async () => {
       const playbackUrl = resolvePlayableVideoUrl(url)
@@ -1137,6 +1189,7 @@ export default function MediaPlayerStage({
                 src={sanitizeImageUrl(thumb)}
                 alt=""
                 class={isLiveBadge ? 'player-hud-thumb is-logo' : 'player-hud-thumb'}
+                loading="lazy"
                 decoding="async"
               />
             </div>
@@ -1165,7 +1218,7 @@ export default function MediaPlayerStage({
   if (loading || abrSwitching) {
     return (
       <div class="player-stage player-stage-theater">
-        {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" decoding="async" />}
+        {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" loading="lazy" decoding="async" />}
         <div class="player-status-overlay">
           <div class="player-spinner" />
           <span>{abrSwitching ? 'Transcoding stream for browser playback…' : 'Resolving live stream…'}</span>
@@ -1370,7 +1423,7 @@ export default function MediaPlayerStage({
             {(() => {
               const inTvApp = isTvEnvironment()
               const compactChips =
-                (tvMode || inTvApp || opts.forceServerChips) && mirrors.length > 1 && onSelectMirror
+                !hideServerChips && (tvMode || inTvApp || opts.forceServerChips) && mirrors.length > 1 && onSelectMirror
                   ? buildCompactServerChips(mirrors, mirrorLabels, playerData.title)
                   : []
               const activeChip = compactChips[activeMirrorIdx] ?? compactChips[0] ?? 'S1'
@@ -1379,8 +1432,7 @@ export default function MediaPlayerStage({
                 selectedHlsLevel === -1
                   ? 'Auto'
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
-              const showFullscreenBtn = Boolean(onToggleFullscreen && !inTvApp)
-              if (!opts.onEnterEmbedUi && !showFullscreenBtn && compactChips.length === 0 && !hasHlsQuality) return null
+              if (!opts.onEnterEmbedUi && compactChips.length === 0 && !hasHlsQuality) return null
               return (
                 <div class="yt-controls-right">
                   {hasHlsQuality && (
@@ -1540,19 +1592,6 @@ export default function MediaPlayerStage({
                       Embed UI
                     </button>
                   )}
-                  {showFullscreenBtn && onToggleFullscreen && (
-                    <button
-                      type="button"
-                      class="yt-tv-pill-btn"
-                      aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                      onClick={() => {
-                        bumpTvHud(true)
-                        onToggleFullscreen()
-                      }}
-                    >
-                      {isFullscreen ? 'Exit Full' : 'Fullscreen'}
-                    </button>
-                  )}
                 </div>
               )
             })()}
@@ -1610,7 +1649,7 @@ export default function MediaPlayerStage({
         }}
       >
         <iframe
-          key={`${rawIframeUrl}|${playerData.reloadKey ?? 0}`}
+          key={`${rawIframeUrl}|${shouldSandbox ? 1 : 0}|${playerData.reloadKey ?? 0}`}
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
@@ -1621,6 +1660,7 @@ export default function MediaPlayerStage({
           referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}
           onLoad={() => {
             reportOkOnce(rawIframeUrl)
+            bumpTvHud(true)
             window.setTimeout(() => {
               sendIframeCommand('ping')
               sendIframeCommand('unmute')
@@ -1655,7 +1695,7 @@ export default function MediaPlayerStage({
             bufPct,
             fillPct,
             disableCenterShield: !tvMode && !bridgeReady,
-            forceServerChips: isCineHd,
+            forceServerChips: isCineHd && !hideServerChips,
             onTogglePlay: toggleIframePlayPause,
             onSeekRelative: seekIframeRelative,
             onSeekTo: (targetSec) => {
@@ -1685,6 +1725,17 @@ export default function MediaPlayerStage({
           >
             ← YouTube Controls
           </button>
+        )}
+
+        {combinedErr && (
+          <div class="player-status-overlay">
+            <span>{combinedErr}</span>
+            {actionLabel && onAction && (
+              <button type="button" class="btn-primary compact-btn player-next-ch-btn" onClick={onAction}>
+                {actionLabel}
+              </button>
+            )}
+          </div>
         )}
       </div>
     )
@@ -1880,7 +1931,7 @@ export default function MediaPlayerStage({
 
   return (
     <div class="player-stage player-stage-theater">
-      {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" />}
+      {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" loading="lazy" decoding="async" />}
       <div class="player-status-overlay">
         <span>{combinedErr || 'No playable source attached to this title yet. Master Admin can add a stream URL in Account.'}</span>
         {actionLabel && onAction && (

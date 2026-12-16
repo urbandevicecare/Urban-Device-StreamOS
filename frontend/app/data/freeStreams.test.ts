@@ -5,6 +5,7 @@ import {
   buildCineHdSources,
   buildTitleDetailUrl,
   CINEHD_SERVERS,
+  filterCineHdMirrors,
   isFreeCineHdItem,
 } from './freeStreams.ts'
 
@@ -23,14 +24,53 @@ describe('CineHD free streaming helpers', () => {
     assert.equal(buildCineHdEmbedUrl('cinesrc', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4')
   })
 
-  it('builds complete ordered iframe source mirrors with labels', () => {
-    const movieSources = buildCineHdSources('movie', 27205, 3, 9)
-    assert.equal(movieSources.length, 4)
-    assert.equal(movieSources[0].label, 'Server 1 · Vidcore')
-    assert.equal(movieSources[0].url, 'https://vidcore.net/movie/27205')
-    assert.equal(movieSources[3].label, 'Server 4 · CineSrc')
-    assert.equal(movieSources[3].url, 'https://cinesrc.st/embed/movie/27205')
+  it('orders sandbox-safe servers first and gates CinemaOS & VidLink Pro on desktop browsers', () => {
+    // Desktop regular web browser (allowUnsandboxed = false): only Vidcore & CineSrc
+    const desktopSources = buildCineHdSources('movie', 27205, 3, 9, false)
+    assert.equal(desktopSources.length, 2)
+    assert.equal(desktopSources[0].label, 'Server 1 · Vidcore')
+    assert.equal(desktopSources[0].url, 'https://vidcore.net/movie/27205')
+    assert.equal(desktopSources[1].label, 'Server 2 · CineSrc')
+    assert.equal(desktopSources[1].url, 'https://cinesrc.st/embed/movie/27205')
+
+    // Android TV APK with native popup blocker (allowUnsandboxed = true): all 4 servers
+    const tvSources = buildCineHdSources('movie', 27205, 3, 9, true)
+    assert.equal(tvSources.length, 4)
+    assert.deepEqual(
+      tvSources.map((s) => s.url),
+      [
+        'https://vidcore.net/movie/27205',
+        'https://cinesrc.st/embed/movie/27205',
+        'https://cinemaos.tech/player/27205',
+        'https://vidlink.pro/movie/27205',
+      ],
+    )
     assert.deepEqual(buildCineHdSources('movie', 0), [])
+
+    // filterCineHdMirrors removes unsafe hosts and preserves paired labels on desktop
+    const allUrls = tvSources.map((s) => s.url)
+    const allLabels = tvSources.map((s) => s.label)
+    const desktopFiltered = filterCineHdMirrors(allUrls, allLabels, false)
+    assert.deepEqual(desktopFiltered.urls, [
+      'https://vidcore.net/movie/27205',
+      'https://cinesrc.st/embed/movie/27205',
+    ])
+    assert.deepEqual(desktopFiltered.labels, ['Server 1 · Vidcore', 'Server 2 · CineSrc'])
+
+    // TV keeps all 4 mirrors and labels intact
+    const tvFiltered = filterCineHdMirrors(allUrls, allLabels, true)
+    assert.deepEqual(tvFiltered.urls, allUrls)
+    assert.deepEqual(tvFiltered.labels, allLabels)
+
+    // Non-CineHD mirrors are untouched
+    const animeFiltered = filterCineHdMirrors(['https://lulustream.com/e/abc', 'https://yurn.online/embed/123'], ['S1', 'S2'], false)
+    assert.deepEqual(animeFiltered.urls, ['https://lulustream.com/e/abc', 'https://yurn.online/embed/123'])
+    assert.deepEqual(animeFiltered.labels, ['S1', 'S2'])
+
+    // Safety fallback: if only unsafe URLs exist, keep them rather than returning empty
+    const onlyUnsafe = filterCineHdMirrors(['https://vidlink.pro/movie/550'], ['VidLink'], false)
+    assert.deepEqual(onlyUnsafe.urls, ['https://vidlink.pro/movie/550'])
+    assert.deepEqual(onlyUnsafe.labels, ['VidLink'])
   })
 
   it('identifies free CineHD/Trakt/TMDB items and preserves Viu/SkyCast items separately', () => {

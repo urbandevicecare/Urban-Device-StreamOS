@@ -5,6 +5,7 @@ import type {
   SeasonGroupDTO,
   TraktNextEpisodeDTO,
 } from '../../data/apiClient'
+import { slimCatalogItemForSsr } from '../../data/browseProps'
 import { CATALOG, getTitleById } from '../../data/catalog'
 import { rankSimilarDetailTitles } from '../../data/personalization'
 import DetailApp from '../../islands/DetailApp'
@@ -18,26 +19,6 @@ export default createRoute(async (c) => {
       : 'http://127.0.0.1:8080'
 
   const cookieHeader = c.req.header('cookie') || ''
-  try {
-    const meRes = await fetch(`${goUrl}/api/v1/auth/me`, {
-      headers: cookieHeader ? { cookie: cookieHeader } : undefined,
-    })
-    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean; user?: { status?: string } }) : null
-    if (!meData?.authenticated || meData.user?.status !== 'approved') {
-      return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
-    }
-  } catch {
-    return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
-  }
-
-  let item: ApiMediaItem | undefined = getTitleById(id)
-  let suggestions: ApiMediaItem[] = []
-  let traktRelated: ApiMediaItem[] = []
-  let relatedMovies: ApiMediaItem[] = []
-  let nextEpisode: TraktNextEpisodeDTO | undefined
-  let initialSeasons: SeasonGroupDTO[] = []
-  let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
-
   const detailQuery = new URLSearchParams()
   const qTmdbId = c.req.query('tmdbId')
   const qTitle = c.req.query('title')
@@ -47,12 +28,26 @@ export default createRoute(async (c) => {
   if (qFormat) detailQuery.set('format', qFormat)
   const detailQs = detailQuery.toString()
 
+  const reqInit: RequestInit | undefined = cookieHeader ? { headers: { cookie: cookieHeader } } : undefined
+
+  let item: ApiMediaItem | undefined = getTitleById(id)
+  let suggestions: ApiMediaItem[] = []
+  let traktRelated: ApiMediaItem[] = []
+  let relatedMovies: ApiMediaItem[] = []
+  let nextEpisode: TraktNextEpisodeDTO | undefined
+  let initialSeasons: SeasonGroupDTO[] = []
+  let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
+
   try {
-    const reqInit: RequestInit | undefined = cookieHeader ? { headers: { cookie: cookieHeader } } : undefined
-    const [itemRes, catRes] = await Promise.all([
+    const [meRes, itemRes] = await Promise.all([
+      fetch(`${goUrl}/api/v1/auth/me`, reqInit),
       fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}${detailQs ? `?${detailQs}` : ''}`, reqInit),
-      fetch(`${goUrl}/api/v1/catalog`, reqInit),
     ])
+    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean; user?: { status?: string } }) : null
+    if (!meData?.authenticated || meData.user?.status !== 'approved') {
+      return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
+    }
+
     if (itemRes.ok) {
       const data = (await itemRes.json()) as {
         ok?: boolean
@@ -72,10 +67,10 @@ export default createRoute(async (c) => {
         }
       }
       if (Array.isArray(data.relatedItems)) {
-        traktRelated = data.relatedItems
+        traktRelated = data.relatedItems.map(slimCatalogItemForSsr)
       }
       if (Array.isArray(data.relatedMovies)) {
-        relatedMovies = data.relatedMovies
+        relatedMovies = data.relatedMovies.map(slimCatalogItemForSsr)
       }
       if (data.nextEpisode) {
         nextEpisode = data.nextEpisode
@@ -87,24 +82,28 @@ export default createRoute(async (c) => {
         initialHiddenEpisodes = data.hiddenEpisodes
       }
     }
-    if (catRes.ok) {
-      const catData = (await catRes.json()) as { ok?: boolean; items?: ApiMediaItem[] }
-      if (catData.ok && catData.items && item) {
-        const seen = new Set([
-          id,
-          item.id,
-          ...initialSeasons.map((s) => s.mediaItemId),
-          ...traktRelated.map((r) => r.id),
-        ])
-        const remaining = rankSimilarDetailTitles(
-          item,
-          catData.items.filter((s) => !seen.has(s.id)),
-        )
-        suggestions = [...traktRelated, ...remaining].slice(0, 10)
+
+    if (traktRelated.length < 6 && item) {
+      const catRes = await fetch(`${goUrl}/api/v1/catalog`, reqInit)
+      if (catRes.ok) {
+        const catData = (await catRes.json()) as { ok?: boolean; items?: ApiMediaItem[] }
+        if (catData.ok && catData.items) {
+          const seen = new Set([
+            id,
+            item.id,
+            ...initialSeasons.map((s) => s.mediaItemId),
+            ...traktRelated.map((r) => r.id),
+          ])
+          const remaining = rankSimilarDetailTitles(
+            item,
+            catData.items.filter((s) => !seen.has(s.id)),
+          ).map(slimCatalogItemForSsr)
+          suggestions = [...traktRelated, ...remaining].slice(0, 10)
+        }
       }
     }
   } catch {
-    // Fallback to static catalog if Go API is offline
+    return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
   }
 
   if (!item) {

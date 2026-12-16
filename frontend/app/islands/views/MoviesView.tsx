@@ -180,7 +180,7 @@ export default function MoviesView({
                 : undefined
             }
           >
-            <img src={sanitizeImageUrl(marquee.poster)} alt={marquee.title} decoding="async" />
+            <img src={sanitizeImageUrl(marquee.poster)} alt={marquee.title} decoding="async" fetchPriority="high" />
           </a>
           <div key={`mq-info-${marquee.id}`} class="cinema-marquee-info spotlight-fade-stage">
             <div class="hero-badge-row">

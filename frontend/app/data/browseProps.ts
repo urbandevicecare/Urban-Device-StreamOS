@@ -15,7 +15,102 @@ import {
   type ContinueWatchingItem,
   type SportGame,
   type TvGuideProgram,
-} from './catalog'
+} from './catalog.ts'
+
+export type BrowseNavTab =
+  | 'all'
+  | 'movies'
+  | 'series'
+  | 'anime'
+  | 'channels'
+  | 'sports'
+  | 'mylist'
+  | 'account'
+
+export interface SsrEndpointPlan {
+  catalog: boolean
+  channels: boolean
+  channelsLimit: number
+  epg: boolean
+  replays: boolean
+  replaysLimit: number
+}
+
+/**
+ * Selects only the backend endpoints required for first-paint rendering of each route,
+ * preventing redundant API calls and megabyte SSR HTML payloads across tabs.
+ */
+export function selectSsrEndpointsForNav(nav: BrowseNavTab): SsrEndpointPlan {
+  switch (nav) {
+    case 'all':
+      return { catalog: true, channels: true, channelsLimit: 40, epg: false, replays: true, replaysLimit: 40 }
+    case 'movies':
+    case 'series':
+    case 'anime':
+    case 'mylist':
+      return { catalog: true, channels: false, channelsLimit: 0, epg: false, replays: false, replaysLimit: 0 }
+    case 'channels':
+      return { catalog: false, channels: true, channelsLimit: 120, epg: true, replays: false, replaysLimit: 0 }
+    case 'sports':
+      return { catalog: false, channels: true, channelsLimit: 60, epg: false, replays: true, replaysLimit: 120 }
+    case 'account':
+      return { catalog: false, channels: false, channelsLimit: 0, epg: false, replays: false, replaysLimit: 0 }
+  }
+}
+
+/**
+ * Trims heavy per-item playback payload fields (large multi-server source arrays, episode lists,
+ * and long descriptions) before serializing browse cards into SSR HTML. Full playback sources
+ * are resolved on demand when opening a title or episode.
+ */
+export function slimCatalogItemForSsr(item: ApiMediaItem): ApiMediaItem {
+  const canLazyResolve = Boolean(
+    item.detailUrl ||
+      (item.tmdbId && item.tmdbId > 0) ||
+      item.provider === 'cinehd' ||
+      item.provider === 'trakt_preview' ||
+      item.provider === 'ah' ||
+      item.provider === 'ld' ||
+      item.provider === 'ha',
+  )
+  const desc =
+    typeof item.desc === 'string' && item.desc.length > 280
+      ? `${item.desc.slice(0, 277).trimEnd()}…`
+      : item.desc
+  return {
+    ...item,
+    desc,
+    episodes: undefined,
+    sources: canLazyResolve ? undefined : item.sources?.slice(0, 2),
+  }
+}
+
+const PUBLIC_SSR_CACHE_TTL_MS = 60_000
+const PUBLIC_SSR_CACHE = new Map<string, { expiresAt: number; data: unknown }>()
+
+async function fetchPublicSsrJson<T>(goUrl: string, path: string): Promise<T | null> {
+  const cacheKey = `${goUrl}${path}`
+  const now = Date.now()
+  const hit = PUBLIC_SSR_CACHE.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit.data as T
+  }
+  try {
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 3000)
+    const res = await fetch(cacheKey, { signal: ctrl.signal })
+    clearTimeout(t)
+    if (!res.ok) return null
+    const data = (await res.json()) as T
+    if (PUBLIC_SSR_CACHE.size > 24) {
+      PUBLIC_SSR_CACHE.clear()
+    }
+    PUBLIC_SSR_CACHE.set(cacheKey, { expiresAt: now + PUBLIC_SSR_CACHE_TTL_MS, data })
+    return data
+  } catch {
+    return null
+  }
+}
 
 export function getBrowseProps() {
   return {
@@ -40,8 +135,9 @@ export function getBrowseProps() {
   }
 }
 
-export async function loadBrowseProps(c: Context) {
+export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
   const base = getBrowseProps()
+  const plan = selectSsrEndpointsForNav(nav)
   const envRecord = c.env as Record<string, unknown> | undefined
   const goUrl =
     typeof envRecord?.GO_API_URL === 'string' && envRecord.GO_API_URL.trim() !== ''
@@ -64,15 +160,36 @@ export async function loadBrowseProps(c: Context) {
     }
   }
 
-  const [catRes, chRes, epgRes, meRes, replaysRes] = await Promise.all([
-    fetchJson<{ ok?: boolean; items?: ApiMediaItem[] }>('/api/v1/catalog'),
-    fetchJson<{ ok?: boolean; channels?: LiveChannelDTO[] }>('/api/v1/livetv/channels?limit=120'),
-    fetchJson<{ ok?: boolean; rows?: EpgRowDTO[] }>('/api/v1/livetv/epg'),
-    fetchJson<AuthMeResponse>('/api/v1/auth/me'),
-    fetchJson<SportsReplaysResponseDTO>('/api/v1/sports/replays?limit=120'),
+  const fetchAuthConfigOrMe = (): Promise<AuthMeResponse | null> =>
+    cookie ? fetchJson<AuthMeResponse>('/api/v1/auth/me') : fetchPublicSsrJson<AuthMeResponse>(goUrl, '/api/v1/auth/me')
+
+  const shouldFetchUserLists = Boolean(cookie) && nav !== 'account'
+
+  const [catRes, chRes, epgRes, replaysRes, meRes, cwRes, listsRes] = await Promise.all([
+    plan.catalog
+      ? fetchPublicSsrJson<{ ok?: boolean; items?: ApiMediaItem[] }>(goUrl, '/api/v1/catalog')
+      : Promise.resolve(null),
+    plan.channels
+      ? fetchJson<{ ok?: boolean; channels?: LiveChannelDTO[] }>(`/api/v1/livetv/channels?limit=${plan.channelsLimit}`)
+      : Promise.resolve(null),
+    plan.epg
+      ? fetchJson<{ ok?: boolean; rows?: EpgRowDTO[] }>('/api/v1/livetv/epg')
+      : Promise.resolve(null),
+    plan.replays
+      ? fetchPublicSsrJson<SportsReplaysResponseDTO>(goUrl, `/api/v1/sports/replays?limit=${plan.replaysLimit}`)
+      : Promise.resolve(null),
+    fetchAuthConfigOrMe(),
+    shouldFetchUserLists
+      ? fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>('/api/v1/history/continue')
+      : Promise.resolve(null),
+    shouldFetchUserLists
+      ? fetchJson<{ ok?: boolean; myList?: string[]; favorites?: string[]; items?: ApiMediaItem[] }>('/api/v1/lists')
+      : Promise.resolve(null),
   ])
 
-  const liveCatalog = catRes?.items && catRes.items.length > 0 ? catRes.items : base.catalog
+  const liveCatalog = plan.catalog
+    ? (catRes?.items && catRes.items.length > 0 ? catRes.items : base.catalog).map(slimCatalogItemForSsr)
+    : []
   const liveChannels = chRes?.channels && chRes.channels.length > 0 ? chRes.channels : []
   const liveEpgRows = epgRes?.rows && epgRes.rows.length > 0 ? epgRes.rows : []
 
@@ -97,21 +214,15 @@ export async function loadBrowseProps(c: Context) {
   let mergedCatalog = liveCatalog
 
   if (meRes?.authenticated && meRes.user && meRes.user.status !== 'rejected') {
-    const [cwRes, listsRes] = await Promise.all([
-      meRes.user.status === 'approved'
-        ? fetchJson<{ ok?: boolean; items?: typeof base.initialContinueWatching }>('/api/v1/history/continue')
-        : Promise.resolve(null),
-      fetchJson<{ ok?: boolean; myList?: string[]; favorites?: string[]; items?: ApiMediaItem[] }>('/api/v1/lists'),
-    ])
-    if (cwRes?.items) {
+    if (meRes.user.status === 'approved' && cwRes?.items) {
       initialCw = cwRes.items
     }
     if (listsRes?.ok) {
       if (Array.isArray(listsRes.myList)) initialMyList = listsRes.myList
       if (Array.isArray(listsRes.favorites)) initialFavorites = listsRes.favorites
-      if (Array.isArray(listsRes.items) && listsRes.items.length > 0) {
+      if (plan.catalog && Array.isArray(listsRes.items) && listsRes.items.length > 0) {
         const seen = new Set(mergedCatalog.map((item) => item.id))
-        const extras = listsRes.items.filter((item) => !seen.has(item.id))
+        const extras = listsRes.items.filter((item) => !seen.has(item.id)).map(slimCatalogItemForSsr)
         if (extras.length > 0) {
           mergedCatalog = [...mergedCatalog, ...extras]
         }

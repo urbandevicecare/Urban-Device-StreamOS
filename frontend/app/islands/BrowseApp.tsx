@@ -253,6 +253,7 @@ export default function BrowseApp({
   const [verifiedUnmatchedTraktIds, setVerifiedUnmatchedTraktIds] = useState<Set<string>>(() => new Set())
   const [traktResolveCompleted, setTraktResolveCompleted] = useState<boolean>(false)
   const batchResolvedKeysRef = useRef<Set<string>>(new Set())
+  const lazyLoadedTabsRef = useRef<Set<string>>(new Set())
 
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const genreFilterListRef = useRef<HTMLDivElement | null>(null)
@@ -809,6 +810,53 @@ export default function BrowseApp({
     const timer = setInterval(updateClock, 30000)
     return () => clearInterval(timer)
   }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (nav === 'channels' && (liveChannels.length === 0 || liveEpgRows.length === 0)) {
+      if (lazyLoadedTabsRef.current.has('channels')) return
+      lazyLoadedTabsRef.current.add('channels')
+      void Promise.all([
+        liveChannels.length === 0 ? ApiClient.getLiveChannels('', 120, 0).catch(() => null) : Promise.resolve(null),
+        liveEpgRows.length === 0 ? ApiClient.getLiveEPG().catch(() => null) : Promise.resolve(null),
+      ]).then(([chRes, epgRes]) => {
+        if (chRes?.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
+        if (epgRes?.ok && Array.isArray(epgRes.rows)) setLiveEpgRows(epgRes.rows)
+      })
+      return
+    }
+    if (nav === 'sports' && matchReplays.length === 0 && matchFixtures.length === 0) {
+      if (lazyLoadedTabsRef.current.has('sports')) return
+      lazyLoadedTabsRef.current.add('sports')
+      void refreshSportsReplays(false)
+      if (liveChannels.length === 0) {
+        void ApiClient.getLiveChannels('', 60, 0)
+          .then((chRes) => {
+            if (chRes.ok && Array.isArray(chRes.channels)) setLiveChannels(chRes.channels)
+          })
+          .catch(() => {})
+      }
+      return
+    }
+    if (
+      (nav === 'all' || nav === 'movies' || nav === 'series' || nav === 'anime' || nav === 'mylist') &&
+      catalog.length === 0
+    ) {
+      if (lazyLoadedTabsRef.current.has('catalog')) return
+      lazyLoadedTabsRef.current.add('catalog')
+      void ApiClient.getCatalog()
+        .then((catRes) => {
+          if (catRes.ok && Array.isArray(catRes.items)) {
+            const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
+            setCatalog((prev) => {
+              const preservedSaved = prev.filter((item) => savedSet.has(item.id))
+              return mergeCatalogExtras(catRes.items, preservedSaved)
+            })
+          }
+        })
+        .catch(() => {})
+    }
+  }, [nav])
 
   useEffect(() => {
     if (typeof window === 'undefined') return
@@ -2267,7 +2315,14 @@ export default function BrowseApp({
         )}
         {nav !== 'all' && nav !== 'channels' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
-            <img src={sanitizeImageUrl(pageBackdrop)} alt="" decoding="async" onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)} />
+            <img
+              src={sanitizeImageUrl(pageBackdrop)}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              fetchPriority="low"
+              onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+            />
           </div>
         )}
         {nav === 'all' && !q && heroItem && (
@@ -2289,7 +2344,12 @@ export default function BrowseApp({
             }}
           >
             <div key={`art-${heroItem.id}`} class="hero-art spotlight-fade-stage">
-              <img src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)} alt={heroItem.title} decoding="async" />
+              <img
+                src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)}
+                alt={heroItem.title}
+                decoding="async"
+                fetchPriority="high"
+              />
             </div>
             <div key={`content-${heroItem.id}`} class="hero-content spotlight-fade-stage">
               <div class="hero-badge-row">

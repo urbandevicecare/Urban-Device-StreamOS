@@ -8,6 +8,7 @@ import {
   buildIframeCommandMessages,
   enhanceIframeEmbedUrl,
   inferMediaSourceType,
+  isCineHdEmbedHost,
   parseIframeMessage,
   shouldSandboxIframeEmbed,
 } from './iframeBridge.ts'
@@ -225,15 +226,26 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
 
-    // CineHD servers are always sandboxed (omitting allow-popups) on both desktop and TV
+    // Sandbox-compatible CineHD servers (vidcore, cinesrc) stay sandboxed (omitting allow-popups),
+    // while sandbox-detecting CineHD servers (vidlink.pro, cinemaos.tech) stay unsandboxed so they don't block playback.
     for (const cineUrl of [
       'https://vidcore.net/movie/550',
-      'https://cinemaos.tech/player/550',
-      'https://vidlink.pro/movie/550',
       'https://cinesrc.st/embed/tv/1396?s=2&e=4',
     ]) {
+      assert.equal(isCineHdEmbedHost(cineUrl), true)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, false), true, `Expected sandboxed CineHD desktop embed: ${cineUrl}`)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, true), true, `Expected sandboxed CineHD TV embed: ${cineUrl}`)
+    }
+
+    for (const unsandboxedCineUrl of [
+      'https://cinemaos.tech/player/550',
+      'https://vidlink.pro/movie/550',
+      'https://vidlink.pro/tv/1396/2/4',
+    ]) {
+      assert.equal(isCineHdEmbedHost(unsandboxedCineUrl), true)
+      assert.equal(shouldSandboxIframeEmbed(unsandboxedCineUrl, false, false), false, `Expected unsandboxed CineHD desktop embed: ${unsandboxedCineUrl}`)
+      assert.equal(shouldSandboxIframeEmbed(unsandboxedCineUrl, false, true), false, `Expected unsandboxed CineHD TV embed: ${unsandboxedCineUrl}`)
+      assert.equal(shouldSandboxIframeEmbed(unsandboxedCineUrl, true, false), false, `Expected SANDBOX_INCOMPATIBLE_HOST_RE override: ${unsandboxedCineUrl}`)
     }
 
     assert.equal(

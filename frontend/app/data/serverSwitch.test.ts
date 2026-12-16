@@ -5,7 +5,10 @@ import {
   buildLiveChannelMirrors,
   extractStreamQualityTag,
   resolveManualServerSelection,
+  resolvePlaybackWatchdogTimeouts,
   shouldAutoSwitchServer,
+  shouldDeferStallSwitch,
+  shouldShowServerControls,
 } from './serverSwitch.ts'
 
 describe('serverSwitch auto-switch vs lock balance', () => {
@@ -65,5 +68,43 @@ describe('serverSwitch auto-switch vs lock balance', () => {
       ['S1', 'S2'],
     )
     assert.deepEqual(buildCompactServerChips(['u1'], ['HD']), [])
+  })
+
+  it('shows server pickers only for Live TV and Sports, hiding them for VOD', () => {
+    assert.equal(shouldShowServerControls({ isLive: false, isSports: false }), false)
+    assert.equal(shouldShowServerControls({}), false)
+    assert.equal(shouldShowServerControls({ isLive: true, isSports: false }), true)
+    assert.equal(shouldShowServerControls({ isLive: false, isSports: true }), true)
+  })
+
+  it('gives slow Wi-Fi optimal load and buffering grace before auto-switching servers', () => {
+    assert.deepEqual(resolvePlaybackWatchdogTimeouts({ isLive: false, serverLocked: false }), {
+      initialLoadMs: 22000,
+      stallSwitchMs: 22000,
+      stallProgressGraceMs: 12000,
+    })
+    assert.deepEqual(resolvePlaybackWatchdogTimeouts({ isLive: true, serverLocked: false }), {
+      initialLoadMs: 30000,
+      stallSwitchMs: 18000,
+      stallProgressGraceMs: 12000,
+    })
+    assert.deepEqual(resolvePlaybackWatchdogTimeouts({ isLive: false, serverLocked: true }), {
+      initialLoadMs: 30000,
+      stallSwitchMs: 22000,
+      stallProgressGraceMs: 12000,
+    })
+
+    assert.equal(
+      shouldDeferStallSwitch({ startBufferedEnd: 12.0, currentBufferedEnd: 14.5, graceUsed: false }),
+      true,
+    )
+    assert.equal(
+      shouldDeferStallSwitch({ startBufferedEnd: 12.0, currentBufferedEnd: 12.2, graceUsed: false }),
+      false,
+    )
+    assert.equal(
+      shouldDeferStallSwitch({ startBufferedEnd: 12.0, currentBufferedEnd: 20.0, graceUsed: true }),
+      false,
+    )
   })
 })

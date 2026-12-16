@@ -28,7 +28,7 @@ export interface ParsedIframeMessage {
 }
 
 const SANDBOX_INCOMPATIBLE_HOST_RE =
-  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\.|megaplay\.buzz/i
+  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\.|megaplay\.buzz|vidlink\.pro|cinemaos\.tech/i
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 
@@ -39,14 +39,15 @@ export function isCineHdEmbedHost(rawUrl: string): boolean {
 }
 
 /**
- * Sandbox CineHD multi-server embeds and untrusted third-party sports replay/highlight fallback embeds
- * (omitting allow-popups so popover/new-tab ads are blocked at the browser layer).
- * Anime, donghua, Lulustream, Dailymotion, Rumble, OK.ru, and YouTube embeds remain unsandboxed.
+ * Sandbox sandbox-compatible CineHD embeds (`vidcore.net`, `cinesrc.st`) and untrusted third-party
+ * sports replay/highlight fallback embeds (omitting allow-popups so popover/new-tab ads are blocked).
+ * Sandbox-detecting CineHD hosts (`vidlink.pro`, `cinemaos.tech`) as well as anime, donghua,
+ * Lulustream, Dailymotion, Rumble, OK.ru, and YouTube embeds remain unsandboxed.
  */
 export function shouldSandboxIframeEmbed(rawUrl: string, isSportsFallback: boolean, tvMode: boolean): boolean {
+  if (SANDBOX_INCOMPATIBLE_HOST_RE.test(rawUrl)) return false
   if (CINEHD_EMBED_HOST_RE.test(rawUrl)) return true
   if (!isSportsFallback) return false
-  if (SANDBOX_INCOMPATIBLE_HOST_RE.test(rawUrl)) return false
   if (tvMode && DOOD_CLONE_HOST_RE.test(rawUrl)) return false
   return true
 }

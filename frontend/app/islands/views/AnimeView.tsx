@@ -170,7 +170,12 @@ export default function AnimeView({
             tabIndex={0}
             class="anime-split-art interactive-card spotlight-fade-stage"
           >
-            <img src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)} alt={spotlight.title} decoding="async" />
+            <img
+              src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)}
+              alt={spotlight.title}
+              decoding="async"
+              fetchPriority="high"
+            />
           </a>
           <SpotlightDots
             total={spotlightCarousel.total}

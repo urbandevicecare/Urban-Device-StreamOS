@@ -530,6 +530,7 @@ export default function LiveTvView({
                 alt=""
                 class={displaySlide.isLogoBackdrop ? 'is-station-logo-art' : ''}
                 decoding="async"
+                fetchPriority="high"
                 onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
                 onError={(e: Event) => {
                   ;(e.currentTarget as HTMLImageElement).style.display = 'none'
@@ -543,7 +544,13 @@ export default function LiveTvView({
               <span class="badge-tag">{displaySlide.timeWindowLabel}</span>
               <div class="hulu-hero-network-pill">
                 {displaySlide.channelLogo ? (
-                  <img src={sanitizeImageUrl(displaySlide.channelLogo)} alt={displaySlide.channelName} class="hulu-hero-network-logo" />
+                  <img
+                    src={sanitizeImageUrl(displaySlide.channelLogo)}
+                    alt={displaySlide.channelName}
+                    class="hulu-hero-network-logo"
+                    loading="lazy"
+                    decoding="async"
+                  />
                 ) : (
                   <span class="hulu-hero-network-text">{displaySlide.channelName}</span>
                 )}

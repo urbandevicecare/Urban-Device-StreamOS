@@ -15,6 +15,8 @@ export default jsxRenderer(({ children, title }, c) => {
         <title>{title ?? 'StreamOS — Minimalist TV & Media Interface'}</title>
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
         <link rel="alternate icon" href="/favicon.ico" />
+        <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://image.tmdb.org" />
         <script
           dangerouslySetInnerHTML={{
             __html:

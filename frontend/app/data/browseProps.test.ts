@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { ApiMediaItem } from './apiClient.ts'
+import { selectSsrEndpointsForNav, slimCatalogItemForSsr } from './browseProps.ts'
+
+describe('SSR route scoping & slimming (browseProps)', () => {
+  it('selects minimal backend endpoints per route nav tab', () => {
+    assert.deepEqual(selectSsrEndpointsForNav('all'), {
+      catalog: true,
+      channels: true,
+      channelsLimit: 40,
+      epg: false,
+      replays: true,
+      replaysLimit: 40,
+    })
+    assert.deepEqual(selectSsrEndpointsForNav('movies'), {
+      catalog: true,
+      channels: false,
+      channelsLimit: 0,
+      epg: false,
+      replays: false,
+      replaysLimit: 0,
+    })
+    assert.deepEqual(selectSsrEndpointsForNav('channels'), {
+      catalog: false,
+      channels: true,
+      channelsLimit: 120,
+      epg: true,
+      replays: false,
+      replaysLimit: 0,
+    })
+    assert.deepEqual(selectSsrEndpointsForNav('sports'), {
+      catalog: false,
+      channels: true,
+      channelsLimit: 60,
+      epg: false,
+      replays: true,
+      replaysLimit: 120,
+    })
+    assert.deepEqual(selectSsrEndpointsForNav('account'), {
+      catalog: false,
+      channels: false,
+      channelsLimit: 0,
+      epg: false,
+      replays: false,
+      replaysLimit: 0,
+    })
+  })
+
+  it('slims resolvable catalog items and caps long descriptions for SSR HTML', () => {
+    const longDesc = 'A'.repeat(320)
+    const resolvable: ApiMediaItem = {
+      id: 'ah_123',
+      title: 'Test Anime',
+      format: 'series',
+      type: 'Series',
+      category: 'anime',
+      origin: 'anime',
+      badge: 'ANIME',
+      year: 2025,
+      rating: 'PG-13',
+      quality: 'HD',
+      studio: 'Studio',
+      genres: ['Action'],
+      ambient: '#111',
+      poster: 'https://example.com/p.jpg',
+      backdrop: 'https://example.com/b.jpg',
+      desc: longDesc,
+      suggestions: [],
+      provider: 'ah',
+      detailUrl: 'https://animeheaven.me/anime.php?abc',
+      episodesCount: 12,
+      sources: [
+        { id: 's1', mediaItemId: 'ah_123', season: 1, episode: 1, episodeTitle: 'Ep 1', sourceType: 'iframe', url: 'https://example.com/1', label: 'S1', quality: 'HD' },
+        { id: 's2', mediaItemId: 'ah_123', season: 1, episode: 2, episodeTitle: 'Ep 2', sourceType: 'iframe', url: 'https://example.com/2', label: 'S2', quality: 'HD' },
+        { id: 's3', mediaItemId: 'ah_123', season: 1, episode: 3, episodeTitle: 'Ep 3', sourceType: 'iframe', url: 'https://example.com/3', label: 'S3', quality: 'HD' },
+      ],
+    }
+
+    const slimmed = slimCatalogItemForSsr(resolvable)
+    assert.equal(slimmed.sources, undefined)
+    assert.equal(slimmed.episodes, undefined)
+    assert.ok(slimmed.desc.length <= 280)
+    assert.ok(slimmed.desc.endsWith('…'))
+
+    const manualItem: ApiMediaItem = {
+      ...resolvable,
+      id: 'manual_1',
+      provider: undefined,
+      detailUrl: undefined,
+      tmdbId: undefined,
+      desc: 'Short description.',
+    }
+    const slimManual = slimCatalogItemForSsr(manualItem)
+    assert.equal(slimManual.sources?.length, 2)
+    assert.equal(slimManual.desc, 'Short description.')
+  })
+})

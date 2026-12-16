@@ -3,6 +3,7 @@ import { ApiClient, type ApiMediaItem, type EpgRowDTO, type EpgSlotDTO, type Liv
 import type { Episode } from '../data/catalog'
 import { computeTimelineSlotGeometry, formatSlotTime } from '../data/epg'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
+import { filterCineHdMirrors } from '../data/freeStreams'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import {
   isPlaceholderDescription,
@@ -13,7 +14,12 @@ import {
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
-import { buildLiveChannelMirrors, resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
+import {
+  buildLiveChannelMirrors,
+  resolveManualServerSelection,
+  shouldAutoSwitchServer,
+  shouldShowServerControls,
+} from '../data/serverSwitch'
 import {
   getLocalShowRecord,
   getSavedEpisodeResumeSeconds,
@@ -157,7 +163,7 @@ export default function WatchPlayerView({
       !initial.channelId && initMid && initial.resumeSeconds === undefined
         ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
         : (initial.resumeSeconds ?? 0)
-    const candidateUrls =
+    const rawCandidateUrls =
       initial.mirrors && initial.mirrors.length > 0
         ? initial.mirrors
         : initial.mediaItem?.sources && initial.mediaItem.sources.length > 0
@@ -165,12 +171,18 @@ export default function WatchPlayerView({
           : initial.streamUrl
             ? [initial.streamUrl]
             : []
-    const candidateLabels =
-      initial.mirrorLabels && initial.mirrorLabels.length === candidateUrls.length
+    const rawCandidateLabels =
+      initial.mirrorLabels && initial.mirrorLabels.length === rawCandidateUrls.length
         ? initial.mirrorLabels
-        : initial.mediaItem?.sources && initial.mediaItem.sources.length === candidateUrls.length
+        : initial.mediaItem?.sources && initial.mediaItem.sources.length === rawCandidateUrls.length
           ? initial.mediaItem.sources.map((s) => s.label).filter(Boolean)
           : undefined
+    const filteredCandidates = filterCineHdMirrors(rawCandidateUrls, rawCandidateLabels ?? [])
+    const candidateUrls = filteredCandidates.urls
+    const candidateLabels =
+      rawCandidateLabels && filteredCandidates.labels.length === candidateUrls.length
+        ? filteredCandidates.labels
+        : undefined
     const hasLazyPrivate = candidateUrls.some(
       (u) => u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play'),
     )
@@ -512,14 +524,21 @@ export default function WatchPlayerView({
         cancelled = true
       }
     } else if (!initial.streamUrl && item?.sources?.length) {
-      const urls = item.sources.map((s) => s.url)
+      const validSources = item.sources.filter((s) => Boolean(s.url))
+      const filtered = filterCineHdMirrors(
+        validSources.map((s) => s.url),
+        validSources.map((s) => s.label).filter(Boolean),
+      )
+      const urls = filtered.urls
+      const labels = filtered.labels.length === urls.length ? filtered.labels : undefined
       setMirrors(urls)
       setActiveEpNum(initial.activeEpNum ?? item.sources[0].episode ?? 1)
       setPlayerState((prev) => ({
         ...prev,
-        streamUrl: item.sources![0].url,
+        streamUrl: urls[0] ?? item.sources![0].url,
         sourceType: item.sources![0].sourceType,
         mirrors: urls,
+        mirrorLabels: labels,
       }))
     }
 
@@ -687,6 +706,12 @@ export default function WatchPlayerView({
   }
 
   const isLive = Boolean(playerState.channelId) || playerState.timeText === 'LIVE'
+  const isSportsPlayback = Boolean(
+    playerState.sportsReplayMirrors?.length ||
+    playerState.sportsHighlightVideoId ||
+    playerState.sportsHighlightFallbackUrl,
+  )
+  const showServerControls = shouldShowServerControls({ isLive, isSports: isSportsPlayback })
   const mediaItem = playerState.mediaItem
   const playableChannels = liveChannels.filter((ch) => Boolean(ch.streamUrl))
   const nextWorkingChannel = isLive
@@ -1016,12 +1041,16 @@ export default function WatchPlayerView({
     }
     if (shouldAutoSwitchServer({ locked: serverLocked, activeIdx: activeMirrorIdx, totalMirrors: mirrors.length })) {
       const nextIdx = activeMirrorIdx + 1
-      const nextLabel = playerState.mirrorLabels?.[nextIdx] || `Server ${nextIdx + 1}`
-      setMirrorSwitchNote(
-        reason === 'buffering_stalled'
-          ? `S${activeMirrorIdx + 1} buffered too long → ${nextLabel}`
-          : `S${activeMirrorIdx + 1} unavailable → ${nextLabel}`,
-      )
+      if (showServerControls) {
+        const nextLabel = playerState.mirrorLabels?.[nextIdx] || `Server ${nextIdx + 1}`
+        setMirrorSwitchNote(
+          reason === 'buffering_stalled'
+            ? `S${activeMirrorIdx + 1} buffered too long → ${nextLabel}`
+            : `S${activeMirrorIdx + 1} unavailable → ${nextLabel}`,
+        )
+      } else {
+        setMirrorSwitchNote('')
+      }
       setErrorMsg('')
       selectMirror(nextIdx, true)
       return
@@ -1073,22 +1102,46 @@ export default function WatchPlayerView({
     <div ref={containerRef} class={tvFullscreen ? 'watch-tv-fullscreen' : 'watch-cinema-page'}>
       {/* Theater Stage (Full-width Cinema on Laptop, Full-Viewport on TV) */}
       <div class="cinema-theater-wrap">
-        <div class={tvFullscreen ? `cinema-topbar tv-hud-overlay${tvHudVisible ? '' : ' is-hidden'}` : 'cinema-topbar'}>
+        {!tvHudVisible && !isTvEnvironment() && (
+          <div
+            class="cinema-topbar-hover-zone"
+            aria-hidden="true"
+            onMouseEnter={() => setTvHudVisible(true)}
+          />
+        )}
+        <div
+          class={`cinema-topbar tv-hud-overlay cinema-topbar-netflix${tvHudVisible ? '' : ' is-hidden'}`}
+          onMouseEnter={() => setTvHudVisible(true)}
+          onMouseMove={() => setTvHudVisible(true)}
+        >
           <div class="cinema-topbar-left">
-            <button type="button" class="btn-secondary compact-btn" onClick={() => {
-              if (document.fullscreenElement) {
-                void document.exitFullscreen().catch(() => {})
-              }
-              onClose()
-            }}>
-              ← Back
+            <button
+              type="button"
+              class="cinema-icon-btn cinema-back-btn"
+              aria-label="Back"
+              title="Back"
+              onClick={() => {
+                if (document.fullscreenElement) {
+                  void document.exitFullscreen().catch(() => {})
+                }
+                onClose()
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 12H5" />
+                <path d="m12 19-7-7 7-7" />
+              </svg>
             </button>
             <div class="cinema-topbar-titles">
               <span class="cinema-now-title">{playerState.title}</span>
-              <span class="cinema-now-sub">
-                {isLive && <span class="guide-time-pill live">● LIVE</span>}{' '}
-                {mirrorSwitchNote ? `${playerState.subtitle} • ${mirrorSwitchNote}` : playerState.subtitle}
-              </span>
+              {(isLive || playerState.subtitle || (showServerControls && mirrorSwitchNote)) && (
+                <span class="cinema-now-sub">
+                  {isLive && <span class="guide-time-pill live">● LIVE</span>}{' '}
+                  {showServerControls && mirrorSwitchNote
+                    ? `${playerState.subtitle} • ${mirrorSwitchNote}`
+                    : playerState.subtitle}
+                </span>
+              )}
             </div>
           </div>
           <div class="cinema-topbar-right">
@@ -1112,38 +1165,56 @@ export default function WatchPlayerView({
                 </button>
               </>
             )}
-            <ServerControlMenu
-              mirrors={mirrors}
-              mirrorLabels={playerState.mirrorLabels}
-              activeIdx={activeMirrorIdx}
-              serverLocked={serverLocked}
-              isLive={isLive}
-              abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
-              abrLoading={abrLoading}
-              onEnableABR={
-                playerState.streamUrl &&
-                playerState.sourceType !== 'iframe' &&
-                (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
-                  playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
-                  playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
-                  playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
-                  ? () => void handleEnableABR()
-                  : undefined
-              }
-              onSelectMirror={(idx) => selectMirror(idx, false)}
-              onToggleLock={() => {
-                autoSwitchedFromIdxRef.current = null
-                setServerLocked((prev) => {
-                  const next = !prev
-                  setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
-                  return next
-                })
-              }}
-              onReloadCurrent={reloadCurrentMirror}
-            />
-            {!isTvEnvironment() && !(typeof window !== 'undefined' && Boolean(window.AndroidHub)) && (
-              <button type="button" class="btn-secondary compact-btn" onClick={enterFullscreen}>
-                {tvFullscreen ? 'Cinema View' : 'Fullscreen'}
+            {showServerControls && (
+              <ServerControlMenu
+                mirrors={mirrors}
+                mirrorLabels={playerState.mirrorLabels}
+                activeIdx={activeMirrorIdx}
+                serverLocked={serverLocked}
+                isLive={isLive}
+                abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
+                abrLoading={abrLoading}
+                onEnableABR={
+                  playerState.streamUrl &&
+                  playerState.sourceType !== 'iframe' &&
+                  (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
+                    playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
+                    playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
+                    playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
+                    ? () => void handleEnableABR()
+                    : undefined
+                }
+                onSelectMirror={(idx) => selectMirror(idx, false)}
+                onToggleLock={() => {
+                  autoSwitchedFromIdxRef.current = null
+                  setServerLocked((prev) => {
+                    const next = !prev
+                    setMirrorSwitchNote(next ? `Pinned to Server ${activeMirrorIdx + 1}` : '')
+                    return next
+                  })
+                }}
+                onReloadCurrent={reloadCurrentMirror}
+              />
+            )}
+            {!isLive && mediaItem?.id && (
+              <button
+                type="button"
+                class={`cinema-icon-btn cinema-mylist-icon-btn${inMyList ? ' is-active' : ''}`}
+                aria-label={inMyList ? 'Remove from My List' : 'Add to My List'}
+                title={inMyList ? 'In My List' : 'Add to My List'}
+                aria-pressed={inMyList}
+                onClick={() => onToggleMyList(mediaItem.id)}
+              >
+                {inMyList ? (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                ) : (
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                )}
               </button>
             )}
           </div>
@@ -1153,7 +1224,7 @@ export default function WatchPlayerView({
           {waitingRoom ? (
             <div class="kickoff-wait-stage" role="status" aria-live="polite">
               {playerState.backdrop && (
-                <img src={sanitizeImageUrl(playerState.backdrop)} alt="" class="kickoff-wait-backdrop" />
+                <img src={sanitizeImageUrl(playerState.backdrop)} alt="" class="kickoff-wait-backdrop" loading="lazy" decoding="async" />
               )}
               <div class="kickoff-wait-card">
                 <div class="kickoff-ball-bounce" aria-hidden="true">⚽</div>
@@ -1196,6 +1267,7 @@ export default function WatchPlayerView({
               mirrors={mirrors}
               mirrorLabels={playerState.mirrorLabels}
               activeMirrorIdx={activeMirrorIdx}
+              hideServerChips={!showServerControls}
               onSelectMirror={(idx) => selectMirror(idx, false)}
               skipIntervals={skipIntervals}
               autoSkipEnabled={autoSkipEnabled}
@@ -1238,8 +1310,20 @@ export default function WatchPlayerView({
                     }
                   : undefined
               }
-              actionLabel={nextWorkingChannel ? `Switch to ${nextWorkingChannel.name}` : undefined}
-              onAction={nextWorkingChannel ? () => onSelectChannel(nextWorkingChannel) : undefined}
+              actionLabel={
+                nextWorkingChannel
+                  ? `Switch to ${nextWorkingChannel.name}`
+                  : !showServerControls
+                    ? (mirrors.length > 1 ? 'Try Another Source' : 'Retry Stream')
+                    : undefined
+              }
+              onAction={
+                nextWorkingChannel
+                  ? () => onSelectChannel(nextWorkingChannel)
+                  : !showServerControls
+                    ? (mirrors.length > 1 ? () => selectMirror((activeMirrorIdx + 1) % mirrors.length, false) : reloadCurrentMirror)
+                    : undefined
+              }
             />
           )}
         </div>

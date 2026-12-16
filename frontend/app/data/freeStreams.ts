@@ -7,10 +7,67 @@ export interface CineHdServerSpec {
 
 export const CINEHD_SERVERS: readonly CineHdServerSpec[] = [
   { id: 'vidcore', label: 'Server 1 · Vidcore' },
-  { id: 'cinemaos', label: 'Server 2 · CinemaOS' },
-  { id: 'vidlink', label: 'Server 3 · VidLink Pro' },
-  { id: 'cinesrc', label: 'Server 4 · CineSrc' },
+  { id: 'cinesrc', label: 'Server 2 · CineSrc' },
+  { id: 'cinemaos', label: 'Server 3 · CinemaOS' },
+  { id: 'vidlink', label: 'Server 4 · VidLink Pro' },
 ]
+
+const DESKTOP_UNSAFE_CINEHD_HOST_RE = /cinemaos\.tech|vidlink\.pro/i
+
+/**
+ * Returns true when running inside the Android TV APK WebView, which blocks popups natively
+ * via onCreateWindow + iframe_bridge.js even for unsandboxed embeds.
+ */
+export function hasNativePopupBlocker(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.AndroidHub)
+}
+
+/**
+ * Allows sandbox-incompatible CineHD hosts (cinemaos.tech, vidlink.pro) only when native popup
+ * blocking is active; regular web browsers restrict CineHD to sandbox-safe servers.
+ */
+export function isDesktopAllowedCineHdUrl(url: string, allowUnsandboxed = hasNativePopupBlocker()): boolean {
+  if (allowUnsandboxed) return true
+  return !DESKTOP_UNSAFE_CINEHD_HOST_RE.test(url)
+}
+
+/**
+ * Filters out sandbox-incompatible CineHD servers (cinemaos.tech, vidlink.pro) on regular web
+ * browsers while keeping label-to-URL alignment intact. Falls back to the original list only if
+ * filtering would leave zero URLs.
+ */
+export function filterCineHdMirrors(
+  urls: readonly string[],
+  labels: readonly string[] = [],
+  allowUnsandboxed = hasNativePopupBlocker(),
+): { urls: string[]; labels: string[] } {
+  if (allowUnsandboxed || urls.length === 0) {
+    return {
+      urls: [...urls],
+      labels: labels.slice(0, urls.length),
+    }
+  }
+  const keptUrls: string[] = []
+  const keptLabels: string[] = []
+  const hasLabels = labels.length === urls.length
+  for (let i = 0; i < urls.length; i++) {
+    const u = urls[i]
+    if (!isDesktopAllowedCineHdUrl(u, false)) continue
+    keptUrls.push(u)
+    if (hasLabels) {
+      keptLabels.push(labels[i])
+    } else if (i < labels.length && labels[i]) {
+      keptLabels.push(labels[i])
+    }
+  }
+  if (keptUrls.length === 0) {
+    return {
+      urls: [...urls],
+      labels: labels.slice(0, urls.length),
+    }
+  }
+  return { urls: keptUrls, labels: keptLabels }
+}
 
 export function isFreeCineHdItem(
   item?: Pick<ApiMediaItem, 'id' | 'provider' | 'tmdbId'> | null,
@@ -58,12 +115,16 @@ export function buildCineHdSources(
   tmdbId: number,
   season = 1,
   episode = 1,
+  allowUnsandboxed = hasNativePopupBlocker(),
 ): CineHdResolvedSource[] {
   if (!Number.isFinite(tmdbId) || tmdbId <= 0) return []
   const isMovie = format === 'movie' || format === 'movies'
   const s = isMovie ? 1 : Number.isFinite(season) && season > 0 ? Math.floor(season) : 1
   const e = isMovie ? 1 : Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
-  return CINEHD_SERVERS.map((srv) => ({
+  const servers = allowUnsandboxed
+    ? CINEHD_SERVERS
+    : CINEHD_SERVERS.filter((srv) => srv.id !== 'cinemaos' && srv.id !== 'vidlink')
+  return servers.map((srv) => ({
     id: `cinehd:${srv.id}:${Math.floor(tmdbId)}:${s}:${e}`,
     label: srv.label,
     url: buildCineHdEmbedUrl(srv.id, format, tmdbId, s, e),

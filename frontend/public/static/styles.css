@@ -1686,6 +1686,8 @@ input:focus-visible,
 /* Horizontal Row Carousel & Arrows */
 .row-carousel {
   position: relative;
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 300px;
 }
 
 .row-track {
@@ -3530,6 +3532,7 @@ input:focus-visible,
 }
 
 .cinema-theater-wrap {
+  position: relative;
   border-radius: 16px;
   overflow: hidden;
   background: #050608;
@@ -3580,6 +3583,7 @@ input:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .cinema-now-title {
@@ -3594,6 +3598,80 @@ input:focus-visible,
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+.cinema-topbar.tv-hud-overlay.cinema-topbar-netflix {
+  padding: 14px 20px 26px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.82) 0%, rgba(0, 0, 0, 0.36) 58%, transparent 100%);
+  border-bottom: none;
+  flex-wrap: nowrap;
+  z-index: 12;
+}
+
+.cinema-topbar-netflix .cinema-topbar-left {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.cinema-topbar-netflix .cinema-topbar-right {
+  flex-wrap: nowrap;
+}
+
+.cinema-topbar-netflix .cinema-now-title,
+.cinema-topbar-netflix .cinema-now-sub {
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.75);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cinema-topbar-netflix .cinema-now-sub {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.cinema-topbar-hover-zone {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 11;
+  background: transparent;
+}
+
+.cinema-icon-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease;
+}
+
+.cinema-icon-btn:hover,
+.cinema-icon-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.cinema-mylist-icon-btn.is-active {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+html.tv-mode .cinema-icon-btn:focus,
+html.tv-mode .cinema-icon-btn:focus-visible {
+  background: #ffffff;
+  color: #0b0c10;
+  transform: none;
 }
 
 .cinema-theater-stage {

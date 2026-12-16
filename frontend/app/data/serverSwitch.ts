@@ -121,3 +121,45 @@ export function resolveManualServerSelection(
   }
   return { nextIdx: clickedIdx, nextLocked: currentLocked, autoPinned: false }
 }
+
+/**
+ * Server pickers (S1/S2 menus and HUD chips) are shown only for Live TV and Sports feeds.
+ * VOD (movies, series, anime, CineHD) relies on silent background failover across mirrors.
+ */
+export function shouldShowServerControls(opts: { isLive?: boolean; isSports?: boolean }): boolean {
+  return Boolean(opts.isLive || opts.isSports)
+}
+
+export interface PlaybackWatchdogTimeouts {
+  initialLoadMs: number
+  stallSwitchMs: number
+  stallProgressGraceMs: number
+}
+
+/**
+ * Computes optimal buffering/startup timeouts before auto-switching sources so slow Wi-Fi
+ * can finish downloading an HLS fragment (18s hls.js timeout) without premature server churn.
+ */
+export function resolvePlaybackWatchdogTimeouts(opts: {
+  isLive: boolean
+  serverLocked: boolean
+}): PlaybackWatchdogTimeouts {
+  return {
+    initialLoadMs: opts.serverLocked || opts.isLive ? 30000 : 22000,
+    stallSwitchMs: opts.isLive ? 18000 : 22000,
+    stallProgressGraceMs: 12000,
+  }
+}
+
+/**
+ * Grants one extra grace window when a buffering stream is actively downloading data
+ * (buffered end advanced by > 0.5s), indicating slow Wi-Fi rather than a dead source.
+ */
+export function shouldDeferStallSwitch(opts: {
+  startBufferedEnd: number
+  currentBufferedEnd: number
+  graceUsed: boolean
+}): boolean {
+  if (opts.graceUsed) return false
+  return opts.currentBufferedEnd > opts.startBufferedEnd + 0.5
+}
