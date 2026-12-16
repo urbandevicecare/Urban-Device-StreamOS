@@ -41,8 +41,8 @@ android {
         applicationId = "com.youtubetv.web"
         minSdk = 24
         targetSdk = 34
-        versionCode = 23
-        versionName = "1.2.18"
+        versionCode = 24
+        versionName = "1.2.19"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -105,6 +105,10 @@ android {
 }
 
 dependencies {
+    val media3 = "1.4.1"
+    implementation("androidx.media3:media3-exoplayer:$media3")
+    implementation("androidx.media3:media3-exoplayer-hls:$media3")
+    implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.11.0")
     testImplementation("junit:junit:4.13.2")

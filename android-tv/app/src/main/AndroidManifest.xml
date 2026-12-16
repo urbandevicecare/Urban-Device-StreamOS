@@ -35,6 +35,9 @@
         android:supportsRtl="true"
         tools:ignore="UsesCleartextTraffic">
 
+        <activity android:name=".PlaybackActivity" android:exported="false"
+            android:screenOrientation="landscape" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

@@ -508,6 +508,22 @@ class MainActivity : Activity() {
         )
     }
 
+    private fun sendLibraryProgress() {
+        val data = org.json.JSONObject()
+        getSharedPreferences("library-progress", MODE_PRIVATE).all.forEach { (id, raw) ->
+            if (raw is String) data.put(id, org.json.JSONObject(raw))
+        }
+        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data)", null)
+    }
+
+    private fun openYoutubeStore() {
+        val store = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.android.youtube.tv"))
+            .setPackage("com.android.vending")
+        runCatching { startActivity(store) }.onFailure {
+            android.widget.Toast.makeText(this, "Play Store unavailable", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun switchToYouTube() {
         keyHandler.cancelPending()
         val youtube = "com.google.android.youtube.tv"
@@ -518,10 +534,7 @@ class MainActivity : Activity() {
             .setTitle("YouTube for Android TV")
             .setMessage("Install or update the official YouTube app on a supported TV.")
             .setPositiveButton("Play Store") { _, _ ->
-                val store = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=$youtube"))
-                runCatching { startActivity(store) }.onFailure {
-                    android.widget.Toast.makeText(this, "Play Store unavailable", android.widget.Toast.LENGTH_LONG).show()
-                }
+                openYoutubeStore()
             }
             .setNegativeButton("Back", null)
             .show()
@@ -550,7 +563,48 @@ class MainActivity : Activity() {
         webView.requestFocus()
     }
 
+    private var launchingPlayer = false
+
     inner class AndroidHubInterface {
+        @JavascriptInterface
+        fun playLibraryItem(id: String, restart: Boolean) {
+            runOnUiThread {
+                if (webView.url != LIBRARY_URL || launchingPlayer || isFinishing) return@runOnUiThread
+                launchingPlayer = true
+                startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
+                    .putExtra("id", id).putExtra("restart", restart))
+            }
+        }
+
+        @JavascriptInterface
+        fun libraryBack() {
+            runOnUiThread {
+                if (webView.url == LIBRARY_URL) finish()
+            }
+        }
+
+        @JavascriptInterface
+        fun searchYoutube(query: String) {
+            runOnUiThread {
+                if (webView.url != LIBRARY_URL) return@runOnUiThread
+                if (query.isBlank()) {
+                    switchToYouTube()
+                    return@runOnUiThread
+                }
+                val url = android.net.Uri.parse("https://www.youtube.com/results").buildUpon()
+                    .appendQueryParameter("search_query", query.take(32)).build()
+                val search = Intent(Intent.ACTION_VIEW, url).setPackage("com.google.android.youtube.tv")
+                runCatching { startActivity(search) }.onFailure { switchToYouTube() }
+            }
+        }
+
+        @JavascriptInterface
+        fun youtubeStore() {
+            runOnUiThread {
+                if (webView.url == LIBRARY_URL) openYoutubeStore()
+            }
+        }
+
         @JavascriptInterface
         fun switchToYouTubeTV() {
             runOnUiThread {
@@ -933,6 +987,7 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                if (url == LIBRARY_URL) sendLibraryProgress()
                 updateScrollLock(url)
                 if (!hasDocumentStartScript && url != null && (url.contains("youtube.com") || url.contains("youtube-nocookie.com"))) {
                     view?.let { adBlockEngine.inject(it, hwCapsJson) }
@@ -1090,6 +1145,8 @@ class MainActivity : Activity() {
         setupImmersiveMode()
         webView.allowBackgroundPlayback = backgroundPlayEnabled
         webView.onResume()
+        launchingPlayer = false
+        if (webView.url == LIBRARY_URL) sendLibraryProgress()
         webView.resumeTimers()
         BackgroundAudioService.stop(this)
 

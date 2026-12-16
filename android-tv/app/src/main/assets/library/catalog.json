@@ -1,0 +1,46 @@
+[
+  {
+    "id": "bunny",
+    "title": "Big Buck Bunny",
+    "category": "Short film",
+    "section": "Movies",
+    "summary": "A gentle giant takes on three woodland bullies in this animated comedy.",
+    "credit": "Blender Foundation · CC BY 3.0",
+    "art": "Big.jpg",
+    "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.480p.vp9.webm",
+    "live": false
+  },
+  {
+    "id": "llamigos",
+    "title": "Llamigos",
+    "category": "Caminandes  •  Episode 3",
+    "section": "Series",
+    "summary": "One llama, one penguin and the last berry of winter in Patagonia.",
+    "credit": "Blender Foundation · CC BY 3.0",
+    "art": "series.jpg",
+    "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.480p.vp9.webm",
+    "live": false
+  },
+  {
+    "id": "morevna",
+    "title": "Morevna",
+    "category": "Anime  •  Episode 3",
+    "section": "Anime",
+    "summary": "A Russian folk tale reimagined in a world of machines. English edition.",
+    "credit": "Morevna Project · CC BY-SA 4.0",
+    "art": "Morevna.jpg",
+    "stream": "https://upload.wikimedia.org/wikipedia/commons/transcoded/a/a7/Morevna_Episode_3.0.2_%28English%29.webm/Morevna_Episode_3.0.2_%28English%29.webm.480p.vp9.webm",
+    "live": false
+  },
+  {
+    "id": "dw",
+    "title": "DW Live",
+    "category": "Live TV",
+    "section": "Live TV",
+    "summary": "Watch the current broadcast from Deutsche Welle.",
+    "credit": "Deutsche Welle · Availability varies by region",
+    "art": "",
+    "stream": "https://dwamdstream103.akamaized.net/hls/live/2015526/dwstream103/index.m3u8",
+    "live": true
+  }
+]
