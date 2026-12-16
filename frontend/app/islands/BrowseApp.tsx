@@ -473,8 +473,15 @@ export default function BrowseApp({
 
   const applyPrivateSourceStatuses = (sourceStatuses?: UserIPTVSourceHealthDTO[]) => {
     if (!Array.isArray(sourceStatuses)) return
-    setIptvSourceCount(sourceStatuses.length)
+    const onlineCount = sourceStatuses.filter((s) => s.status === 'online').length
     const broken = sourceStatuses.filter((s) => s.status === 'unavailable')
+    // Only treat connected IPTV accounts as active when at least one provider is online;
+    // when all connected accounts have expired/failed, drop remote private hits so search & fallback use CineHD/public Live TV.
+    setIptvSourceCount(onlineCount)
+    if (onlineCount === 0 && broken.length > 0) {
+      setRemoteIptvVod([])
+      setRemoteIptvLive([])
+    }
     setProviderAlerts(broken)
     setProviderAlertDismissed(broken.length > 0 && isProviderAlertDismissed(broken))
   }
@@ -687,7 +694,10 @@ export default function BrowseApp({
     }
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
+        setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+        const approved = Boolean(currentUserRef.current && currentUserRef.current.status === 'approved')
         void refreshUserLists()
+        void refreshBackendCatalog(approved)
       }
     }
     window.addEventListener('popstate', onPopState)

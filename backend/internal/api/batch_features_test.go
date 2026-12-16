@@ -784,3 +784,29 @@ func TestBuildFFmpegCompatHLSArgsProducesSingleTierFastHLS(t *testing.T) {
 		t.Fatalf("compat HLS args must not use -re on live network streams: %s", joined)
 	}
 }
+
+func TestFetchXtreamRejectsExpiredAccountAndAllowsCleanFallback(t *testing.T) {
+	now := time.Now()
+	pastExp := fmt.Sprintf("%d", now.Add(-24*time.Hour).Unix())
+	futureExp := fmt.Sprintf("%d", now.Add(24*time.Hour).Unix())
+
+	expiredBody := fmt.Sprintf(`{"user_info":{"auth":1,"status":"Expired","exp_date":%q}}`, pastExp)
+	if err := parseXtreamAccountStatusResponse([]byte(expiredBody), now); err == nil || !IsAccountUnavailableError(err) {
+		t.Fatalf("expected Expired Xtream status rejected as unavailable, got err=%v", err)
+	}
+
+	activePastExpBody := fmt.Sprintf(`{"user_info":{"auth":1,"status":"Active","exp_date":%q}}`, pastExp)
+	if err := parseXtreamAccountStatusResponse([]byte(activePastExpBody), now); err == nil || !IsAccountUnavailableError(err) {
+		t.Fatalf("expected Active status with past exp_date rejected as expired, got err=%v", err)
+	}
+
+	badAuthBody := fmt.Sprintf(`{"user_info":{"auth":0,"status":"Active","exp_date":%q}}`, futureExp)
+	if err := parseXtreamAccountStatusResponse([]byte(badAuthBody), now); err == nil || !IsAccountUnavailableError(err) {
+		t.Fatalf("expected auth=0 rejected as unavailable, got err=%v", err)
+	}
+
+	validBody := fmt.Sprintf(`{"user_info":{"auth":1,"status":"Active","exp_date":%q}}`, futureExp)
+	if err := parseXtreamAccountStatusResponse([]byte(validBody), now); err != nil {
+		t.Fatalf("expected valid active Xtream response accepted, got err=%v", err)
+	}
+}

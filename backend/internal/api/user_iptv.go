@@ -457,17 +457,39 @@ func fetchXtreamJSONBytes(ctx context.Context, targetURL string, maxBytes int64)
 	return io.ReadAll(io.LimitReader(resp.Body, maxBytes))
 }
 
-// ValidateXtreamAccount verifies Xtream/SkyCast credentials against player_api.php.
-func ValidateXtreamAccount(ctx context.Context, host, username, password string) error {
-	apiURL := BuildXtreamPlayerAPIURL(host, username, password, "", "")
-	body, err := fetchXtreamJSONBytes(ctx, apiURL, 512*1024)
-	if err != nil {
-		return err
+// IsAccountUnavailableError reports whether an upstream provider error indicates expired, disabled, or invalid subscription credentials.
+func IsAccountUnavailableError(err error) bool {
+	if err == nil {
+		return false
 	}
+	msg := strings.ToLower(strings.TrimSpace(err.Error()))
+	for _, marker := range []string{
+		"expired",
+		"rejected",
+		"authentication",
+		"account status",
+		"unauthorized",
+		"forbidden",
+		"http 401",
+		"http 403",
+		"http 511",
+		"token may be expired",
+		"subscription",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// parseXtreamAccountStatusResponse validates user_info.auth, user_info.status, and numeric exp_date from Xtream player_api.php JSON.
+func parseXtreamAccountStatusResponse(body []byte, now time.Time) error {
 	var payload struct {
 		UserInfo struct {
 			Auth    json.RawMessage `json:"auth"`
 			Status  string          `json:"status"`
+			ExpDate json.RawMessage `json:"exp_date"`
 			Message string          `json:"message"`
 		} `json:"user_info"`
 	}
@@ -481,7 +503,20 @@ func ValidateXtreamAccount(ctx context.Context, host, username, password string)
 	if st := strings.ToLower(strings.TrimSpace(payload.UserInfo.Status)); st != "" && st != "active" {
 		return fmt.Errorf("xtream account status is %q", payload.UserInfo.Status)
 	}
+	if expUnix := parseFlexInt(payload.UserInfo.ExpDate); expUnix > 0 && now.Unix() > int64(expUnix) {
+		return fmt.Errorf("xtream account subscription expired")
+	}
 	return nil
+}
+
+// ValidateXtreamAccount verifies Xtream/SkyCast credentials, status, and expiration date against player_api.php.
+func ValidateXtreamAccount(ctx context.Context, host, username, password string) error {
+	apiURL := BuildXtreamPlayerAPIURL(host, username, password, "", "")
+	body, err := fetchXtreamJSONBytes(ctx, apiURL, 512*1024)
+	if err != nil {
+		return err
+	}
+	return parseXtreamAccountStatusResponse(body, time.Now())
 }
 
 // FetchXtreamJSONCatalog loads curated Live TV and VOD streams directly from player_api.php.
@@ -491,6 +526,9 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 	p := strings.TrimSpace(password)
 	if baseHost == "" || u == "" || p == "" {
 		return nil, nil, fmt.Errorf("missing xtream credentials")
+	}
+	if err := ValidateXtreamAccount(ctx, baseHost, u, p); err != nil {
+		return nil, nil, err
 	}
 
 	var liveCats, vodCats, seriesCats []xtreamCategory
@@ -768,6 +806,9 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 	p := strings.TrimSpace(password)
 	if baseHost == "" || u == "" || p == "" {
 		return nil, nil, fmt.Errorf("missing xtream credentials")
+	}
+	if err := ValidateXtreamAccount(ctx, baseHost, u, p); err != nil {
+		return nil, nil, err
 	}
 
 	var liveCats, vodCats, seriesCats []xtreamCategory
@@ -1705,11 +1746,15 @@ func (s *Server) invalidateUserIPTVCache(ctx context.Context, userID string) {
 	s.Cache.Delete(ctx, "user:iptv:playlist:v2:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v3:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v3:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v4:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v4:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:health:v1:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":direct")
+	s.Cache.DeletePrefix(ctx, "user:iptv:resolve:v1:"+userID+":")
+	s.Cache.DeletePrefix(ctx, "user:iptv:item:v1:"+userID+":")
 }
 
 type savedIPTVRow struct {
@@ -2410,6 +2455,10 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 				})
 				continue
 			}
+			if IsAccountUnavailableError(xErr) {
+				sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, "xtream", row.label, xErr))
+				continue
+			}
 			fallbackURL := BuildXtreamM3UURL(row.xHost, row.xUser, row.xPass)
 			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, fallbackURL); fErr == nil && len(entries) > 0 {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
@@ -2431,7 +2480,14 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 				sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, "xtream", row.label, xErr))
 			}
 		default:
-			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, strings.TrimSpace(row.m3uURL)); fErr == nil && len(entries) > 0 {
+			rawM3U := strings.TrimSpace(row.m3uURL)
+			if xHost, xUser, xPass, isXtM3U := ParseXtreamCredentialsFromM3UURL(rawM3U); isXtM3U {
+				if vErr := ValidateXtreamAccount(ctx, xHost, xUser, xPass); vErr != nil {
+					sourceStatuses = append(sourceStatuses, ClassifyProviderFailure(row.id, kindLow, row.label, vErr))
+					continue
+				}
+			}
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, rawM3U); fErr == nil && len(entries) > 0 {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
 				rawLive = append(rawLive, live...)
 				rawVod = append(rawVod, vod...)
@@ -2450,10 +2506,30 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 		}
 	}
 
+	hasOnlineSource := false
+	hasUnavailableSource := false
+	for _, st := range sourceStatuses {
+		if st.Status == "online" {
+			hasOnlineSource = true
+		} else {
+			hasUnavailableSource = true
+		}
+	}
+
+	if s.Cache != nil && hasUnavailableSource {
+		s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":proxy")
+		s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":direct")
+		s.Cache.DeletePrefix(ctx, "user:iptv:resolve:v1:"+userID+":")
+		s.Cache.DeletePrefix(ctx, "user:iptv:item:v1:"+userID+":")
+	}
 	if s.Cache != nil && len(sourceStatuses) > 0 {
 		if hb, hErr := json.Marshal(sourceStatuses); hErr == nil {
-			s.Cache.Set(ctx, "user:iptv:health:v1:"+userID, string(hb), 30*time.Minute)
+			s.Cache.Set(ctx, "user:iptv:health:v1:"+userID, string(hb), 5*time.Minute)
 		}
+	}
+
+	if !hasOnlineSource {
+		return []PrivateIPTVItemDTO{}, []PrivateIPTVItemDTO{}, []iptv.EPGRowDTO{}, sourceStatuses, nil
 	}
 
 	allLive, allVod := ConsolidateAndPrioritizePrivateItems(rawLive, rawVod, s.sportsProxySecret(), allowNativeDirect)
@@ -2597,6 +2673,9 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 				rawVod = append(rawVod, xVod...)
 				continue
 			}
+			if IsAccountUnavailableError(xErr) {
+				continue
+			}
 			fallbackURL := BuildXtreamM3UURL(row.xHost, row.xUser, row.xPass)
 			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, fallbackURL); fErr == nil {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
@@ -2604,7 +2683,13 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 				rawVod = append(rawVod, vod...)
 			}
 		default:
-			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, strings.TrimSpace(row.m3uURL)); fErr == nil {
+			rawM3U := strings.TrimSpace(row.m3uURL)
+			if xHost, xUser, xPass, isXtM3U := ParseXtreamCredentialsFromM3UURL(rawM3U); isXtM3U {
+				if vErr := ValidateXtreamAccount(ctx, xHost, xUser, xPass); vErr != nil {
+					continue
+				}
+			}
+			if entries, fErr := fetchAndParsePrivateIPTVURL(ctx, rawM3U); fErr == nil {
 				live, vod := ClassifyPrivateIPTVEntries(entries)
 				rawLive = append(rawLive, live...)
 				rawVod = append(rawVod, vod...)
@@ -2612,10 +2697,14 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 		}
 	}
 
+	if len(rawLive) == 0 && len(rawVod) == 0 {
+		return []PrivateIPTVItemDTO{}, []PrivateIPTVItemDTO{}, nil
+	}
+
 	allLive, allVod := ConsolidatePrivateItemsWithLimit(rawLive, rawVod, s.sportsProxySecret(), allowNativeDirect, 0, 0)
 	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
 		if b, mErr := json.Marshal(map[string]any{"live": allLive, "vod": allVod}); mErr == nil {
-			s.Cache.Set(ctx, cacheKey, string(b), 15*time.Minute)
+			s.Cache.Set(ctx, cacheKey, string(b), 5*time.Minute)
 		}
 	}
 	return allLive, allVod, nil
@@ -3682,9 +3771,11 @@ func (s *Server) HandleUserIPTVResolveTitles(w http.ResponseWriter, r *http.Requ
 	var viuRows []savedIPTVRow
 	var sigParts []string
 	for _, row := range savedRows {
-		sigParts = append(sigParts, row.id)
 		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
+			sigParts = append(sigParts, row.id)
 			viuRows = append(viuRows, row)
+		} else if len(allVod) > 0 {
+			sigParts = append(sigParts, row.id)
 		}
 	}
 	sourceSig := strings.Join(sigParts, ",")
