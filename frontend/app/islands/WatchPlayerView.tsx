@@ -1181,6 +1181,17 @@ export default function WatchPlayerView({
                 class={isLive ? 'cinema-topbar-thumb is-logo' : 'cinema-topbar-thumb'}
                 loading="lazy"
                 decoding="async"
+                onLoad={(e: Event) => {
+                  const el = e.currentTarget as HTMLImageElement
+                  if (el.naturalWidth <= 1 && el.naturalHeight <= 1) {
+                    const fallback = activeChannelObj?.logoUrl ? sanitizeImageUrl(activeChannelObj.logoUrl) : ''
+                    if (fallback && el.src !== new URL(fallback, window.location.origin).href) {
+                      el.src = fallback
+                      return
+                    }
+                    el.style.display = 'none'
+                  }
+                }}
                 onError={(e: Event) => {
                   const el = e.currentTarget as HTMLImageElement
                   const fallback = activeChannelObj?.logoUrl ? sanitizeImageUrl(activeChannelObj.logoUrl) : ''

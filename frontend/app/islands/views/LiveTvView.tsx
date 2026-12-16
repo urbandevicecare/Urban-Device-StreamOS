@@ -944,13 +944,15 @@ export default function LiveTvView({
                 const matchedCh = effectiveChannels.find((c) => c.id === item.channelId)
                 const chLogo = item.channelLogoUrl || matchedCh?.logoUrl || ''
                 const resolvedMeta = programMetaMap[item.title.trim().toLowerCase()]
+                const isBlockedArtworkHost = (u?: string) => Boolean(u && /tvguide\.com/i.test(u))
                 const bgArt =
-                  item.backdrop ||
+                  (!isBlockedArtworkHost(item.backdrop) ? item.backdrop : '') ||
                   item.posterUrl ||
                   resolvedMeta?.backdropUrl ||
                   resolvedMeta?.posterUrl ||
                   matchedCh?.nowIcon ||
                   chLogo ||
+                  item.backdrop ||
                   ''
                 const showDesc =
                   (!isGenericLiveDescription(item.description, item.channelName) && item.description) ||
