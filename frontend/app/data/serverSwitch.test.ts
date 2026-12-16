@@ -118,11 +118,19 @@ describe('serverSwitch auto-switch vs lock balance', () => {
       assert.ok(src.includes('key="hover-zone"'), `${islandName} must key hover-zone`)
       assert.ok(src.includes('key="topbar"'), `${islandName} must key topbar`)
       assert.ok(src.includes('key="stage"'), `${islandName} must key stage`)
+      assert.ok(src.includes('cinema-topbar-thumb'), `${islandName} must render cinema-topbar-thumb`)
+      assert.ok(src.includes('cinema-now-desc'), `${islandName} must render cinema-now-desc`)
       assert.equal(
         src.includes('{!tvHudVisible && !isTvEnvironment() && ('),
         false,
         `${islandName} must not conditionally mount hover-zone ahead of cinema-theater-stage`,
       )
     }
+    const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+    assert.equal(
+      stageSrc.includes('player-hud-info-overlay'),
+      false,
+      'MediaPlayerStage.tsx must not render duplicate top info overlay',
+    )
   })
 })

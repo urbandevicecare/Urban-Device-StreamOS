@@ -867,6 +867,9 @@ export default function DetailApp({
     }
   }, [playerState, effectiveItem, activeEpSeason, activeEpNum, activePlayEpMeta, nextEp, fetchedEpMeta, nextEpisode, nextSuggestion, relatedMovies, rankedSuggestions])
 
+  const topbarThumb = enrichedPlayerState?.itemThumbnail || item.poster || playerState?.backdrop || ''
+  const topbarDesc = (enrichedPlayerState?.description ?? '').trim()
+
   return (
     <main class="detail-view" aria-label="Title details">
       <div class="detail-top-slot">
@@ -1044,9 +1047,21 @@ export default function DetailApp({
                       <path d="m12 19-7-7 7-7" />
                     </svg>
                   </button>
+                  {topbarThumb && (
+                    <img
+                      src={sanitizeImageUrl(topbarThumb)}
+                      alt=""
+                      class="cinema-topbar-thumb"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  )}
                   <div class="cinema-topbar-titles">
-                    <span class="cinema-now-title">{playerState.title}</span>
-                    {playerState.subtitle && <span class="cinema-now-sub">{playerState.subtitle}</span>}
+                    <div class="cinema-topbar-title-row">
+                      <span class="cinema-now-title">{playerState.title}</span>
+                      {playerState.subtitle && <span class="cinema-now-sub">{playerState.subtitle}</span>}
+                    </div>
+                    {topbarDesc && <p class="cinema-now-desc">{topbarDesc}</p>}
                   </div>
                 </div>
                 <div class="cinema-topbar-right">

@@ -1098,6 +1098,9 @@ export default function WatchPlayerView({
     }
   }
 
+  const topbarThumb = enrichedPlayerState.itemThumbnail || mediaItem?.poster || playerState.backdrop || ''
+  const topbarDesc = (enrichedPlayerState.description ?? '').trim()
+
   return (
     <div ref={containerRef} class={tvFullscreen ? 'watch-tv-fullscreen' : 'watch-cinema-page'}>
       {/* Theater Stage (Full-width Cinema on Laptop, Full-Viewport on TV) */}
@@ -1132,16 +1135,28 @@ export default function WatchPlayerView({
                 <path d="m12 19-7-7 7-7" />
               </svg>
             </button>
+            {topbarThumb && (
+              <img
+                src={sanitizeImageUrl(topbarThumb)}
+                alt=""
+                class={isLive ? 'cinema-topbar-thumb is-logo' : 'cinema-topbar-thumb'}
+                loading="lazy"
+                decoding="async"
+              />
+            )}
             <div class="cinema-topbar-titles">
-              <span class="cinema-now-title">{playerState.title}</span>
-              {(isLive || playerState.subtitle || (showServerControls && mirrorSwitchNote)) && (
-                <span class="cinema-now-sub">
-                  {isLive && <span class="guide-time-pill live">● LIVE</span>}{' '}
-                  {showServerControls && mirrorSwitchNote
-                    ? `${playerState.subtitle} • ${mirrorSwitchNote}`
-                    : playerState.subtitle}
-                </span>
-              )}
+              <div class="cinema-topbar-title-row">
+                <span class="cinema-now-title">{playerState.title}</span>
+                {(isLive || playerState.subtitle || (showServerControls && mirrorSwitchNote)) && (
+                  <span class="cinema-now-sub">
+                    {isLive && <span class="guide-time-pill live">● LIVE</span>}{' '}
+                    {showServerControls && mirrorSwitchNote
+                      ? `${playerState.subtitle} • ${mirrorSwitchNote}`
+                      : playerState.subtitle}
+                  </span>
+                )}
+              </div>
+              {topbarDesc && <p class="cinema-now-desc">{topbarDesc}</p>}
             </div>
           </div>
           <div class="cinema-topbar-right">
