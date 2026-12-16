@@ -1845,22 +1845,8 @@ export default function BrowseApp({
     if (nav === 'channels' || nav === 'sports') {
       return effectiveEpgRows[0]?.slots?.[0]?.backdrop || heroItem?.backdrop || ''
     }
-    if (nav === 'anime') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.origin === 'anime'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'series') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'series'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'movies') {
-      const top = rankTitlesByTaste(catalog.filter((i) => i.format === 'movie'), tasteProfile)[0]
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
-    }
-    if (nav === 'mylist') {
-      const topId = activeCW[0]?.id ?? myList[0] ?? favorites[0]
-      const top = topId ? byId(topId) : undefined
-      return top?.backdrop || top?.poster || heroItem?.backdrop || ''
+    if (nav === 'anime' || nav === 'series' || nav === 'movies' || nav === 'mylist') {
+      return ''
     }
     return heroItem?.backdrop || ''
   })()
@@ -2581,68 +2567,6 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Continue Watching — persists automatically via local history and syncs with account when logged in */}
-        {activeCW.length > 0 && nav === 'all' && !q && (
-          <section class="content-section">
-            <div class="section-header">
-              <h2 class="section-title">Continue Watching</h2>
-            </div>
-            <ScrollableRow label="Continue Watching">
-              {activeCW.map((cw) => {
-                const item = byId(cw.id)
-                if (!item) return null
-                return (
-                  <div
-                    key={cw.id}
-                    class="cw-card"
-                    onMouseEnter={() => setAmbient(item.ambient)}
-                    onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                  >
-                    <a
-                      href={`/title/${item.id}?autoplay=1`}
-                      tabIndex={0}
-                      class="cw-thumb interactive-card"
-                      aria-label={`Resume ${cw.label}`}
-                      onFocus={() => setAmbient(item.ambient)}
-                      onBlur={() => setAmbient(DEFAULT_AMBIENT)}
-                    >
-                      <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
-                      <div class="cw-play-dot">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
-                          <polygon points="6 4 20 12 6 20 6 4" />
-                        </svg>
-                      </div>
-                      <div class="cw-progress-track">
-                        <div class="cw-progress-fill" style={`width: ${cw.progress}%`} />
-                      </div>
-                    </a>
-                    <button
-                      type="button"
-                      tabIndex={inAndroidHub || isTvEnvironment() ? -1 : undefined}
-                      class="cw-remove-btn"
-                      title="Remove from Continue Watching"
-                      aria-label={`Remove ${item.title} from Continue Watching`}
-                      onClick={() => {
-                        removeLocalContinueWatching(cw.id)
-                        setContinueWatching((prev) => prev.filter((x) => x.id !== cw.id))
-                        if (currentUser && currentUser.status !== 'rejected') {
-                          void ApiClient.deleteHistory(cw.id).catch(() => {})
-                        }
-                      }}
-                    >
-                      ×
-                    </button>
-                    <div class="cw-label">
-                      <span>{cw.label}</span>
-                      <span class="cw-sub">{cw.remaining}</span>
-                    </div>
-                  </div>
-                )
-              })}
-              </ScrollableRow>
-            </section>
-          )}
-
         {/* My Channels & Live TV (Hidden until user pins/favourites at least one channel) */}
         {homeChannels.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
@@ -3123,7 +3047,6 @@ export default function BrowseApp({
         {nav === 'anime' && !q && (
           <AnimeView
             catalog={catalog}
-            continueWatching={activeCW}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
@@ -3140,7 +3063,6 @@ export default function BrowseApp({
             catalog={realReferenceCatalog}
             privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
-            continueWatching={activeCW}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}
@@ -3164,7 +3086,6 @@ export default function BrowseApp({
             catalog={realReferenceCatalog}
             privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
-            continueWatching={activeCW}
             profile={tasteProfile}
             isLoggedIn={isLoggedIn}
             myList={myList}

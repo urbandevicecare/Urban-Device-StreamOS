@@ -1,7 +1,7 @@
 import { useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
-import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
+import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems } from '../../data/mediaSeparation'
 import {
   balanceAnimeProviders,
@@ -28,7 +28,6 @@ import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket }
 
 interface AnimeViewProps {
   catalog: ApiMediaItem[]
-  continueWatching?: ContinueWatchingItem[]
   profile: TasteProfile
   myList: string[]
   favorites?: string[]
@@ -44,7 +43,6 @@ interface AnimeViewProps {
 
 export default function AnimeView({
   catalog,
-  continueWatching = [],
   profile,
   myList,
   favorites = [],
@@ -86,10 +84,6 @@ export default function AnimeView({
     ),
     profile.donghuaAffinity,
   ).slice(0, 18)
-
-  const animeCw = continueWatching
-    .map((cw) => ({ cw, item: animeAll.find((t) => t.id === cw.id) }))
-    .filter((x): x is { cw: ContinueWatchingItem; item: ApiMediaItem } => Boolean(x.item))
 
   // Rotate across balanced Popular Today / Latest Release Anime & Donghua
   const animeSpotlightCandidates = balanceAnimeProviders(
@@ -280,42 +274,6 @@ export default function AnimeView({
             onPrev={spotlightCarousel.prev}
             onNext={spotlightCarousel.next}
           />
-        </section>
-      )}
-
-      {/* Jump Back In */}
-      {animeCw.length > 0 && (
-        <section class="content-section">
-          <div class="section-header">
-            <h2 class="section-title">Continue Watching Anime</h2>
-          </div>
-          <ScrollableRow label="Continue Watching Anime">
-            {animeCw.map(({ cw, item }) => (
-              <a
-                key={item.id}
-                href={`/title/${item.id}`}
-                class="cw-card interactive-card"
-                onMouseEnter={() => onHoverAmbient(item.ambient)}
-                onMouseLeave={() => onHoverAmbient('')}
-              >
-                <div class="cw-thumb">
-                  <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
-                  <div class="cw-play-dot">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
-                      <polygon points="6 4 20 12 6 20 6 4" />
-                    </svg>
-                  </div>
-                  <div class="cw-progress-track">
-                    <div class="cw-progress-fill" style={`width: ${cw.progress}%`} />
-                  </div>
-                </div>
-                <div class="cw-label">
-                  <span>{cw.label}</span>
-                  <span class="cw-sub">{cw.remaining}</span>
-                </div>
-              </a>
-            ))}
-          </ScrollableRow>
         </section>
       )}
 

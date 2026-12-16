@@ -1,6 +1,6 @@
 import { useEffect, useState, type Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
-import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
+import type { TitleItem } from '../../data/catalog'
 import {
   deduplicateCatalogItems,
   isAfricanSpotlightItem,
@@ -34,7 +34,6 @@ interface MoviesViewProps {
   catalog: TitleItem[]
   privateVod?: TitleItem[]
   hasPrivateAccount?: boolean
-  continueWatching?: ContinueWatchingItem[]
   profile: TasteProfile
   isLoggedIn?: boolean
   myList: string[]
@@ -55,7 +54,6 @@ export default function MoviesView({
   catalog,
   privateVod = [],
   hasPrivateAccount = false,
-  continueWatching = [],
   profile,
   isLoggedIn = false,
   myList,
@@ -246,10 +244,6 @@ export default function MoviesView({
   const marqueeCarousel = useRotatingSpotlight(marqueePool, 7500)
   const marquee = marqueeCarousel.activeItem ?? allMovies[0]
 
-  const moviesCw = continueWatching
-    .map((cw) => ({ cw, item: allMovies.find((t) => t.id === cw.id) }))
-    .filter((x): x is { cw: ContinueWatchingItem; item: ApiMediaItem } => Boolean(x.item))
-
   const baseFiltered = rotateWindowSlice(
     allMovies.filter((item) => {
       if (filter === 'africa') return isAfricanSpotlightItem(item)
@@ -359,42 +353,6 @@ export default function MoviesView({
             onPrev={marqueeCarousel.prev}
             onNext={marqueeCarousel.next}
           />
-        </section>
-      )}
-
-      {/* Continue Watching Films */}
-      {moviesCw.length > 0 && (
-        <section class="content-section">
-          <div class="section-header">
-            <h2 class="section-title">Resume Your Films</h2>
-          </div>
-          <ScrollableRow label="Resume Your Films">
-            {moviesCw.map(({ cw, item }) => (
-              <a
-                key={item.id}
-                href={`/title/${item.id}`}
-                class="cw-card interactive-card"
-                onMouseEnter={() => onHoverAmbient(item.ambient)}
-                onMouseLeave={() => onHoverAmbient('')}
-              >
-                <div class="cw-thumb">
-                  <img src={sanitizeImageUrl(item.backdrop || item.poster)} alt={item.title} loading="lazy" decoding="async" />
-                  <div class="cw-play-dot">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="#fff">
-                      <polygon points="6 4 20 12 6 20 6 4" />
-                    </svg>
-                  </div>
-                  <div class="cw-progress-track">
-                    <div class="cw-progress-fill" style={`width: ${cw.progress}%`} />
-                  </div>
-                </div>
-                <div class="cw-label">
-                  <span>{cw.label}</span>
-                  <span class="cw-sub">{cw.remaining}</span>
-                </div>
-              </a>
-            ))}
-          </ScrollableRow>
         </section>
       )}
 
