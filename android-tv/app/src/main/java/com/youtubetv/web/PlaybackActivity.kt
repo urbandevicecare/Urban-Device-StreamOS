@@ -37,6 +37,158 @@ class PlaybackActivity : Activity() {
         private var cache: SimpleCache? = null
     }
 
+    private val bandwidth by lazy { DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1400000L).build() }
+    private var stableSince = 0L
+    private var dataSaver = false
+    private var cinema = false
+    private var sleepAt = 0L
+    private var thumbId = ""
+    private var sheet: android.graphics.Bitmap? = null
+    private lateinit var thumb: android.widget.ImageView
+    private var thumbUntil = 0L
+    private var speed = 1f
+    private val sync by lazy { CompanionLink(this, settings) { target -> player?.let { preciseSeek(it,target) } } }
+
+    private fun preciseSeek(p: ExoPlayer, target: Long) {
+        handler.removeCallbacks(seek)
+        pending = null
+        seeking = true
+        p.setSeekParameters(SeekParameters.EXACT)
+        p.seekTo(target)
+        p.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+        if (p.playbackState == Player.STATE_READY) seeking = false
+    }
+
+    private fun showThumbnail(target: Long) {
+        if (!item.has("thumbnails")) return
+        if (thumbId != id) {
+            thumbId = id
+            sheet = runCatching {
+                assets.open("library/" + item.getString("thumbnails")).use { android.graphics.BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
+        val image = sheet ?: return
+        val index = PlaybackPolicy.thumbnail(target, (item.optInt("durationSeconds") + 9)/10)
+        thumb.setImageBitmap(android.graphics.Bitmap.createBitmap(image,index%8*176,index/8*100,176,100))
+        thumb.visibility = View.VISIBLE
+        thumbUntil = now() + 1350
+    }
+
+    private fun captionStyle() {
+        val size = listOf(.042f,.055f,.075f)[settings.getInt("captionSize",1)]
+        val color = listOf(Color.WHITE,Color.YELLOW,Color.CYAN)[settings.getInt("captionColor",0)]
+        val bg = listOf(Color.TRANSPARENT,0xa0000000.toInt(),Color.BLACK)[settings.getInt("captionBg",1)]
+        video.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setFractionalTextSize(size)
+            setStyle(androidx.media3.ui.CaptionStyleCompat(color,bg,Color.TRANSPARENT,
+                androidx.media3.ui.CaptionStyleCompat.EDGE_TYPE_OUTLINE,Color.BLACK,null))
+        }
+    }
+
+    private fun captions() {
+        val prefs = listOf("captionSize","captionColor","captionBg")
+        val names = listOf("Size","Colour","Background")
+        val values = listOf(listOf("Small","Medium","Large"),listOf("White","Yellow","Cyan"),listOf("Clear","Dim","Black"))
+        menu("Subtitle style",names.mapIndexed { i,name ->
+            name+"   ·   "+values[i][settings.getInt(prefs[i],if (i==1) 0 else 1)]
+        }) { i ->
+            menu(names[i],values[i]) { j ->
+                settings.edit().putInt(prefs[i],j).apply()
+                captionStyle()
+            }
+        }
+    }
+
+    private fun skipAction(p: ExoPlayer): Pair<String,()->Unit>? {
+        if (live || !p.isCurrentMediaItemSeekable) return null
+        val pos = p.currentPosition
+        val end = item.optLong("introEndMs")
+        if (pos in item.optLong("introStartMs") until end && end < p.duration)
+            return "Skip intro" to { if (p.currentPosition < end) preciseSeek(p,end) }
+        val credits = item.optLong("creditsMs")
+        val after = item.optLong("postCreditsMs")
+        if (credits > 0 && pos >= credits && pos < p.duration && (after == 0L || pos < after)) {
+            return "Skip credits" to {
+                if (after in 1L until p.duration) preciseSeek(p,after)
+                else if (nextTitle() != null) advance(p)
+                else { history.edit().remove(id).apply(); firstFrame = 0; finish() }
+            }
+        }
+        return null
+    }
+
+    private fun adapt(p: ExoPlayer) {
+        if (!p.isPlaying || seeking) { stableSince = 0L; return }
+        if (stableSince == 0L) stableSince = now()
+        if (dataSaver || now() < switchAt || now()-stableSince < 45000) return
+        val buffer = p.totalBufferedDuration
+        val rate = bandwidth.bitrateEstimate
+        if (variants && autoQuality && quality < 480 && p.duration-p.currentPosition > 60000 &&
+            PlaybackPolicy.recover(quality,now()-stableSince,buffer,rate,480) > quality) {
+            position = p.currentPosition
+            quality = 480
+            savingData = false
+            autoPlay = true
+            switchAt = now()+20000
+            open(p)
+        } else if (automatic && adaptive && ceiling < 1080) {
+            val next = PlaybackPolicy.recover(ceiling,now()-stableSince,buffer,rate,1080)
+            if (next > ceiling) {
+                ceiling = next
+                stableSince = now()
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setMaxVideoSize(1920,ceiling).build()
+            }
+        }
+    }
+
+    private fun extraOptions(p: ExoPlayer, actions: LinkedHashMap<String, () -> Unit>) {
+        if (!live) actions["Speed   ·   ${speed}×"] = {
+            val speeds = listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
+            menu("Playback speed",speeds.map { "$it×" }) {
+                speed = speeds[it]
+                p.setPlaybackSpeed(speed)
+            }
+        }
+        if (variants || adaptive) actions["Data Saver   ·   "+if (dataSaver) "On" else "Off"] = {
+            dataSaver = !dataSaver
+            settings.edit().putBoolean("saver",dataSaver).apply()
+            if (variants) {
+                autoQuality = !dataSaver && settings.getBoolean("adaptiveFiles",!settings.contains("quality"))
+                val target = if (dataSaver) 240 else if (autoQuality) 480 else settings.getInt("quality",480)
+                if (target != quality) {
+                    quality = target
+                    position = p.currentPosition
+                    autoPlay = p.playWhenReady
+                    recovering = false
+                    open(p)
+                }
+            } else {
+                automatic = true
+                ceiling = if (dataSaver) 360 else 1080
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_VIDEO).setMaxVideoSize(1920,ceiling).build()
+            }
+        }
+        actions["Cinema mode   ·   "+if (cinema) "On" else "Off"] = {
+            cinema = !cinema
+            settings.edit().putBoolean("cinema",cinema).apply()
+            details = false
+            overlayUntil = now()+1200
+        }
+        actions["Subtitle style"] = { captions() }
+        val left = if (sleepAt > 0) "${(sleepAt-now()+59999)/60000} min left" else "Off"
+        actions["Sleep timer   ·   $left"] = {
+            val minutes = listOf(0,15,30,45,60,90)
+            menu("Stop playback after",minutes.map { if (it==0) "Off" else "$it minutes" }) {
+                sleepAt = if (it==0) 0L else now()+minutes[it]*60000L
+            }
+        }
+        if (!live) actions["Phone remote & Watch Together"] = {
+            sync.options(p, id, live)
+        }
+    }
+
     private var ceiling = 1080
     private var previousDrops = 0
     private var automatic = true
@@ -132,7 +284,12 @@ class PlaybackActivity : Activity() {
         if (!live && !intent.getBooleanExtra("restart", false)) {
             position = JSONObject(history.getString(id, "{}")!!).optLong("position")
         }
-        position = state?.getLong("position") ?: position
+        cinema = settings.getBoolean("cinema",false)
+        sleepAt = state?.getLong("sleepAt") ?: 0L
+        speed = state?.getFloat("speed") ?: 1f
+        dataSaver = settings.getBoolean("saver",false)
+        if (dataSaver && variants) { quality = 240; autoQuality = false }
+        position = state?.getLong("position") ?: PlaybackPolicy.smartResume(position)
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
         video = PlayerView(this).apply {
@@ -177,14 +334,26 @@ class PlaybackActivity : Activity() {
         root.addView(info, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
             setMargins(0, dp(24), dp(32), 0)
         })
+        thumb = android.widget.ImageView(this).apply {
+            visibility = View.GONE
+            setPadding(dp(2),dp(2),dp(2),dp(2))
+            setBackgroundColor(Color.WHITE)
+        }
+        root.addView(thumb,FrameLayout.LayoutParams(dp(180),dp(104),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = dp(112)
+        })
+        captionStyle()
         setContentView(root)
     }
 
     override fun onStart() {
         super.onStart()
         if (!::item.isInitialized) return
+        val slow = settings.getBoolean("slow", false)
         val load = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(if (live) 18000 else 25000, if (live) 35000 else 55000, 1500, 5000)
+            .setBufferDurationsMs(if (live) 18000 else if (slow) 40000 else 25000,
+                if (live) 35000 else if (slow) 70000 else 55000,
+                if (slow) 2200 else 1500, if (slow) 7500 else 5000)
             .setBackBuffer(12000, true).build()
         val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(12000).setReadTimeoutMs(15000)
         // Never write live playlists or broadcasts to the on-demand cache.
@@ -197,17 +366,18 @@ class PlaybackActivity : Activity() {
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         }
         val p = ExoPlayer.Builder(this).setLoadControl(load)
-            .setBandwidthMeter(DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1400000L).build())
+            .setBandwidthMeter(bandwidth)
             .setMediaSourceFactory(DefaultMediaSourceFactory(source)).build()
         player = p
         if (adaptive) {
-            ceiling = 1080
+            ceiling = if (dataSaver) 360 else 1080
             automatic = true
             previousDrops = 0
             lastCheck = now()
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                 .setMaxVideoSize(1920, ceiling).build()
         }
+        p.setPlaybackSpeed(speed)
         video.player = p
         video.setKeepContentOnPlayerReset(true)
         p.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -300,6 +470,7 @@ class PlaybackActivity : Activity() {
     private fun open(p: ExoPlayer) {
         handler.removeCallbacks(seek)
         pending = null
+        stableSince = 0L
         started = now()
         firstFrame = 0
         poster.animate().cancel()
@@ -324,15 +495,25 @@ class PlaybackActivity : Activity() {
     }
 
     override fun onSaveInstanceState(out: Bundle) {
+        out.putLong("sleepAt", sleepAt)
+        out.putFloat("speed", speed)
         out.putString("episode", id)
         out.putLong("position", player?.currentPosition ?: position)
         super.onSaveInstanceState(out)
     }
 
+    override fun onDestroy() {
+        sync.release()
+        super.onDestroy()
+    }
+
     override fun onStop() {
+        sync.stop()
         handler.removeCallbacksAndMessages(null)
         dialog?.dismiss()
         player?.let { p ->
+            if (stalls >= 2 || stallMs > 3500) settings.edit().putBoolean("slow",true).apply()
+            else if (stableSince > 0 && now()-stableSince > 60000) settings.edit().putBoolean("slow",false).apply()
             recordTime(false)
             autoPlay = p.playWhenReady
             save(p)
@@ -351,6 +532,14 @@ class PlaybackActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
+            sync.tick(p,id)
+            if (sleepAt > 0 && now() >= sleepAt) {
+                p.pause()
+                finish()
+                return
+            }
+            if (now() >= thumbUntil) thumb.visibility = View.GONE
+            adapt(p)
             if (now() - lastSave >= 5000) {
                 recordTime(p.isPlaying)
                 save(p)
@@ -372,6 +561,7 @@ class PlaybackActivity : Activity() {
                 val dropped = p.videoDecoderCounters?.droppedBufferCount ?: 0
                 val limit = PlaybackPolicy.ceiling(ceiling, p.videoFormat?.height ?: 0, dropped - previousDrops)
                 if (limit < ceiling) {
+                    stableSince = now()
                     ceiling = limit
                     p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                         .setMaxVideoSize(Int.MAX_VALUE, limit).build()
@@ -386,8 +576,10 @@ class PlaybackActivity : Activity() {
 
     private fun render(p: ExoPlayer) {
         val remaining = p.duration - p.currentPosition
-        val next = if (p.hasNextMediaItem() && remaining in 1..12000 && p.duration > 0) nextTitle() else null
-        val show = next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying
+        val countdown = PlaybackPolicy.countdown(remaining,p.playbackParameters.speed)
+        val next = if (p.hasNextMediaItem() && countdown != null && p.duration > 0) nextTitle() else null
+        val skipNow = skipAction(p)
+        val show = skipNow != null || next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying
         hud.visibility = if (show) View.VISIBLE else View.GONE
         shade.visibility = hud.visibility
         bar.visibility = if (show && !live) View.VISIBLE else View.GONE
@@ -400,10 +592,11 @@ class PlaybackActivity : Activity() {
             val skip = if (live) "" else "      ◀ ▶  10s"
             val hint = when {
                 firstFrame == 0L && p.playWhenReady -> if (savingData) "Switching to ${quality}p…" else waiting
-                next != null -> "Up next in ${(remaining + 999) / 1000}s  •  ${next.getString("title")}     ↓  Options"
+                next != null -> "Up next in ${countdown}s  •  ${next.getString("title")}     ↓  Options"
+                skipNow != null -> "↓  ${skipNow.first}"
                 else -> "OK  $action$skip      ↓  Playback options"
             }
-            hud.text = item.getString("title") + "     " + stamp + "\n" + hint
+            hud.text = if (cinema && firstFrame > 0 && next == null && skipNow == null) stamp else item.getString("title") + "     " + stamp + "\n" + hint
             if (duration > 0) {
                 bar.progress = (1000 * pos / duration).toInt()
                 bar.secondaryProgress = (1000 * p.bufferedPosition / duration).toInt()
@@ -441,8 +634,9 @@ class PlaybackActivity : Activity() {
                 if (!live && p.isCurrentMediaItemSeekable && p.duration > 0) {
                     val forward = key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
                     pending = PlaybackPolicy.seek(pending ?: p.currentPosition, if (forward) 1 else -1, p.duration)
+                    showThumbnail(pending!!)
                     handler.removeCallbacks(seek)
-                    handler.postDelayed(seek, 220)
+                    handler.postDelayed(seek, 180)
                 }
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
@@ -476,6 +670,7 @@ class PlaybackActivity : Activity() {
 
     private fun options(p: ExoPlayer) {
         val actions = linkedMapOf<String, () -> Unit>()
+        skipAction(p)?.let { actions[it.first] = it.second }
         if (nextTitle() != null) {
             actions["Next episode"] = { advance(p) }
             actions[if (playNext) "Turn off autoplay" else "Turn on autoplay"] = {
@@ -485,7 +680,7 @@ class PlaybackActivity : Activity() {
             }
         }
         if (!live) {
-            if (variants) actions["Quality   ·   " + (if (autoQuality) "Auto · " else "") + "${quality}p"] = {
+            if (variants && !dataSaver) actions["Quality   ·   " + (if (autoQuality) "Auto · " else "") + "${quality}p"] = {
                 val levels = listOf(480, 480, 1080, 240)
                 menu("Video quality", listOf("Auto   Adapt to slow connections", "480p   Balanced", "1080p   HD", "240p   Data saver")) {
                     autoQuality = it == 0
@@ -501,8 +696,9 @@ class PlaybackActivity : Activity() {
             }
             actions["Start over"] = { p.seekTo(0) }
         } else actions["Jump to live"] = { p.seekToDefaultPosition() }
+        extraOptions(p,actions)
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT, C.TRACK_TYPE_VIDEO)) {
-            if (type == C.TRACK_TYPE_VIDEO && !adaptive) continue
+            if (type == C.TRACK_TYPE_VIDEO && (!adaptive || dataSaver)) continue
             val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->
                 (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
             }

@@ -15,7 +15,16 @@
       "animation",
       "comedy",
       "animals"
-    ]
+    ],
+    "thumbnails": "bunny-grid.jpg",
+    "introEndMs": 4000,
+    "creditsMs": 495000,
+    "moods": [
+      "funny",
+      "playful",
+      "lighthearted"
+    ],
+    "postCreditsMs": 619000
   },
   {
     "id": "llamigos",
@@ -37,6 +46,14 @@
       "comedy",
       "animals",
       "adventure"
+    ],
+    "thumbnails": "llamigos-grid.jpg",
+    "introEndMs": 5000,
+    "creditsMs": 140000,
+    "moods": [
+      "funny",
+      "relaxing",
+      "playful"
     ]
   },
   {
@@ -58,7 +75,16 @@
       "animation",
       "adventure",
       "fantasy"
-    ]
+    ],
+    "thumbnails": "morevna-grid.jpg",
+    "introEndMs": 9000,
+    "creditsMs": 548000,
+    "moods": [
+      "adventurous",
+      "intense",
+      "dramatic"
+    ],
+    "postCreditsMs": 575000
   },
   {
     "id": "dw",

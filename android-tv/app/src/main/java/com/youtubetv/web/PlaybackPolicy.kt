@@ -11,6 +11,26 @@ internal object PlaybackPolicy {
         }
     }
 
+    fun smartResume(position: Long) = (position - 5000L).coerceAtLeast(0L)
+
+    fun recover(height: Int, stableMs: Long, bufferedMs: Long, bitsPerSecond: Long, cap: Int): Int {
+        if (stableMs < 45000 || bufferedMs < 12000 || bitsPerSecond < 2500000 || height >= cap) return height
+        val target = when {
+            height < 480 -> 480
+            height < 720 && bitsPerSecond >= 4000000 -> 720
+            bitsPerSecond >= 7500000 -> 1080
+            else -> height
+        }
+        return minOf(cap,target)
+    }
+
+    fun countdown(remaining: Long, speed: Float): Int? =
+        if (remaining in 1L..(12000 * speed).toLong() && speed > 0)
+            kotlin.math.ceil(remaining / (1000.0 * speed)).toInt() else null
+
+    fun thumbnail(position: Long, count: Int) =
+        (position.coerceAtLeast(0L) / 10000).toInt().coerceAtMost((count - 1).coerceAtLeast(0))
+
     fun lowerQuality(height: Int, stalls: Int, waitMs: Long): Int {
         if (stalls < 2 && waitMs < 3500) return height
         return when (height) {
