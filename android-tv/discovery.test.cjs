@@ -48,3 +48,24 @@ test('Mood queries combine with title words and do not invent matches', () => {
   assert.equal(tv.matches('funny bunny')[0].id,'bunny')
   assert.equal(tv.matches('impossiblemood').length,0)
 })
+test('Night Cinema offers a rewind only for an interrupted title', () => {
+  let choices
+  const launches=[]
+  const tv=vm.createContext({
+    progress:{}, stopPreview(){}, markEpisodeSeen(){},
+    sheet:(_title,_message,actions)=>{choices=actions},
+    AndroidHub:{playLibraryItem:(...args)=>launches.push(args)}
+  })
+  const source=fs.readFileSync(path.join(library,'library.js'),'utf8')
+  vm.runInContext(source.slice(source.indexOf('const resume ='),source.indexOf('let clip ='))+';this.start=play',tv)
+  const title={id:'sample',title:'Test'}
+  tv.start(title)
+  tv.progress.sample={night:true}
+  tv.start(title)
+  assert.equal(launches.length,1)
+  choices[2][1]()
+  assert.equal(launches.length,1)
+  choices[1][1]()
+  tv.start(title,true)
+  assert.deepEqual(launches,[['sample',false,false],['sample',false,true],['sample',true,false]])
+})

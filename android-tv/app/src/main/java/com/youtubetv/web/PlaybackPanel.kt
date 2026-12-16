@@ -11,7 +11,7 @@ import android.view.*
 import android.widget.*
 
 /** A single window keeps the playing surface visible across nested settings. */
-internal class PlaybackPanel(activity: Activity, private val film: String) :
+internal class PlaybackPanel(activity: Activity, private val film: String, private val night:Boolean) :
     Dialog(activity, android.R.style.Theme_Material_NoActionBar_Fullscreen) {
     private val metrics = activity.resources.displayMetrics
     private fun dp(n: Int) = (n * metrics.density).toInt()
@@ -25,7 +25,7 @@ internal class PlaybackPanel(activity: Activity, private val film: String) :
     private val panel = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0xd5090a10.toInt(),0xf00d0e15.toInt(),0xfa11121a.toInt()))
+            if (night) intArrayOf(0xd81c1138.toInt(),0xf01e133b.toInt(),0xfb120d25.toInt()) else intArrayOf(0xd5090a10.toInt(),0xf00d0e15.toInt(),0xfa11121a.toInt()))
         setPadding(dp(20),dp(26),dp(28),dp(20))
     }
     private fun label(value:String, size:Int, bold:Boolean=false) = TextView(context).apply {
@@ -86,7 +86,7 @@ internal class PlaybackPanel(activity: Activity, private val film: String) :
         val page = stack.last()
         panel.removeAllViews()
         val badge = LinearLayout(context).apply { gravity=Gravity.CENTER_VERTICAL }
-        badge.addView(View(context).apply { setBackgroundColor(accent) },dp(4),dp(14))
+        badge.addView(View(context).apply { setBackgroundColor(if(night) 0xffbd98ff.toInt() else accent) },dp(4),dp(14))
         badge.addView(label(film,13,true).apply {
             setPadding(dp(9),0,0,0)
             setTextColor(muted)
@@ -119,6 +119,21 @@ internal class PlaybackPanel(activity: Activity, private val film: String) :
                 isFocusable=true
                 minimumHeight=dp(44)
                 setPadding(dp(12),dp(6),dp(12),dp(6))
+                if (parts.first()=="Night Cinema") {
+                    addView(object:View(context) {
+                        val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                        override fun onDraw(c:android.graphics.Canvas) {
+                            paint.color=if(rowFocused()) 0xff6536a8.toInt() else 0xffdac2ff.toInt()
+                            val r=height*.46f
+                            c.drawPath(android.graphics.Path().apply {
+                                fillType=android.graphics.Path.FillType.EVEN_ODD
+                                addCircle(r,r,r,android.graphics.Path.Direction.CW)
+                                addCircle(r*1.32f,r*.68f,r*.74f,android.graphics.Path.Direction.CW)
+                            },paint)
+                        }
+                        fun rowFocused()=(parent as View).hasFocus()
+                    },dp(26),dp(18))
+                }
                 addView(title,LinearLayout.LayoutParams(0,wrap,1f))
                 if (parts.size>1) {
                     value.maxWidth=(metrics.widthPixels*.157f).toInt()
@@ -137,6 +152,7 @@ internal class PlaybackPanel(activity: Activity, private val film: String) :
                     cornerRadius=dp(9).toFloat()
                     setColor(if(focused) Color.WHITE else 0x12ffffff)
                 }
+                row.getChildAt(0).invalidate()
                 title.setTextColor(if(focused) ink else Color.WHITE)
                 value.setTextColor(if(focused) 0xffa40a30.toInt() else muted)
                 if (focused) {

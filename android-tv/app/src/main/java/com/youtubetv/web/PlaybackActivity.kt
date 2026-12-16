@@ -80,6 +80,91 @@ class PlaybackActivity : Activity() {
     private var stableSince = 0L
     private var dataSaver = false
     private var cinema = false
+    private var bedtime = false
+    private var ending = false
+    private lateinit var dimmer: View
+
+    private fun nightLabel(): String = when {
+        !bedtime -> "Off"
+        sleepAt == 0L -> "Until end"
+        else -> "${maxOf(1L,(sleepAt-now()+59999)/60000)} min left"
+    }
+
+    private fun nightOptions(p:ExoPlayer) {
+        if (!bedtime) {
+            setNight(p, true, if (sleepAt>now()) sleepAt else NightCinema.deadline(now(),NightCinema.DEFAULT_MINUTES))
+            return
+        }
+        val minutes = listOf(15,30,45,60)
+        val choices = minutes.map { "$it minutes" } +
+            (if (live) emptyList() else listOf(if (item.has("seriesId")) "End of episode" else "End of film")) +
+            "Turn off Night Cinema"
+        menu("Night Cinema",choices) { i ->
+            setNight(p,i!=choices.lastIndex,NightCinema.deadline(now(),minutes.getOrNull(i) ?: 0))
+        }
+    }
+
+    private fun setNight(p:ExoPlayer, enabled:Boolean, deadline:Long) {
+        bedtime=enabled
+        sleepAt=deadline
+        audio.night=enabled || settings.getBoolean("night",false)
+        dimmer.animate().alpha(if(enabled) .32f else 0f).setDuration(600).start()
+        if (!enabled) p.volume=1f
+        updateQueue(p)
+        val message=if(enabled) "Night Cinema   ·   ${nightLabel()}   ·   Autoplay paused" else "Night Cinema off"
+        android.widget.Toast.makeText(this,message,android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun goodnight(p:ExoPlayer) {
+        if (ending) return
+        ending=true
+        handler.removeCallbacksAndMessages(null)
+        dialog?.dismiss()
+        sync.stop()
+        p.volume=0f
+        p.pause()
+        save(p)
+        settings.edit().putBoolean("returnAfterNight",true).apply()
+        val screen = android.widget.LinearLayout(this).apply {
+            orientation=android.widget.LinearLayout.VERTICAL
+            gravity=Gravity.CENTER
+            background=GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xff29184a.toInt(),0xff100c22.toInt(),0xff050611.toInt()))
+        }
+        val logo=android.widget.LinearLayout(this).apply {
+            gravity=Gravity.CENTER
+            addView(object:View(this@PlaybackActivity) {
+                val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color=0xffff244e.toInt() }
+                override fun onDraw(canvas:android.graphics.Canvas) {
+                    canvas.translate(width*.32f,0f)
+                    canvas.skew(-.45f,0f)
+                    for (i in 0..2) canvas.drawRect(0f,i*height*.37f,width*(.68f-i*.15f),height*(.26f+i*.37f),paint)
+                }
+            },dp(51),dp(36))
+            addView(TextView(context).apply {
+                text="StreamOS"
+                textSize=42f
+                letterSpacing=-.045f
+                typeface=android.graphics.Typeface.DEFAULT_BOLD
+                setTextColor(Color.WHITE)
+            })
+        }
+        screen.addView(logo)
+        screen.addView(TextView(this).apply {
+            text="Goodnight"
+            gravity=Gravity.CENTER
+            textSize=18f
+            letterSpacing=.12f
+            setPadding(0,dp(12),0,0)
+            setTextColor(0xffd5c6ff.toInt())
+        })
+        addContentView(screen,FrameLayout.LayoutParams(-1,-1))
+        logo.alpha=0f
+        logo.translationY=dp(10).toFloat()
+        logo.animate().alpha(1f).translationY(0f).setDuration(700).start()
+        handler.postDelayed({ finish() },2800)
+    }
+
     private var sleepAt = 0L
     private var thumbId = ""
     private var sheet: android.graphics.Bitmap? = null
@@ -168,6 +253,7 @@ class PlaybackActivity : Activity() {
         if (credits > 0 && pos >= credits && pos < p.duration && (after == 0L || pos < after)) {
             return "Skip credits" to {
                 if (after in 1L until p.duration) preciseSeek(p,after)
+                else if (bedtime) { history.edit().remove(id).apply(); firstFrame=0; goodnight(p) }
                 else if (nextTitle() != null) advance(p)
                 else { history.edit().remove(id).apply(); firstFrame = 0; finish() }
             }
@@ -236,7 +322,9 @@ class PlaybackActivity : Activity() {
         actions["Sound   ·   ${audio.offset} ms"+if(audio.night) "   ·   Night" else ""] = {
             val offsets=listOf(-500,-250,-150,-100,-50,0,50,100,150,250,500)
             menu("Sound",listOf(if(audio.night) "Turn off Night mode" else "Night mode   ·   PCM audio","Audio sync   ·   ${audio.offset} ms")) {
-                if(it==0) {
+                if(it==0 && bedtime) {
+                    android.widget.Toast.makeText(this,"Night Cinema is managing night audio",android.widget.Toast.LENGTH_SHORT).show()
+                } else if(it==0) {
                     audio.night=!audio.night
                     settings.edit().putBoolean("night",audio.night).apply()
                 } else menu("Audio delay",offsets.map { "$it ms" },offsets.indexOf(audio.offset)) { i ->
@@ -257,7 +345,7 @@ class PlaybackActivity : Activity() {
         }
         actions["Subtitle style"] = { captions() }
         val left = if (sleepAt > 0) "${(sleepAt-now()+59999)/60000} min left" else "Off"
-        actions["Sleep timer   ·   $left"] = {
+        if (!bedtime) actions["Sleep timer   ·   $left"] = {
             val minutes = listOf(0,15,30,45,60,90)
             menu("Stop playback after",minutes.map { if (it==0) "Off" else "$it minutes" }) {
                 sleepAt = if (it==0) 0L else now()+minutes[it]*60000L
@@ -304,8 +392,8 @@ class PlaybackActivity : Activity() {
 
     private fun updateQueue(p: ExoPlayer) {
         val next = nextTitle()
-        if (playNext && next != null && !p.hasNextMediaItem()) p.addMediaItem(media(next))
-        if (!playNext && p.hasNextMediaItem()) p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
+        if (!bedtime && playNext && next != null && !p.hasNextMediaItem()) p.addMediaItem(media(next))
+        if ((bedtime || !playNext) && p.hasNextMediaItem()) p.removeMediaItems(p.currentMediaItemIndex + 1, p.mediaItemCount)
     }
 
     private fun advance(p: ExoPlayer) {
@@ -366,11 +454,13 @@ class PlaybackActivity : Activity() {
         }
         cinema = settings.getBoolean("cinema",false)
         sleepAt = state?.getLong("sleepAt") ?: 0L
+        bedtime = state?.getBoolean("bedtime") == true
+        if (bedtime) audio.night=true
         speed = state?.getFloat("speed") ?: 1f
         dataSaver = settings.getBoolean("saver",false)
         downloaded=TvStorage.local(this,id)!=null
         if (dataSaver && variants) { quality = 240; autoQuality = false }
-        position = state?.getLong("position") ?: PlaybackPolicy.smartResume(position)
+        position = state?.getLong("position") ?: NightCinema.resume(position,intent.getBooleanExtra("rewind",false))
         val root = FrameLayout(this)
         root.setBackgroundColor(Color.BLACK)
         video = PlayerView(this).apply {
@@ -434,6 +524,11 @@ class PlaybackActivity : Activity() {
         root.addView(inset, FrameLayout.LayoutParams(dp(280),dp(158),Gravity.TOP or Gravity.END).apply {
             setMargins(0,dp(24),dp(32),0)
         })
+        dimmer=View(this).apply {
+            setBackgroundColor(0xff09041b.toInt())
+            alpha=if (bedtime) .32f else 0f
+        }
+        root.addView(dimmer,FrameLayout.LayoutParams(-1,-1))
         captionStyle()
         setContentView(root)
     }
@@ -441,6 +536,7 @@ class PlaybackActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (!::item.isInitialized) return
+        if (ending || (bedtime && sleepAt>0 && now()>=sleepAt)) return finish()
         val slow = settings.getBoolean("slow", false)
         val load = DefaultLoadControl.Builder()
             .setBufferDurationsMs(if (live) 18000 else if (slow) 40000 else 25000,
@@ -517,13 +613,19 @@ class PlaybackActivity : Activity() {
                     bufferingSince = 0
                     seeking = false
                 }
-                if (state == Player.STATE_ENDED) {
+                if (state == Player.STATE_ENDED && player === p) {
+                    firstFrame=0
+                    if (bedtime) {
+                        history.edit().remove(id).apply()
+                        goodnight(p)
+                        return
+                    }
                     history.edit().remove(id).apply()
                     finish()
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
-                if (player !== p || isFinishing) return
+                if (ending || player !== p || isFinishing) return
                 if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     p.seekToDefaultPosition()
                     p.prepare()
@@ -591,11 +693,12 @@ class PlaybackActivity : Activity() {
         val edit = history.edit()
         if (position == 0L) edit.remove(id)
         else edit.putString(id, JSONObject().put("position", position)
-            .put("duration", p.duration).put("updated", System.currentTimeMillis()).toString())
+            .put("night",ending && bedtime).put("duration", p.duration).put("updated", System.currentTimeMillis()).toString())
         edit.apply()
     }
 
     override fun onSaveInstanceState(out: Bundle) {
+        out.putBoolean("bedtime",bedtime)
         out.putLong("sleepAt", sleepAt)
         out.putFloat("speed", speed)
         out.putString("episode", id)
@@ -637,6 +740,15 @@ class PlaybackActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
+            if (ending) return
+            if (bedtime) {
+                val remaining = if (!live && p.duration>0) p.duration-p.currentPosition else null
+                p.volume=NightCinema.gain(now(),sleepAt,remaining,p.playbackParameters.speed)
+                if (sleepAt>0 && now()>=sleepAt) {
+                    goodnight(p)
+                    return
+                }
+            }
             if (retryAt>0 && now()>=retryAt) open(p)
             if (p.isPlaying && stableSince>0 && now()-stableSince>15000) reconnects=0
             if (p.isPlaying && firstFrame>0 && noted!=id) {
@@ -644,7 +756,7 @@ class PlaybackActivity : Activity() {
                 getSharedPreferences(viewer.recent,MODE_PRIVATE).edit().putLong(id,System.currentTimeMillis()).apply()
             }
             sync.tick(p,id)
-            if (sleepAt > 0 && now() >= sleepAt) {
+            if (!bedtime && sleepAt > 0 && now() >= sleepAt) {
                 p.pause()
                 finish()
                 return
@@ -743,6 +855,7 @@ class PlaybackActivity : Activity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val p = player ?: return super.dispatchKeyEvent(event)
+        if (ending) return super.dispatchKeyEvent(event)
         val key = event.keyCode
         if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         overlayUntil = now() + 3500
@@ -774,7 +887,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun menu(title:String, rows:List<String>, initial:Int=0, select:(Int)->Unit):Dialog {
-        val panel = dialog?.takeIf { it.isShowing } ?: PlaybackPanel(this,item.getString("title"))
+        val panel = dialog?.takeIf { it.isShowing } ?: PlaybackPanel(this,item.getString("title"),bedtime)
         dialog = panel
         panel.push(title,rows,initial,select)
         return panel
@@ -782,10 +895,11 @@ class PlaybackActivity : Activity() {
 
     private fun options(p: ExoPlayer) {
         val actions = linkedMapOf<String, () -> Unit>()
+        actions["Night Cinema   ·   "+nightLabel()] = { nightOptions(p) }
         skipAction(p)?.let { actions[it.first] = it.second }
         if (nextTitle() != null) {
             actions["Next episode"] = { advance(p) }
-            actions[if (playNext) "Turn off autoplay" else "Turn on autoplay"] = {
+            if (!bedtime) actions[if (playNext) "Turn off autoplay" else "Turn on autoplay"] = {
                 playNext = !playNext
                 settings.edit().putBoolean("playNext", playNext).apply()
                 updateQueue(p)

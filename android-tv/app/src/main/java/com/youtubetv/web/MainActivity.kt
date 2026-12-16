@@ -674,14 +674,14 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun playLibraryItem(id: String, restart: Boolean) {
+        fun playLibraryItem(id: String, restart: Boolean, rewind:Boolean) {
             runOnUiThread {
                 if (webView.url != LIBRARY_URL || launchingPlayer || isFinishing) return@runOnUiThread
                 if (family.child && libraryTitles.none { it.getString("id")==id && it.optBoolean("family") }) return@runOnUiThread
                 TvStorage.warm(applicationContext,null)
                 launchingPlayer = true
                 startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
-                    .putExtra("id", id).putExtra("restart", restart))
+                    .putExtra("id", id).putExtra("restart", restart).putExtra("rewind",rewind))
             }
         }
 
@@ -1264,7 +1264,14 @@ class MainActivity : Activity() {
         webView.allowBackgroundPlayback = backgroundPlayEnabled
         webView.onResume()
         launchingPlayer = false
-        if (webView.url == LIBRARY_URL) sendLibraryProgress()
+        if (webView.url == LIBRARY_URL) {
+            sendLibraryProgress()
+            val prefs=getSharedPreferences("playback",MODE_PRIVATE)
+            if (prefs.getBoolean("returnAfterNight",false)) {
+                prefs.edit().remove("returnAfterNight").apply()
+                webView.evaluateJavascript("if (typeof browse === 'function') { cancelSpotlight(); browse('Home',active?.id); stopPreview() }",null)
+            }
+        }
         webView.resumeTimers()
         BackgroundAudioService.stop(this)
 

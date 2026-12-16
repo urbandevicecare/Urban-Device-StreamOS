@@ -44,8 +44,15 @@ const images = new Map()
 const resume = item => progress[item.id]
 const play = (item, restart = false) => {
   stopPreview()
-  markEpisodeSeen(item)
-  AndroidHub.playLibraryItem(item.id, restart)
+  const start = rewind => {
+    markEpisodeSeen(item)
+    AndroidHub.playLibraryItem(item.id, restart, rewind)
+  }
+  if (!restart && resume(item)?.night) {
+    sheet('Welcome back',item.title+'   ·   Night Cinema stopped here.',[
+      ['Resume',()=>start(false)],['Rewind 30 seconds',()=>start(true)],['Cancel',()=>{}]
+    ])
+  } else start(false)
 }
 let clip = null, previewTimer = null
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
