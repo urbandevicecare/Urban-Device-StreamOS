@@ -93,3 +93,24 @@ The four Open cinema links require internet only. Full accounts, provider search
 4. Once privately hosted, choose Connect server on the TV and enter only your own trusted HTTPS frontend URL. Reset Default returns a standalone installation to Open cinema.
 
 Only configuration validation and a local worker dry run were performed. No hosted service, production credentials or channel subscription were provisioned.
+
+## Standalone 1.2.19 · 16 December 2026
+
+949780b adds the native Media3 player. 6375368 adds the standalone home, shelves, local search and TV keyboard, saved titles, progress and higher-resolution artwork. The existing hosted Hub keeps its own player. No new sources were added.
+
+### Controls and media
+
+- Select a card to play. Up from the first row reaches the title actions. Details includes Start over for an unfinished title. My List and progress stay on this TV.
+- During playback OK pauses or resumes. Left and Right seek by ten seconds on seekable titles. Down opens options, Up toggles statistics and Back returns to the library.
+- Live HLS starts conservatively, uses adaptive quality and can lower its automatic resolution limit under decoder pressure. Options depend on the available tracks. Film quality defaults to 480p. The existing Wikimedia variants also offer 240p and 1080p. The on-demand cache evicts older data at 96 MiB and excludes live streams.
+- The official YouTube TV app handles YouTube playback and search links. Its version on the review emulator reports unsupported hardware. Google Play required sign-in, so YouTube playback, search results and artwork remain unverified.
+
+### Partner integration
+
+The shared catalogue is android-tv/app/src/main/assets/library/catalog.json. Keep each id stable and unique across builds. Use a direct authorized HTTPS stream with a local art filename, section, category, summary and credit. Record artwork licences in CREDITS.txt. The current three film resolution choices rely on the Wikimedia VP9 naming pattern. Extend the format for other variant sets before adding new providers. Never place credentials, private playlist URLs or expiring tokens in the APK. The standalone library has no account sync.
+
+### Verification
+
+On the Android TV 14 review emulator, all 31 Android unit tests passed in debug and standalone variants. Standalone and unsigned release builds succeeded. The test APK upgraded the previous standalone package, preserving saved items. Verified search, shelf focus, pause, seek, resume, quality menu and live track options.
+
+Single observations, subject to network and emulator load. Morevna showed a first frame in 15.589 seconds on initial playback and 1.308 seconds on cached resume. DW Live showed a first frame in 9.002 seconds before tuning and 3.442 seconds in the final short run. That run showed one 2.801-second rebuffer and 26 dropped frames on the displayed decoder. The film host returned HTTP 429 on an earlier Big Buck Bunny request. The app reports this and avoids immediately retrying. Physical TV, audio sync and sustained playback still need testing.
