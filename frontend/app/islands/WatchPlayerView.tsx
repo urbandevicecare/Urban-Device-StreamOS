@@ -86,32 +86,11 @@ export default function WatchPlayerView({
   const [skipIntervals, setSkipIntervals] = useState<SkipIntervalDTO[]>([])
   const [autoSkipEnabled, setAutoSkipEnabled] = useState<boolean>(() => loadAutoSkipPref())
   const [fetchedEpMeta, setFetchedEpMeta] = useState<EpisodeMetaResponseDTO | null>(null)
-  const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const containerRef = useRef<HTMLDivElement | null>(null)
   const epgScrollRef = useRef<HTMLDivElement | null>(null)
   const retriedAhRef = useRef<boolean>(false)
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
 
-  const handleEnableABR = async () => {
-    const curUrl = playerState.streamUrl
-    if (!curUrl || curUrl.startsWith('/api/v1/stream/abr/') || abrLoading) return
-    setAbrLoading(true)
-    try {
-      const res = await ApiClient.startABRStream(curUrl)
-      if (res.ok && res.masterUrl) {
-        setMirrorSwitchNote('ABR Auto (360p–1080p)')
-        setPlayerState((prev) => ({
-          ...prev,
-          streamUrl: res.masterUrl,
-          sourceType: 'hls',
-        }))
-      }
-    } catch {
-      // Fall back smoothly
-    } finally {
-      setAbrLoading(false)
-    }
-  }
 
   const resolveEpisodeTarget = async (
     provider: string,
@@ -1279,18 +1258,6 @@ export default function WatchPlayerView({
                 })
               }}
               onReloadCurrent={reloadCurrentMirror}
-              abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
-              abrLoading={abrLoading}
-              onEnableABR={
-                playerState.streamUrl &&
-                playerState.sourceType !== 'iframe' &&
-                (playerState.streamUrl.startsWith('/api/v1/sports/proxy?') ||
-                  playerState.streamUrl.startsWith('/api/v1/stream/proxy?') ||
-                  playerState.streamUrl.startsWith('/api/v1/user/iptv/stream?') ||
-                  playerState.streamUrl.startsWith('/api/v1/stream/abr/'))
-                  ? () => void handleEnableABR()
-                  : undefined
-              }
               skipIntervals={skipIntervals}
               autoSkipEnabled={autoSkipEnabled}
               onToggleAutoSkip={() => {

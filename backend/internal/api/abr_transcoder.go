@@ -153,10 +153,9 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string, mode ...
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return "", fmt.Errorf("ffmpeg_unavailable")
 	}
-	selectedMode := "abr"
-	if len(mode) > 0 && strings.EqualFold(strings.TrimSpace(mode[0]), "compat") {
-		selectedMode = "compat"
-	}
+	// Multi-bitrate manual ABR is disabled to prevent excessive upstream/egress bandwidth.
+	// Always use single-tier "compat" remux/transcode (video copy when H.264 + AAC/HLS compat).
+	selectedMode := "compat"
 	cacheKey := selectedMode + "|" + inputURL
 	now := time.Now()
 	m.mu.Lock()
@@ -178,10 +177,7 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string, mode ...
 
 	id := randomABRSessionID()
 	sessDir := filepath.Join(m.baseDir, id)
-	subDirs := []string{"v0", "v1", "v2"}
-	if selectedMode == "compat" {
-		subDirs = []string{"v0"}
-	}
+	subDirs := []string{"v0"}
 	for _, sub := range subDirs {
 		if err := os.MkdirAll(filepath.Join(sessDir, sub), 0o755); err != nil {
 			m.mu.Unlock()
@@ -190,10 +186,7 @@ func (m *ABRManager) StartOrReuse(ctx context.Context, inputURL string, mode ...
 	}
 
 	procCtx, cancel := context.WithCancel(context.Background())
-	args := BuildFFmpegABRArgs(inputURL, sessDir)
-	if selectedMode == "compat" {
-		args = BuildFFmpegCompatHLSArgs(inputURL, sessDir)
-	}
+	args := BuildFFmpegCompatHLSArgs(inputURL, sessDir)
 	cmd := exec.CommandContext(procCtx, "ffmpeg", args...)
 	if err := cmd.Start(); err != nil {
 		cancel()
@@ -299,12 +292,16 @@ func (s *Server) HandleABRStart(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "fallback": true, "error": "invalid_json"})
 		return
 	}
+	if strings.EqualFold(strings.TrimSpace(body.Mode), "abr") {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "fallback": true, "error": "manual_abr_disabled"})
+		return
+	}
 	inputURL, ok := s.resolveSafeABRInputURL(body.URL)
 	if !ok {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "fallback": true, "error": "invalid_abr_source"})
 		return
 	}
-	sessID, err := s.getABRManager().StartOrReuse(r.Context(), inputURL, body.Mode)
+	sessID, err := s.getABRManager().StartOrReuse(r.Context(), inputURL, "compat")
 	if err != nil {
 		log.Printf("[abr] start fallback for %s: %v", body.URL, err)
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "fallback": true, "error": err.Error()})

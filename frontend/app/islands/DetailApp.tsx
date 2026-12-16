@@ -142,7 +142,6 @@ export default function DetailApp({
   )
   const [rankedSuggestions, setRankedSuggestions] = useState<ApiMediaItem[]>(suggestions)
   const epMetaReqRef = useRef<string>('')
-  const [abrLoading, setAbrLoading] = useState<boolean>(false)
   const autoplayPendingRef = useRef<boolean>(false)
   const retriedAhRef = useRef<boolean>(false)
   const autoSwitchedFromIdxRef = useRef<number | null>(null)
@@ -842,38 +841,6 @@ export default function DetailApp({
     setPlayerState((prev) => (prev ? { ...prev, reloadKey: (prev.reloadKey ?? 0) + 1 } : prev))
   }
 
-  const canOfferABR =
-    Boolean(playerState?.streamUrl) &&
-    playerState?.sourceType !== 'iframe' &&
-    (playerState?.streamUrl?.startsWith('/api/v1/sports/proxy?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/stream/proxy?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/user/iptv/stream?') ||
-      playerState?.streamUrl?.startsWith('/api/v1/stream/abr/'))
-
-  const handleEnableABR = async () => {
-    const curUrl = playerState?.streamUrl
-    if (!curUrl || curUrl.startsWith('/api/v1/stream/abr/') || abrLoading) return
-    setAbrLoading(true)
-    try {
-      const res = await ApiClient.startABRStream(curUrl)
-      if (res.ok && res.masterUrl) {
-        setPlayerState((prev) =>
-          prev
-            ? {
-                ...prev,
-                streamUrl: res.masterUrl,
-                sourceType: 'hls',
-                mirrors: [res.masterUrl!, ...(prev.mirrors ?? [])],
-              }
-            : prev,
-        )
-      }
-    } catch {
-      // Keep original stream smoothly if transcoder busy
-    } finally {
-      setAbrLoading(false)
-    }
-  }
 
   const handlePlaybackFailed = async (reason: string, failedUrl?: string) => {
     if (serverLocked && reason === 'buffering_stalled') {
@@ -1331,9 +1298,6 @@ export default function DetailApp({
                     setServerLocked((prev) => !prev)
                   }}
                   onReloadCurrent={reloadCurrentMirror}
-                  abrActive={Boolean(playerState.streamUrl?.startsWith('/api/v1/stream/abr/'))}
-                  abrLoading={abrLoading}
-                  onEnableABR={canOfferABR ? () => void handleEnableABR() : undefined}
                   actionLabel={mirrors.length > 1 ? 'Try Another Source' : 'Retry Stream'}
                   onAction={
                     mirrors.length > 1

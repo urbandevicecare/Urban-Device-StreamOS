@@ -75,9 +75,6 @@ interface MediaPlayerStageProps {
   onSelectMirror?: (idx: number) => void
   onToggleLock?: () => void
   onReloadCurrent?: () => void
-  abrActive?: boolean
-  abrLoading?: boolean
-  onEnableABR?: () => void
   skipIntervals?: SkipIntervalDTO[]
   autoSkipEnabled?: boolean
   onToggleAutoSkip?: () => void
@@ -163,9 +160,6 @@ export default function MediaPlayerStage({
   onSelectMirror,
   onToggleLock,
   onReloadCurrent,
-  abrActive = false,
-  abrLoading = false,
-  onEnableABR,
   skipIntervals = [],
   autoSkipEnabled = false,
   onToggleAutoSkip,
@@ -1459,7 +1453,6 @@ export default function MediaPlayerStage({
                 hasHlsQuality ||
                 onToggleLock ||
                 onReloadCurrent ||
-                onEnableABR ||
                 onToggleAutoSkip ||
                 opts.onEnterEmbedUi,
               )
@@ -1612,7 +1605,7 @@ export default function MediaPlayerStage({
                             </div>
                           )}
 
-                          {(onToggleLock || onEnableABR || onToggleAutoSkip || onReloadCurrent || opts.onEnterEmbedUi) && (
+                          {(onToggleLock || onToggleAutoSkip || onReloadCurrent || opts.onEnterEmbedUi) && (
                             <div class="yt-settings-section yt-settings-actions">
                               {onToggleLock && (
                                 <button
@@ -1634,26 +1627,6 @@ export default function MediaPlayerStage({
                                 </button>
                               )}
 
-                              {onEnableABR && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  class={`yt-settings-item${abrActive ? ' active' : ''}`}
-                                  disabled={abrLoading || abrActive}
-                                  onClick={() => {
-                                    setSettingsOpen(false)
-                                    onEnableABR()
-                                    focusHudControl(settingsBtnRef.current)
-                                  }}
-                                >
-                                  <span class="yt-settings-item-label">
-                                    {abrActive ? 'ABR Adaptive Quality' : abrLoading ? 'Starting ABR…' : 'ABR Auto (360p–1080p)'}
-                                  </span>
-                                  <span class={`yt-settings-pill${abrActive ? ' is-on' : ''}`}>
-                                    {abrActive ? 'ON' : 'Enable'}
-                                  </span>
-                                </button>
-                              )}
 
                               {onToggleAutoSkip && (
                                 <button

@@ -1298,7 +1298,7 @@ export const ApiClient = {
     const sep = playPath.includes('?') ? '&' : '?'
     return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
   },
-  startABRStream: (url: string, referer?: string, mode?: 'abr' | 'compat') =>
+  startABRStream: (url: string, referer?: string, mode: 'compat' = 'compat') =>
     apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {
       method: 'POST',
       body: JSON.stringify({ url, referer, mode }),

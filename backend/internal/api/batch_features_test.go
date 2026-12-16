@@ -810,3 +810,21 @@ func TestFetchXtreamRejectsExpiredAccountAndAllowsCleanFallback(t *testing.T) {
 		t.Fatalf("expected valid active Xtream response accepted, got err=%v", err)
 	}
 }
+
+func TestHandleABRStartRejectsManualMultiBitrateMode(t *testing.T) {
+	srv := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/stream/abr/start", strings.NewReader(`{"url":"/api/v1/sports/proxy?test=1","mode":"abr"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.HandleABRStart(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 fallback JSON for disabled manual abr, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response failed: %v", err)
+	}
+	if payload["ok"] != false || payload["fallback"] != true || payload["error"] != "manual_abr_disabled" {
+		t.Fatalf("unexpected response for disabled manual abr: %+v", payload)
+	}
+}

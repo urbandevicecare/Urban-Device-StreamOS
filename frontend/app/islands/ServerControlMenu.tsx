@@ -6,9 +6,6 @@ interface ServerControlMenuProps {
   activeIdx: number
   serverLocked: boolean
   isLive?: boolean
-  abrActive?: boolean
-  abrLoading?: boolean
-  onEnableABR?: () => void
   onSelectMirror: (idx: number) => void
   onToggleLock: () => void
   onReloadCurrent?: () => void
@@ -20,9 +17,6 @@ export default function ServerControlMenu({
   activeIdx,
   serverLocked,
   isLive = false,
-  abrActive = false,
-  abrLoading = false,
-  onEnableABR,
   onSelectMirror,
   onToggleLock,
   onReloadCurrent,
@@ -176,19 +170,6 @@ export default function ServerControlMenu({
               </button>
             )}
 
-            {onEnableABR && (
-              <button
-                type="button"
-                class={`cinema-server-reload-btn${abrActive ? ' active' : ''}`}
-                disabled={abrLoading || abrActive}
-                onClick={() => {
-                  onEnableABR()
-                  setOpen(false)
-                }}
-              >
-                {abrActive ? '✓ ABR Adaptive Quality Active' : abrLoading ? '⏳ Starting ABR Transcoder…' : '⚡ ABR Auto Quality (360p–1080p)'}
-              </button>
-            )}
           </div>
         </div>
       )}
