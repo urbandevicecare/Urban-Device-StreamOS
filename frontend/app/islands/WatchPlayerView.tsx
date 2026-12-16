@@ -120,6 +120,7 @@ export default function WatchPlayerView({
     epNum: number,
     epTitle: string,
     baseItem?: ApiMediaItem,
+    seasonNum = 1,
   ) => {
     setResolving(true)
     setErrorMsg('')
@@ -128,7 +129,7 @@ export default function WatchPlayerView({
       target,
       referer,
       mediaItem: baseItem,
-      fallbackSeason: 1,
+      fallbackSeason: seasonNum,
       fallbackEpNum: epNum,
     })
     setResolving(false)
@@ -143,13 +144,15 @@ export default function WatchPlayerView({
     setMirrorTypes(outcome.urls.map((u) => inferMediaSourceType(u, outcome.sourceType ?? 'iframe')))
     setActiveMirrorIdx(0)
     setActiveEpNum(epNum)
-    const resumeSeconds = baseItem?.id ? getSavedEpisodeResumeSeconds(baseItem.id, 1, epNum) : 0
+    const resumeSeconds = baseItem?.id ? getSavedEpisodeResumeSeconds(baseItem.id, seasonNum, epNum) : 0
     setPlayerState((prev) => ({
       ...prev,
-      subtitle: `Episode ${epNum} • ${epTitle}`,
+      subtitle: seasonNum > 1 ? `S${seasonNum} E${epNum} • ${epTitle}` : `Episode ${epNum} • ${epTitle}`,
       streamUrl: outcome.urls[0],
       sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
       mirrors: outcome.urls,
+      activeSeasonNum: seasonNum,
+      activeEpNum: epNum,
       resumeSeconds,
     }))
   }
@@ -157,10 +160,11 @@ export default function WatchPlayerView({
   // Sync whenever initial payload changes (user clicked another item/channel)
   useEffect(() => {
     const initMid = initial.mediaItem?.id ?? initial.mediaItemId
+    const initSeason = initial.activeSeasonNum ?? 1
     const initEp = initial.activeEpNum ?? 1
     const initResumeSec =
       !initial.channelId && initMid && initial.resumeSeconds === undefined
-        ? getSavedEpisodeResumeSeconds(initMid, 1, initEp)
+        ? getSavedEpisodeResumeSeconds(initMid, initSeason, initEp)
         : (initial.resumeSeconds ?? 0)
     const rawCandidateUrls =
       initial.mirrors && initial.mirrors.length > 0
@@ -834,6 +838,7 @@ export default function WatchPlayerView({
   ])
 
   const switchToEpisode = (targetEp: Episode & { target?: string }) => {
+    const targetSeason = targetEp.season || 1
     if (targetEp.target && mediaItem?.provider && mediaItem.detailUrl) {
       void resolveEpisodeTarget(
         mediaItem.provider,
@@ -842,6 +847,7 @@ export default function WatchPlayerView({
         targetEp.ep,
         targetEp.title,
         mediaItem,
+        targetSeason,
       )
       return
     }
@@ -853,11 +859,13 @@ export default function WatchPlayerView({
       setActiveMirrorIdx(0)
       setPlayerState((prev) => ({
         ...prev,
-        subtitle: `S${targetEp.season} E${targetEp.ep} • ${targetEp.title}`,
+        subtitle: `S${targetSeason} E${targetEp.ep} • ${targetEp.title}`,
         streamUrl: matchedSources[0].url,
         sourceType: matchedSources[0].sourceType,
         mirrors: urls,
-        resumeSeconds: mediaItem?.id ? getSavedEpisodeResumeSeconds(mediaItem.id, targetEp.season || 1, targetEp.ep) : 0,
+        activeSeasonNum: targetSeason,
+        activeEpNum: targetEp.ep,
+        resumeSeconds: mediaItem?.id ? getSavedEpisodeResumeSeconds(mediaItem.id, targetSeason, targetEp.ep) : 0,
       }))
     }
   }
@@ -1292,11 +1300,13 @@ export default function WatchPlayerView({
               onProgressUpdate={
                 !isLive && mediaItem?.id
                   ? (info) => {
+                      const targetSeason = info.season ?? activeSeasonNum
+                      const targetEp = info.episode ?? activeEpNum
                       persistPlaybackProgress({
                         mediaItemId: mediaItem.id,
                         title: mediaItem.title,
-                        season: 1,
-                        episode: activeEpNum,
+                        season: targetSeason,
+                        episode: targetEp,
                         currentTime: info.currentTime,
                         duration: info.duration,
                         progressPct: info.progressPct,
@@ -1308,7 +1318,7 @@ export default function WatchPlayerView({
                           : undefined,
                       })
                       if (info.progressPct >= 95 || info.action === 'stop') {
-                        const k = `1-${activeEpNum}`
+                        const k = `${targetSeason}-${targetEp}`
                         setWatchedEpKeys((prev) => (prev.includes(k) ? prev : [...prev, k]))
                       }
                     }

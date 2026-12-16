@@ -522,6 +522,7 @@ export default function DetailApp({
       mediaItemId: epMediaId,
       mediaItem: playbackItem,
       episodes: activeEps,
+      activeSeasonNum: epSeason,
       activeEpNum: epNum,
       resumeSeconds: initialResumeSec,
       streamUrl: undefined,
@@ -671,6 +672,7 @@ export default function DetailApp({
             sourceType: inferMediaSourceType(outcome.urls[0], outcome.sourceType ?? 'iframe'),
             mirrors: outcome.urls,
             mirrorLabels: outcome.mirrorLabels,
+            activeSeasonNum: finalSeason,
             activeEpNum: activeNum,
             resumeSeconds: resolvedResumeSec,
           }
@@ -1178,13 +1180,15 @@ export default function DetailApp({
                   }}
                   onPlaybackFailed={(reason, url) => void handlePlaybackFailed(reason, url)}
                   onProgressUpdate={(info) => {
+                    const targetSeason = info.season ?? activeEpSeason
+                    const targetEp = info.episode ?? activeEpNum
                     const pct = Math.max(1, Math.min(100, Math.round(info.progressPct)))
                     const done = pct >= 95 || info.action === 'stop'
                     persistPlaybackProgress({
                       mediaItemId: item.id,
                       title: item.title,
-                      season: activeEpSeason,
-                      episode: activeEpNum,
+                      season: targetSeason,
+                      episode: targetEp,
                       currentTime: info.currentTime,
                       duration: info.duration,
                       progressPct: pct,
@@ -1196,7 +1200,7 @@ export default function DetailApp({
                         : undefined,
                     })
                     setShowProgressMap((prev) => {
-                      const k = `${activeEpSeason}-${activeEpNum}`
+                      const k = `${targetSeason}-${targetEp}`
                       const existing = prev[k]
                       const curSec = Math.floor(info.currentTime)
                       if (info.action === 'start' && curSec < 3 && existing && !existing.completed && (existing.progressSeconds ?? 0) >= 12) {
@@ -1213,6 +1217,8 @@ export default function DetailApp({
                       }
                     })
                     if (
+                      targetSeason === activeEpSeason &&
+                      targetEp === activeEpNum &&
                       nextEp &&
                       item.format !== 'movie' &&
                       nextEp.target &&

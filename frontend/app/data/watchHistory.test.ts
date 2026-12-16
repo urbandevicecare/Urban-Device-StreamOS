@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   computeResumeSeconds,
   formatTimestampShort,
@@ -115,5 +118,40 @@ describe('local watchHistory persistence (guest & synced)', () => {
       combinedCw.map((x) => x.id),
       ['loc_1', 'srv_1'],
     )
+  })
+
+  it('strictly isolates resume timestamps per unique (season, episode) and binds player emissions to active session', () => {
+    const storage = createMemoryStorage()
+    saveLocalEpisodeProgress(
+      {
+        mediaItemId: 'series_42',
+        title: 'Test Series',
+        season: 1,
+        episode: 1,
+        progressSeconds: 740,
+        durationSeconds: 2400,
+        progressPct: 31,
+        action: 'pause',
+      },
+      storage,
+    )
+
+    assert.equal(getSavedEpisodeResumeSeconds('series_42', 1, 1, undefined, storage), 730)
+    // Pressing Next onto unwatched Ep 2 or Season 2 Ep 1 must start at 0
+    assert.equal(getSavedEpisodeResumeSeconds('series_42', 1, 2, undefined, storage), 0)
+    assert.equal(getSavedEpisodeResumeSeconds('series_42', 2, 1, undefined, storage), 0)
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+    assert.ok(stageSrc.includes('season: session.season'), 'MediaPlayerStage must tag video progress with session.season')
+    assert.ok(stageSrc.includes('episode: session.episode'), 'MediaPlayerStage must tag video progress with session.episode')
+    assert.ok(stageSrc.includes('season: iframeSession.season'), 'MediaPlayerStage must tag iframe progress with iframeSession.season')
+    assert.ok(stageSrc.includes('episode: iframeSession.episode'), 'MediaPlayerStage must tag iframe progress with iframeSession.episode')
+
+    for (const islandName of ['DetailApp.tsx', 'WatchPlayerView.tsx']) {
+      const src = fs.readFileSync(path.resolve(testDir, `../islands/${islandName}`), 'utf8')
+      assert.ok(src.includes('info.season ??'), `${islandName} must use info.season from MediaPlayerStage session`)
+      assert.ok(src.includes('info.episode ??'), `${islandName} must use info.episode from MediaPlayerStage session`)
+    }
   })
 })

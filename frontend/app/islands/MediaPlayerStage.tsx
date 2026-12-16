@@ -46,6 +46,7 @@ export interface ActivePlayerPayload {
   sportsHighlightFallbackUrl?: string
   mediaItem?: ApiMediaItem
   episodes?: Array<Episode & { target?: string }>
+  activeSeasonNum?: number
   activeEpNum?: number
   itemThumbnail?: string
   itemBadge?: string
@@ -92,6 +93,8 @@ interface MediaPlayerStageProps {
     currentTime: number
     duration: number
     progressPct: number
+    season?: number
+    episode?: number
   }) => void
   actionLabel?: string
   onAction?: () => void
@@ -232,6 +235,7 @@ export default function MediaPlayerStage({
   const hlsManagedRef = useRef<boolean>(false)
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
+  const activeMediaSessionRef = useRef<{ season: number; episode: number; streamUrl: string } | null>(null)
 
   const flashResumeBadge = (targetSec: number) => {
     if (targetSec <= 0) return
@@ -444,9 +448,14 @@ export default function MediaPlayerStage({
     })
   }
 
-  const emitProgress = (action: 'start' | 'pause' | 'stop', throttle = false) => {
+  const emitProgress = (
+    action: 'start' | 'pause' | 'stop',
+    throttle = false,
+    overrideSession?: { season: number; episode: number; streamUrl: string },
+  ) => {
     const cb = onProgressUpdateRef.current
-    if (!cb) return
+    const session = overrideSession ?? activeMediaSessionRef.current
+    if (!cb || !session) return
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
     if (action === 'start' && pendingResumeRef.current > 0 && !resumeSeekAppliedRef.current && v.currentTime < 3) {
@@ -465,6 +474,8 @@ export default function MediaPlayerStage({
       currentTime: v.currentTime,
       duration: v.duration,
       progressPct,
+      season: session.season,
+      episode: session.episode,
     })
   }
 
@@ -606,6 +617,11 @@ export default function MediaPlayerStage({
     const st = playerData?.sourceType
     if (!url || st !== 'iframe') return
 
+    const iframeSession = {
+      season: playerData?.activeSeasonNum ?? 1,
+      episode: playerData?.activeEpNum ?? 1,
+      streamUrl: url,
+    }
     const iframeResumeTarget = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
     pendingResumeRef.current = iframeResumeTarget
     iframeResumeSentRef.current = iframeResumeTarget <= 0
@@ -615,7 +631,14 @@ export default function MediaPlayerStage({
       const tel = telemetryRef.current
       if (!cb || !tel || tel.duration <= 0 || tel.currentTime <= 0) return
       const pct = Math.max(0, Math.min(100, (tel.currentTime / tel.duration) * 100))
-      cb({ action: 'pause', currentTime: tel.currentTime, duration: tel.duration, progressPct: pct })
+      cb({
+        action: 'pause',
+        currentTime: tel.currentTime,
+        duration: tel.duration,
+        progressPct: pct,
+        season: iframeSession.season,
+        episode: iframeSession.episode,
+      })
     }
 
     const onMessage = (ev: MessageEvent) => {
@@ -686,7 +709,14 @@ export default function MediaPlayerStage({
             scrob.stopped = true
             scrob.paused = true
             scrob.ts = now
-            progCb({ action: 'stop', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
+            progCb({
+              action: 'stop',
+              currentTime: next.currentTime,
+              duration: next.duration,
+              progressPct: pct,
+              season: iframeSession.season,
+              episode: iframeSession.episode,
+            })
           } else if (scrob.paused !== next.paused) {
             scrob.paused = next.paused
             scrob.ts = now
@@ -695,10 +725,19 @@ export default function MediaPlayerStage({
               currentTime: next.currentTime,
               duration: next.duration,
               progressPct: pct,
+              season: iframeSession.season,
+              episode: iframeSession.episode,
             })
           } else if (!next.paused && now - scrob.ts >= 5000) {
             scrob.ts = now
-            progCb({ action: 'start', currentTime: next.currentTime, duration: next.duration, progressPct: pct })
+            progCb({
+              action: 'start',
+              currentTime: next.currentTime,
+              duration: next.duration,
+              progressPct: pct,
+              season: iframeSession.season,
+              episode: iframeSession.episode,
+            })
           }
         }
       }
@@ -740,7 +779,7 @@ export default function MediaPlayerStage({
         tapTimerRef.current = null
       }
     }
-  }, [playerData?.streamUrl, playerData?.sourceType, tvMode])
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.activeSeasonNum, playerData?.activeEpNum, tvMode])
 
   // Close the glassy settings menu when clicking/tapping outside it
   useEffect(() => {
@@ -884,6 +923,13 @@ export default function MediaPlayerStage({
     const st = abrFallbackUrl ? 'hls' : playerData?.sourceType
     if (!video || !url || st === 'iframe') return
 
+    const session = {
+      season: playerData?.activeSeasonNum ?? 1,
+      episode: playerData?.activeEpNum ?? 1,
+      streamUrl: url,
+    }
+    activeMediaSessionRef.current = session
+
     const targetResume = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
     pendingResumeRef.current = targetResume
     resumeSeekAppliedRef.current = targetResume <= 0
@@ -907,7 +953,7 @@ export default function MediaPlayerStage({
     }
 
     const flushVideoOnLeave = () => {
-      emitProgress('pause', false)
+      emitProgress('pause', false, session)
     }
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') flushVideoOnLeave()
@@ -1102,6 +1148,9 @@ export default function MediaPlayerStage({
 
     return () => {
       flushVideoOnLeave()
+      if (activeMediaSessionRef.current === session) {
+        activeMediaSessionRef.current = null
+      }
       cancelled = true
       tearingDownRef.current = true
       hlsManagedRef.current = false
@@ -1127,7 +1176,7 @@ export default function MediaPlayerStage({
         video.load()
       }
     }
-  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey, abrFallbackUrl])
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey, playerData?.activeSeasonNum, playerData?.activeEpNum, abrFallbackUrl])
 
   const renderSkipOverlay = (curSec: number, onSkipTo: (targetSec: number, label: string) => void) => {
     const activeSkip = findActiveSkipInterval(curSec, skipIntervals)

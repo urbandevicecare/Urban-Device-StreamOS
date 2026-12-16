@@ -1624,6 +1624,7 @@ export default function BrowseApp({
       ...data,
       mediaItemId: targetId,
       mediaItem: apiItem,
+      activeSeasonNum: localRec?.lastSeason ?? 1,
       activeEpNum: resumeEpNum,
       resumeSeconds,
       streamUrl: data.streamUrl ?? primarySource?.url,
