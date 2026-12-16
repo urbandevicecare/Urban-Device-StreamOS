@@ -1,4 +1,4 @@
-Artwork is a resized JPEG frame from 00:35 of each film. The films stream from Wikimedia Commons.
+Resized JPEG frames from Big Buck Bunny (00:22), Llamigos (00:21) and Morevna (00:27). Films stream from Wikimedia Commons.
 
 Big Buck Bunny — Blender Foundation, CC BY 3.0
 https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm

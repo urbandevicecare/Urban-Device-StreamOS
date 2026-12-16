@@ -1,101 +1,201 @@
-const commons = 'https://upload.wikimedia.org/wikipedia/commons/transcoded/'
-function film(path) {
-  return commons + path + '/' + path.split('/').pop() + '.480p.vp9.webm'
+const $ = selector => document.querySelector(selector)
+const make = (parent, tag, text, className) => {
+  const node = document.createElement(tag)
+  if (text) node.textContent = text
+  if (className) node.className = className
+  parent.appendChild(node)
+  return node
 }
-const titles = [
-  ['Big Buck Bunny', 'Short film', 'A gentle giant takes on three woodland bullies in this animated comedy.', 'Blender Foundation · CC BY 3.0', 'Big.jpg', film('c/c0/Big_Buck_Bunny_4K.webm')],
-  ['Llamigos', 'Caminandes  •  Episode 3', 'One llama, one penguin and the last berry of winter in Patagonia.', 'Blender Foundation · CC BY 3.0', 'series.jpg', film('a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm')],
-  ['Morevna', 'Anime  •  Episode 3', 'A Russian folk tale reimagined in a world of machines. English edition.', 'Morevna Project · CC BY-SA 4.0', 'Morevna.jpg', film('a/a7/Morevna_Episode_3.0.2_%28English%29.webm')],
-  ['DW Live', 'Live TV', 'Watch the current broadcast from Deutsche Welle.', 'Deutsche Welle · Availability varies by region', '', 'https://dwamdstream103.akamaized.net/hls/live/2015526/dwstream103/index.m3u8']
-]
-const el = selector => document.querySelector(selector)
-const video = el('video')
-const player = el('aside')
-const message = el('#status')
-const actions = [...document.querySelectorAll('header button')]
-const cards = []
-let current = 0
-let timer
-function announce(text, temporary = false) {
-  clearTimeout(timer)
-  message.textContent = text
-  if (temporary) timer = setTimeout(() => announce(''), 3200)
+const button = (parent, title, click) => {
+  const node = make(parent, 'button', title)
+  node.onclick = click
+  return node
 }
-function stop() {
-  player.hidden = true
-  video.pause()
-  video.removeAttribute('src')
-  video.load()
-  cards[current].focus()
+const saved = new Set(JSON.parse(localStorage.getItem('watchlist') || '[]'))
+const tabs = ['Search', 'Home', 'Live TV', 'Movies', 'Series', 'Anime', 'My List']
+const header = tabs.map(name => button($('nav'), name, () => {
+  if (name === 'Search') search()
+  else browse(name)
+}))
+header.push($('#youtube'), $('#settings'))
+let catalog = [], progress = {}, rows = [], active, section = 'Home', query = ''
+let modal = null
+const images = new Map()
+const resume = item => progress[item.id]
+const play = (item, restart = false) => AndroidHub.playLibraryItem(item.id, restart)
+const minutes = item => Math.ceil((resume(item).duration - resume(item).position) / 60000)
+function nodeFocus(node) { if (node) node.focus({preventScroll:true}) }
+function picture(parent, item) {
+  if (!item.art) return make(parent, 'div', 'DW', 'live')
+  const image = make(parent, 'img')
+  image.alt = ''
+  image.src = item.art
+  return image
 }
-function toggle() {
-  if (!video.paused) return video.pause()
-  if (video.error) video.load()
-  video.play().catch(error => {
-    if (error.name !== 'AbortError') announce('Stream unavailable. OK to retry or Back to return.')
-  })
-}
-video.onwaiting = () => {
-  if (!video.paused && !player.hidden) announce('Buffering…')
-}
-video.ontimeupdate = () => {
-  if (!video.paused && video.readyState >= 3 && message.textContent === 'Buffering…') announce('')
-}
-video.onplaying = () => announce('OK   Pause     •     Back   Exit' + (titles[current][1] !== 'Live TV' && Number.isFinite(video.duration) ? '     •     ◀ ▶   Skip 10s' : ''), true)
-video.onpause = () => { if (!player.hidden) announce('Paused   •   OK to resume') }
-video.onerror = () => announce('Stream unavailable. OK to retry or Back to return.')
-video.onended = stop
-document.addEventListener('visibilitychange', () => { if (document.hidden) video.pause() })
-titles.forEach(([title, category, summary, credit, image, url], i) => {
-  const card = document.createElement('button')
-  card.dataset.label = title
-  card.setAttribute('aria-label', title)
-  if (image) card.style.background = 'url(' + image + ') center/cover'
-  else card.textContent = '●  LIVE'
-  card.onfocus = () => {
-    current = i
-    el('h1').textContent = title
-    el('#category').textContent = category
-    el('#summary').textContent = summary
-    el('#credit').textContent = credit
-    document.body.style.setProperty('--hero', image ? 'url(' + image + ')' : 'linear-gradient(125deg,#090a0c,#0086ae)')
-  }
-  card.onclick = () => {
-    card.focus()
-    player.hidden = false
-    announce('Opening ' + title + '…')
-    video.src = url
-    toggle()
-  }
-  el('nav').append(card)
-  cards.push(card)
-})
-el('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
-el('#server').onclick = () => AndroidHub.configureStreamOsUrl()
-window.__streamos_dpad = direction => {
-  const delta = direction === 'left' ? -1 : direction === 'right' ? 1 : 0
-  if (!player.hidden) {
-    if (delta && titles[current][1] !== 'Live TV' && Number.isFinite(video.duration)) {
-      video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + delta * 10))
-      announce(Math.floor(video.currentTime) + 's / ' + Math.floor(video.duration) + 's', true)
-    }
+function feature(item) {
+  active = item
+  images.forEach((img, id) => img.classList.toggle('selected', id === item?.id))
+  $('#actions').replaceChildren()
+  $('#category').textContent = item ? item.category : section
+  $('h1').textContent = item ? item.title : section === 'Search' ? 'No matches' : 'Nothing saved'
+  $('#summary').textContent = item ? item.summary : section === 'Search'
+    ? 'Try another title or search by category.' : 'Choose + My List on a title to save it here on this TV.'
+  if (!item) {
+    button($('#actions'), section === 'Search' ? 'Search again' : 'Browse titles',
+      () => section === 'Search' ? search() : browse('Home'))
     return
   }
-  const top = actions.includes(document.activeElement)
-  if (direction === 'up' && !top) return actions[0].focus()
-  if (direction === 'down') return cards[current].focus()
-  const row = top ? actions : cards
-  row[(row.indexOf(document.activeElement) + delta + row.length) % row.length].focus()
+  button($('#actions'), item.live ? '▶  Watch live' : resume(item) ? '▶  Resume' : '▶  Play', () => play(item))
+  button($('#actions'), saved.has(item.id) ? '✓  My List' : '＋  My List', () => {
+    if (saved.has(item.id)) saved.delete(item.id)
+    else saved.add(item.id)
+    localStorage.setItem('watchlist', JSON.stringify([...saved]))
+    browse(section, item.id, 1)
+  })
+  button($('#actions'), 'ⓘ  Details', () => {
+    const choices = [[resume(item) ? 'Resume' : 'Play', () => play(item)]]
+    if (resume(item)) choices.push(['Start over', () => play(item, true)])
+    choices.push(['Close', () => {}])
+    sheet(item.title, [item.category, item.summary, item.credit].join('\n\n'), choices)
+  })
 }
-window.__streamos_activate = () => {
-  if (player.hidden) document.activeElement.click()
-  else toggle()
-  return 'handled'
+function browse(name, preferred, actionIndex = 0) {
+  section = name
+  header.forEach((node, i) => node.classList.toggle('active', tabs[i] === name))
+  const shelves = $('#shelves')
+  shelves.replaceChildren()
+  shelves.style.transform = ''
+  rows = [header, []]
+  const items = catalog.filter(item => {
+    if (name === 'Home') return true
+    if (name === 'My List') return saved.has(item.id)
+    if (name === 'Search') {
+      const text = [item.title, item.category, item.section].join(' ').toLowerCase()
+      return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word))
+    }
+    return item.section === name
+  })
+  const ongoing = items.filter(resume).sort((a,b) => resume(b).updated - resume(a).updated)
+  const shelf = (heading, titles) => {
+    if (!titles.length) return
+    const group = make(shelves, 'section')
+    make(group, 'h2', heading)
+    const cards = make(group, 'div', '', 'cards')
+    const rowIndex = rows.length
+    const nodes = titles.map((item, index) => {
+      const card = button(cards, '', () => play(item))
+      card.className = 'card'
+      card.dataset.id = item.id
+      picture(card, item)
+      make(card, 'label', item.title)
+      make(card, 'small', item.live ? '● LIVE' : resume(item) ? minutes(item) + ' min left' : item.section)
+      if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
+      card.onfocus = () => {
+        shelves.style.transform = 'translateY(-' + (rowIndex - 2) * 31 + 'vh)'
+        cards.style.transform = 'translateX(-' + Math.max(0,index-3) * 23 + 'vw)'
+        feature(item)
+        rows[1] = [...$('#actions').children]
+      }
+      return card
+    })
+    rows.push(nodes)
+  }
+  shelf(name === 'Home' ? 'Watch now' : name === 'Search' ? 'Results for “' + query + '”' : name, items)
+  if (name === 'Home') {
+    shelf('Continue watching', ongoing)
+    shelf('My List', items.filter(item => saved.has(item.id)))
+  }
+  const featured = items.find(i => i.id === preferred) || ongoing[0] || items[0]
+  feature(featured)
+  rows[1] = [...$('#actions').children]
+  nodeFocus(rows[1][actionIndex] || rows[1][0])
 }
+function closeSheet() {
+  if (!modal) return
+  const node = modal.returnTo
+  modal = null
+  $('aside').hidden = true
+  nodeFocus(node)
+}
+function sheet(title, text, choices, keyboard = false) {
+  const box = $('#sheet')
+  const returnTo = document.activeElement
+  box.replaceChildren()
+  make(box, 'h2', title)
+  const description = make(box, 'p', text)
+  const grid = []
+  if (keyboard) {
+    const keys = make(box, 'div', '', 'keyboard')
+    const update = value => { query = value.slice(0,32); description.textContent = query || 'Enter a title' }
+    for (const char of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
+      if (keys.childElementCount % 9 === 0) grid.push([])
+      grid[grid.length - 1].push(button(keys, char, () => update(query + char)))
+    }
+    grid.push([button(box, 'Space', () => update(query + ' ')),button(box, 'Delete', () => update(query.slice(0,-1))),
+      button(box, 'Clear', () => update(''))])
+  }
+  const controls = choices.map(([name, fn]) => button(box, name, () => { closeSheet(); fn() }))
+  if (keyboard) grid[grid.length - 1].push(...controls)
+  else grid.push(controls)
+  modal = { rows:grid, returnTo, keyboard }
+  $('aside').hidden = false
+  nodeFocus(grid[0][0])
+}
+function search() {
+  sheet('Search', query || 'Enter a title', [
+    ['Search', () => browse('Search')],
+    ['YouTube ↗', () => AndroidHub.searchYoutube(query.trim())]
+  ], true)
+}
+document.addEventListener('keydown', event => {
+  if (!modal?.keyboard) return
+  if (/^[A-Za-z0-9 ]$/.test(event.key)) query = (query + event.key.toUpperCase()).slice(0,32)
+  else if (event.key === 'Backspace') query = query.slice(0,-1)
+  else return
+  event.preventDefault()
+  $('#sheet p').textContent = query || 'Enter a title'
+})
+$('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
+$('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Right skip 10 seconds. Down opens quality, audio and available subtitles. Up shows performance.\n\nYouTube opens the official TV app. If unsupported, check for an update in Google Play.', [
+  ['Connect server', () => AndroidHub.configureStreamOsUrl()],
+  ['YouTube updates', () => AndroidHub.youtubeStore()],
+  ['Close', () => {}]
+])
+window.__streamos_dpad = dir => {
+  const grid = modal?.rows || rows
+  const current = document.activeElement
+  const y = grid.findIndex(row => row.includes(current))
+  if (y < 0) return nodeFocus(grid[0]?.[0])
+  const x = grid[y].indexOf(current)
+  const dy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
+  const dx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
+  const next = grid[y + dy]
+  if (!next) return
+  if (!modal && y === 1 && dy === -1) {
+    $('#shelves').style.transform = ''
+    return nodeFocus(header[tabs.indexOf(section)])
+  }
+  if (!modal && y === 1 && dy === 1) {
+    return nodeFocus(next.find(card => card.dataset.id === active?.id) || next[0])
+  }
+  if (!modal && y === 2 && dy === -1) return nodeFocus(rows[1][0])
+  nodeFocus(next[Math.min(next.length - 1, Math.max(0,x + dx))])
+}
+window.__streamos_activate = () => { document.activeElement?.click(); return 'handled' }
 window.handleBack = () => {
-  if (!player.hidden) stop()
-  else if (actions.includes(document.activeElement)) cards[current].focus()
-  else return false
+  if (modal) closeSheet()
+  else if (section !== 'Home') browse('Home')
+  else if (document.activeElement !== rows[1]?.[0]) {
+    browse('Home', active?.id)
+  } else AndroidHub.libraryBack()
   return true
 }
-cards[0].focus()
+window.updateProgress = data => {
+  progress = data
+  if (catalog.length && !modal && !header.includes(document.activeElement)) browse(section, active?.id)
+}
+fetch('catalog.json').then(res => res.json()).then(data => {
+  catalog = data
+  catalog.forEach(item => images.set(item.id, picture($('#art'), item)))
+  browse('Home')
+}).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })
