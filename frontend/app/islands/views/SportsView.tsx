@@ -1,4 +1,5 @@
 import { useState } from 'hono/jsx'
+import { sanitizeImageUrl } from '../../data/imageUrl'
 import {
   isExcludedFootballText,
   isFixtureLiveOrStartingSoon,
@@ -12,7 +13,6 @@ import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
-import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
@@ -44,7 +44,6 @@ export default function SportsView({
   matchFixtures = [],
   matchReplays = [],
   matchHighlights = [],
-  replayLeagues = [],
   replaysRefreshing = false,
   onRefreshReplays,
   profile,
@@ -52,13 +51,8 @@ export default function SportsView({
   onHoverAmbient,
 }: SportsViewProps) {
   const isTvEnv = isTvEnvironment()
-  const [networkFilter, setNetworkFilter] = useState<'all' | 'espn' | 'football' | 'racing' | 'hd'>('all')
-  const [fixtureFilter, setFixtureFilter] = useState<'all' | 'live' | 'epl' | 'ucl'>('all')
-  const [leagueFilter, setLeagueFilter] = useState<string>('all')
-  const [langFilter, setLangFilter] = useState<string>('all')
   const [teamQuery, setTeamQuery] = useState<string>('')
   const [replayLimit, setReplayLimit] = useState<number>(isTvEnv ? 18 : 24)
-  const [highlightMode, setHighlightMode] = useState<'all' | 'extended' | 'epl'>('all')
 
   const liveSportsChannels = (liveChannels ?? []).filter(
     (ch) => (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.streamUrl),
@@ -69,9 +63,6 @@ export default function SportsView({
   const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
 
   const filteredFixtures = activeFixtures.filter((fx) => {
-    if (fixtureFilter === 'live') return fx.isLive
-    if (fixtureFilter === 'epl') return Boolean(fx.isEpl)
-    if (fixtureFilter === 'ucl') return Boolean(fx.isUcl)
     if (teamQuery.trim()) {
       const q = teamQuery.trim().toLowerCase()
       return fx.title.toLowerCase().includes(q) || fx.competition.toLowerCase().includes(q)
@@ -79,20 +70,7 @@ export default function SportsView({
     return true
   })
 
-  const filteredLiveChannels = liveSportsChannels.filter((ch) => {
-    const n = ch.name.toLowerCase()
-    if (networkFilter === 'espn') return n.includes('espn') || n.includes('fox') || n.includes('cbs') || n.includes('nbc')
-    if (networkFilter === 'football') return n.includes('bein') || n.includes('football') || n.includes('soccer') || n.includes('fifa') || n.includes('premier')
-    if (networkFilter === 'racing') return n.includes('racing') || n.includes('f1') || n.includes('fight') || n.includes('ufc') || n.includes('mma') || n.includes('motor')
-    if (networkFilter === 'hd') return n.includes('1080') || n.includes('hd')
-    return true
-  })
-
-  const rawLeagues =
-    replayLeagues.length > 0
-      ? replayLeagues
-      : Array.from(new Set(matchReplays.map((r) => r.league).filter(Boolean)))
-  const availableLeagues = rawLeagues.filter((lg) => isMajorEuropeanLeagueName(lg))
+  const filteredLiveChannels = liveSportsChannels
 
   const europeanReplays = matchReplays.filter(
     (r) => isMajorEuropeanLeagueName(r.league) && !isExcludedFootballText(`${r.title} ${r.league}`),
@@ -100,12 +78,6 @@ export default function SportsView({
   const replayPool = europeanReplays.length > 0 ? europeanReplays : matchReplays
 
   const filteredReplays = replayPool.filter((r) => {
-    if (leagueFilter !== 'all' && r.league.toLowerCase() !== leagueFilter.toLowerCase()) {
-      return false
-    }
-    if (langFilter !== 'all' && !r.languages.some((l) => l.toLowerCase() === langFilter.toLowerCase())) {
-      return false
-    }
     if (teamQuery.trim()) {
       const q = teamQuery.trim().toLowerCase()
       if (!r.title.toLowerCase().includes(q) && !r.league.toLowerCase().includes(q)) {
@@ -119,11 +91,6 @@ export default function SportsView({
 
   const filteredHighlights = matchHighlights.filter((hl) => {
     if (isExcludedFootballText(`${hl.title} ${hl.league}`)) return false
-    if (highlightMode === 'extended' && !hl.isExtended) return false
-    if (highlightMode === 'epl' && !hl.isEpl && !hl.isUcl) return false
-    if (leagueFilter !== 'all' && !hl.league.toLowerCase().includes(leagueFilter.toLowerCase())) {
-      return false
-    }
     if (teamQuery.trim()) {
       const q = teamQuery.trim().toLowerCase()
       if (!hl.title.toLowerCase().includes(q) && !hl.league.toLowerCase().includes(q)) {
@@ -176,13 +143,7 @@ export default function SportsView({
   }
 
   const launchReplay = (replay: MatchReplayDTO) => {
-    const preferredMirrors =
-      langFilter !== 'all'
-        ? [
-            ...replay.mirrors.filter((m) => m.language.toLowerCase() === langFilter.toLowerCase()),
-            ...replay.mirrors.filter((m) => m.language.toLowerCase() !== langFilter.toLowerCase()),
-          ]
-        : replay.mirrors
+    const preferredMirrors = replay.mirrors
     if (preferredMirrors.length === 0) return
     onPlay({
       title: replay.title,
@@ -237,7 +198,7 @@ export default function SportsView({
       {/* Matchday Featured Banner */}
       {featuredFixture && featuredFixture.isLive ? (
         <section
-          class="sports-hero-banner sport-pl"
+          class="hero sports-hero-banner sport-pl"
           aria-roledescription="carousel"
           onMouseEnter={() => {
             onHoverAmbient('rgba(16, 135, 92, 0.34)')
@@ -252,13 +213,21 @@ export default function SportsView({
             if (isFocusLeavingSpotlight(e)) fixtureCarousel.resume()
           }}
         >
-          <div key={`fx-hero-${featuredFixture.id}`} class="sports-hero-inner spotlight-fade-stage">
+          <div key={`fx-art-${featuredFixture.id}`} class="hero-art spotlight-fade-stage">
+            <img
+              src={sanitizeImageUrl(featuredFixture.coverUrl || '/static/football-poster.jpg')}
+              alt={featuredFixture.title}
+              decoding="async"
+              fetchPriority="high"
+            />
+          </div>
+          <div key={`fx-hero-${featuredFixture.id}`} class="hero-content sports-hero-inner spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="sport-status-pill live">● LIVE NOW • {featuredFixture.competition.toUpperCase()}</span>
               {featuredFixture.scoreText && <span class="badge-genre">SCORE {featuredFixture.scoreText}</span>}
             </div>
-            <h1 class="sports-hero-title">{featuredFixture.title}</h1>
-            <p class="sports-hero-sub">{featuredFixture.competition} • {featuredFixture.statusText} • Multiple HD Streams</p>
+            <h1 class="hero-title sports-hero-title">{featuredFixture.title}</h1>
+            <p class="hero-desc sports-hero-sub">{featuredFixture.competition} • {featuredFixture.statusText} • Multiple HD Streams</p>
             <div class="hero-actions">
               <button type="button" class="btn-primary" onClick={() => launchFixture(featuredFixture)}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -279,7 +248,7 @@ export default function SportsView({
         </section>
       ) : hasLiveFeeds && featuredChannel ? (
         <section
-          class="sports-hero-banner sport-pl"
+          class="hero sports-hero-banner sport-pl"
           aria-roledescription="carousel"
           onMouseEnter={() => {
             onHoverAmbient('rgba(16, 135, 92, 0.32)')
@@ -294,13 +263,21 @@ export default function SportsView({
             if (isFocusLeavingSpotlight(e)) channelCarousel.resume()
           }}
         >
-          <div key={`ch-hero-${featuredChannel.id}`} class="sports-hero-inner spotlight-fade-stage">
+          <div key={`ch-art-${featuredChannel.id}`} class="hero-art spotlight-fade-stage">
+            <img
+              src={sanitizeImageUrl(featuredChannel.nowIcon || '/static/football-poster.jpg')}
+              alt={featuredChannel.name}
+              decoding="async"
+              fetchPriority="high"
+            />
+          </div>
+          <div key={`ch-hero-${featuredChannel.id}`} class="hero-content sports-hero-inner spotlight-fade-stage">
             <div class="hero-badge-row">
               <span class="sport-status-pill live">● LIVE NOW • VERIFIED STREAM</span>
               <span class="badge-genre">SPORTS NETWORKS ({liveSportsChannels.length} LIVE)</span>
             </div>
-            <h1 class="sports-hero-title">{featuredChannel.name}</h1>
-            <p class="sports-hero-sub">{featuredChannel.nowPlaying || 'Live Sports Broadcast'}</p>
+            <h1 class="hero-title sports-hero-title">{featuredChannel.name}</h1>
+            <p class="hero-desc sports-hero-sub">{featuredChannel.nowPlaying || 'Live Sports Broadcast'}</p>
             <div class="hero-actions">
               <button type="button" class="btn-primary" onClick={() => launchChannel(featuredChannel)}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -320,13 +297,21 @@ export default function SportsView({
           />
         </section>
       ) : (
-        <section class="sports-hero-banner sport-pl">
-          <div class="sports-hero-inner">
+        <section class="hero sports-hero-banner sport-pl">
+          <div class="hero-art spotlight-fade-stage">
+            <img
+              src="/static/football-poster.jpg"
+              alt="Live Football, Replays & Highlights"
+              decoding="async"
+              fetchPriority="high"
+            />
+          </div>
+          <div class="hero-content sports-hero-inner">
             <div class="hero-badge-row">
               <span class="sport-status-pill">PREMIER LEAGUE &amp; CHAMPIONS LEAGUE</span>
             </div>
-            <h1 class="sports-hero-title">Live Football, Replays &amp; Highlights</h1>
-            <p class="sports-hero-sub">Watch live EPL fixtures, rewatch full matches with multi-server failover, or catch extended highlights.</p>
+            <h1 class="hero-title sports-hero-title">Live Football, Replays &amp; Highlights</h1>
+            <p class="hero-desc sports-hero-sub">Watch live EPL fixtures, rewatch full matches with multi-server failover, or catch extended highlights.</p>
           </div>
         </section>
       )}
@@ -339,17 +324,6 @@ export default function SportsView({
               <div class="eyebrow-tag">PREMIER LEAGUE PRIORITY • LIVE &amp; KICKOFF WITHIN 15 MIN</div>
               <h2 class="section-title">Live &amp; Starting Soon ({filteredFixtures.length})</h2>
             </div>
-            <FilterSelect
-              label="Filter Matches"
-              value={fixtureFilter}
-              options={[
-                { value: 'all', label: 'All Top Fixtures' },
-                { value: 'live', label: 'Live Now Only' },
-                { value: 'epl', label: 'Premier League' },
-                { value: 'ucl', label: 'Champions League' },
-              ]}
-              onChange={(val) => setFixtureFilter(val as typeof fixtureFilter)}
-            />
           </div>
 
           <div class="sports-priority-grid">
@@ -393,37 +367,6 @@ export default function SportsView({
               onInput={(e) => {
                 setReplayLimit(isTvEnv ? 18 : 24)
                 setTeamQuery((e.target as HTMLInputElement).value)
-              }}
-            />
-            <FilterSelect
-              label="Filter Replay League"
-              value={leagueFilter}
-              options={[
-                { value: 'all', label: 'All Leagues' },
-                ...availableLeagues.map((lg) => ({ value: lg, label: lg })),
-              ]}
-              onChange={(val) => {
-                setReplayLimit(isTvEnv ? 18 : 24)
-                setLeagueFilter(val)
-              }}
-            />
-            <FilterSelect
-              label="Filter Commentary Language"
-              value={langFilter}
-              options={[
-                { value: 'all', label: 'All Languages' },
-                { value: 'en', label: 'English (EN)' },
-                { value: 'es', label: 'Español (ES)' },
-                { value: 'fr', label: 'Français (FR)' },
-                { value: 'de', label: 'Deutsch (DE)' },
-                { value: 'it', label: 'Italiano (IT)' },
-                { value: 'tr', label: 'Türkçe (TR)' },
-                { value: 'ar', label: 'العربية (AR)' },
-                { value: 'ru', label: 'Русский (RU)' },
-              ]}
-              onChange={(val) => {
-                setReplayLimit(isTvEnv ? 18 : 24)
-                setLangFilter(val)
               }}
             />
             {onRefreshReplays && (
@@ -486,16 +429,6 @@ export default function SportsView({
               <div class="eyebrow-tag">PREMIER LEAGUE &amp; CHAMPIONS LEAGUE HIGHLIGHTS</div>
               <h2 class="section-title">Match Highlights &amp; Extended ({filteredHighlights.length})</h2>
             </div>
-            <FilterSelect
-              label="Filter Highlight Type"
-              value={highlightMode}
-              options={[
-                { value: 'all', label: 'All Highlights' },
-                { value: 'epl', label: 'EPL & Champions League' },
-                { value: 'extended', label: 'Extended Highlights Only' },
-              ]}
-              onChange={(val) => setHighlightMode(val as 'all' | 'extended' | 'epl')}
-            />
           </div>
 
           <div class="sports-priority-grid">
@@ -533,20 +466,6 @@ export default function SportsView({
             </div>
             <h2 class="section-title">Live Sports Networks ({filteredLiveChannels.length})</h2>
           </div>
-          {hasLiveFeeds && (
-            <FilterSelect
-              label="Filter Sports Networks"
-              value={networkFilter}
-              options={[
-                { value: 'all', label: 'All Networks' },
-                { value: 'espn', label: 'ESPN & Fox' },
-                { value: 'football', label: 'beIN & Football' },
-                { value: 'racing', label: 'Racing & Fight' },
-                { value: 'hd', label: '1080p / HD' },
-              ]}
-              onChange={(val) => setNetworkFilter(val as typeof networkFilter)}
-            />
-          )}
         </div>
 
         <div class="sports-priority-grid">

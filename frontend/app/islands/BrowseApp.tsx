@@ -1827,11 +1827,10 @@ export default function BrowseApp({
               <div class="hover-overlay-sub">
                 {(item.genres ?? []).join(' • ')} • {detailText}
               </div>
-              {cardDesc && <div class="hover-overlay-desc">{cardDesc}</div>}
             </div>
           )}
         </div>
-        {!opts.showSeriesOverlay && (
+        {!opts.showSeriesOverlay && !isNetflixExpand && (
           <>
             <div class="poster-name">{item.title}</div>
             {cardDesc && <div class="poster-desc">{cardDesc}</div>}

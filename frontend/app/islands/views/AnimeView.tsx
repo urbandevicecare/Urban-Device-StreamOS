@@ -1,4 +1,4 @@
-import { useState, type Child } from 'hono/jsx'
+import type { Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
@@ -21,7 +21,6 @@ import {
   rotateWindowSlice,
   useRotatingSpotlight,
 } from '../../data/spotlightCarousel'
-import FilterSelect from '../FilterSelect'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
@@ -52,10 +51,6 @@ export default function AnimeView({
   onHoverAmbient,
   renderCard,
 }: AnimeViewProps) {
-  const [mood, setMood] = useState<string>('All')
-  const [format, setFormat] = useState<'all' | 'series' | 'movie'>('all')
-  const [visibleLimit, setVisibleLimit] = useState<number>(30)
-
   const animeRaw = deduplicateCatalogItems(catalog.filter((item) => item.origin === 'anime')) as ApiMediaItem[]
   const animeAll = rankTitlesByTaste(animeRaw, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
@@ -169,22 +164,6 @@ export default function AnimeView({
   ].filter((b) => b.items.length > 0)
 
   const orderedGenreBuckets = orderGenreBucketsByPreference(rawGenreBuckets, profile)
-
-  const moods = ['All', 'Anime', 'Donghua', 'Dark Fantasy', 'Action', 'Fantasy']
-  const filtered = rotateWindowSlice(
-    balanceAnimeProviders(
-      animeAll.filter((item) => {
-        if (format !== 'all' && item.format !== format) return false
-        if (mood !== 'All' && !(item.genres ?? []).includes(mood)) return false
-        return true
-      }),
-      profile.donghuaAffinity,
-    ),
-    epoch,
-    adaptivePinFirst,
-    4,
-    36,
-  )
 
   const spotlightEp = spotlight ? Math.max(spotlight.latestEpisode ?? 0, spotlight.episodesCount ?? 0, 1) : 1
   const spotlightBadge = spotlight?.priorityTags?.includes('popular_today')
@@ -363,51 +342,6 @@ export default function AnimeView({
         buckets={orderedGenreBuckets}
         renderItem={(item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
       />
-
-      {/* 7. Full Filterable Catalog Grid */}
-      <section class="content-section">
-        <div class="section-header">
-          <div>
-            <div class="eyebrow-tag">FULL CATALOG • LATEST &amp; POPULAR</div>
-            <h2 class="section-title">Browse All Anime &amp; Donghua</h2>
-          </div>
-          <div class="tv-filter-controls">
-            <FilterSelect
-              label="Filter Anime Format"
-              value={format}
-              options={[
-                { value: 'all', label: 'All Formats' },
-                { value: 'series', label: 'Series' },
-                { value: 'movie', label: 'Films' },
-              ]}
-              onChange={(val) => {
-                setVisibleLimit(30)
-                setFormat(val as 'all' | 'series' | 'movie')
-              }}
-            />
-            <FilterSelect
-              label="Filter Anime Genre"
-              value={mood}
-              options={moods.map((m) => ({ value: m, label: m === 'All' ? 'All Genres' : m }))}
-              onChange={(val) => {
-                setVisibleLimit(30)
-                setMood(val)
-              }}
-            />
-          </div>
-        </div>
-
-        <div class="poster-grid">
-          {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
-        </div>
-        {filtered.length > visibleLimit && (
-          <div class="grid-load-more-wrap">
-            <button type="button" class="btn-secondary" onClick={() => setVisibleLimit((c) => c + 30)}>
-              Load More ({filtered.length - visibleLimit} remaining)
-            </button>
-          </div>
-        )}
-      </section>
     </div>
   )
 }

@@ -256,5 +256,7 @@ export function shouldApplyFixedTopbarOffset(opts: {
   hasSearchQuery: boolean
 }): boolean {
   if (opts.isTvUi) return false
-  return opts.hasActiveWatch || opts.hasSearchQuery || (opts.nav !== 'all' && opts.nav !== 'channels')
+  if (opts.hasActiveWatch || opts.hasSearchQuery) return true
+  // Browse pages with full-bleed .hero banners start flush at y=0 behind the floating topbar.
+  return opts.nav === 'mylist' || opts.nav === 'account'
 }

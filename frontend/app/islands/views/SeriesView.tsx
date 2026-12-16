@@ -1,4 +1,4 @@
-import { useEffect, useState, type Child } from 'hono/jsx'
+import type { Child } from 'hono/jsx'
 import { sanitizeImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import {
@@ -24,8 +24,7 @@ import {
 } from '../../data/personalization'
 import { isPlaceholderDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
-import { ApiClient, type ApiMediaItem } from '../../data/apiClient'
-import FilterSelect from '../FilterSelect'
+import type { ApiMediaItem } from '../../data/apiClient'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
@@ -64,71 +63,10 @@ export default function SeriesView({
   onHoverAmbient,
   renderCard,
 }: SeriesViewProps) {
-  const [filter, setFilter] = useState<SeriesFilterValue>('all')
-  const [visibleLimit, setVisibleLimit] = useState<number>(30)
-  const [discoverItems, setDiscoverItems] = useState<ApiMediaItem[]>([])
-  const [discoverPage, setDiscoverPage] = useState<number>(0)
-  const [discoverHasMore, setDiscoverHasMore] = useState<boolean>(false)
-  const [discoverLoading, setDiscoverLoading] = useState<boolean>(false)
-
   const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount, profile)
-  const isFreeCineHdMode = selection.mode === 'trakt_preview'
   const rawSeries = deduplicateCatalogItems(selection.items as ApiMediaItem[])
   const allSeries = selection.mode === 'connected' ? rawSeries : rankTitlesByTaste(rawSeries, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
-
-  useEffect(() => {
-    if (!isFreeCineHdMode || hasPrivateAccount) return
-    const preset = filter === 'all' || filter === '4k' ? null : filter
-    if (!preset) {
-      setDiscoverItems([])
-      setDiscoverPage(0)
-      setDiscoverHasMore(true)
-      setDiscoverLoading(false)
-      return
-    }
-    let cancelled = false
-    setDiscoverLoading(true)
-    setDiscoverItems([])
-    void ApiClient.discoverFreeStreams({ format: 'series', preset, page: 1 })
-      .then((res) => {
-        if (cancelled) return
-        if (res?.ok && Array.isArray(res.items)) {
-          setDiscoverItems(res.items)
-          setDiscoverPage(res.page ?? 1)
-          setDiscoverHasMore(Boolean(res.hasMore))
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setDiscoverLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [filter, isFreeCineHdMode, hasPrivateAccount])
-
-  const loadMoreDiscoverSeries = async () => {
-    if (!isFreeCineHdMode || discoverLoading) return
-    const preset = filter === 'all' || filter === '4k' ? 'popular' : filter
-    const nextPage = discoverPage + 1
-    setDiscoverLoading(true)
-    try {
-      const res = await ApiClient.discoverFreeStreams({ format: 'series', preset, page: nextPage })
-      if (res?.ok && Array.isArray(res.items)) {
-        setDiscoverItems((prev) => deduplicateCatalogItems([...prev, ...res.items]))
-        setDiscoverPage(res.page ?? nextPage)
-        setDiscoverHasMore(Boolean(res.hasMore))
-        setVisibleLimit((c) => c + res.items.length)
-      } else {
-        setDiscoverHasMore(false)
-      }
-    } catch {
-      // Keep current items cleanly
-    } finally {
-      setDiscoverLoading(false)
-    }
-  }
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
@@ -234,29 +172,6 @@ export default function SeriesView({
   )
   const featuredCarousel = useRotatingSpotlight(featuredPool, 7500)
   const featured = featuredCarousel.activeItem ?? allSeries[0]
-
-  const baseFiltered = rotateWindowSlice(
-    allSeries.filter((item) => {
-      if (filter === 'africa') return isAfricanSpotlightItem(item)
-      if (filter === '4k') {
-        const has4kSrc = item.sources?.some(
-          (s) => s.quality?.toLowerCase().includes('4k') || s.label?.toLowerCase().includes('4k'),
-        )
-        return item.quality.toLowerCase().includes('4k') || item.title.toLowerCase().includes('4k') || Boolean(has4kSrc)
-      }
-      return true
-    }),
-    epoch,
-    adaptivePinFirst,
-    4,
-    36,
-  )
-  const filtered: TitleItem[] =
-    isFreeCineHdMode && discoverItems.length > 0
-      ? filter === 'all' || filter === 'africa'
-        ? deduplicateCatalogItems([...baseFiltered, ...discoverItems])
-        : discoverItems
-      : baseFiltered
 
   return (
     <div class="page-stack">
@@ -420,78 +335,6 @@ export default function SeriesView({
         buckets={orderedGenreBuckets}
         renderItem={(item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'wide', showSeriesOverlay: true })}
       />
-
-      {/* 6. Full Widescreen Filterable Series Catalog */}
-      <section class="content-section">
-        <div class="section-header">
-          <div>
-            <div class="eyebrow-tag">
-              {selection.mode === 'connected'
-                ? 'YOUR VIU / SKYCAST SERIES • PRIORITIZED BY TRAKT'
-                : 'FREE HD STREAMING • CINEHD & TRAKT'}
-            </div>
-            <h2 class="section-title">Series &amp; Limited Runs</h2>
-          </div>
-          <FilterSelect
-            label="Filter Series"
-            value={filter}
-            options={
-              isFreeCineHdMode
-                ? [
-                    { value: 'all', label: 'Trending & All Series' },
-                    { value: 'now_playing', label: 'On The Air Now' },
-                    { value: 'popular', label: 'Popular Series' },
-                    { value: 'top_rated', label: 'Top Rated' },
-                    { value: 'africa', label: 'Trending Near You' },
-                    { value: 'action', label: 'Action & Sci-Fi' },
-                    { value: 'comedy', label: 'Comedy' },
-                    { value: 'drama', label: 'Drama & Crime' },
-                  ]
-                : [
-                    { value: 'all', label: 'All Series' },
-                    { value: 'africa', label: 'Trending Near You' },
-                    { value: '4k', label: '4K UHD' },
-                  ]
-            }
-            onChange={(val) => {
-              setVisibleLimit(36)
-              setFilter(val as SeriesFilterValue)
-            }}
-          />
-        </div>
-        {discoverLoading && filtered.length === 0 ? (
-          <p class="auth-subtitle" style="margin-top: 12px">Loading CineHD series catalog…</p>
-        ) : (
-          <div class="series-wide-grid">
-            {filtered.slice(0, visibleLimit).map((item) => renderCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }))}
-          </div>
-        )}
-        {(filtered.length > visibleLimit || (isFreeCineHdMode && discoverHasMore)) && (
-          <div class="grid-load-more-wrap">
-            <button
-              type="button"
-              class="btn-secondary"
-              disabled={discoverLoading}
-              onClick={() => {
-                if (isFreeCineHdMode && discoverHasMore && visibleLimit >= filtered.length) {
-                  void loadMoreDiscoverSeries()
-                } else {
-                  setVisibleLimit((c) => c + 30)
-                  if (isFreeCineHdMode && discoverHasMore && filtered.length - visibleLimit < 30) {
-                    void loadMoreDiscoverSeries()
-                  }
-                }
-              }}
-            >
-              {discoverLoading
-                ? 'Loading more series…'
-                : filtered.length > visibleLimit
-                  ? `Load More (${filtered.length - visibleLimit} loaded)`
-                  : 'Load More Series'}
-            </button>
-          </div>
-        )}
-      </section>
     </div>
   )
 }

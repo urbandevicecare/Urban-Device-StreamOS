@@ -437,10 +437,10 @@ input:focus-visible,
 
 .detail-backdrop {
   position: absolute;
-  top: -72px;
+  top: 0;
   right: calc(-1 * clamp(24px, 4vw, 68px));
   width: min(1140px, 68vw);
-  height: 490px;
+  height: 100%;
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
@@ -1342,7 +1342,7 @@ input:focus-visible,
 
 .detail-hero {
   position: relative;
-  min-height: 420px;
+  min-height: 460px;
   padding-top: 24px;
   padding-bottom: 12px;
   display: flex;
@@ -1710,7 +1710,7 @@ input:focus-visible,
   overflow-x: auto;
   scroll-behavior: smooth;
   scrollbar-width: none;
-  padding: 12px 10px 16px;
+  padding: 20px 14px 24px;
 }
 
 .row-track::-webkit-scrollbar {
@@ -1737,19 +1737,33 @@ input:focus-visible,
   width: clamp(300px, 23vw, 390px);
 }
 
-/* Netflix-inspired Expanding Card (reveals description & meta inline smoothly on hover/focus) */
+/* Netflix-inspired Expanding Card (scales symmetrically from center without displacing neighbors) */
 .row-track .poster-card.netflix-expand-card {
-  flex: 0 0 clamp(250px, 19.5vw, 315px);
-  width: auto;
-  transition: flex-basis 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  flex: 0 0 clamp(275px, 21.5vw, 345px);
+  width: clamp(275px, 21.5vw, 345px);
+  transform-origin: center center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
+}
+
+.row-track .poster-card.netflix-expand-card:first-child {
+  transform-origin: left center;
+}
+
+.row-track .poster-card.netflix-expand-card:last-child {
+  transform-origin: right center;
 }
 
 @media (hover: hover) {
   .row-track .poster-card.netflix-expand-card:hover,
   .row-track .poster-card.netflix-expand-card:focus-visible {
-    flex-basis: clamp(355px, 28vw, 440px);
-    z-index: 15;
-    transform: translateY(-6px);
+    z-index: 20;
+    transform: translateY(-4px) scale(1.12);
+  }
+
+  .row-track .poster-card.netflix-expand-card:hover .card-frame,
+  .row-track .poster-card.netflix-expand-card:focus-visible .card-frame {
+    border-color: rgba(255, 255, 255, 0.78);
+    box-shadow: 0 22px 44px rgba(0, 0, 0, 0.75);
   }
 }
 
@@ -1998,7 +2012,7 @@ input:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 36px;
-  padding-top: 8px;
+  padding-top: 0;
 }
 
 .eyebrow-tag {
@@ -2551,13 +2565,13 @@ input:focus-visible,
   padding: 20px 0 8px;
 }
 
-/* Sports Hero Banner */
-.sports-hero-banner {
-  border-radius: 18px;
-  padding: clamp(24px, 4vw, 44px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  position: relative;
-  overflow: hidden;
+/* Sports Hero Banner (Home-style Full-Bleed Top Hero) */
+.hero.sports-hero-banner {
+  border-radius: 0;
+  padding: 82px 0 28px;
+  border: none;
+  background: transparent !important;
+  overflow: visible;
 }
 
 .sports-hero-title {

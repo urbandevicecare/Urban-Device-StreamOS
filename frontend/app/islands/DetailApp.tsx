@@ -1704,7 +1704,6 @@ export default function DetailApp({
                       <div class="hover-overlay-sub">
                         {mov.genres.join(' • ')} • {mov.duration || 'Movie'}
                       </div>
-                      {movDesc && <div class="hover-overlay-desc">{movDesc}</div>}
                     </div>
                   </div>
                   <div class="poster-name">{mov.title}</div>
@@ -1745,7 +1744,6 @@ export default function DetailApp({
                     <div class="hover-overlay-sub">
                       {sug.genres.join(' • ')} • {detailText}
                     </div>
-                    {sugDesc && <div class="hover-overlay-desc">{sugDesc}</div>}
                   </div>
                 </div>
                 <div class="poster-name">{sug.title}</div>
