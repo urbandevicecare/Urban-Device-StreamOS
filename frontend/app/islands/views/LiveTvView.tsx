@@ -183,20 +183,40 @@ export default function LiveTvView({
     })
   }, [liveChannels, lazyEpgByChannelId])
 
-  const openStation = (channelId: string, channelName: string, programTitle?: string, backdrop?: string) => {
+  const openStation = (
+    channelId: string,
+    channelName: string,
+    programTitle?: string,
+    backdrop?: string,
+    fallback?: {
+      streamUrl?: string
+      sourceType?: string
+      logoUrl?: string
+    },
+  ) => {
     const matched = effectiveChannels.find((c) => c.id === channelId)
     const chMirrors = matched?.mirrors?.map((m) => m.streamUrl).filter(Boolean)
     const chLabels = matched?.mirrors?.map((m) => m.label).filter(Boolean)
+    const streamUrl = matched?.streamUrl || fallback?.streamUrl
+    const fbSourceType =
+      fallback?.sourceType === 'iframe' ||
+      fallback?.sourceType === 'hls' ||
+      fallback?.sourceType === 'direct_url' ||
+      fallback?.sourceType === 'video'
+        ? fallback.sourceType
+        : undefined
+    const sourceType = matched?.sourceType ?? fbSourceType ?? (streamUrl ? 'hls' : undefined)
+    const artBackdrop = backdrop || matched?.nowIcon || matched?.logoUrl || fallback?.logoUrl || ''
     onPlay({
       title: channelName,
       subtitle: programTitle || matched?.nowPlaying || 'Live Broadcast',
-      backdrop: backdrop || matched?.nowIcon || matched?.logoUrl || '',
+      backdrop: artBackdrop,
       progress: matched?.nowProgressPct ?? 100,
       timeText: 'LIVE',
       channelId,
-      streamUrl: matched?.streamUrl,
-      sourceType: matched?.sourceType ?? (matched?.streamUrl ? 'hls' : undefined),
-      mirrors: chMirrors && chMirrors.length > 0 ? chMirrors : undefined,
+      streamUrl,
+      sourceType,
+      mirrors: chMirrors && chMirrors.length > 0 ? chMirrors : streamUrl ? [streamUrl] : undefined,
       mirrorLabels: chLabels && chLabels.length > 0 ? chLabels : undefined,
     })
   }
@@ -975,7 +995,13 @@ export default function LiveTvView({
                         highlightStation(buildChannelSpotlightSlide(matchedCh, findPrimarySlotForChannel(matchedCh.id)))
                       }
                     }}
-                    onClick={() => openStation(item.channelId, item.channelName, item.title, bgArt)}
+                    onClick={() =>
+                      openStation(item.channelId, item.channelName, item.title, bgArt, {
+                        streamUrl: item.streamUrl,
+                        sourceType: item.sourceType,
+                        logoUrl: chLogo,
+                      })
+                    }
                   >
                     <div class={`guide-card-bg${bgArt ? '' : ' no-art'}`}>
                       {bgArt && (

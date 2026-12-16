@@ -279,7 +279,7 @@ export default function MediaPlayerStage({
   }
 
   const armStallWatchdog = (activeUrl: string) => {
-    if (serverLockedRef.current || !canAutoSwitchRef.current || stallWatchdogRef.current !== null) return
+    if (serverLockedRef.current || stallWatchdogRef.current !== null) return
     const timeouts = resolvePlaybackWatchdogTimeouts({
       isLive: Boolean(playerData?.channelId) || playerData?.timeText === 'LIVE',
       serverLocked: serverLockedRef.current,
@@ -288,14 +288,20 @@ export default function MediaPlayerStage({
     const triggerFailover = () => {
       stallWatchdogRef.current = null
       const v = videoRef.current
-      if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
-      setStreamErr(hideServerChips ? 'Reconnecting stream…' : 'Buffering too long — switching server…')
+      if (!v || v.paused || v.ended || serverLockedRef.current) return
+      setStreamErr(
+        canAutoSwitchRef.current
+          ? hideServerChips
+            ? 'Reconnecting stream…'
+            : 'Buffering too long — switching server…'
+          : 'Stream stalled or unavailable — try reloading or switching channel.',
+      )
       reportFailedOnce('buffering_stalled', activeUrl)
     }
     stallWatchdogRef.current = window.setTimeout(() => {
       stallWatchdogRef.current = null
       const v = videoRef.current
-      if (!v || v.paused || v.ended || serverLockedRef.current || !canAutoSwitchRef.current) return
+      if (!v || v.paused || v.ended || serverLockedRef.current) return
       const curBuffered = getBufferedEnd(v)
       if (
         shouldDeferStallSwitch({
@@ -974,9 +980,6 @@ export default function MediaPlayerStage({
       if (cancelled) return
       const v = videoRef.current
       if (v && (v.readyState >= 2 || v.buffered.length > 0 || (!v.paused && v.currentTime > 0))) {
-        return
-      }
-      if ((serverLockedRef.current || isLiveChannel) && v && v.networkState === 2) {
         return
       }
       setStreamErr('Stream timed out while loading.')

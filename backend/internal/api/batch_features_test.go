@@ -828,3 +828,21 @@ func TestHandleABRStartRejectsManualMultiBitrateMode(t *testing.T) {
 		t.Fatalf("unexpected response for disabled manual abr: %+v", payload)
 	}
 }
+
+func TestPrepareSearchLiveChannelsPreservesRegionalVariants(t *testing.T) {
+	raw := []PrivateIPTVItemDTO{
+		{ID: "viu_ch_4529", Name: "Cartoon Network | UK", StreamURL: "/api/v1/user/viu/play?kind=live&code=4529", SourceType: "hls", Kind: "live", Provider: "viu"},
+		{ID: "viu_ch_23", Name: "Cartoon Network | USA", StreamURL: "/api/v1/user/viu/play?kind=live&code=23", SourceType: "hls", Kind: "live", Provider: "viu"},
+		{ID: "viu_ch_9999", Name: "Cartoon Network | UK", StreamURL: "/api/v1/user/viu/play?kind=live&code=9999", SourceType: "hls", Kind: "live", Provider: "viu"},
+	}
+	res := prepareSearchLiveChannels(raw, "test-secret", false)
+	if len(res) != 2 {
+		t.Fatalf("expected UK and US regional variants preserved as 2 distinct search results, got %d: %+v", len(res), res)
+	}
+	if res[0].ID != "viu_ch_4529" || res[1].ID != "viu_ch_23" {
+		t.Fatalf("unexpected variant order/IDs: %+v", res)
+	}
+	if len(res[0].Mirrors) != 2 {
+		t.Fatalf("expected exact duplicate UK stream merged as backup mirror, got %+v", res[0].Mirrors)
+	}
+}

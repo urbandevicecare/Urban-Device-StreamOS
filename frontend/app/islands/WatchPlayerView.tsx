@@ -50,6 +50,9 @@ interface WatchPlayerViewProps {
   onClose: () => void
 }
 
+const isLazyPrivateStreamUrl = (u?: string): boolean =>
+  Boolean(u && (u.startsWith('/api/v1/user/viu/play') || u.startsWith('/api/v1/user/xtream/series/play')))
+
 export default function WatchPlayerView({
   initial,
   liveChannels,
@@ -64,10 +67,16 @@ export default function WatchPlayerView({
   onItemDeactivated,
   onClose,
 }: WatchPlayerViewProps) {
-  const [playerState, setPlayerState] = useState<ActivePlayerPayload>(initial)
+  const initialHasLazyPrivate =
+    isLazyPrivateStreamUrl(initial.streamUrl) || (initial.mirrors ?? []).some((m) => isLazyPrivateStreamUrl(m))
+  const [playerState, setPlayerState] = useState<ActivePlayerPayload>(() =>
+    initialHasLazyPrivate ? { ...initial, streamUrl: undefined, mirrors: undefined } : initial,
+  )
   const [episodes, setEpisodes] = useState<Array<Episode & { target?: string }>>(initial.episodes ?? [])
   const [activeEpNum, setActiveEpNum] = useState<number>(initial.activeEpNum ?? 1)
-  const [mirrors, setMirrors] = useState<string[]>(initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : []))
+  const [mirrors, setMirrors] = useState<string[]>(
+    initialHasLazyPrivate ? [] : (initial.mirrors ?? (initial.streamUrl ? [initial.streamUrl] : [])),
+  )
   const [mirrorTypes, setMirrorTypes] = useState<Array<'iframe' | 'hls' | 'direct_url' | 'video'>>([])
   const [activeMirrorIdx, setActiveMirrorIdx] = useState<number>(0)
   const [serverLocked, setServerLocked] = useState<boolean>(false)
@@ -231,7 +240,11 @@ export default function WatchPlayerView({
                   const res = await ApiClient.resolveViuPlay(u)
                   if (res.ok && res.streamUrl) {
                     const st: 'hls' | 'direct_url' = res.sourceType === 'hls' ? 'hls' : 'direct_url'
-                    return { url: res.streamUrl, label: lbl, sourceType: st }
+                    const list = [{ url: res.streamUrl, label: lbl, sourceType: st }]
+                    if (res.fallbackUrl && res.fallbackUrl !== res.streamUrl) {
+                      list.push({ url: res.fallbackUrl, label: `${lbl} (Proxy)`, sourceType: st })
+                    }
+                    return list
                   }
                 } catch (err) {
                   if (err instanceof Error && err.message) {
@@ -241,11 +254,21 @@ export default function WatchPlayerView({
                 }
                 return null
               }
-              return { url: u, label: lbl, sourceType: inferMediaSourceType(u, 'direct_url') as 'hls' | 'direct_url' }
+              return [{ url: u, label: lbl, sourceType: inferMediaSourceType(u, 'direct_url') as 'hls' | 'direct_url' }]
             }),
           )
           if (cancelled) return
-          const usable = settled.filter((x): x is NonNullable<typeof x> => Boolean(x?.url))
+          const flat: Array<{ url: string; label: string; sourceType: 'hls' | 'direct_url' }> = []
+          const seenResolved = new Set<string>()
+          for (const group of settled) {
+            if (!group) continue
+            for (const entry of group) {
+              if (!entry?.url || seenResolved.has(entry.url)) continue
+              seenResolved.add(entry.url)
+              flat.push(entry)
+            }
+          }
+          const usable = flat
           if (usable.length > 0) {
             const urls = usable.map((x) => x.url)
             const labels = usable.map((x) => x.label)
@@ -922,29 +945,45 @@ export default function WatchPlayerView({
       setChannelEpgSlots([])
       return
     }
+    const isPrivateCh = chId.startsWith('viu_ch_') || chId.startsWith('iptv_ch_')
     const existingRow = liveEpgRows.find((r) => r.channel.id === chId)
     setChannelEpgSlots(existingRow?.slots ?? [])
 
     let cancelled = false
-    void ApiClient.getChannelEPG(chId)
-      .then((res) => {
-        if (!cancelled && res.ok && res.row) {
-          setChannelEpgSlots(res.row.slots ?? [])
-          const ch = res.row.channel
-          if (ch?.nowPlaying) {
-            setPlayerState((prev) => {
-              if (prev.channelId !== chId) return prev
-              return {
-                ...prev,
-                subtitle: ch.nowPlaying || prev.subtitle,
-                backdrop: ch.nowIcon || ch.logoUrl || prev.backdrop,
-                progress: ch.nowProgressPct ?? prev.progress,
-              }
-            })
+    const applyRow = (row: EpgRowDTO | null | undefined) => {
+      if (cancelled || !row) return
+      if (Array.isArray(row.slots) && row.slots.length > 0) {
+        setChannelEpgSlots(row.slots)
+      }
+      const ch = row.channel
+      if (ch?.nowPlaying) {
+        setPlayerState((prev) => {
+          if (prev.channelId !== chId) return prev
+          return {
+            ...prev,
+            subtitle: ch.nowPlaying || prev.subtitle,
+            backdrop: ch.nowIcon || ch.logoUrl || prev.backdrop,
+            progress: ch.nowProgressPct ?? prev.progress,
           }
-        }
-      })
-      .catch(() => {})
+        })
+      }
+    }
+
+    if (isPrivateCh) {
+      void ApiClient.getUserIPTVEPG([chId])
+        .then((res) => {
+          if (!res?.ok) return
+          const matched = (res.epgRows ?? []).find((r) => r.channel?.id === chId) ?? res.epgRows?.[0]
+          applyRow(matched)
+        })
+        .catch(() => {})
+    } else {
+      void ApiClient.getChannelEPG(chId)
+        .then((res) => {
+          if (res.ok) applyRow(res.row)
+        })
+        .catch(() => {})
+    }
     return () => {
       cancelled = true
     }
@@ -1051,7 +1090,11 @@ export default function WatchPlayerView({
       selectMirror(nextIdx, true)
       return
     }
-    if (serverLocked || reason === 'buffering_stalled') {
+    if (serverLocked) {
+      return
+    }
+    if (reason === 'buffering_stalled') {
+      setErrorMsg('Stream stalled or unavailable — try reloading or switching channel.')
       return
     }
     const hasCamelFixture = (initial.sportsReplayMirrors ?? []).some((m) => m.url.startsWith('camel-match://'))
@@ -1138,6 +1181,15 @@ export default function WatchPlayerView({
                 class={isLive ? 'cinema-topbar-thumb is-logo' : 'cinema-topbar-thumb'}
                 loading="lazy"
                 decoding="async"
+                onError={(e: Event) => {
+                  const el = e.currentTarget as HTMLImageElement
+                  const fallback = activeChannelObj?.logoUrl ? sanitizeImageUrl(activeChannelObj.logoUrl) : ''
+                  if (fallback && el.src !== new URL(fallback, window.location.origin).href) {
+                    el.src = fallback
+                    return
+                  }
+                  el.style.display = 'none'
+                }}
               />
             )}
             <div class="cinema-topbar-titles">

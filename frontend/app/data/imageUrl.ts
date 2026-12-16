@@ -1,9 +1,9 @@
-const FETCHTV_HOST_RE = /(?:^|\.)fetchtv\.com\.au$/i
+const PROXY_IMAGE_HOST_RE = /(?:^|\.)(?:fetchtv\.com\.au|tvguide\.com)$/i
 
 /**
  * Normalizes image URLs for HTTPS pages so insecure http:// logos/icons/posters
- * and flaky EPG image hosts (e.g. fetchtv.com.au) never trigger Mixed Content
- * warnings or 404 console errors.
+ * and hotlink/ORB-blocked EPG image hosts (e.g. fetchtv.com.au, tvguide.com)
+ * proxy cleanly instead of triggering Mixed Content or ERR_BLOCKED_BY_ORB.
  */
 export function sanitizeImageUrl(rawUrl?: string | null): string {
   const trimmed = (rawUrl ?? '').trim()
@@ -20,7 +20,7 @@ export function sanitizeImageUrl(rawUrl?: string | null): string {
   if (parsed.protocol === 'http:') {
     return `/api/v1/image/proxy?url=${encodeURIComponent(trimmed)}`
   }
-  if (parsed.protocol === 'https:' && FETCHTV_HOST_RE.test(parsed.hostname)) {
+  if (parsed.protocol === 'https:' && PROXY_IMAGE_HOST_RE.test(parsed.hostname)) {
     return `/api/v1/image/proxy?url=${encodeURIComponent(trimmed)}`
   }
   return trimmed

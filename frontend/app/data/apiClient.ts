@@ -1296,7 +1296,7 @@ export const ApiClient = {
     ),
   resolveViuPlay: (playPath: string) => {
     const sep = playPath.includes('?') ? '&' : '?'
-    return apiFetch<{ ok: boolean; streamUrl: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
+    return apiFetch<{ ok: boolean; streamUrl: string; fallbackUrl?: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
   },
   startABRStream: (url: string, referer?: string, mode: 'compat' = 'compat') =>
     apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {

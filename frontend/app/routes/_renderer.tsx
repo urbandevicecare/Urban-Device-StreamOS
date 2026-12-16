@@ -47,7 +47,7 @@ export default jsxRenderer(({ children, title }, c) => {
           }}
         />
         <link rel="stylesheet" href={cssHref} />
-        <Script src="/app/client.ts" async />
+        <Script src="/app/client.ts" />
       </head>
       <body>
         <div class="ambient-backdrop" id="ambientBackdrop" aria-hidden="true" />

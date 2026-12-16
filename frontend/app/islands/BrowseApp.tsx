@@ -795,9 +795,20 @@ export default function BrowseApp({
     const updateClock = () => {
       setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
     }
+    const onClockVisibility = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        updateClock()
+      }
+    }
     updateClock()
     const timer = setInterval(updateClock, 30000)
-    return () => clearInterval(timer)
+    window.addEventListener('focus', updateClock)
+    document.addEventListener('visibilitychange', onClockVisibility)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', updateClock)
+      document.removeEventListener('visibilitychange', onClockVisibility)
+    }
   }, [])
 
   useEffect(() => {
@@ -2258,7 +2269,7 @@ export default function BrowseApp({
           <WatchPlayerView
             initial={activeWatch}
             liveChannels={mergedLiveChannels}
-            liveEpgRows={liveEpgRows}
+            liveEpgRows={effectiveEpgRows}
             relatedItems={effectiveCatalog.filter((c) => c.id !== activeWatch.mediaItemId)}
             isLoggedIn={isLoggedIn}
             inMyList={Boolean(activeWatch.mediaItemId && myList.includes(activeWatch.mediaItemId))}

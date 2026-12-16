@@ -774,17 +774,27 @@ func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Direct HTTPS VOD links play natively in <video> without CORS or VPS bandwidth.
+	// Direct HTTPS links (both VOD MP4 and CORS-enabled Viu CDN HLS like rougecdn.com) stream
+	// straight from the CDN at full speed; keep the signed VPS proxy URL as automatic backup.
 	outURL := streamURL
-	if !(sourceType == "direct_url" && strings.HasPrefix(strings.ToLower(streamURL), "https://")) {
+	fallbackURL := ""
+	if strings.HasPrefix(strings.ToLower(streamURL), "https://") {
+		if signedProxy := signUserIPTVProxyURL(s.sportsProxySecret(), streamURL); signedProxy != "" && signedProxy != streamURL {
+			fallbackURL = signedProxy
+		}
+	} else {
 		outURL = signUserIPTVProxyURL(s.sportsProxySecret(), streamURL)
 	}
 	if strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("format")), "json") {
-		auth.WriteJSON(w, http.StatusOK, map[string]any{
+		payload := map[string]any{
 			"ok":         true,
 			"streamUrl":  outURL,
 			"sourceType": sourceType,
-		})
+		}
+		if fallbackURL != "" {
+			payload["fallbackUrl"] = fallbackURL
+		}
+		auth.WriteJSON(w, http.StatusOK, payload)
 		return
 	}
 	http.Redirect(w, r, outURL, http.StatusFound)

@@ -1981,6 +1981,69 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	return allLive, allVod
 }
 
+// prepareSearchLiveChannels formats and ranks private live channels for search without collapsing
+// regional variants (e.g., US vs UK feeds of the same network) into a single result.
+func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allowNativeDirect bool) []PrivateIPTVItemDTO {
+	providerRank := func(p string) int {
+		switch strings.ToLower(strings.TrimSpace(p)) {
+		case "viu":
+			return 0
+		case "xtream":
+			return 1
+		default:
+			return 2
+		}
+	}
+	sortedLive := append([]PrivateIPTVItemDTO(nil), rawLive...)
+	for i := range sortedLive {
+		enrichItemWithTrackedSpec(&sortedLive[i])
+	}
+	sort.SliceStable(sortedLive, func(i, j int) bool {
+		if sortedLive[i].Tracked != sortedLive[j].Tracked {
+			return sortedLive[i].Tracked
+		}
+		ri, rj := providerRank(sortedLive[i].Provider), providerRank(sortedLive[j].Provider)
+		if ri != rj {
+			return ri < rj
+		}
+		return sortedLive[i].PopularityScore > sortedLive[j].PopularityScore
+	})
+
+	seenKey := make(map[string]int, len(sortedLive))
+	out := make([]PrivateIPTVItemDTO, 0, len(sortedLive))
+	for _, ch := range sortedLive {
+		exactName := strings.ToLower(strings.Join(strings.Fields(ch.Name), " "))
+		dedupKey := exactName
+		if dedupKey == "" {
+			dedupKey = ch.ID
+		}
+		resolvedURL := formatPrivateStreamURL(ch, secret, allowNativeDirect)
+		mirror := PrivateIPTVMirrorDTO{
+			Label:      privateMirrorLabel(ch),
+			StreamURL:  resolvedURL,
+			SourceType: ch.SourceType,
+		}
+		if idx, exists := seenKey[dedupKey]; exists {
+			dupMirror := false
+			for _, m := range out[idx].Mirrors {
+				if m.StreamURL == mirror.StreamURL {
+					dupMirror = true
+					break
+				}
+			}
+			if !dupMirror {
+				out[idx].Mirrors = append(out[idx].Mirrors, mirror)
+			}
+			continue
+		}
+		ch.StreamURL = resolvedURL
+		ch.Mirrors = []PrivateIPTVMirrorDTO{mirror}
+		seenKey[dedupKey] = len(out)
+		out = append(out, ch)
+	}
+	return out
+}
+
 func enrichItemWithTrackedSpec(ch *PrivateIPTVItemDTO) (iptv.TrackedChannelSpec, bool) {
 	if ch == nil {
 		return iptv.TrackedChannelSpec{}, false
@@ -2634,7 +2697,7 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:full:v2:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:full:v3:" + userID + ":" + modeSuffix
 	if s.Cache != nil {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached struct {
@@ -2701,7 +2764,8 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 		return []PrivateIPTVItemDTO{}, []PrivateIPTVItemDTO{}, nil
 	}
 
-	allLive, allVod := ConsolidatePrivateItemsWithLimit(rawLive, rawVod, s.sportsProxySecret(), allowNativeDirect, 0, 0)
+	_, allVod := ConsolidatePrivateItemsWithLimit(nil, rawVod, s.sportsProxySecret(), allowNativeDirect, 0, 0)
+	allLive := prepareSearchLiveChannels(rawLive, s.sportsProxySecret(), allowNativeDirect)
 	if s.Cache != nil && (len(allLive) > 0 || len(allVod) > 0) {
 		if b, mErr := json.Marshal(map[string]any{"live": allLive, "vod": allVod}); mErr == nil {
 			s.Cache.Set(ctx, cacheKey, string(b), 5*time.Minute)
@@ -2792,9 +2856,21 @@ func (s *Server) HandleGetUserIPTVEPG(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(wanted) > 0 {
 			filtered := make([]PrivateIPTVItemDTO, 0, len(wanted))
+			seenFiltered := make(map[string]bool, len(wanted))
 			for _, ch := range live {
-				if wanted[ch.ID] {
+				if wanted[ch.ID] && !seenFiltered[ch.ID] {
+					seenFiltered[ch.ID] = true
 					filtered = append(filtered, ch)
+				}
+			}
+			if len(seenFiltered) < len(wanted) {
+				if fullLive, _, fErr := s.buildFullUserIPTVIndex(r.Context(), claims.UserID, allowNativeDirect); fErr == nil {
+					for _, ch := range fullLive {
+						if wanted[ch.ID] && !seenFiltered[ch.ID] {
+							seenFiltered[ch.ID] = true
+							filtered = append(filtered, ch)
+						}
+					}
 				}
 			}
 			live, epgRows = s.enrichPrivateChannelsWithEPG(r.Context(), filtered, false)
