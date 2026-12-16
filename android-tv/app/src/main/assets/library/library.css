@@ -40,8 +40,6 @@ aside { position:fixed; inset:0; background:#000a; z-index:5 }
 #sheet button { margin:.4vw .7vw .4vw 0 }
 #sheet p { white-space:pre-line; max-width:100% }
 #sheet h2 { font-size:2.3vw }
-#sheet .keyboard { display:grid; grid-template-columns:repeat(9,1fr) }
-.keyboard button { padding:.46vw }
 @media(prefers-reduced-motion:reduce) { * { transition:none!important } }
 
 #art video { position:absolute; inset:0 0 0 22%; width:78%; height:100%; object-fit:cover; opacity:0; transition:opacity .38s }
@@ -91,3 +89,32 @@ nav svg { width:1.25vw; height:1.25vw }
 #sheet.detail h2 { font-size:3.5vw; margin:1.2vw 0 }
 #sheet.detail p { width:32vw; font-size:1.32vw; margin-bottom:2vw }
 #sheet.detail button { font-size:1.23vw; padding-inline:1.4vw }
+
+#finder:not([hidden]) {
+  position:fixed; inset:0; z-index:5; display:grid; grid-template-columns:29vw 1fr;
+  gap:5vw; padding:6vh 5vw; background:radial-gradient(ellipse at 90% 10%,#1d202a,transparent 65%),#090a0e
+}
+#finder > div { min-width:0 }
+#field { display:flex; gap:1vw; align-items:center; height:8vh; margin:4vh 0 2.5vh;
+  padding:0 1vw; background:#1d1f25; border-radius:.5vw; border-bottom:.22vw solid #ff244e }
+#field svg { flex:none; width:1.8vw; height:1.8vw }
+#term { font-size:1.65vw; white-space:pre; overflow:hidden }
+#term:after { content:""; border-right:.15vw solid #ff4768; margin-left:.2vw }
+#keys,#edits { display:grid; grid-template-columns:repeat(6,1fr); gap:.55vw }
+#edits { grid-template-columns:repeat(3,1fr); margin:1.8vh 0 }
+#finder button:not(.card) { height:7vh; padding:0; font-size:1.35vw }
+#keys button:focus { transform:scale(1.12) }
+#external { width:100% }
+#resultTitle { display:flex; align-items:center; justify-content:space-between; height:8vh; margin:8vh 0 1.5vh }
+#resultTitle h2 { font-size:2.05vw; margin:0 }
+#resultTitle span,#hint { color:#b9bcc6; font-size:1.22vw }
+#hits { position:relative; display:grid; grid-template-columns:repeat(2,1fr); gap:1.3vw;
+  margin:0 -1vw; padding:1vw; height:36vw; align-content:start; overflow:hidden }
+#hits .card { width:100%; height:15.38vw }
+#hits .card:focus { transform:scale(1.027) }
+#hits p { grid-column:span 2 }
+#hint { white-space:pre }
+@media(prefers-reduced-motion:no-preference) {
+  #finder:not([hidden]) { animation:findIn .19s ease-out }
+  @keyframes findIn { from { opacity:0; transform:translateY(1vh) } }
+}

@@ -160,6 +160,15 @@ function feature(item) {
   Array.from($('#actions').children).forEach((node,i) => withIcon(node,icons[i]))
   $('#actions').children[1].setAttribute('aria-pressed', String(saved.has(item.id)))
 }
+function decorateCard(card, item) {
+  card.className = 'card'
+  card.dataset.id = item.id
+  picture(card, item)
+  make(card, 'label', item.title)
+  make(card, 'small', item.live ? '● LIVE' : resume(item) ? minutes(item) + ' min left' : item.section)
+  if (saved.has(item.id)) withIcon(make(card, 'em'), 'saved')
+  if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
+}
 function browse(name, preferred, actionIndex = 0) {
   section = name
   header.forEach((node, i) => node.classList.toggle('active', tabs[i] === name))
@@ -167,13 +176,9 @@ function browse(name, preferred, actionIndex = 0) {
   shelves.replaceChildren()
   shelves.style.transform = ''
   rows = [header, []]
-  const items = catalog.filter(item => {
+  const items = name === 'Search' ? matches(query) : catalog.filter(item => {
     if (name === 'Home') return true
     if (name === 'My List') return saved.has(item.id)
-    if (name === 'Search') {
-      const text = [item.title, item.category, item.section].join(' ').toLowerCase()
-      return query.trim().toLowerCase().split(/\s+/).every(word => text.includes(word))
-    }
     return item.section === name
   })
   const ongoing = items.filter(resume).sort((a,b) => resume(b).updated - resume(a).updated)
@@ -185,13 +190,7 @@ function browse(name, preferred, actionIndex = 0) {
     const rowIndex = rows.length
     const nodes = titles.map((item, index) => {
       const card = button(cards, '', () => play(item))
-      card.className = 'card'
-      card.dataset.id = item.id
-      picture(card, item)
-      make(card, 'label', item.title)
-      make(card, 'small', item.live ? '● LIVE' : resume(item) ? minutes(item) + ' min left' : item.section)
-      if (saved.has(item.id)) withIcon(make(card, 'em'), 'saved')
-      if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
+      decorateCard(card, item)
       card.onfocus = () => {
         shelves.style.transform = 'translateY(-' + (rowIndex - 2) * 31 + 'vh)'
         cards.style.transform = 'translateX(-' + Math.max(0,index-3) * 23 + 'vw)'
@@ -216,57 +215,28 @@ function closeSheet() {
   if (!modal) return
   const node = modal.returnTo
   modal = null
+  $('#finder').hidden = true
   $('aside').hidden = true
   nodeFocus(node)
 }
-function sheet(title, text, choices, keyboard = false) {
+function sheet(title, text, choices) {
   stopPreview()
   const box = $('#sheet')
   const returnTo = document.activeElement
   box.classList.remove('detail')
   box.replaceChildren()
   make(box, 'h2', title)
-  const description = make(box, 'p', text)
-  const grid = []
-  if (keyboard) {
-    const keys = make(box, 'div', '', 'keyboard')
-    const update = value => { query = value.slice(0,32); description.textContent = query || 'Enter a title' }
-    for (const char of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
-      if (keys.childElementCount % 9 === 0) grid.push([])
-      grid[grid.length - 1].push(button(keys, char, () => update(query + char)))
-    }
-    grid.push([button(box, 'Space', () => update(query + ' ')),button(box, 'Delete', () => update(query.slice(0,-1))),
-      button(box, 'Clear', () => update(''))])
-  }
+  make(box, 'p', text)
   const controls = choices.map(([name, fn]) => button(box, name, () => { closeSheet(); fn() }))
-  if (keyboard) grid[grid.length - 1].push(...controls)
-  else {
-    const byLine = new Map()
-    $('aside').hidden = false
-    for (const control of controls) {
-      if (!byLine.has(control.offsetTop)) byLine.set(control.offsetTop, [])
-      byLine.get(control.offsetTop).push(control)
-    }
-    grid.push(...byLine.values())
-  }
-  modal = { rows:grid, returnTo, keyboard }
+  const byLine = new Map()
   $('aside').hidden = false
-  nodeFocus(grid[0][0])
+  for (const control of controls) {
+    if (!byLine.has(control.offsetTop)) byLine.set(control.offsetTop, [])
+    byLine.get(control.offsetTop).push(control)
+  }
+  modal = { rows:[...byLine.values()], returnTo }
+  nodeFocus(controls[0])
 }
-function search() {
-  sheet('Search', query || 'Enter a title', [
-    ['Search', () => browse('Search')],
-    ['YouTube ↗', () => AndroidHub.searchYoutube(query.trim())]
-  ], true)
-}
-document.addEventListener('keydown', event => {
-  if (!modal?.keyboard) return
-  if (/^[A-Za-z0-9 ]$/.test(event.key)) query = (query + event.key.toUpperCase()).slice(0,32)
-  else if (event.key === 'Backspace') query = query.slice(0,-1)
-  else return
-  event.preventDefault()
-  $('#sheet p').textContent = query || 'Enter a title'
-})
 $('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
 $('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Right skip 10 seconds. Down opens quality, audio and available subtitles. Up shows performance.\n\nYouTube opens the official TV app. If unsupported, check for an update in Google Play.', [
   ['Previews ' + (localStorage.getItem('previews') === 'off' ? 'off' : 'on'), () => {
@@ -279,6 +249,7 @@ $('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Righ
 ])
 window.__streamos_dpad = dir => {
   if (!$('#trailer').hidden) return
+  if (modal?.finder) return moveSearch(dir)
   const grid = modal?.rows || rows
   const current = document.activeElement
   const y = grid.findIndex(row => row.includes(current))

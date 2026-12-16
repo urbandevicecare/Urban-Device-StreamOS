@@ -21,7 +21,22 @@
   <div id="watchProgress" hidden><span></span></div>
 </main>
 <div id="viewport"><div id="shelves"></div></div>
+<div id="finder" hidden role="dialog" aria-label="Search StreamOS" aria-modal="true">
+  <div>
+    <strong><i></i>StreamOS</strong>
+    <div id="field"><span id="term"></span></div>
+    <div id="keys"></div>
+    <div id="edits"></div>
+    <button id="external">Search YouTube ↗</button>
+  </div>
+  <div>
+    <div id="resultTitle"><h2 aria-live="polite"></h2><span>Back to exit</span></div>
+    <div id="hits"></div>
+    <div id="hint"></div>
+  </div>
+</div>
 <aside hidden><div id="sheet"></div></aside>
 <script src="library.js"></script>
+<script src="search.js"></script>
 </body>
 </html>
