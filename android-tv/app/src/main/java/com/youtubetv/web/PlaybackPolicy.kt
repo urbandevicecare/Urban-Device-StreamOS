@@ -1,6 +1,25 @@
 package com.youtubetv.web
 
 internal object PlaybackPolicy {
+    data class Episode(val id: String, val series: String, val season: Int, val number: Int)
+
+    fun next(current: Episode, titles: List<Episode>): Episode? {
+        if (current.series.isBlank() || current.number < 1 || current.season < 1) return null
+        return titles.singleOrNull {
+            it.series == current.series && it.season == current.season &&
+                it.number == current.number + 1 && it.id != current.id
+        }
+    }
+
+    fun lowerQuality(height: Int, stalls: Int, waitMs: Long): Int {
+        if (stalls < 2 && waitMs < 3500) return height
+        return when (height) {
+            1080 -> 480
+            480 -> 240
+            else -> height
+        }
+    }
+
     fun resume(position: Long, duration: Long): Long =
         if (duration > 0 && position >= 5000 && duration - position > 5000 && position < duration * 0.97)
             position else 0L

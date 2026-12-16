@@ -513,7 +513,9 @@ class MainActivity : Activity() {
         getSharedPreferences("library-progress", MODE_PRIVATE).all.forEach { (id, raw) ->
             if (raw is String) data.put(id, org.json.JSONObject(raw))
         }
-        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data)", null)
+        val prefs = getSharedPreferences("playback", MODE_PRIVATE)
+        val last = org.json.JSONObject.quote(prefs.getString("lastPlayed", ""))
+        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last)", null)
     }
 
     private fun openYoutubeStore() {
