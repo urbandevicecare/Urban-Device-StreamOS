@@ -153,7 +153,7 @@ func (s *Server) findInCachedTraktPreview(ctx context.Context, targetID string) 
 	if s.Cache == nil || targetID == "" {
 		return nil
 	}
-	for _, k := range []string{"trakt:trending:preview:v6", "trakt:trending:preview:v5"} {
+	for _, k := range []string{"trakt:trending:preview:v7", "trakt:trending:preview:v6", "trakt:trending:preview:v5"} {
 		raw, ok := s.Cache.Get(ctx, k)
 		if !ok || raw == "" {
 			continue
@@ -325,6 +325,7 @@ func (s *Server) buildTMDBSeasonGroups(ctx context.Context, mediaID string, det 
 	}
 
 	groups := make([]SeasonGroupDTO, 0, len(det.Seasons))
+	nowUTC := time.Now().UTC()
 	for idx, sec := range det.Seasons {
 		epCount := sec.EpisodeCount
 		if epCount <= 0 {
@@ -341,13 +342,38 @@ func (s *Server) buildTMDBSeasonGroups(ctx context.Context, mediaID string, det 
 		for epNum := 1; epNum <= epCount; epNum++ {
 			epTitle := fmt.Sprintf("Episode %d", epNum)
 			epDesc := ""
+			epAirDate := sec.AirDate
 			if epMeta, ok := epMap[epNum]; ok {
 				if strings.TrimSpace(epMeta.EpisodeTitle) != "" {
 					epTitle = epMeta.EpisodeTitle
 				}
 				epDesc = strings.TrimSpace(epMeta.EpisodeOverview)
+				if strings.TrimSpace(epMeta.AirDate) != "" {
+					epAirDate = strings.TrimSpace(epMeta.AirDate)
+				}
 			}
-			sources = append(sources, BuildCineHDSources(mediaID, "series", det.TMDBID, sec.SeasonNumber, epNum, epTitle, epDesc)...)
+			if IsDateUnreleased(epAirDate, nowUTC) {
+				sources = append(sources, MediaSourceDTO{
+					ID:           fmt.Sprintf("coming_soon:%d:%d:%d", det.TMDBID, sec.SeasonNumber, epNum),
+					MediaItemID:  mediaID,
+					Season:       sec.SeasonNumber,
+					Episode:      epNum,
+					EpisodeTitle: epTitle,
+					Description:  epDesc,
+					SourceType:   "iframe",
+					URL:          "",
+					Label:        "Coming Soon",
+					Quality:      "HD",
+					AirDate:      epAirDate,
+					ComingSoon:   true,
+				})
+				continue
+			}
+			epSources := BuildCineHDSources(mediaID, "series", det.TMDBID, sec.SeasonNumber, epNum, epTitle, epDesc)
+			for i := range epSources {
+				epSources[i].AirDate = epAirDate
+			}
+			sources = append(sources, epSources...)
 		}
 		groups = append(groups, SeasonGroupDTO{
 			SeasonKey:     fmt.Sprintf("%s:s%d", mediaID, sec.SeasonNumber),
@@ -423,20 +449,30 @@ func tmdbDetailsToMediaItem(id string, det *metadata.TMDBMediaDetails, previewHi
 		backdrop = poster
 	}
 	sources := BuildCineHDSources(id, det.Format, det.TMDBID, 1, 1, det.Title, det.Overview)
+	comingSoon := IsDateUnreleased(det.ReleaseDate, time.Now().UTC())
+	availStatus := "available"
+	if comingSoon {
+		badge = "COMING SOON"
+		availStatus = "coming_soon"
+		sources = []MediaSourceDTO{}
+	}
 	return MediaItemDTO{
-		ID:            id,
-		Title:         det.Title,
-		Type:          typeLabel,
-		Category:      cat,
-		Format:        det.Format,
-		Origin:        "real",
-		Provider:      "cinehd",
-		DetailURL:     strconv.Itoa(det.TMDBID),
-		Badge:         badge,
-		Genres:        det.Genres,
-		Rating:        det.Rating,
-		Year:          det.Year,
-		SeasonsCount:  seasonsCount,
+		ID:                 id,
+		Title:              det.Title,
+		Type:               typeLabel,
+		Category:           cat,
+		Format:             det.Format,
+		Origin:             "real",
+		Provider:           "cinehd",
+		DetailURL:          strconv.Itoa(det.TMDBID),
+		Badge:              badge,
+		Genres:             det.Genres,
+		Rating:             det.Rating,
+		Year:               det.Year,
+		ReleaseDate:        det.ReleaseDate,
+		AvailabilityStatus: availStatus,
+		IsComingSoon:       comingSoon,
+		SeasonsCount:       seasonsCount,
 		EpisodesCount: totalEps,
 		Duration:      dur,
 		Studio:        det.Studio,
@@ -712,14 +748,17 @@ func (s *Server) HandleFreeStreamSeason(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	type freeSeasonEpisode struct {
-		Season   int              `json:"season"`
-		Ep       int              `json:"ep"`
-		Title    string           `json:"title"`
-		Overview string           `json:"description,omitempty"`
-		Duration string           `json:"duration"`
-		StillURL string           `json:"stillUrl,omitempty"`
-		Sources  []MediaSourceDTO `json:"sources"`
+		Season     int              `json:"season"`
+		Ep         int              `json:"ep"`
+		Title      string           `json:"title"`
+		Overview   string           `json:"description,omitempty"`
+		Duration   string           `json:"duration"`
+		StillURL   string           `json:"stillUrl,omitempty"`
+		AirDate    string           `json:"airDate,omitempty"`
+		ComingSoon bool             `json:"comingSoon,omitempty"`
+		Sources    []MediaSourceDTO `json:"sources"`
 	}
+	nowUTC := time.Now().UTC()
 	episodes := make([]freeSeasonEpisode, 0, len(epMap))
 	for epNum := 1; epNum <= maxEp; epNum++ {
 		epMeta, ok := epMap[epNum]
@@ -730,14 +769,22 @@ func (s *Server) HandleFreeStreamSeason(w http.ResponseWriter, r *http.Request) 
 		if epTitle == "" {
 			epTitle = fmt.Sprintf("Episode %d", epNum)
 		}
+		airDate := strings.TrimSpace(epMeta.AirDate)
+		epComingSoon := IsDateUnreleased(airDate, nowUTC)
+		epSources := []MediaSourceDTO{}
+		if !epComingSoon {
+			epSources = BuildCineHDSources(mediaID, "series", tmdbID, season, epNum, epTitle, epMeta.EpisodeOverview)
+		}
 		episodes = append(episodes, freeSeasonEpisode{
-			Season:   season,
-			Ep:       epNum,
-			Title:    epTitle,
-			Overview: strings.TrimSpace(epMeta.EpisodeOverview),
-			Duration: "45m",
-			StillURL: epMeta.StillURL,
-			Sources:  BuildCineHDSources(mediaID, "series", tmdbID, season, epNum, epTitle, epMeta.EpisodeOverview),
+			Season:     season,
+			Ep:         epNum,
+			Title:      epTitle,
+			Overview:   strings.TrimSpace(epMeta.EpisodeOverview),
+			Duration:   "45m",
+			StillURL:   epMeta.StillURL,
+			AirDate:    airDate,
+			ComingSoon: epComingSoon,
+			Sources:    epSources,
 		})
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
@@ -892,20 +939,25 @@ func (s *Server) HandleFreeStreamDiscover(w http.ResponseWriter, r *http.Request
 		det := &res.Items[i]
 		id := fmt.Sprintf("tmdb_%s_%d", det.Format, det.TMDBID)
 		dto := tmdbDetailsToMediaItem(id, det, nil)
-		if preset == "africa" {
+		if !dto.IsComingSoon {
+			if preset == "africa" {
+				dto.IsAfrican = true
+				dto.IsLocalOrigin = true
+				dto.Badge = "POPULAR LOCALLY"
+			} else if preset == "top_rated" {
+				dto.Badge = "TOP RATED • CINEHD"
+			} else if preset == "now_playing" {
+				if format == "movie" {
+					dto.Badge = "IN THEATERS • CINEHD"
+				} else {
+					dto.Badge = "ON THE AIR • CINEHD"
+				}
+			} else if preset == "airing_today" {
+				dto.Badge = "NEW RELEASE • CINEHD"
+			}
+		} else if preset == "africa" {
 			dto.IsAfrican = true
 			dto.IsLocalOrigin = true
-			dto.Badge = "POPULAR LOCALLY"
-		} else if preset == "top_rated" {
-			dto.Badge = "TOP RATED • CINEHD"
-		} else if preset == "now_playing" {
-			if format == "movie" {
-				dto.Badge = "IN THEATERS • CINEHD"
-			} else {
-				dto.Badge = "ON THE AIR • CINEHD"
-			}
-		} else if preset == "airing_today" {
-			dto.Badge = "NEW RELEASE • CINEHD"
 		}
 		items = append(items, dto)
 	}

@@ -85,6 +85,13 @@ func main() {
 		if rep, err := metadata.SyncTrendingCatalog(warmCtx, pool, store, nil, srv.EffectiveConfig()); err == nil {
 			log.Printf("[server] trending APIs boosted %d playable titles", rep.MatchedCount)
 		}
+		go func() {
+			upCtx, upCancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer upCancel()
+			rep := srv.RunDailyUpcomingAvailabilityCheck(upCtx)
+			log.Printf("[upcoming-monitor] warmup synced=%d checked=%d promoted=%d removed=%d",
+				rep.SyncedUpcoming, rep.Checked, rep.PromotedAvailable, rep.RemovedExpired)
+		}()
 		if sportsRes := sportsEng.LoadReplays(warmCtx, false); sportsRes.Ok {
 			log.Printf("[server] sportsengine warmed %d replays, %d highlights (source=%s)",
 				len(sportsRes.Replays), len(sportsRes.Highlights), sportsRes.Source)
@@ -131,10 +138,12 @@ func main() {
 		sportsTicker := time.NewTicker(15 * time.Minute)
 		animeTicker := time.NewTicker(1 * time.Hour)
 		epgTicker := time.NewTicker(2 * time.Hour)
+		availabilityTicker := time.NewTicker(24 * time.Hour)
 		defer chTicker.Stop()
 		defer sportsTicker.Stop()
 		defer animeTicker.Stop()
 		defer epgTicker.Stop()
+		defer availabilityTicker.Stop()
 		for {
 			select {
 			case <-monitorCtx.Done():
@@ -193,6 +202,12 @@ func main() {
 				} else {
 					log.Printf("[epg/xmltv] periodic sync matched=%d programs=%d", rep.MatchedChannels, rep.ProgramsStored)
 				}
+			case <-availabilityTicker.C:
+				upCtx, cancel := context.WithTimeout(monitorCtx, 5*time.Minute)
+				rep := srv.RunDailyUpcomingAvailabilityCheck(upCtx)
+				cancel()
+				log.Printf("[upcoming-monitor] daily synced=%d checked=%d promoted=%d awaiting=%d removed=%d errors=%d",
+					rep.SyncedUpcoming, rep.Checked, rep.PromotedAvailable, rep.AwaitingVOD, rep.RemovedExpired, rep.Errors)
 			}
 		}
 	}()

@@ -524,13 +524,214 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 
 func (s *Server) loadUserViuAccount(ctx context.Context, userID string) (sourceID, token, username, password string, err error) {
 	err = s.Pool.QueryRow(ctx, `
-		SELECT id::text, m3u_url, xtream_username, xtream_password
-		FROM user_iptv_sources
-		WHERE user_id = $1::uuid AND source_kind = 'viu' AND is_active = TRUE
-		ORDER BY created_at DESC
+		SELECT
+			s.id::text,
+			COALESCE(NULLIF(sv.session_token, ''), s.m3u_url),
+			s.xtream_username,
+			COALESCE(NULLIF(sv.viu_password, ''), s.xtream_password)
+		FROM user_iptv_sources s
+		LEFT JOIN shared_viu_accounts sv
+			ON sv.normalized_username = LOWER(BTRIM(s.xtream_username))
+		WHERE s.user_id = $1::uuid AND s.source_kind = 'viu' AND s.is_active = TRUE
+		ORDER BY s.created_at DESC
 		LIMIT 1
 	`, userID).Scan(&sourceID, &token, &username, &password)
 	return
+}
+
+type sharedViuState struct {
+	username string
+	password string
+	token    string
+}
+
+// NormalizeViuUsername normalizes a Viu email/username for shared credential & token lookup.
+func NormalizeViuUsername(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+func (s *Server) viuRefreshLock(normUser string) *sync.Mutex {
+	s.viuRefreshMu.Lock()
+	defer s.viuRefreshMu.Unlock()
+	if s.viuRefreshLocks == nil {
+		s.viuRefreshLocks = make(map[string]*sync.Mutex)
+	}
+	lock, ok := s.viuRefreshLocks[normUser]
+	if !ok {
+		lock = &sync.Mutex{}
+		s.viuRefreshLocks[normUser] = lock
+	}
+	return lock
+}
+
+func (s *Server) getSharedViuAccount(ctx context.Context, normUser string) (viuUser, password, token string, found bool, err error) {
+	if normUser == "" {
+		return "", "", "", false, nil
+	}
+	if s.Pool == nil {
+		s.viuRefreshMu.Lock()
+		st, ok := s.viuMemCache[normUser]
+		s.viuRefreshMu.Unlock()
+		if !ok {
+			return "", "", "", false, nil
+		}
+		return st.username, st.password, st.token, true, nil
+	}
+	qErr := s.Pool.QueryRow(ctx, `
+		SELECT viu_username, viu_password, session_token
+		FROM shared_viu_accounts
+		WHERE normalized_username = $1
+	`, normUser).Scan(&viuUser, &password, &token)
+	if qErr != nil {
+		if strings.Contains(strings.ToLower(qErr.Error()), "no rows") {
+			return "", "", "", false, nil
+		}
+		return "", "", "", false, qErr
+	}
+	return viuUser, password, token, true, nil
+}
+
+func (s *Server) invalidateLinkedViuCaches(ctx context.Context, normUser string) int {
+	if s.Pool == nil || normUser == "" {
+		return 0
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT DISTINCT user_id::text
+		FROM user_iptv_sources
+		WHERE source_kind = 'viu'
+		  AND is_active = TRUE
+		  AND LOWER(BTRIM(xtream_username)) = $1
+	`, normUser)
+	if err != nil {
+		return 0
+	}
+	defer rows.Close()
+	var userIDs []string
+	for rows.Next() {
+		var uid string
+		if rows.Scan(&uid) == nil && strings.TrimSpace(uid) != "" {
+			userIDs = append(userIDs, uid)
+		}
+	}
+	for _, uid := range userIDs {
+		s.invalidateUserIPTVCache(ctx, uid)
+	}
+	return len(userIDs)
+}
+
+func (s *Server) upsertSharedViuCredentials(ctx context.Context, rawUsername, password, token, updatedByUserID string) (int, error) {
+	trimmedUser := strings.TrimSpace(rawUsername)
+	normUser := NormalizeViuUsername(trimmedUser)
+	if normUser == "" {
+		return 0, fmt.Errorf("missing Viu username")
+	}
+
+	s.viuRefreshMu.Lock()
+	if s.viuMemCache == nil {
+		s.viuMemCache = make(map[string]sharedViuState)
+	}
+	s.viuMemCache[normUser] = sharedViuState{
+		username: trimmedUser,
+		password: password,
+		token:    token,
+	}
+	s.viuRefreshMu.Unlock()
+
+	if s.Pool == nil {
+		return 1, nil
+	}
+
+	var updatedBy any = nil
+	if uid := strings.TrimSpace(updatedByUserID); uid != "" {
+		updatedBy = uid
+	}
+
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO shared_viu_accounts (normalized_username, viu_username, viu_password, session_token, updated_by_user_id, updated_at)
+		VALUES ($1, $2, $3, $4, $5::uuid, NOW())
+		ON CONFLICT (normalized_username) DO UPDATE SET
+			viu_username = EXCLUDED.viu_username,
+			viu_password = EXCLUDED.viu_password,
+			session_token = EXCLUDED.session_token,
+			updated_by_user_id = COALESCE(EXCLUDED.updated_by_user_id, shared_viu_accounts.updated_by_user_id),
+			updated_at = NOW()
+	`, normUser, trimmedUser, password, token, updatedBy)
+	if err != nil {
+		return 0, err
+	}
+
+	_, err = s.Pool.Exec(ctx, `
+		UPDATE user_iptv_sources
+		SET m3u_url = $1, xtream_password = $2, updated_at = NOW()
+		WHERE source_kind = 'viu'
+		  AND is_active = TRUE
+		  AND LOWER(BTRIM(xtream_username)) = $3
+	`, token, password, normUser)
+	if err != nil {
+		return 0, err
+	}
+
+	return s.invalidateLinkedViuCaches(ctx, normUser), nil
+}
+
+func (s *Server) refreshSharedViuToken(ctx context.Context, rawUsername, failedToken, fallbackPass string) (string, error) {
+	normUser := NormalizeViuUsername(rawUsername)
+	if normUser == "" {
+		return "", fmt.Errorf("missing Viu username")
+	}
+
+	lock := s.viuRefreshLock(normUser)
+	lock.Lock()
+	defer lock.Unlock()
+
+	curUser, curPass, curToken, found, _ := s.getSharedViuAccount(ctx, normUser)
+	if found && strings.TrimSpace(curToken) != "" && strings.TrimSpace(curToken) != strings.TrimSpace(failedToken) {
+		return strings.TrimSpace(curToken), nil
+	}
+
+	effectiveUser := strings.TrimSpace(curUser)
+	if effectiveUser == "" {
+		effectiveUser = strings.TrimSpace(rawUsername)
+	}
+	effectivePass := strings.TrimSpace(curPass)
+	if effectivePass == "" {
+		effectivePass = strings.TrimSpace(fallbackPass)
+	}
+
+	freshToken, err := AuthenticateViu(ctx, effectiveUser, effectivePass)
+	if err != nil {
+		return "", err
+	}
+
+	s.viuRefreshMu.Lock()
+	if s.viuMemCache == nil {
+		s.viuMemCache = make(map[string]sharedViuState)
+	}
+	s.viuMemCache[normUser] = sharedViuState{
+		username: effectiveUser,
+		password: effectivePass,
+		token:    freshToken,
+	}
+	s.viuRefreshMu.Unlock()
+
+	if s.Pool != nil {
+		_, _ = s.Pool.Exec(ctx, `
+			INSERT INTO shared_viu_accounts (normalized_username, viu_username, viu_password, session_token, updated_at)
+			VALUES ($1, $2, $3, $4, NOW())
+			ON CONFLICT (normalized_username) DO UPDATE SET
+				session_token = EXCLUDED.session_token,
+				updated_at = NOW()
+		`, normUser, effectiveUser, effectivePass, freshToken)
+		_, _ = s.Pool.Exec(ctx, `
+			UPDATE user_iptv_sources
+			SET m3u_url = $1, updated_at = NOW()
+			WHERE source_kind = 'viu'
+			  AND is_active = TRUE
+			  AND LOWER(BTRIM(xtream_username)) = $2
+		`, freshToken, normUser)
+	}
+
+	return freshToken, nil
 }
 
 func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
@@ -552,16 +753,15 @@ func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sourceID, token, xUser, xPass, err := s.loadUserViuAccount(r.Context(), claims.UserID)
+	_, token, xUser, xPass, err := s.loadUserViuAccount(r.Context(), claims.UserID)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "viu_account_not_connected"})
 		return
 	}
 
 	streamURL, sourceType, err := ResolveViuStreamURL(r.Context(), token, kind, code, season, episode)
-	if err != nil && xUser != "" && xPass != "" {
-		if freshToken, aErr := AuthenticateViu(r.Context(), xUser, xPass); aErr == nil && freshToken != "" {
-			_, _ = s.Pool.Exec(r.Context(), `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, sourceID)
+	if err != nil && xUser != "" && (xPass != "" || token != "") {
+		if freshToken, aErr := s.refreshSharedViuToken(r.Context(), xUser, token, xPass); aErr == nil && freshToken != "" {
 			streamURL, sourceType, err = ResolveViuStreamURL(r.Context(), freshToken, kind, code, season, episode)
 		}
 	}
@@ -602,16 +802,15 @@ func (s *Server) HandleViuSeriesSeasons(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	sourceID, token, xUser, xPass, err := s.loadUserViuAccount(r.Context(), claims.UserID)
+	_, token, xUser, xPass, err := s.loadUserViuAccount(r.Context(), claims.UserID)
 	if err != nil {
 		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "viu_account_not_connected"})
 		return
 	}
 
 	raw, err := doViuRequest(r.Context(), http.MethodGet, BuildViuEndpoint("seasons", code, 0, 0, token), nil)
-	if err != nil && xUser != "" && xPass != "" {
-		if freshToken, aErr := AuthenticateViu(r.Context(), xUser, xPass); aErr == nil && freshToken != "" {
-			_, _ = s.Pool.Exec(r.Context(), `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, sourceID)
+	if err != nil && xUser != "" && (xPass != "" || token != "") {
+		if freshToken, aErr := s.refreshSharedViuToken(r.Context(), xUser, token, xPass); aErr == nil && freshToken != "" {
 			raw, err = doViuRequest(r.Context(), http.MethodGet, BuildViuEndpoint("seasons", code, 0, 0, freshToken), nil)
 		}
 	}

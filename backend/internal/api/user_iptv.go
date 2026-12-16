@@ -22,17 +22,47 @@ import (
 	"streamflix-api/internal/sportsengine"
 )
 
+type LinkedViuAccountDTO struct {
+	UserID      string `json:"userId"`
+	Email       string `json:"email"`
+	Username    string `json:"username,omitempty"`
+	DisplayName string `json:"displayName,omitempty"`
+	IsCurrent   bool   `json:"isCurrent,omitempty"`
+}
+
 type UserIPTVSourceDTO struct {
-	ID             string `json:"id"`
-	Label          string `json:"label"`
-	SourceKind     string `json:"sourceKind"`
-	M3UURL         string `json:"m3uUrl,omitempty"`
-	XtreamHost     string `json:"xtreamHost,omitempty"`
-	XtreamUsername string `json:"xtreamUsername,omitempty"`
-	IsActive       bool   `json:"isActive"`
-	Status         string `json:"status,omitempty"`
-	StatusMessage  string `json:"statusMessage,omitempty"`
-	CreatedAt      string `json:"createdAt,omitempty"`
+	ID                  string                `json:"id"`
+	Label               string                `json:"label"`
+	SourceKind          string                `json:"sourceKind"`
+	M3UURL              string                `json:"m3uUrl,omitempty"`
+	XtreamHost          string                `json:"xtreamHost,omitempty"`
+	XtreamUsername      string                `json:"xtreamUsername,omitempty"`
+	IsActive            bool                  `json:"isActive"`
+	Status              string                `json:"status,omitempty"`
+	StatusMessage       string                `json:"statusMessage,omitempty"`
+	LinkedAccountsCount int                   `json:"linkedAccountsCount,omitempty"`
+	LinkedAccounts      []LinkedViuAccountDTO `json:"linkedAccounts,omitempty"`
+	CreatedAt           string                `json:"createdAt,omitempty"`
+}
+
+// SortLinkedViuAccounts orders the current user first, then sorts deterministically by username, display name, and email.
+func SortLinkedViuAccounts(accounts []LinkedViuAccountDTO) {
+	sort.Slice(accounts, func(i, j int) bool {
+		if accounts[i].IsCurrent != accounts[j].IsCurrent {
+			return accounts[i].IsCurrent
+		}
+		ki := strings.ToLower(firstNonEmptyString(accounts[i].Username, accounts[i].DisplayName, accounts[i].Email))
+		kj := strings.ToLower(firstNonEmptyString(accounts[j].Username, accounts[j].DisplayName, accounts[j].Email))
+		if ki != kj {
+			return ki < kj
+		}
+		ei := strings.ToLower(strings.TrimSpace(accounts[i].Email))
+		ej := strings.ToLower(strings.TrimSpace(accounts[j].Email))
+		if ei != ej {
+			return ei < ej
+		}
+		return accounts[i].UserID < accounts[j].UserID
+	})
 }
 
 type UserIPTVSourceHealthDTO struct {
@@ -1197,6 +1227,61 @@ func fetchAndParsePrivateIPTVURL(ctx context.Context, targetURL string) ([]iptv.
 	return entries, nil
 }
 
+func (s *Server) loadLinkedViuAccountsMap(ctx context.Context, normViuUsers []string, currentUserID string) map[string][]LinkedViuAccountDTO {
+	out := make(map[string][]LinkedViuAccountDTO)
+	if s.Pool == nil || len(normViuUsers) == 0 {
+		return out
+	}
+	uniqueUsers := make([]string, 0, len(normViuUsers))
+	seenNorm := make(map[string]bool, len(normViuUsers))
+	for _, u := range normViuUsers {
+		nu := NormalizeViuUsername(u)
+		if nu == "" || seenNorm[nu] {
+			continue
+		}
+		seenNorm[nu] = true
+		uniqueUsers = append(uniqueUsers, nu)
+	}
+	if len(uniqueUsers) == 0 {
+		return out
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT DISTINCT ON (LOWER(BTRIM(s.xtream_username)), u.id)
+			LOWER(BTRIM(s.xtream_username)) AS norm_viu_user,
+			u.id::text,
+			u.email,
+			COALESCE(u.username, ''),
+			COALESCE(u.display_name, '')
+		FROM user_iptv_sources s
+		JOIN users u ON u.id = s.user_id
+		WHERE s.source_kind = 'viu'
+		  AND s.is_active = TRUE
+		  AND LOWER(BTRIM(s.xtream_username)) = ANY($1::text[])
+		ORDER BY LOWER(BTRIM(s.xtream_username)), u.id, s.created_at ASC
+	`, uniqueUsers)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var normViuUser, uid, email, uname, dname string
+		if rows.Scan(&normViuUser, &uid, &email, &uname, &dname) == nil {
+			out[normViuUser] = append(out[normViuUser], LinkedViuAccountDTO{
+				UserID:      uid,
+				Email:       strings.TrimSpace(email),
+				Username:    strings.TrimSpace(uname),
+				DisplayName: strings.TrimSpace(dname),
+				IsCurrent:   uid == currentUserID,
+			})
+		}
+	}
+	for k, list := range out {
+		SortLinkedViuAccounts(list)
+		out[k] = list
+	}
+	return out
+}
+
 func (s *Server) HandleListUserIPTVSources(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
@@ -1226,12 +1311,16 @@ func (s *Server) HandleListUserIPTVSources(w http.ResponseWriter, r *http.Reques
 	}
 	defer rows.Close()
 	sources := []UserIPTVSourceDTO{}
+	var viuNormUsers []string
 	for rows.Next() {
 		var src UserIPTVSourceDTO
 		var created time.Time
 		if rows.Scan(&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created) == nil {
 			if src.SourceKind == "viu" {
 				src.M3UURL = ""
+				if nu := NormalizeViuUsername(src.XtreamUsername); nu != "" {
+					viuNormUsers = append(viuNormUsers, nu)
+				}
 			}
 			if h, ok := healthByID[src.ID]; ok {
 				src.Status = h.Status
@@ -1239,6 +1328,15 @@ func (s *Server) HandleListUserIPTVSources(w http.ResponseWriter, r *http.Reques
 			}
 			src.CreatedAt = created.UTC().Format(time.RFC3339)
 			sources = append(sources, src)
+		}
+	}
+	linkedMap := s.loadLinkedViuAccountsMap(r.Context(), viuNormUsers, claims.UserID)
+	for i := range sources {
+		if sources[i].SourceKind == "viu" {
+			if linked := linkedMap[NormalizeViuUsername(sources[i].XtreamUsername)]; len(linked) > 0 {
+				sources[i].LinkedAccounts = linked
+				sources[i].LinkedAccountsCount = len(linked)
+			}
 		}
 	}
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "sources": sources})
@@ -1283,25 +1381,51 @@ func (s *Server) HandleAddUserIPTVSource(w http.ResponseWriter, r *http.Request)
 	}
 
 	var live, vod []PrivateIPTVItemDTO
+	var sharedFound, passwordChanged bool
 	switch kind {
 	case "viu":
 		if xUser == "" || xPass == "" {
 			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_viu_credentials"})
 			return
 		}
-		token, vErr := AuthenticateViu(r.Context(), xUser, xPass)
-		if vErr != nil {
-			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": vErr.Error()})
-			return
+		normUser := NormalizeViuUsername(xUser)
+		_, sharedPass, sharedToken, found, _ := s.getSharedViuAccount(r.Context(), normUser)
+		sharedFound = found
+		token := ""
+		if found && sharedPass == xPass && strings.TrimSpace(sharedToken) != "" {
+			token = strings.TrimSpace(sharedToken)
+			vLive, vVod, cErr := FetchViuCatalog(r.Context(), token)
+			if cErr != nil {
+				freshToken, aErr := s.refreshSharedViuToken(r.Context(), xUser, token, xPass)
+				if aErr != nil {
+					auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": aErr.Error()})
+					return
+				}
+				token = freshToken
+				vLive, vVod, cErr = FetchViuCatalog(r.Context(), token)
+				if cErr != nil {
+					auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cErr.Error()})
+					return
+				}
+			}
+			live, vod = vLive, vVod
+		} else {
+			freshToken, vErr := AuthenticateViu(r.Context(), xUser, xPass)
+			if vErr != nil {
+				auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": vErr.Error()})
+				return
+			}
+			vLive, vVod, cErr := FetchViuCatalog(r.Context(), freshToken)
+			if cErr != nil {
+				auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cErr.Error()})
+				return
+			}
+			token = freshToken
+			passwordChanged = true
+			live, vod = vLive, vVod
 		}
 		xHost = viuAPIBase
 		m3uURL = token
-		vLive, vVod, cErr := FetchViuCatalog(r.Context(), token)
-		if cErr != nil {
-			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cErr.Error()})
-			return
-		}
-		live, vod = vLive, vVod
 	case "xtream":
 		xHost = normalizeXtreamBaseHost(xHost)
 		if !IsSafePublicIPTVURL(xHost) || xUser == "" || xPass == "" {
@@ -1351,30 +1475,143 @@ func (s *Server) HandleAddUserIPTVSource(w http.ResponseWriter, r *http.Request)
 
 	var src UserIPTVSourceDTO
 	var created time.Time
-	err := s.Pool.QueryRow(r.Context(), `
-		INSERT INTO user_iptv_sources (
-			user_id, label, source_kind, m3u_url, xtream_host, xtream_username, xtream_password, is_active, updated_at
-		) VALUES (
-			$1::uuid, $2, $3, $4, $5, $6, $7, TRUE, NOW()
+	var err error
+	if kind == "viu" {
+		var existingID string
+		findErr := s.Pool.QueryRow(r.Context(), `
+			SELECT id::text
+			FROM user_iptv_sources
+			WHERE user_id = $1::uuid
+			  AND source_kind = 'viu'
+			  AND LOWER(BTRIM(xtream_username)) = $2
+			ORDER BY created_at DESC
+			LIMIT 1
+		`, claims.UserID, NormalizeViuUsername(xUser)).Scan(&existingID)
+		if findErr == nil && existingID != "" {
+			err = s.Pool.QueryRow(r.Context(), `
+				UPDATE user_iptv_sources
+				SET label = $2, m3u_url = $3, xtream_host = $4, xtream_username = $5, xtream_password = $6, is_active = TRUE, updated_at = NOW()
+				WHERE id = $1::uuid
+				RETURNING id::text, label, source_kind, m3u_url, xtream_host, xtream_username, is_active, created_at
+			`, existingID, label, m3uURL, xHost, xUser, xPass).Scan(
+				&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created,
+			)
+		} else {
+			err = s.Pool.QueryRow(r.Context(), `
+				INSERT INTO user_iptv_sources (
+					user_id, label, source_kind, m3u_url, xtream_host, xtream_username, xtream_password, is_active, updated_at
+				) VALUES (
+					$1::uuid, $2, $3, $4, $5, $6, $7, TRUE, NOW()
+				)
+				RETURNING id::text, label, source_kind, m3u_url, xtream_host, xtream_username, is_active, created_at
+			`, claims.UserID, label, kind, m3uURL, xHost, xUser, xPass).Scan(
+				&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created,
+			)
+		}
+	} else {
+		err = s.Pool.QueryRow(r.Context(), `
+			INSERT INTO user_iptv_sources (
+				user_id, label, source_kind, m3u_url, xtream_host, xtream_username, xtream_password, is_active, updated_at
+			) VALUES (
+				$1::uuid, $2, $3, $4, $5, $6, $7, TRUE, NOW()
+			)
+			RETURNING id::text, label, source_kind, m3u_url, xtream_host, xtream_username, is_active, created_at
+		`, claims.UserID, label, kind, m3uURL, xHost, xUser, xPass).Scan(
+			&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created,
 		)
-		RETURNING id::text, label, source_kind, m3u_url, xtream_host, xtream_username, is_active, created_at
-	`, claims.UserID, label, kind, m3uURL, xHost, xUser, xPass).Scan(
-		&src.ID, &src.Label, &src.SourceKind, &src.M3UURL, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created,
-	)
-	if src.SourceKind == "viu" {
-		src.M3UURL = "" // Never expose session tokens in source listing DTO
 	}
 	if err != nil {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
+	if kind == "viu" {
+		src.M3UURL = "" // Never expose session tokens in source listing DTO
+		if passwordChanged || !sharedFound {
+			_, _ = s.upsertSharedViuCredentials(r.Context(), xUser, xPass, m3uURL, claims.UserID)
+		}
+		normUser := NormalizeViuUsername(src.XtreamUsername)
+		linkedMap := s.loadLinkedViuAccountsMap(r.Context(), []string{normUser}, claims.UserID)
+		if linked := linkedMap[normUser]; len(linked) > 0 {
+			src.LinkedAccounts = linked
+			src.LinkedAccountsCount = len(linked)
+		}
+	}
 	src.CreatedAt = created.UTC().Format(time.RFC3339)
 	s.invalidateUserIPTVCache(r.Context(), claims.UserID)
 	auth.WriteJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"source":    src,
-		"liveCount": len(live),
-		"vodCount":  len(vod),
+		"ok":                       true,
+		"source":                   src,
+		"liveCount":                len(live),
+		"vodCount":                 len(vod),
+		"sharedPasswordPropagated": passwordChanged && sharedFound,
+	})
+}
+
+func (s *Server) HandleUpdateUserViuPassword(w http.ResponseWriter, r *http.Request) {
+	claims, ok := auth.ClaimsFromContext(r.Context())
+	if !ok {
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		return
+	}
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
+		return
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
+		return
+	}
+	newPass := strings.TrimSpace(body.Password)
+	if newPass == "" {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_password"})
+		return
+	}
+
+	var src UserIPTVSourceDTO
+	var created time.Time
+	err := s.Pool.QueryRow(r.Context(), `
+		SELECT id::text, label, source_kind, xtream_host, xtream_username, is_active, created_at
+		FROM user_iptv_sources
+		WHERE id = $1::uuid AND user_id = $2::uuid AND source_kind = 'viu' AND is_active = TRUE
+	`, id, claims.UserID).Scan(
+		&src.ID, &src.Label, &src.SourceKind, &src.XtreamHost, &src.XtreamUsername, &src.IsActive, &created,
+	)
+	if err != nil {
+		auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "viu_source_not_found"})
+		return
+	}
+
+	freshToken, authErr := AuthenticateViu(r.Context(), src.XtreamUsername, newPass)
+	if authErr != nil {
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": authErr.Error()})
+		return
+	}
+
+	updatedCount, syncErr := s.upsertSharedViuCredentials(r.Context(), src.XtreamUsername, newPass, freshToken, claims.UserID)
+	if syncErr != nil {
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": syncErr.Error()})
+		return
+	}
+
+	normUser := NormalizeViuUsername(src.XtreamUsername)
+	linkedMap := s.loadLinkedViuAccountsMap(r.Context(), []string{normUser}, claims.UserID)
+	if linked := linkedMap[normUser]; len(linked) > 0 {
+		src.LinkedAccounts = linked
+		src.LinkedAccountsCount = len(linked)
+	}
+	src.M3UURL = ""
+	src.Status = "online"
+	src.StatusMessage = ""
+	src.CreatedAt = created.UTC().Format(time.RFC3339)
+
+	auth.WriteJSON(w, http.StatusOK, map[string]any{
+		"ok":                   true,
+		"updatedAccountsCount": updatedCount,
+		"source":               src,
 	})
 }
 
@@ -1389,10 +1626,30 @@ func (s *Server) HandleDeleteUserIPTVSource(w http.ResponseWriter, r *http.Reque
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "missing_id"})
 		return
 	}
-	_, err := s.Pool.Exec(r.Context(), `DELETE FROM user_iptv_sources WHERE id = $1::uuid AND user_id = $2::uuid`, id, claims.UserID)
-	if err != nil {
+	var deletedKind, deletedUser string
+	err := s.Pool.QueryRow(r.Context(), `
+		DELETE FROM user_iptv_sources
+		WHERE id = $1::uuid AND user_id = $2::uuid
+		RETURNING source_kind, xtream_username
+	`, id, claims.UserID).Scan(&deletedKind, &deletedUser)
+	if err != nil && !strings.Contains(strings.ToLower(err.Error()), "no rows") {
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	if err == nil && strings.EqualFold(deletedKind, "viu") {
+		if normUser := NormalizeViuUsername(deletedUser); normUser != "" {
+			var remaining int
+			if cErr := s.Pool.QueryRow(r.Context(), `
+				SELECT COUNT(*)
+				FROM user_iptv_sources
+				WHERE source_kind = 'viu' AND is_active = TRUE AND LOWER(BTRIM(xtream_username)) = $1
+			`, normUser).Scan(&remaining); cErr == nil && remaining == 0 {
+				_, _ = s.Pool.Exec(r.Context(), `DELETE FROM shared_viu_accounts WHERE normalized_username = $1`, normUser)
+				s.viuRefreshMu.Lock()
+				delete(s.viuMemCache, normUser)
+				s.viuRefreshMu.Unlock()
+			}
+		}
 	}
 	s.invalidateUserIPTVCache(r.Context(), claims.UserID)
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -1420,10 +1677,20 @@ type savedIPTVRow struct {
 
 func (s *Server) loadUserSavedIPTVRows(ctx context.Context, userID string) ([]savedIPTVRow, error) {
 	rows, err := s.Pool.Query(ctx, `
-		SELECT id::text, COALESCE(label, ''), source_kind, m3u_url, xtream_host, xtream_username, xtream_password
-		FROM user_iptv_sources
-		WHERE user_id = $1::uuid AND is_active = TRUE
-		ORDER BY CASE WHEN source_kind = 'viu' THEN 0 WHEN source_kind = 'xtream' THEN 1 ELSE 2 END, created_at DESC
+		SELECT
+			s.id::text,
+			COALESCE(s.label, ''),
+			s.source_kind,
+			CASE WHEN s.source_kind = 'viu' THEN COALESCE(NULLIF(sv.session_token, ''), s.m3u_url) ELSE s.m3u_url END,
+			s.xtream_host,
+			s.xtream_username,
+			CASE WHEN s.source_kind = 'viu' THEN COALESCE(NULLIF(sv.viu_password, ''), s.xtream_password) ELSE s.xtream_password END
+		FROM user_iptv_sources s
+		LEFT JOIN shared_viu_accounts sv
+			ON s.source_kind = 'viu'
+			AND sv.normalized_username = LOWER(BTRIM(s.xtream_username))
+		WHERE s.user_id = $1::uuid AND s.is_active = TRUE
+		ORDER BY CASE WHEN s.source_kind = 'viu' THEN 0 WHEN s.source_kind = 'xtream' THEN 1 ELSE 2 END, s.created_at DESC
 		LIMIT 5
 	`, userID)
 	if err != nil {
@@ -2128,9 +2395,8 @@ func (s *Server) buildConsolidatedUserIPTVPlaylist(ctx context.Context, userID s
 		case "viu":
 			token := strings.TrimSpace(row.m3uURL)
 			vLive, vVod, vErr := FetchViuCatalog(ctx, token)
-			if vErr != nil && row.xUser != "" && row.xPass != "" {
-				if freshToken, aErr := AuthenticateViu(ctx, row.xUser, row.xPass); aErr == nil && freshToken != "" {
-					_, _ = s.Pool.Exec(ctx, `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
+			if vErr != nil && row.xUser != "" && (row.xPass != "" || token != "") {
+				if freshToken, aErr := s.refreshSharedViuToken(ctx, row.xUser, token, row.xPass); aErr == nil && freshToken != "" {
 					vLive, vVod, vErr = FetchViuCatalog(ctx, freshToken)
 				} else if aErr != nil {
 					vErr = aErr
@@ -2335,9 +2601,8 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 		case "viu":
 			token := strings.TrimSpace(row.m3uURL)
 			vLive, vVod, vErr := FetchViuFullCatalog(ctx, token)
-			if vErr != nil && row.xUser != "" && row.xPass != "" {
-				if freshToken, aErr := AuthenticateViu(ctx, row.xUser, row.xPass); aErr == nil && freshToken != "" {
-					_, _ = s.Pool.Exec(ctx, `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
+			if vErr != nil && row.xUser != "" && (row.xPass != "" || token != "") {
+				if freshToken, aErr := s.refreshSharedViuToken(ctx, row.xUser, token, row.xPass); aErr == nil && freshToken != "" {
 					vLive, vVod, vErr = FetchViuFullCatalog(ctx, freshToken)
 				}
 			}
@@ -2551,9 +2816,8 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
 			viuToken := row.m3uURL
 			viuHits := searchViuCatalogFlexible(r.Context(), viuToken, q)
-			if len(viuHits) == 0 && row.xUser != "" && row.xPass != "" {
-				if freshToken, aErr := AuthenticateViu(r.Context(), row.xUser, row.xPass); aErr == nil && freshToken != "" {
-					_, _ = s.Pool.Exec(r.Context(), `UPDATE user_iptv_sources SET m3u_url = $1, updated_at = NOW() WHERE id = $2::uuid`, freshToken, row.id)
+			if len(viuHits) == 0 && row.xUser != "" && (row.xPass != "" || viuToken != "") {
+				if freshToken, aErr := s.refreshSharedViuToken(r.Context(), row.xUser, viuToken, row.xPass); aErr == nil && freshToken != "" {
 					viuHits = searchViuCatalogFlexible(r.Context(), freshToken, q)
 				}
 			}

@@ -14,6 +14,7 @@ import {
   type UserIPTVSourceDTO,
   type UserInviteDTO,
 } from '../../data/apiClient'
+import { formatLinkedViuAccount, upsertUserIPTVSource } from '../../data/viuShared'
 
 interface AccountViewProps {
   user: AuthUser | null
@@ -52,6 +53,7 @@ export default function AccountView({
 
   // Profile fields
   const [profName, setProfName] = useState(user?.displayName ?? '')
+  const [profUsername, setProfUsername] = useState(user?.username ?? '')
   const [profTrakt, setProfTrakt] = useState(user?.traktUsername ?? '')
 
   // Master Admin state (only loaded/used when user.role === 'admin')
@@ -95,6 +97,8 @@ export default function AccountView({
   const [iptvUser, setIptvUser] = useState('')
   const [iptvPass, setIptvPass] = useState('')
   const [iptvMsg, setIptvMsg] = useState('')
+  const [editingViuId, setEditingViuId] = useState<string | null>(null)
+  const [editingViuPassword, setEditingViuPassword] = useState('')
 
   // Categorized navigation tabs for Account, Connections, Invites, and Admin Console
   const [activeSection, setActiveSection] = useState<'profile' | 'connections' | 'invites' | 'admin'>('profile')
@@ -111,8 +115,9 @@ export default function AccountView({
 
   useEffect(() => {
     setProfName(user?.displayName ?? '')
+    setProfUsername(user?.username ?? '')
     setProfTrakt(user?.traktUsername ?? '')
-  }, [user?.id, user?.displayName, user?.traktUsername])
+  }, [user?.id, user?.username, user?.displayName, user?.traktUsername])
 
   const loadAdminUsers = async () => {
     if (!isAdmin) return
@@ -330,7 +335,7 @@ export default function AccountView({
     setBusy(true)
     setAuthMsg('')
     try {
-      const res = await ApiClient.updateProfile(profName, profTrakt)
+      const res = await ApiClient.updateProfile(profName, profTrakt, profUsername)
       onAuthChange(res.user)
       setAuthMsg('Profile updated.')
     } catch (err) {
@@ -689,13 +694,40 @@ export default function AccountView({
         xtreamUsername: iptvKind === 'xtream' || iptvKind === 'viu' ? iptvUser.trim() : undefined,
         xtreamPassword: iptvKind === 'xtream' || iptvKind === 'viu' ? iptvPass.trim() : undefined,
       })
-      setIptvSources((prev) => [res.source, ...prev])
+      setIptvSources((prev) => upsertUserIPTVSource(prev, res.source))
       setIptvM3uUrl('')
       setIptvPass('')
-      setIptvMsg(`Connected! Merged ${res.liveCount} live channels & ${res.vodCount} VOD items into your catalog.`)
+      const syncNote = res.sharedPasswordPropagated
+        ? ` Shared password updated across ${res.source.linkedAccountsCount || 1} connected account(s).`
+        : ''
+      setIptvMsg(`Connected! Merged ${res.liveCount} live channels & ${res.vodCount} VOD items into your catalog.${syncNote}`)
       await onCatalogRefresh()
     } catch (err) {
       setIptvMsg(err instanceof Error ? err.message : 'Unable to connect IPTV playlist')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleUpdateViuPassword = async (e: Event, src: UserIPTVSourceDTO) => {
+    e.preventDefault()
+    const nextPassword = editingViuPassword.trim()
+    if (!nextPassword) {
+      setIptvMsg('Please enter the new Viu password.')
+      return
+    }
+    setBusy(true)
+    setIptvMsg('')
+    try {
+      const res = await ApiClient.updateUserViuPassword(src.id, nextPassword)
+      setIptvSources((prev) => upsertUserIPTVSource(prev, res.source))
+      setEditingViuId(null)
+      setEditingViuPassword('')
+      const count = res.updatedAccountsCount || res.source.linkedAccountsCount || 1
+      setIptvMsg(`Viu password updated for ${count} connected ${count === 1 ? 'account' : 'accounts'}.`)
+      await onCatalogRefresh()
+    } catch (err) {
+      setIptvMsg(err instanceof Error ? err.message : 'Failed to update Viu password')
     } finally {
       setBusy(false)
     }
@@ -707,6 +739,10 @@ export default function AccountView({
     try {
       await ApiClient.deleteUserIPTVSource(id)
       setIptvSources((prev) => prev.filter((s) => s.id !== id))
+      if (editingViuId === id) {
+        setEditingViuId(null)
+        setEditingViuPassword('')
+      }
       setIptvMsg('IPTV source removed.')
       await onCatalogRefresh()
     } catch (err) {
@@ -942,9 +978,10 @@ export default function AccountView({
               {avatarInitial}
             </div>
             <div>
-              <h1 class="account-heading">{user.displayName || user.email}</h1>
+              <h1 class="account-heading">{user.displayName || (user.username ? `@${user.username}` : user.email)}</h1>
               <div class="account-meta-row">
                 <span class="account-email-text">{user.email}</span>
+                {user.username && <span class="account-username-badge">@{user.username}</span>}
                 <span class={`status-badge ${user.status}`}>{user.status.toUpperCase()}</span>
                 {isAdmin && <span class="status-badge admin">MASTER ADMIN</span>}
               </div>
@@ -1022,6 +1059,13 @@ export default function AccountView({
                 placeholder="Display Name"
                 value={profName}
                 onInput={(e) => setProfName((e.target as HTMLInputElement).value)}
+              />
+              <input
+                type="text"
+                class="search-input account-input"
+                placeholder="StreamOS Username (e.g. @alex)"
+                value={profUsername}
+                onInput={(e) => setProfUsername((e.target as HTMLInputElement).value)}
               />
               {(traktEnabled || traktOAuthEnabled) && (
                 <input
@@ -1209,36 +1253,112 @@ export default function AccountView({
               <div class="admin-tracker-list">
                 {iptvSources.map((src) => {
                   const isUnavailable = src.status === 'unavailable'
+                  const isViu = src.sourceKind === 'viu'
+                  const linkedAccounts = isViu && Array.isArray(src.linkedAccounts) ? src.linkedAccounts : []
+                  const linkedCount = isViu ? Math.max(src.linkedAccountsCount || 0, linkedAccounts.length) : 0
+                  const isEditingViu = isViu && editingViuId === src.id
                   return (
                     <div key={src.id} class={`admin-tracker-row${isUnavailable ? ' has-provider-alert' : ''}`}>
-                      <div>
+                      <div class="viu-source-main">
                         <div class="admin-user-email">
                           <span>{src.label}</span>{' '}
                           <span class={`status-badge ${isUnavailable ? 'offline' : 'online'}`}>
                             {String(src.sourceKind || 'iptv').toUpperCase()} • {isUnavailable ? 'UNAVAILABLE' : 'ONLINE'}
                           </span>
+                          {isViu && linkedCount > 0 && (
+                            <span
+                              class="status-badge viu-shared-badge"
+                              title="StreamOS accounts sharing this Viu login"
+                            >
+                              {linkedCount} {linkedCount === 1 ? 'ACCOUNT CONNECTED' : 'ACCOUNTS CONNECTED'}
+                            </span>
+                          )}
                         </div>
                         <div class="admin-user-sub">
-                          {src.sourceKind === 'viu'
+                          {isViu
                             ? `Viu • ${src.xtreamUsername || 'Connected'}`
                             : src.sourceKind === 'xtream'
                               ? `Xtream • ${src.xtreamHost} (${src.xtreamUsername})`
                               : `M3U • ${src.m3uUrl}`}
                         </div>
+                        {isViu && linkedAccounts.length > 0 && (
+                          <div class="viu-linked-accounts" aria-label="Connected StreamOS accounts">
+                            {linkedAccounts.map((acct) => {
+                              const formatted = formatLinkedViuAccount(acct)
+                              return (
+                                <span
+                                  key={acct.userId}
+                                  class={`viu-linked-chip${acct.isCurrent ? ' is-current' : ''}`}
+                                  title={acct.email}
+                                >
+                                  <span class="viu-linked-primary">{formatted.primary}</span>
+                                  {formatted.secondary && <span class="viu-linked-email">{formatted.secondary}</span>}
+                                  {acct.isCurrent && <span class="viu-linked-you">(You)</span>}
+                                </span>
+                              )
+                            })}
+                          </div>
+                        )}
                         {isUnavailable && src.statusMessage && (
                           <div class="provider-health-alert-text" role="alert">
                             ⚠ {src.statusMessage}
                           </div>
                         )}
+                        {isEditingViu && (
+                          <form class="viu-password-inline-form" onSubmit={(e) => void handleUpdateViuPassword(e, src)}>
+                            <input
+                              type="password"
+                              class="search-input viu-password-inline-input"
+                              placeholder="New Viu Password"
+                              value={editingViuPassword}
+                              onInput={(e) => setEditingViuPassword((e.target as HTMLInputElement).value)}
+                              required
+                              autoFocus
+                            />
+                            <button type="submit" class="btn-primary compact-btn" disabled={busy}>
+                              {busy ? 'Updating…' : linkedCount > 1 ? 'Update for All' : 'Save Password'}
+                            </button>
+                            <button
+                              type="button"
+                              class="btn-secondary compact-btn"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditingViuId(null)
+                                setEditingViuPassword('')
+                              }}
+                            >
+                              Cancel
+                            </button>
+                            <div class="viu-password-inline-hint">
+                              Verified live against Viu and synced across all {linkedCount || 1} connected account
+                              {(linkedCount || 1) === 1 ? '' : 's'}.
+                            </div>
+                          </form>
+                        )}
                       </div>
-                      <button
-                        type="button"
-                        class="saved-remove-pill"
-                        disabled={busy}
-                        onClick={() => void handleDeleteUserIPTV(src.id)}
-                      >
-                        Disconnect
-                      </button>
+                      <div class="viu-row-actions">
+                        {isViu && !isEditingViu && (
+                          <button
+                            type="button"
+                            class="viu-update-pill"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditingViuId(src.id)
+                              setEditingViuPassword('')
+                            }}
+                          >
+                            Update Password
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          class="saved-remove-pill"
+                          disabled={busy}
+                          onClick={() => void handleDeleteUserIPTV(src.id)}
+                        >
+                          Disconnect
+                        </button>
+                      </div>
                     </div>
                   )
                 })}
@@ -1539,7 +1659,8 @@ export default function AccountView({
                           {u.email} <span class={`status-badge ${u.status}`}>{u.status}</span>
                         </div>
                         <div class="admin-user-sub">
-                          {u.displayName || 'User'} • {u.role} • {u.authProvider}
+                          {u.displayName || 'User'}
+                          {u.username ? ` (@${u.username})` : ''} • {u.role} • {u.authProvider}
                           {u.invitedByEmail ? ` • Invited by ${u.invitedByEmail}` : ''}
                         </div>
                       </div>

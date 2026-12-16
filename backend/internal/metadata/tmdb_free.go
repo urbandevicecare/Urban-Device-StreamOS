@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type TMDBSeasonSummary struct {
@@ -27,6 +28,7 @@ type TMDBMediaDetails struct {
 	PosterURL      string              `json:"posterUrl"`
 	BackdropURL    string              `json:"backdropUrl"`
 	Year           int                 `json:"year"`
+	ReleaseDate    string              `json:"releaseDate,omitempty"`
 	RuntimeMinutes int                 `json:"runtimeMinutes,omitempty"`
 	Rating         string              `json:"rating"`
 	Genres         []string            `json:"genres"`
@@ -186,6 +188,10 @@ func FetchTMDBDetails(ctx context.Context, apiKey, format string, tmdbID int) (*
 	if title == "" {
 		return nil, fmt.Errorf("tmdb empty title for %s %d", kind, tmdbID)
 	}
+	releaseDate := strings.TrimSpace(raw.ReleaseDate)
+	if releaseDate == "" {
+		releaseDate = strings.TrimSpace(raw.FirstAirDate)
+	}
 	year := parseYearPrefix(raw.ReleaseDate)
 	if year == 0 {
 		year = parseYearPrefix(raw.FirstAirDate)
@@ -270,6 +276,7 @@ func FetchTMDBDetails(ctx context.Context, apiKey, format string, tmdbID int) (*
 		PosterURL:      poster,
 		BackdropURL:    backdrop,
 		Year:           year,
+		ReleaseDate:    releaseDate,
 		RuntimeMinutes: runtimeMin,
 		Rating:         rating,
 		Genres:         genres,
@@ -340,6 +347,10 @@ func decodeTMDBListResponse(resp *http.Response, forcedFormat string) (items []T
 		} else {
 			backdrop = poster
 		}
+		releaseDate := strings.TrimSpace(r.ReleaseDate)
+		if releaseDate == "" {
+			releaseDate = strings.TrimSpace(r.FirstAirDate)
+		}
 		year := parseYearPrefix(r.ReleaseDate)
 		if year == 0 {
 			year = parseYearPrefix(r.FirstAirDate)
@@ -360,6 +371,7 @@ func decodeTMDBListResponse(resp *http.Response, forcedFormat string) (items []T
 			PosterURL:     poster,
 			BackdropURL:   backdrop,
 			Year:          year,
+			ReleaseDate:   releaseDate,
 			Rating:        rating,
 			Genres:        mapTMDBGenreIDs(r.GenreIDs, normFmt),
 			Studio:        "CineHD",
@@ -581,4 +593,72 @@ func DiscoverTMDBCatalog(ctx context.Context, apiKey, format, preset string, pag
 		TotalPages:   batchTotalPages,
 		TotalResults: rawTotalResults,
 	}, nil
+}
+
+// FetchTMDBMovieHasVODRelease checks TMDB release_dates for a Digital (4), Physical (5), or TV (6) release
+// on or before todayUTC so theatrical-only titles stay marked unreleased for streaming VOD.
+func FetchTMDBMovieHasVODRelease(ctx context.Context, apiKey string, tmdbID int, now time.Time) (bool, string, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" || tmdbID <= 0 {
+		return false, "", nil
+	}
+	u := fmt.Sprintf("%s/movie/%d/release_dates?api_key=%s", tmdbAPIBase, tmdbID, url.QueryEscape(key))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false, "", err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return false, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, "", fmt.Errorf("tmdb release_dates status %d", resp.StatusCode)
+	}
+	var payload struct {
+		Results []struct {
+			ReleaseDates []struct {
+				Type        int    `json:"type"`
+				ReleaseDate string `json:"release_date"`
+			} `json:"release_dates"`
+		} `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return false, "", err
+	}
+
+	nowUTC := now.UTC()
+	todayUTC := time.Date(nowUTC.Year(), nowUTC.Month(), nowUTC.Day(), 0, 0, 0, 0, time.UTC)
+	earliestVOD := ""
+	earliestTheatrical := ""
+
+	for _, country := range payload.Results {
+		for _, rd := range country.ReleaseDates {
+			rawDate := strings.TrimSpace(rd.ReleaseDate)
+			if len(rawDate) < 10 {
+				continue
+			}
+			dayStr := rawDate[:10]
+			parsed, pErr := time.Parse("2006-01-02", dayStr)
+			if pErr != nil {
+				continue
+			}
+			parsedUTC := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), 0, 0, 0, 0, time.UTC)
+			if rd.Type == 4 || rd.Type == 5 || rd.Type == 6 {
+				if !parsedUTC.After(todayUTC) {
+					if earliestVOD == "" || dayStr < earliestVOD {
+						earliestVOD = dayStr
+					}
+				}
+			} else if rd.Type == 3 {
+				if earliestTheatrical == "" || dayStr < earliestTheatrical {
+					earliestTheatrical = dayStr
+				}
+			}
+		}
+	}
+	if earliestVOD != "" {
+		return true, earliestVOD, nil
+	}
+	return false, earliestTheatrical, nil
 }

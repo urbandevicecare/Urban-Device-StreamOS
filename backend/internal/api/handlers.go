@@ -49,11 +49,32 @@ type Server struct {
 
 	abrOnce sync.Once
 	abrMgr  *ABRManager
+
+	viuRefreshMu    sync.Mutex
+	viuRefreshLocks map[string]*sync.Mutex
+	viuMemCache     map[string]sharedViuState
+}
+
+var streamOSUsernameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$`)
+
+// NormalizeStreamOSUsername trims, strips any leading '@', lowercases, and validates an optional StreamOS username.
+func NormalizeStreamOSUsername(raw string) (string, error) {
+	u := strings.ToLower(strings.TrimSpace(raw))
+	u = strings.TrimPrefix(u, "@")
+	u = strings.TrimSpace(u)
+	if u == "" {
+		return "", nil
+	}
+	if len(u) < 3 || len(u) > 32 || !streamOSUsernameRe.MatchString(u) {
+		return "", fmt.Errorf("Username must be 3-32 characters (letters, numbers, ., _, -)")
+	}
+	return u, nil
 }
 
 type UserDTO struct {
 	ID             string `json:"id"`
 	Email          string `json:"email"`
+	Username       string `json:"username"`
 	DisplayName    string `json:"displayName"`
 	AvatarURL      string `json:"avatarUrl"`
 	AuthProvider   string `json:"authProvider"`
@@ -76,22 +97,27 @@ type MediaSourceDTO struct {
 	URL          string `json:"url"`
 	Label        string `json:"label"`
 	Quality      string `json:"quality"`
+	AirDate      string `json:"airDate,omitempty"`
+	ComingSoon   bool   `json:"comingSoon,omitempty"`
 }
 
 type MediaItemDTO struct {
-	ID            string           `json:"id"`
-	Title         string           `json:"title"`
-	Type          string           `json:"type"`
-	Category      string           `json:"category"`
-	Format        string           `json:"format"`
-	Origin        string           `json:"origin"`
-	Provider      string           `json:"provider"`
-	DetailURL     string           `json:"detailUrl,omitempty"`
-	Badge         string           `json:"badge,omitempty"`
-	Genres        []string         `json:"genres"`
-	Rating        string           `json:"rating"`
-	Year          int              `json:"year"`
-	SeasonsCount  int              `json:"seasonsCount"`
+	ID                 string           `json:"id"`
+	Title              string           `json:"title"`
+	Type               string           `json:"type"`
+	Category           string           `json:"category"`
+	Format             string           `json:"format"`
+	Origin             string           `json:"origin"`
+	Provider           string           `json:"provider"`
+	DetailURL          string           `json:"detailUrl,omitempty"`
+	Badge              string           `json:"badge,omitempty"`
+	Genres             []string         `json:"genres"`
+	Rating             string           `json:"rating"`
+	Year               int              `json:"year"`
+	ReleaseDate        string           `json:"releaseDate,omitempty"`
+	AvailabilityStatus string           `json:"availabilityStatus,omitempty"`
+	IsComingSoon       bool             `json:"isComingSoon,omitempty"`
+	SeasonsCount       int              `json:"seasonsCount"`
 	EpisodesCount int              `json:"episodesCount"`
 	Duration      string           `json:"duration,omitempty"`
 	Studio        string           `json:"studio"`
@@ -261,9 +287,9 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 			role = CASE WHEN EXCLUDED.role = 'admin' THEN 'admin' ELSE users.role END,
 			status = CASE WHEN EXCLUDED.role = 'admin' OR EXCLUDED.status = 'approved' THEN 'approved' ELSE users.status END,
 			updated_at = NOW()
-		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at, (xmax = 0)
+		RETURNING id::text, email, COALESCE(username, ''), display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at, (xmax = 0)
 	`, email, displayName, avatarURL, provider, sub, role, status, inviterParam).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created, &isNew,
+		&u.ID, &u.Email, &u.Username, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created, &isNew,
 	)
 	if err != nil {
 		return nil, err
@@ -331,10 +357,10 @@ func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 	var u UserDTO
 	var created time.Time
 	err := s.Pool.QueryRow(r.Context(), `
-		SELECT id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+		SELECT id::text, email, COALESCE(username, ''), display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
 		FROM users WHERE id::text = $1
 	`, claims.UserID).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+		&u.ID, &u.Email, &u.Username, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
 	)
 	if err != nil {
 		auth.ClearSessionCookies(w, s.Cfg.IsProd())
@@ -395,12 +421,24 @@ func (s *Server) HandleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) HandleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
 	var body struct {
-		DisplayName   string `json:"displayName"`
-		TraktUsername string `json:"traktUsername"`
+		DisplayName   string  `json:"displayName"`
+		TraktUsername string  `json:"traktUsername"`
+		Username      *string `json:"username"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid_json"})
 		return
+	}
+	updateUsername := false
+	cleanUsername := ""
+	if body.Username != nil {
+		normUser, uErr := NormalizeStreamOSUsername(*body.Username)
+		if uErr != nil {
+			auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": uErr.Error()})
+			return
+		}
+		updateUsername = true
+		cleanUsername = normUser
 	}
 	var u UserDTO
 	var created time.Time
@@ -408,13 +446,19 @@ func (s *Server) HandleProfileUpdate(w http.ResponseWriter, r *http.Request) {
 		UPDATE users SET
 			display_name = CASE WHEN $2 <> '' THEN $2 ELSE display_name END,
 			trakt_username = $3,
+			username = CASE WHEN $4 THEN $5 ELSE username END,
 			updated_at = NOW()
 		WHERE id::text = $1
-		RETURNING id::text, email, display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
-	`, claims.UserID, strings.TrimSpace(body.DisplayName), strings.TrimSpace(body.TraktUsername)).Scan(
-		&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
+		RETURNING id::text, email, COALESCE(username, ''), display_name, avatar_url, auth_provider, role, status, trakt_username, (trakt_access_token <> ''), created_at
+	`, claims.UserID, strings.TrimSpace(body.DisplayName), strings.TrimSpace(body.TraktUsername), updateUsername, cleanUsername).Scan(
+		&u.ID, &u.Email, &u.Username, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &created,
 	)
 	if err != nil {
+		errLow := strings.ToLower(err.Error())
+		if strings.Contains(errLow, "idx_users_username_lower") || strings.Contains(errLow, "23505") || strings.Contains(errLow, "duplicate key") {
+			auth.WriteJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "That StreamOS username is already taken."})
+			return
+		}
 		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
@@ -466,7 +510,8 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		       m.studio, m.quality, m.description, m.poster_url, m.backdrop_url, m.ambient_color,
 		       m.trending_score, m.priority_tags, COALESCE(m.latest_episode, 0), m.latest_release_at, COALESCE(m.tmdb_id, 0),
 		       COALESCE(m.is_african, FALSE), COALESCE(m.is_local_origin, FALSE), COALESCE(m.origin_country, ''),
-		       COALESCE(m.is_netflix, FALSE), COALESCE(m.is_netflix_top_rated, FALSE)
+		       COALESCE(m.is_netflix, FALSE), COALESCE(m.is_netflix_top_rated, FALSE),
+		       COALESCE(m.release_date, ''), COALESCE(m.availability_status, 'available')
 		FROM media_items m
 		WHERE m.is_active = TRUE
 		  AND m.admin_disabled = FALSE
@@ -480,7 +525,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 		    OR m.badge ILIKE '%' || $3 || '%'
 		    OR ($5 <> '' AND regexp_replace(LOWER(m.title), '[^a-z0-9]+', '', 'g') LIKE '%' || $5 || '%')
 		  )
-		  AND ($4 = FALSE OR m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
+		  AND ($4 = FALSE OR m.availability_status = 'coming_soon' OR m.detail_url <> '' OR EXISTS (SELECT 1 FROM media_sources s WHERE s.media_item_id = m.id AND s.is_active = TRUE))
 		ORDER BY m.trending_score DESC, m.latest_release_at DESC NULLS LAST, m.updated_at DESC, m.title ASC
 		LIMIT 600
 	`, cat, origin, q, playableOnly, normQ)
@@ -489,6 +534,7 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 	}
 	defer rows.Close()
 
+	nowUTC := time.Now().UTC()
 	var items []MediaItemDTO
 	itemIndex := make(map[string]int)
 	itemIDs := make([]string, 0, 128)
@@ -501,11 +547,17 @@ func (s *Server) queryCatalog(ctx context.Context, cat, origin, q string, playab
 			&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 			&it.PriorityTags, &it.LatestEpisode, &relAt, &it.TMDBID,
 			&it.IsAfrican, &it.IsLocalOrigin, &it.OriginCountry, &it.IsNetflix, &it.IsNetflixTopRated,
+			&it.ReleaseDate, &it.AvailabilityStatus,
 		); err != nil {
 			continue
 		}
 		if relAt != nil {
 			it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
+		}
+		it.IsComingSoon = it.AvailabilityStatus == "coming_soon" || IsDateUnreleased(it.ReleaseDate, nowUTC)
+		if it.IsComingSoon {
+			it.AvailabilityStatus = "coming_soon"
+			it.Badge = "COMING SOON"
 		}
 		it.Sources = []MediaSourceDTO{}
 		itemIndex[it.ID] = len(items)
@@ -618,7 +670,8 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		       studio, quality, description, poster_url, backdrop_url, ambient_color, trending_score,
 		       priority_tags, COALESCE(latest_episode, 0), latest_release_at, COALESCE(trakt_id, 0), COALESCE(tmdb_id, 0),
 		       COALESCE(is_african, FALSE), COALESCE(is_local_origin, FALSE), COALESCE(origin_country, ''),
-		       COALESCE(is_netflix, FALSE), COALESCE(is_netflix_top_rated, FALSE)
+		       COALESCE(is_netflix, FALSE), COALESCE(is_netflix_top_rated, FALSE),
+		       COALESCE(release_date, ''), COALESCE(availability_status, 'available')
 		FROM media_items
 		WHERE id = $1
 		  AND ($2 = TRUE OR (is_active = TRUE AND admin_disabled = FALSE))
@@ -628,6 +681,7 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		&it.Studio, &it.Quality, &it.Desc, &it.Poster, &it.Backdrop, &it.Ambient, &it.TrendingScore,
 		&it.PriorityTags, &it.LatestEpisode, &relAt, &traktID, &it.TMDBID,
 		&it.IsAfrican, &it.IsLocalOrigin, &it.OriginCountry, &it.IsNetflix, &it.IsNetflixTopRated,
+		&it.ReleaseDate, &it.AvailabilityStatus,
 	)
 	if err != nil {
 		var resolved bool
@@ -717,6 +771,11 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 	if relAt != nil {
 		it.LatestReleaseAt = relAt.UTC().Format(time.RFC3339)
 	}
+	it.IsComingSoon = it.AvailabilityStatus == "coming_soon" || IsDateUnreleased(it.ReleaseDate, time.Now().UTC())
+	if it.IsComingSoon {
+		it.AvailabilityStatus = "coming_soon"
+		it.Badge = "COMING SOON"
+	}
 	if it.Format != "movie" && animeengine.LooksLikeMovieTitle(it.Title) {
 		it = normalizeMovieItem(it)
 	}
@@ -742,6 +801,16 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]any{"ok": true, "item": it}
 	seasonMemberIDs := map[string]bool{it.ID: true}
 	seasons, hiddenEps := s.buildSeasonGroupsAndHidden(r.Context(), it)
+	if len(seasons) == 0 && it.Provider == "cinehd" && it.Format != "movie" && it.TMDBID > 0 {
+		if tKey := strings.TrimSpace(s.Cfg.TMDBAPIKey); tKey != "" {
+			detCtx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			det, dErr := metadata.FetchTMDBDetails(detCtx, tKey, "series", it.TMDBID)
+			cancel()
+			if dErr == nil && det != nil {
+				seasons = s.buildTMDBSeasonGroups(r.Context(), it.ID, det)
+			}
+		}
+	}
 	for _, sg := range seasons {
 		if sg.MediaItemID != "" {
 			seasonMemberIDs[sg.MediaItemID] = true
@@ -1861,7 +1930,7 @@ func (s *Server) HandleLiveTVEPG(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) HandleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	rows, err := s.Pool.Query(r.Context(), `
-		SELECT u.id::text, u.email, u.display_name, u.avatar_url, u.auth_provider, u.role, u.status,
+		SELECT u.id::text, u.email, COALESCE(u.username, ''), u.display_name, u.avatar_url, u.auth_provider, u.role, u.status,
 		       u.trakt_username, (u.trakt_access_token <> ''), COALESCE(inv.email, ''), u.created_at
 		FROM users u
 		LEFT JOIN users inv ON inv.id = u.invited_by_user_id
@@ -1876,7 +1945,7 @@ func (s *Server) HandleAdminListUsers(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var u UserDTO
 		var created time.Time
-		if err := rows.Scan(&u.ID, &u.Email, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &u.InvitedByEmail, &created); err == nil {
+		if err := rows.Scan(&u.ID, &u.Email, &u.Username, &u.DisplayName, &u.AvatarURL, &u.AuthProvider, &u.Role, &u.Status, &u.TraktUsername, &u.TraktConnected, &u.InvitedByEmail, &created); err == nil {
 			u.CreatedAt = created.UTC().Format(time.RFC3339)
 			users = append(users, u)
 		}
@@ -2190,11 +2259,7 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 				WHERE id = $1 AND admin_disabled = FALSE
 			`, id)
 		} else {
-			_, _ = s.Pool.Exec(r.Context(), `
-				UPDATE media_items
-				SET is_active = TRUE, health_status = 'online', fail_count = 0, last_error = '', last_played_ok_at = NOW(), last_checked_at = NOW()
-				WHERE id = $1 AND admin_disabled = FALSE
-			`, id)
+			s.reactivateDiscoveredCineHDItem(r.Context(), id)
 			if body.Episode > 0 {
 				s.recordEpisodeOnline(r.Context(), id, body.Season, body.Episode)
 			}

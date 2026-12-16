@@ -5,6 +5,8 @@ export interface Episode {
   description?: string
   duration: string
   progress: number
+  airDate?: string
+  comingSoon?: boolean
 }
 
 export interface TitleItem {
@@ -16,6 +18,9 @@ export interface TitleItem {
   origin: 'anime' | 'real'
   badge?: string
   badgeType?: 'new'
+  releaseDate?: string
+  availabilityStatus?: string
+  isComingSoon?: boolean
   priorityTags?: string[]
   latestEpisode?: number
   latestReleaseAt?: string

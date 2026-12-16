@@ -25,6 +25,7 @@ import {
   tvScrollBehavior,
 } from '../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { isItemComingSoon } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import {
@@ -1467,7 +1468,9 @@ export default function BrowseApp({
   }, [missingDescSig])
   const heroBadgeLabel = !heroItem
     ? 'FEATURED'
-    : isAfricanSpotlightItem(heroItem)
+    : isItemComingSoon(heroItem)
+      ? 'COMING SOON'
+      : isAfricanSpotlightItem(heroItem)
       ? 'POPULAR LOCALLY'
       : homePopularConnected && (heroItem.provider === 'iptv' || heroItem.id.startsWith('iptv_') || heroItem.id.startsWith('viu_'))
         ? 'POPULAR ON VIU / SKYCAST'
@@ -1766,7 +1769,9 @@ export default function BrowseApp({
               }}
             />
           )}
-          {opts.showHeart ? (
+          {isItemComingSoon(item) ? (
+            <span class="poster-badge coming-soon">COMING SOON</span>
+          ) : opts.showHeart ? (
             <span class="heart-badge">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="#fff">
                 <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
@@ -2354,7 +2359,7 @@ export default function BrowseApp({
             </div>
             <div key={`content-${heroItem.id}`} class="hero-content spotlight-fade-stage">
               <div class="hero-badge-row">
-                <span class="badge-tag">{heroBadgeLabel}</span>
+                <span class={`badge-tag${isItemComingSoon(heroItem) ? ' coming-soon' : ''}`}>{heroBadgeLabel}</span>
                 <span class="badge-genre">{(heroItem.genres ?? []).join(' • ').toUpperCase()}</span>
               </div>
               <h1 class="hero-title">{heroItem.title}</h1>
@@ -2365,27 +2370,33 @@ export default function BrowseApp({
               </div>
               {resolveItemDesc(heroItem) && <p class="hero-desc">{resolveItemDesc(heroItem)}</p>}
               <div class="hero-actions">
-                <button
-                  type="button"
-                  class="btn-primary"
-                  onClick={() =>
-                    openPlayer(
-                      {
-                        title: heroItem.title,
-                        subtitle: heroItem.format === 'series' ? 'Episode 1 • Stream Now' : heroItem.type,
-                        backdrop: heroItem.backdrop,
-                        progress: 15,
-                        timeText: heroItem.duration || 'HD',
-                      },
-                      heroItem,
-                    )
-                  }
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <polygon points="5 3 19 12 5 21 5 3" />
-                  </svg>
-                  PLAY
-                </button>
+                {isItemComingSoon(heroItem) ? (
+                  <a href={buildTitleDetailUrl(heroItem as ApiMediaItem)} class="btn-primary">
+                    COMING SOON • VIEW DATE
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    class="btn-primary"
+                    onClick={() =>
+                      openPlayer(
+                        {
+                          title: heroItem.title,
+                          subtitle: heroItem.format === 'series' ? 'Episode 1 • Stream Now' : heroItem.type,
+                          backdrop: heroItem.backdrop,
+                          progress: 15,
+                          timeText: heroItem.duration || 'HD',
+                        },
+                        heroItem,
+                      )
+                    }
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <polygon points="5 3 19 12 5 21 5 3" />
+                    </svg>
+                    PLAY
+                  </button>
+                )}
                 {isLoggedIn && (
                   <button type="button" class="btn-secondary" onClick={() => toggleMyList(heroItem.id)}>
                     <span>{myList.includes(heroItem.id) ? '✓' : '+'}</span>{' '}

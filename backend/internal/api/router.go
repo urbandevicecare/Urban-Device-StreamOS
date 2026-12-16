@@ -49,6 +49,7 @@ func NewRouter(s *Server) http.Handler {
 	// Private Per-User IPTV & Viu (BYO M3U / Xtream / SkyCast / Viu, strictly isolated per account)
 	mux.Handle("GET /api/v1/user/iptv/sources", auth.RequireAuth(http.HandlerFunc(s.HandleListUserIPTVSources)))
 	mux.Handle("POST /api/v1/user/iptv/sources", auth.RequireAuth(http.HandlerFunc(s.HandleAddUserIPTVSource)))
+	mux.Handle("PATCH /api/v1/user/iptv/sources/{id}/password", auth.RequireAuth(http.HandlerFunc(s.HandleUpdateUserViuPassword)))
 	mux.Handle("DELETE /api/v1/user/iptv/sources/{id}", auth.RequireAuth(http.HandlerFunc(s.HandleDeleteUserIPTVSource)))
 	mux.Handle("GET /api/v1/user/iptv/playlist", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserIPTVPlaylist)))
 	mux.Handle("GET /api/v1/user/iptv/epg", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserIPTVEPG)))
@@ -127,6 +128,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("POST /api/v1/admin/sync/epg", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncEPG)))
 	mux.Handle("POST /api/v1/admin/sync/sports", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncSports)))
 	mux.Handle("POST /api/v1/admin/catalog/verify-all", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminVerifyCatalogAll)))
+	mux.Handle("POST /api/v1/admin/catalog/check-upcoming", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminCheckUpcomingAvailability)))
 	mux.Handle("GET /api/v1/admin/settings/trakt", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminGetTraktSettings)))
 	mux.Handle("PUT /api/v1/admin/settings/trakt", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSaveTraktSettings)))
 

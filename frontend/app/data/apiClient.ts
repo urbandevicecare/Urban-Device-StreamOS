@@ -1,6 +1,14 @@
 import type { ChannelItem, ContinueWatchingItem, TitleItem } from './catalog'
 import type { SkipIntervalDTO } from './skipTimes'
 
+export interface LinkedViuAccountDTO {
+  userId: string
+  email: string
+  username?: string
+  displayName?: string
+  isCurrent?: boolean
+}
+
 export interface UserIPTVSourceDTO {
   id: string
   label: string
@@ -11,6 +19,8 @@ export interface UserIPTVSourceDTO {
   isActive: boolean
   status?: 'online' | 'unavailable' | string
   statusMessage?: string
+  linkedAccountsCount?: number
+  linkedAccounts?: LinkedViuAccountDTO[]
   createdAt?: string
 }
 
@@ -59,6 +69,7 @@ export interface PrivateIPTVItemDTO {
 export interface AuthUser {
   id: string
   email: string
+  username?: string
   displayName: string
   avatarUrl: string
   authProvider: string
@@ -214,6 +225,8 @@ export interface MediaSourceDTO {
   url: string
   label: string
   quality: string
+  airDate?: string
+  comingSoon?: boolean
 }
 
 export interface ApiMediaItem extends TitleItem {
@@ -223,6 +236,9 @@ export interface ApiMediaItem extends TitleItem {
   priorityTags?: string[]
   latestEpisode?: number
   latestReleaseAt?: string
+  releaseDate?: string
+  availabilityStatus?: string
+  isComingSoon?: boolean
   tmdbId?: number
   isAfrican?: boolean
   isLocalOrigin?: boolean
@@ -719,10 +735,12 @@ export const ApiClient = {
   validateInvite: (token: string) =>
     apiFetch<InviteValidationResponse>(`/api/v1/invites/validate?token=${encodeURIComponent(token)}`),
   logout: () => apiFetch<{ ok: boolean }>('/api/v1/auth/logout', { method: 'POST' }),
-  updateProfile: (displayName: string, traktUsername: string) =>
+  updateProfile: (displayName: string, traktUsername: string, username?: string) =>
     apiFetch<{ ok: boolean; user: AuthUser }>('/api/v1/profile', {
       method: 'PATCH',
-      body: JSON.stringify({ displayName, traktUsername }),
+      body: JSON.stringify(
+        username !== undefined ? { displayName, traktUsername, username } : { displayName, traktUsername },
+      ),
     }),
 
   getCatalog: () => apiFetch<{ ok: boolean; items: ApiMediaItem[] }>('/api/v1/catalog'),
@@ -863,6 +881,8 @@ export const ApiClient = {
         description?: string
         duration: string
         stillUrl?: string
+        airDate?: string
+        comingSoon?: boolean
         sources: MediaSourceDTO[]
       }>
     }>(`/api/v1/free-streams/season?${params.toString()}`)
@@ -1152,10 +1172,24 @@ export const ApiClient = {
     xtreamUsername?: string
     xtreamPassword?: string
   }) =>
-    apiFetch<{ ok: boolean; source: UserIPTVSourceDTO; liveCount: number; vodCount: number }>('/api/v1/user/iptv/sources', {
+    apiFetch<{
+      ok: boolean
+      source: UserIPTVSourceDTO
+      liveCount: number
+      vodCount: number
+      sharedPasswordPropagated?: boolean
+    }>('/api/v1/user/iptv/sources', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateUserViuPassword: (id: string, password: string) =>
+    apiFetch<{ ok: boolean; updatedAccountsCount: number; source: UserIPTVSourceDTO }>(
+      `/api/v1/user/iptv/sources/${encodeURIComponent(id)}/password`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ password }),
+      },
+    ),
   deleteUserIPTVSource: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/v1/user/iptv/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   getUserIPTVPlaylist: () =>

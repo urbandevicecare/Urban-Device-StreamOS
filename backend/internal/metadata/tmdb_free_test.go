@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
@@ -125,5 +126,59 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 	}
 	if len(disc.Items) != 1 || disc.Items[0].TMDBID != 278 || disc.Items[0].Genres[0] != "Drama" {
 		t.Fatalf("unexpected DiscoverTMDBCatalog result: %+v", disc)
+	}
+}
+
+func TestFetchTMDBMovieHasVODRelease(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/101/release_dates":
+			// Only theatrical (type 3), digital (type 4) is still in future
+			_, _ = w.Write([]byte(`{
+				"results": [{
+					"iso_3166_1": "US",
+					"release_dates": [
+						{"type": 3, "release_date": "2026-12-01T00:00:00.000Z"},
+						{"type": 4, "release_date": "2027-01-15T00:00:00.000Z"}
+					]
+				}]
+			}`))
+		case "/movie/102/release_dates":
+			// Digital release (type 4) already out
+			_, _ = w.Write([]byte(`{
+				"results": [{
+					"iso_3166_1": "US",
+					"release_dates": [
+						{"type": 3, "release_date": "2026-11-01T00:00:00.000Z"},
+						{"type": 4, "release_date": "2026-12-10T00:00:00.000Z"}
+					]
+				}]
+			}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origBase := tmdbAPIBase
+	tmdbAPIBase = srv.URL
+	defer func() { tmdbAPIBase = origBase }()
+
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	hasVOD101, date101, err := FetchTMDBMovieHasVODRelease(context.Background(), "key", 101, now)
+	if err != nil {
+		t.Fatalf("FetchTMDBMovieHasVODRelease(101) err: %v", err)
+	}
+	if hasVOD101 || date101 != "2026-12-01" {
+		t.Fatalf("expected theatrical-only 101 to return hasVOD=false with theatrical anchor, got hasVOD=%v date=%q", hasVOD101, date101)
+	}
+
+	hasVOD102, date102, err := FetchTMDBMovieHasVODRelease(context.Background(), "key", 102, now)
+	if err != nil {
+		t.Fatalf("FetchTMDBMovieHasVODRelease(102) err: %v", err)
+	}
+	if !hasVOD102 || date102 != "2026-12-10" {
+		t.Fatalf("expected digital-released 102 to return hasVOD=true & date=2026-12-10, got hasVOD=%v date=%q", hasVOD102, date102)
 	}
 }

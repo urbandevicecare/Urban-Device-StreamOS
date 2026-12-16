@@ -19,6 +19,7 @@ import {
 } from '../data/seasons'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
+import { formatAiringDate, isEpisodeComingSoon, isItemComingSoon } from '../data/comingSoon'
 import {
   formatTimestampShort,
   getLocalShowRecord,
@@ -104,6 +105,7 @@ export default function DetailApp({
   const [userRating, setUserRating] = useState<number>(0)
   const [showProgressMap, setShowProgressMap] = useState<Record<string, ShowProgressEntry>>({})
   const [nextUnwatched, setNextUnwatched] = useState<{ season: number; episode: number; title?: string } | null>(null)
+  const [selectedComingSoonEp, setSelectedComingSoonEp] = useState<SeasonEpisode | null>(null)
 
   const [playerState, setPlayerState] = useState<ActivePlayerPayload | null>(null)
   const [activeEpNum, setActiveEpNum] = useState<number>(1)
@@ -298,6 +300,8 @@ export default function DetailApp({
             description: ep.description,
             duration: ep.duration || item.duration || '45m',
             progress: 0,
+            airDate: ep.airDate,
+            comingSoon: ep.comingSoon,
             mediaItemId: group.mediaItemId,
             provider: 'cinehd',
             detailUrl: group.detailUrl,
@@ -681,7 +685,7 @@ export default function DetailApp({
   }
 
   useEffect(() => {
-    if (!autoplayPendingRef.current || playerState) return
+    if (!autoplayPendingRef.current || playerState || isItemComingSoon(item)) return
     const needsRemoteEps = (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && Boolean(item.detailUrl)
     if (needsRemoteEps && episodesState.length === 0) return
 
@@ -873,6 +877,8 @@ export default function DetailApp({
       .catch(() => {})
   }
 
+  const itemComingSoon = isItemComingSoon(item)
+  const itemAiringDate = formatAiringDate(item.releaseDate || nextEpisode?.firstAired)
   const isPlayingInline = Boolean(playerState)
   const effectiveItem = useMemo(
     () => (resolvedItemDesc ? { ...item, desc: resolvedItemDesc } : item),
@@ -932,6 +938,7 @@ export default function DetailApp({
 
             <div class="detail-content">
               <div class="hero-badge-row">
+                {itemComingSoon && <span class="badge-tag coming-soon">COMING SOON</span>}
                 <span class="badge-tag">{item.type.toUpperCase()}</span>
                 <span class="badge-genre">{item.genres.join(' • ').toUpperCase()}</span>
               </div>
@@ -948,6 +955,11 @@ export default function DetailApp({
                 <span>
                   Format: <strong>{item.quality}</strong>
                 </span>
+                {itemComingSoon && (
+                  <span>
+                    {item.format === 'movie' ? 'Release Date:' : 'Airing Date:'} <strong>{itemAiringDate}</strong>
+                  </span>
+                )}
                 {nextEpisode && (
                   <span>
                     Next Ep:{' '}
@@ -961,10 +973,33 @@ export default function DetailApp({
 
               <div class="hero-actions detail-hero-actions-row">
                 {(() => {
+                  const releasedEps = orderedAsc.filter((ep) => !isEpisodeComingSoon(ep))
+                  const allSeriesEpisodesUnreleased =
+                    item.format !== 'movie' && orderedAsc.length > 0 && releasedEps.length === 0
+                  if (itemComingSoon || allSeriesEpisodesUnreleased) {
+                    const soonDateLabel = itemComingSoon
+                      ? itemAiringDate
+                      : formatAiringDate(orderedAsc[0]?.airDate || item.releaseDate || nextEpisode?.firstAired)
+                    return (
+                      <div class="coming-soon-notice-card" role="status">
+                        <div class="coming-soon-notice-head">
+                          <span class="badge-tag coming-soon">COMING SOON</span>
+                          <span class="coming-soon-date-pill">
+                            {item.format === 'movie' ? `Release: ${soonDateLabel}` : `Airing: ${soonDateLabel}`}
+                          </span>
+                        </div>
+                        <p class="coming-soon-notice-copy">
+                          {item.format === 'movie'
+                            ? "This movie hasn't been released yet and will be added soon to StreamOS once available."
+                            : "This title hasn't aired yet and will be added soon to StreamOS once available."}
+                        </p>
+                      </div>
+                    )
+                  }
                   const defaultEp = nextUnwatched
-                    ? episodesState.find((ep) => ep.season === nextUnwatched.season && ep.ep === nextUnwatched.episode) ??
-                      orderedAsc[0]
-                    : orderedAsc[0]
+                    ? releasedEps.find((ep) => ep.season === nextUnwatched.season && ep.ep === nextUnwatched.episode) ??
+                      releasedEps[0]
+                    : releasedEps[0]
                   const heroSeason = defaultEp?.season ?? nextUnwatched?.season ?? activeSeason
                   const heroEpNum = defaultEp?.ep ?? nextUnwatched?.episode ?? 1
                   const heroResumeSec = getSavedEpisodeResumeSeconds(item.id, heroSeason, heroEpNum, showProgressMap)
@@ -973,7 +1008,7 @@ export default function DetailApp({
                       ? item.format === 'movie'
                         ? `Resume (${formatTimestampShort(heroResumeSec)})`
                         : `Resume S${heroSeason} E${heroEpNum} (${formatTimestampShort(heroResumeSec)})`
-                      : nextUnwatched && episodesState.length > 0
+                      : nextUnwatched && releasedEps.length > 0
                         ? `Play Next: S${nextUnwatched.season} E${nextUnwatched.episode}`
                         : 'PLAY'
                   return (
@@ -1413,34 +1448,75 @@ export default function DetailApp({
                     No episodes available in {activeGroup?.label ?? 'this season'}.
                   </div>
                 ) : (
-                  <div class="cinema-episodes-grid detail-episodes-grid">
-                    {seasonEps.map((ep) => {
-                      const rowKey = `${ep.season}-${ep.ep}`
-                      const synced = showProgressMap[rowKey]
-                      const effProg = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
-                      const isWatched = effProg === 100
-                      const isActive = isPlayingInline && ep.ep === activeEpNum && ep.season === activeEpSeason
-                      return (
-                        <button
-                          key={rowKey}
-                          type="button"
-                          tabIndex={0}
-                          class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}`}
-                          title={`${ep.title} • Click to play • Right-click to toggle watched`}
-                          aria-label={`Season ${ep.season} Episode ${ep.ep}: ${ep.title}`}
-                          onContextMenu={(e) => {
-                            e.preventDefault()
-                            toggleWatched(ep.season, ep.ep)
-                          }}
-                          onClick={() => playEpisodeObj(ep)}
-                        >
-                          <span class="cinema-ep-num">
-                            {isWatched ? '✓ ' : ''}EP {ep.ep}
+                  <>
+                    {selectedComingSoonEp && (
+                      <div class="coming-soon-notice-card is-episode" role="status">
+                        <div class="coming-soon-notice-head">
+                          <span class="badge-tag coming-soon">COMING SOON</span>
+                          <span class="coming-soon-date-pill">
+                            S{selectedComingSoonEp.season} E{selectedComingSoonEp.ep} • Airing{' '}
+                            {formatAiringDate(selectedComingSoonEp.airDate)}
                           </span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                          <button
+                            type="button"
+                            class="coming-soon-dismiss-btn"
+                            aria-label="Dismiss episode notice"
+                            onClick={() => setSelectedComingSoonEp(null)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <p class="coming-soon-notice-copy">
+                          {selectedComingSoonEp.title} hasn&apos;t aired yet and will be added soon to StreamOS once available.
+                        </p>
+                      </div>
+                    )}
+                    <div class="cinema-episodes-grid detail-episodes-grid">
+                      {seasonEps.map((ep) => {
+                        const rowKey = `${ep.season}-${ep.ep}`
+                        const synced = showProgressMap[rowKey]
+                        const effProg = synced ? (synced.completed ? 100 : synced.progressPct) : ep.progress
+                        const isWatched = effProg === 100
+                        const epComingSoon = isEpisodeComingSoon(ep)
+                        const isActive = !epComingSoon && isPlayingInline && ep.ep === activeEpNum && ep.season === activeEpSeason
+                        return (
+                          <button
+                            key={rowKey}
+                            type="button"
+                            tabIndex={0}
+                            class={`cinema-ep-btn compact-ep-pill interactive-card${isActive ? ' active' : ''}${isWatched ? ' is-watched' : ''}${epComingSoon ? ' is-coming-soon' : ''}`}
+                            title={
+                              epComingSoon
+                                ? `${ep.title} • Coming Soon (Airing ${formatAiringDate(ep.airDate)})`
+                                : `${ep.title} • Click to play • Right-click to toggle watched`
+                            }
+                            aria-label={
+                              epComingSoon
+                                ? `Season ${ep.season} Episode ${ep.ep}: ${ep.title} — Coming Soon (${formatAiringDate(ep.airDate)})`
+                                : `Season ${ep.season} Episode ${ep.ep}: ${ep.title}`
+                            }
+                            onContextMenu={(e) => {
+                              e.preventDefault()
+                              if (!epComingSoon) toggleWatched(ep.season, ep.ep)
+                            }}
+                            onClick={() => {
+                              if (epComingSoon) {
+                                setSelectedComingSoonEp(ep)
+                              } else {
+                                setSelectedComingSoonEp(null)
+                                playEpisodeObj(ep)
+                              }
+                            }}
+                          >
+                            <span class="cinema-ep-num">
+                              {isWatched && !epComingSoon ? '✓ ' : ''}EP {ep.ep}
+                            </span>
+                            {epComingSoon && <span class="ep-soon-pill">SOON</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
                 )}
               </div>
             </div>
@@ -1468,6 +1544,7 @@ export default function DetailApp({
                 >
                   <div class="card-frame movie-tall-frame">
                     <img src={sanitizeImageUrl(mov.poster)} alt={mov.title} loading="lazy" decoding="async" />
+                    {isItemComingSoon(mov) && <span class="poster-badge coming-soon">COMING SOON</span>}
                     <span class="card-kind-pill">MOVIE</span>
                     <div class="hover-overlay">
                       <div class="hover-overlay-meta">
@@ -1508,6 +1585,7 @@ export default function DetailApp({
               >
                 <div class="card-frame movie-tall-frame">
                   <img src={sanitizeImageUrl(sug.poster)} alt={sug.title} loading="lazy" decoding="async" />
+                  {isItemComingSoon(sug) && <span class="poster-badge coming-soon">COMING SOON</span>}
                   {sug.format === 'movie' && <span class="card-kind-pill">MOVIE</span>}
                   <div class="hover-overlay">
                     <div class="hover-overlay-meta">

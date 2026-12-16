@@ -297,3 +297,53 @@ CREATE TABLE IF NOT EXISTS tracked_channels (
 );
 
 CREATE INDEX IF NOT EXISTS idx_tracked_channels_group ON tracked_channels (is_active, priority_rank ASC, part_group);
+
+ALTER TABLE users
+  ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT '';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower
+  ON users (LOWER(username))
+  WHERE username <> '';
+
+CREATE TABLE IF NOT EXISTS shared_viu_accounts (
+  normalized_username TEXT PRIMARY KEY,
+  viu_username TEXT NOT NULL,
+  viu_password TEXT NOT NULL,
+  session_token TEXT NOT NULL DEFAULT '',
+  updated_by_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_iptv_sources_viu_norm_user
+  ON user_iptv_sources (LOWER(BTRIM(xtream_username)))
+  WHERE source_kind = 'viu' AND is_active = TRUE;
+
+INSERT INTO shared_viu_accounts (normalized_username, viu_username, viu_password, session_token, updated_at)
+SELECT DISTINCT ON (LOWER(BTRIM(xtream_username)))
+  LOWER(BTRIM(xtream_username)),
+  BTRIM(xtream_username),
+  xtream_password,
+  m3u_url,
+  updated_at
+FROM user_iptv_sources
+WHERE source_kind = 'viu'
+  AND is_active = TRUE
+  AND BTRIM(xtream_username) <> ''
+ORDER BY LOWER(BTRIM(xtream_username)), updated_at DESC, created_at DESC
+ON CONFLICT (normalized_username) DO NOTHING;
+
+ALTER TABLE media_items
+  ADD COLUMN IF NOT EXISTS release_date TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE media_items
+  ADD COLUMN IF NOT EXISTS availability_status TEXT NOT NULL DEFAULT 'available';
+
+ALTER TABLE media_items
+  ADD COLUMN IF NOT EXISTS availability_checked_at TIMESTAMPTZ;
+
+ALTER TABLE media_items
+  ADD COLUMN IF NOT EXISTS availability_expired_at TIMESTAMPTZ;
+
+CREATE INDEX IF NOT EXISTS idx_media_items_availability
+  ON media_items (availability_status, is_active, release_date);

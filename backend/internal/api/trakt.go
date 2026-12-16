@@ -1322,7 +1322,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v6"
+	const cacheKey = "trakt:trending:preview:v7"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1624,35 +1624,44 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 		if backdrop == "" {
 			backdrop = res.poster
 		}
+		comingSoon := IsDateUnreleased(c.ReleaseDate, time.Now().UTC())
+		availStatus := "available"
+		if comingSoon {
+			badge = "COMING SOON"
+			availStatus = "coming_soon"
+		}
 		out = append(out, map[string]any{
-			"id":                fmt.Sprintf("trakt_%s_%d", format, idNum),
-			"title":             strings.TrimSpace(c.Title),
-			"type":              typeLabel,
-			"category":          cat,
-			"format":            format,
-			"origin":            "real",
-			"provider":          "trakt_preview",
-			"badge":             badge,
-			"genres":            genres,
-			"rating":            "HD",
-			"year":              curYear,
-			"seasonsCount":      1,
-			"episodesCount":     1,
-			"duration":          duration,
-			"studio":            studio,
-			"quality":           "4K",
-			"desc":              desc,
-			"poster":            res.poster,
-			"backdrop":          backdrop,
-			"ambient":           "rgba(229, 9, 20, 0.28)",
-			"trendingScore":     c.Score,
-			"tmdbId":            c.TMDBID,
-			"isAfrican":         bucketRole == "local",
-			"isLocalOrigin":     c.IsLocalOrigin,
-			"originCountry":     c.OriginCountry,
-			"isNetflix":         c.IsNetflix,
-			"isNetflixTopRated": c.IsNetflixTopRated,
-			"sources":           []any{},
+			"id":                 fmt.Sprintf("trakt_%s_%d", format, idNum),
+			"title":              strings.TrimSpace(c.Title),
+			"type":               typeLabel,
+			"category":           cat,
+			"format":             format,
+			"origin":             "real",
+			"provider":           "trakt_preview",
+			"badge":              badge,
+			"genres":             genres,
+			"rating":             "HD",
+			"year":               curYear,
+			"releaseDate":        c.ReleaseDate,
+			"availabilityStatus": availStatus,
+			"isComingSoon":       comingSoon,
+			"seasonsCount":       1,
+			"episodesCount":      1,
+			"duration":           duration,
+			"studio":             studio,
+			"quality":            "4K",
+			"desc":               desc,
+			"poster":             res.poster,
+			"backdrop":           backdrop,
+			"ambient":            "rgba(229, 9, 20, 0.28)",
+			"trendingScore":      c.Score,
+			"tmdbId":             c.TMDBID,
+			"isAfrican":          bucketRole == "local",
+			"isLocalOrigin":      c.IsLocalOrigin,
+			"originCountry":      c.OriginCountry,
+			"isNetflix":          c.IsNetflix,
+			"isNetflixTopRated":  c.IsNetflixTopRated,
+			"sources":            []any{},
 		})
 	}
 

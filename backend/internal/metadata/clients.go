@@ -27,6 +27,7 @@ type TrendingCandidate struct {
 	IsNetflix         bool
 	IsNetflixTopRated bool
 	Overview          string
+	ReleaseDate       string
 	AniListID         int
 	MALID             int
 	TVMazeID          int
@@ -355,6 +356,8 @@ func fetchTMDBList(
 			PosterPath    string   `json:"poster_path"`
 			BackdropPath  string   `json:"backdrop_path"`
 			Overview      string   `json:"overview"`
+			ReleaseDate   string   `json:"release_date"`
+			FirstAirDate  string   `json:"first_air_date"`
 			OriginCountry []string `json:"origin_country"`
 			Popularity    float64  `json:"popularity"`
 		} `json:"results"`
@@ -397,6 +400,10 @@ func fetchTMDBList(
 		if prov == "" {
 			prov = "tmdb"
 		}
+		relDate := strings.TrimSpace(r.ReleaseDate)
+		if relDate == "" {
+			relDate = strings.TrimSpace(r.FirstAirDate)
+		}
 		out = append(out, TrendingCandidate{
 			Title:             t,
 			Category:          cat,
@@ -411,6 +418,7 @@ func fetchTMDBList(
 			IsNetflix:         opts.IsNetflix,
 			IsNetflixTopRated: opts.IsNetflixTopRated,
 			Overview:          strings.TrimSpace(r.Overview),
+			ReleaseDate:       relDate,
 			TMDBID:            r.ID,
 		})
 	}

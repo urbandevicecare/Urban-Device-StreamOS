@@ -235,6 +235,8 @@ export function buildSeasonAccordionGroups(opts: {
             description: src.description,
             duration: '24m',
             progress: 0,
+            airDate: src.airDate,
+            comingSoon: src.comingSoon,
             mediaItemId: s.mediaItemId,
             provider: s.provider,
             detailUrl: s.detailUrl,

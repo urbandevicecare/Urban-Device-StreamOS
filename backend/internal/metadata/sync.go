@@ -110,6 +110,9 @@ func MergeTrendingCandidate(existing, incoming TrendingCandidate) TrendingCandid
 	if merged.Overview == "" && incoming.Overview != "" {
 		merged.Overview = incoming.Overview
 	}
+	if merged.ReleaseDate == "" && incoming.ReleaseDate != "" {
+		merged.ReleaseDate = incoming.ReleaseDate
+	}
 	if incoming.IsRegionalAfrican && incoming.OriginCountry != "" && (!existing.IsRegionalAfrican || merged.OriginCountry == "" || merged.OriginCountry == "Africa") {
 		merged.OriginCountry = incoming.OriginCountry
 	} else if incoming.OriginCountry != "" && (merged.OriginCountry == "" || merged.OriginCountry == "Africa") {
