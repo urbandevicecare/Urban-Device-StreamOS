@@ -117,6 +117,7 @@ function feature(item) {
       {duration:210, easing:'ease-out'})
   }
   active = item
+  showSpotlight(item)
   schedulePreview(item)
   const watched = item && resume(item)
   const seconds = item?.durationSeconds
@@ -143,19 +144,7 @@ function feature(item) {
     browse(section, item.id, 1)
   })
   if (item.preview) button($('#actions'), 'Preview', () => preview(item, true))
-  button($('#actions'), 'Details', () => {
-    const choices = [[resume(item) ? 'Resume' : 'Play', () => play(item)]]
-    if (resume(item)) choices.push(['Start over', () => play(item, true)])
-    if (item.preview) choices.push(['Preview', () => preview(item, true)])
-    choices.push(['Close', () => {}])
-    sheet(item.title, [item.summary, item.credit].join('\n\n'), choices)
-    const box = $('#sheet')
-    box.classList.add('detail')
-    const backdrop = make(box, 'div', '', 'backdrop')
-    picture(backdrop, item)
-    const meta = make(box, 'small', [item.category, duration].filter(Boolean).join('   •   '))
-    box.prepend(backdrop,meta)
-  })
+  button($('#actions'), 'Details', () => details(item, duration))
   const icons = ['play', saved.has(item.id) ? 'saved' : 'add', ...(item.preview ? ['preview'] : []), 'details']
   Array.from($('#actions').children).forEach((node,i) => withIcon(node,icons[i]))
   $('#actions').children[1].setAttribute('aria-pressed', String(saved.has(item.id)))
@@ -248,6 +237,7 @@ $('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Righ
   ['Close', () => {}]
 ])
 window.__streamos_dpad = dir => {
+  cancelSpotlight()
   if (!$('#trailer').hidden) return
   if (modal?.finder) return moveSearch(dir)
   const grid = modal?.rows || rows
@@ -257,22 +247,29 @@ window.__streamos_dpad = dir => {
   const x = grid[y].indexOf(current)
   const dy = dir === 'up' ? -1 : dir === 'down' ? 1 : 0
   const dx = dir === 'left' ? -1 : dir === 'right' ? 1 : 0
-  const next = grid[y + dy]
-  if (!next) return
-  if (!modal && y === 1 && dy === -1) {
-    $('#shelves').style.transform = ''
+  if (!modal && y === 0) {
+    if (dx === 1) return leaveRail()
+    if (dy) nodeFocus(header[x+dy])
+    return
+  }
+  if (!modal && ((x === 0 && dx === -1) || (y === 1 && dy === -1))) {
+    railOrigin = current
     return nodeFocus(header[tabs.indexOf(section)])
   }
+  const next = grid[y + dy]
+  if (!next) return
   if (!modal && y === 1 && dy === 1) {
     return nodeFocus(next.find(card => card.dataset.id === active?.id) || next[0])
   }
   if (!modal && y === 2 && dy === -1) return nodeFocus(rows[1][0])
   nodeFocus(next[Math.min(next.length - 1, Math.max(0,x + dx))])
 }
-window.__streamos_activate = () => { $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
+window.__streamos_activate = () => { cancelSpotlight(); $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
 window.handleBack = () => {
+  cancelSpotlight()
   if (!$('#trailer').hidden) stopPreview()
   else if (modal) closeSheet()
+  else if (header.includes(document.activeElement)) leaveRail()
   else if (section !== 'Home') browse('Home')
   else if (document.activeElement !== rows[1]?.[0]) {
     browse('Home', active?.id)
@@ -283,8 +280,12 @@ window.updateProgress = (data, lastPlayed) => {
   progress = data
   if (catalog.length && !modal && !header.includes(document.activeElement)) browse(section, lastPlayed || active?.id)
 }
-fetch('catalog.json').then(res => res.json()).then(data => {
+window.addEventListener('DOMContentLoaded', loadLibrary)
+function loadLibrary() {
+  fetch('catalog.json').then(res => res.json()).then(data => {
   catalog = data
   catalog.forEach(item => images.set(item.id, picture($('#art'), item)))
   browse('Home')
+  startSpotlight()
 }).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })
+}

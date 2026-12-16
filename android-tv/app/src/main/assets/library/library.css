@@ -80,16 +80,62 @@ nav svg { width:1.25vw; height:1.25vw }
 .card small { border:1px solid #ffffff24; padding:.32vw .58vw }
 .card label { font-size:1.46vw }
 .card:focus { box-shadow:0 .6vw 2.3vw #000a }
-#sheet.detail { width:63vw; overflow:hidden; padding:4vw 3vw; background:#101116; isolation:isolate }
-.backdrop,.backdrop:after,.backdrop img { position:absolute; inset:0 }
+/* Cinema screen and left navigation */
+#brand { position:absolute; left:9vw; top:5vh; font-weight:900; font-size:2vw; letter-spacing:-.06em }
+#spotlight { position:absolute; right:5vw; top:7vh; display:flex; gap:.5vw }
+#spotlight span { width:.6vw; height:.42vw; border-radius:1vw; background:#ffffff80 }
+#spotlight .current { width:2vw; background:#ff244e }
+header { position:fixed; inset:0 auto 0 0; width:6.8vw; overflow:hidden; z-index:3; display:flex;
+  flex-direction:column; align-items:flex-start; padding:5vh 1.25vw; gap:.65vh;
+  background:linear-gradient(90deg,#07080c, #090a0e00); transition:width .16s ease-out }
+header:focus-within { width:22vw; background:linear-gradient(90deg,#08090d 65%,#08090de8); box-shadow:0 0 0 100vw #02030a75 }
+header strong { height:2.3vw; margin:0 0 5vh 1.08vw; white-space:nowrap }
+header i { width:2.12vw; height:1.9vw; margin-right:2.6vw }
+nav { flex-direction:column; gap:.65vh; align-items:flex-start; margin:0 }
+header button, #settings { display:flex; align-items:center; height:7.3vh; width:19.25vw; padding:0 1.26vw;
+  border-radius:.56vw; font-size:1.48vw; white-space:nowrap; color:#c3c5cf }
+header button svg { flex:none; width:1.74vw; height:1.74vw; margin-right:2.6vw }
+header button.active:not(:focus) { text-decoration:none; color:white; box-shadow:inset .27vw 0 #ff244e }
+header button.active:not(:focus) svg { color:#ff385c }
+header button:focus { transform:none }
+header:not(:focus-within) button { width:4.3vw; overflow:hidden }
+#settings { margin-top:auto }
+#art { height:82vh }
+#art:after { background:linear-gradient(90deg,#090a0e 22%,#090a0eca 36%,transparent 76%),linear-gradient(#090a0ea6,transparent 35%,transparent 52%,#090a0e 98%) }
+main { left:9vw; top:16vh; width:58vw }
+h1 { font-size:5.65vw; margin:1.45vh 0 }
+#summary { font-size:1.43vw; max-width:36vw }
+#shelves { left:9vw; width:87vw }
+.cards { gap:1.2vw }
+.cards .card { width:20.8vw; height:11.7vw }
+#sheet.detail { inset:0; width:100%; height:100%; overflow:hidden; padding:11vh 6vw; background:#090a0e;
+  isolation:isolate; transform:none; border-radius:0; animation:none }
+.backdrop,.backdrop:after { position:absolute; inset:0 }
 .backdrop { z-index:-1 }
-.backdrop img { object-fit:cover; margin-left:23%; width:77%; height:100% }
-.backdrop:after { content:""; background:linear-gradient(90deg,#101116 24%,#101116ba 53%,transparent 97%),linear-gradient(transparent 10%,#101116f5 96%) }
-#sheet.detail small { font-size:1.06vw; letter-spacing:.12em; text-transform:uppercase; font-weight:bold }
-#sheet.detail h2 { font-size:3.5vw; margin:1.2vw 0 }
-#sheet.detail p { width:32vw; font-size:1.32vw; margin-bottom:2vw }
-#sheet.detail button { font-size:1.23vw; padding-inline:1.4vw }
-
+.backdrop img,.backdrop .live { object-fit:cover; margin-left:24%; width:76%; height:92% }
+.backdrop:after { content:""; background:linear-gradient(90deg,#090a0e 23%,#090a0ea6 46%,transparent 79%),linear-gradient(transparent 26%,#090a0e 89%) }
+#sheet.detail > small { font-size:1.2vw; letter-spacing:.11em; text-transform:uppercase; font-weight:bold; border-left:.3vw solid #ff244e; padding-left:1vw }
+#sheet.detail > h2 { font-size:5.35vw; margin:1.6vh 0; letter-spacing:-.05em }
+#sheet.detail p { width:39vw; font-size:1.52vw; margin-bottom:3vh }
+#sheet.detail button { margin:0 }
+.controls { display:flex; gap:.8vw }
+.controls button { display:flex; align-items:center; gap:.55vw; font-size:1.32vw; padding:1.05vw 1.4vw }
+.controls button:first-child:not(:focus) { background:#d7123e }
+.credit { margin-top:2.6vh; font-size:1.15vw; color:#dddfe6 }
+.discover { position:absolute; bottom:7vh; left:6vw }
+#sheet .discover h2 { font-size:1.7vw; margin-bottom:2.3vh }
+#intro { display:none }
+@media(prefers-reduced-motion:no-preference) {
+  #sheet.detail > h2, .discover { animation:reveal .23s ease-out }
+  @keyframes reveal { from { opacity:0; transform:scale(.982) } }
+  #intro { position:fixed; inset:0; z-index:12; display:grid; place-items:center; pointer-events:none;
+    background:radial-gradient(ellipse at center,#310718,#07070b 60%); animation:launch 1.55s both }
+  #intro strong { font-size:6.7vw; margin:0; animation:wordmark 1.25s ease-out both }
+  #intro i { width:6vw; height:5.4vw; margin-right:1.5vw; animation:sweep .72s ease-out both }
+  @keyframes launch { 0%,75% {opacity:1} 100% {opacity:0} }
+  @keyframes wordmark { from { opacity:0; transform:scale(.84) } 40% {opacity:1} to { transform:scale(1.04) } }
+  @keyframes sweep { from { transform:translateX(-7vw) skew(-27deg); background:white } to { transform:skew(-27deg) } }
+}
 #finder:not([hidden]) {
   position:fixed; inset:0; z-index:5; display:grid; grid-template-columns:29vw 1fr;
   gap:5vw; padding:6vh 5vw; background:radial-gradient(ellipse at 90% 10%,#1d202a,transparent 65%),#090a0e
@@ -118,3 +164,9 @@ nav svg { width:1.25vw; height:1.25vw }
   #finder:not([hidden]) { animation:findIn .19s ease-out }
   @keyframes findIn { from { opacity:0; transform:translateY(1vh) } }
 }
+
+header:focus-within ~ main, header:focus-within ~ #viewport { opacity:0 }
+header:focus-within { background:#090a0e }
+header:focus-within button { animation:railIn .18s ease-out }
+@keyframes railIn { from {transform:translateX(-.55vw)} }
+@media(prefers-reduced-motion:reduce) { header:focus-within button { animation:none } }
