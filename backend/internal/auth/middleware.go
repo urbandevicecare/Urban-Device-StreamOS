@@ -98,9 +98,10 @@ func CSRFProtect(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		// Skip CSRF check for initial login / logout endpoints or Bearer-token calls
+		// Skip CSRF check for initial login / logout / signed quick-approve endpoints or Bearer-token calls
 		if strings.HasPrefix(r.URL.Path, "/api/v1/auth/otp/") ||
 			r.URL.Path == "/api/v1/auth/supabase" ||
+			r.URL.Path == "/api/v1/admin/users/quick-approve" ||
 			strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			next.ServeHTTP(w, r)
 			return

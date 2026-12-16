@@ -399,7 +399,19 @@ input:focus-visible,
 }
 
 .view-container.with-fixed-topbar-offset {
-  padding-top: 82px;
+  padding-top: 86px;
+}
+
+@media (max-width: 900px) {
+  .view-container.with-fixed-topbar-offset {
+    padding-top: 124px;
+  }
+}
+
+@media (max-width: 560px) {
+  .view-container.with-fixed-topbar-offset {
+    padding-top: 142px;
+  }
 }
 
 /* Hero */

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net"
@@ -217,7 +218,7 @@ func (s *Server) HandleOTPVerify(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}
-	user, err := s.upsertUserAndIssueCookie(r.Context(), w, email, name, "", "otp", "", body.InviteToken)
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, requestPublicOrigin(r), email, name, "", "otp", "", body.InviteToken)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "invite") {
@@ -243,7 +244,7 @@ func (s *Server) HandleSupabaseAuth(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	user, err := s.upsertUserAndIssueCookie(r.Context(), w, ident.Email, ident.DisplayName, ident.AvatarURL, ident.Provider, ident.Sub, body.InviteToken)
+	user, err := s.upsertUserAndIssueCookie(r.Context(), w, requestPublicOrigin(r), ident.Email, ident.DisplayName, ident.AvatarURL, ident.Provider, ident.Sub, body.InviteToken)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		if strings.Contains(err.Error(), "invite") {
@@ -255,7 +256,7 @@ func (s *Server) HandleSupabaseAuth(w http.ResponseWriter, r *http.Request) {
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "user": user})
 }
 
-func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWriter, email, displayName, avatarURL, provider, sub, inviteToken string) (*UserDTO, error) {
+func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWriter, publicOrigin, email, displayName, avatarURL, provider, sub, inviteToken string) (*UserDTO, error) {
 	role := "user"
 	status := "pending"
 	var inviterParam any = nil
@@ -298,7 +299,7 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 		s.markInviteAccepted(ctx, matchedInviteID, u.ID)
 	}
 	if isNew && u.Status == "pending" {
-		s.notifyNewPendingAccount(ctx, u.ID, u.Email, u.DisplayName, provider)
+		s.notifyNewPendingAccount(ctx, publicOrigin, u.ID, u.Email, u.DisplayName, provider)
 	}
 	u.CreatedAt = created.UTC().Format(time.RFC3339)
 
@@ -310,7 +311,7 @@ func (s *Server) upsertUserAndIssueCookie(ctx context.Context, w http.ResponseWr
 	return &u, nil
 }
 
-func buildPendingAccountApprovalEmail(email, displayName, provider string) (subject, body string) {
+func buildPendingAccountApprovalEmail(email, displayName, provider, approveURL, rejectURL string) (subject, textBody, htmlBody string) {
 	namePart := strings.TrimSpace(displayName)
 	if namePart == "" {
 		namePart = "(no display name)"
@@ -320,21 +321,96 @@ func buildPendingAccountApprovalEmail(email, displayName, provider string) (subj
 		provPart = "email"
 	}
 	subject = fmt.Sprintf("New account awaiting approval: %s", email)
-	body = fmt.Sprintf(
-		"A new StreamOS account signed up and is waiting for admin approval.\n\nEmail: %s\nName: %s\nProvider: %s\n\nSign in to StreamOS -> Account -> Admin -> Users to approve or reject this account.",
-		email,
-		namePart,
-		provPart,
+
+	var tb strings.Builder
+	tb.WriteString("A new StreamOS account signed up and is waiting for admin approval.\n\n")
+	tb.WriteString(fmt.Sprintf("Email: %s\nName: %s\nProvider: %s\n", email, namePart, provPart))
+	if approveURL != "" {
+		tb.WriteString(fmt.Sprintf("\nApprove Account Instantly (No Sign-In Required):\n%s\n", approveURL))
+	}
+	if rejectURL != "" {
+		tb.WriteString(fmt.Sprintf("\nReject Account:\n%s\n", rejectURL))
+	}
+	tb.WriteString("\nYou can also manage approvals anytime in StreamOS -> Account -> Admin -> Users.\n")
+	textBody = tb.String()
+
+	approveBtnHTML := ""
+	if approveURL != "" {
+		approveBtnHTML += fmt.Sprintf(
+			`<a href="%s" style="display:inline-block;padding:12px 22px;border-radius:999px;background:#1ce783;color:#06130c;font-weight:700;font-size:14px;text-decoration:none;margin-right:10px;">Approve Account</a>`,
+			html.EscapeString(approveURL),
+		)
+	}
+	if rejectURL != "" {
+		approveBtnHTML += fmt.Sprintf(
+			`<a href="%s" style="display:inline-block;padding:11px 18px;border-radius:999px;background:#26181a;border:1px solid #f87171;color:#fca5a5;font-weight:700;font-size:13px;text-decoration:none;">Reject</a>`,
+			html.EscapeString(rejectURL),
+		)
+	}
+
+	htmlBody = fmt.Sprintf(`<!doctype html>
+<html>
+<body style="margin:0;padding:24px;background:#090a0d;color:#f4f5f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="max-width:520px;margin:0 auto;padding:24px;border-radius:16px;background:#12141c;border:1px solid #262936;">
+    <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;color:#7dd3fc;margin-bottom:10px;">NEW STREAMOS SIGNUP</div>
+    <h2 style="margin:0 0 12px;font-size:20px;color:#ffffff;">Account Awaiting Approval</h2>
+    <p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#cbd5e1;">A new user signed up on StreamOS and needs approval before they can stream.</p>
+    <div style="padding:14px 16px;border-radius:10px;background:#0d0f15;border:1px solid #1f2430;margin-bottom:20px;font-size:13.5px;line-height:1.7;color:#e2e8f0;">
+      <div><strong style="color:#94a3b8;">Email:</strong> %s</div>
+      <div><strong style="color:#94a3b8;">Name:</strong> %s</div>
+      <div><strong style="color:#94a3b8;">Provider:</strong> %s</div>
+    </div>
+    <div style="margin-bottom:18px;">%s</div>
+    <p style="margin:0;font-size:12px;color:#94a3b8;">Links above expire in 7 days and do not require signing in to the admin console.</p>
+  </div>
+</body>
+</html>`,
+		html.EscapeString(email),
+		html.EscapeString(namePart),
+		html.EscapeString(provPart),
+		approveBtnHTML,
 	)
-	return subject, body
+	return subject, textBody, htmlBody
 }
 
-func (s *Server) notifyNewPendingAccount(ctx context.Context, userID, email, displayName, provider string) {
+func (s *Server) notifyNewPendingAccount(ctx context.Context, publicOrigin, userID, email, displayName, provider string) {
 	if s.Pool == nil || s.Cache == nil || email == "" {
 		return
 	}
-	title, message := buildPendingAccountApprovalEmail(email, displayName, provider)
-	s.notifyAdmin(ctx, "pending_user_approval", "info", title, message, userID, 0, 0)
+	dedupKey := fmt.Sprintf("admin:notif:dedup:pending_user_approval:%s:0:0", userID)
+	if _, seen := s.Cache.Get(ctx, dedupKey); seen {
+		return
+	}
+	s.Cache.Set(ctx, dedupKey, "1", 6*time.Hour)
+
+	exp := time.Now().UTC().Add(adminQuickApproveTTL)
+	approveURL := ""
+	rejectURL := ""
+	if tok := GenerateAdminApprovalToken(s.Cfg.JWTSecret, userID, "approve", exp); tok != "" {
+		approveURL = BuildAdminQuickApproveURL(publicOrigin, tok)
+	}
+	if tok := GenerateAdminApprovalToken(s.Cfg.JWTSecret, userID, "reject", exp); tok != "" {
+		rejectURL = BuildAdminQuickApproveURL(publicOrigin, tok)
+	}
+
+	title, textBody, htmlBody := buildPendingAccountApprovalEmail(email, displayName, provider, approveURL, rejectURL)
+	_, _ = s.Pool.Exec(ctx, `
+		INSERT INTO admin_notifications (kind, severity, title, message, media_item_id, season, episode)
+		VALUES ('pending_user_approval', 'info', $1, $2, $3, 0, 0)
+	`, title, textBody, userID)
+
+	if s.Cfg.SMTPEnabled() && s.Cfg.MasterAdminEmail != "" {
+		cfgCopy := s.Cfg
+		toEmail := s.Cfg.MasterAdminEmail
+		subj := "[StreamOS] " + title
+		go func() {
+			sendCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if err := auth.SendHTMLNotificationEmail(sendCtx, cfgCopy, toEmail, subj, textBody, htmlBody); err != nil {
+				log.Printf("[signup-notify] admin email failed for %s: %v", email, err)
+			}
+		}()
+	}
 }
 
 func (s *Server) HandleAuthMe(w http.ResponseWriter, r *http.Request) {

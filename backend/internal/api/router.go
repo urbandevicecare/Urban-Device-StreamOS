@@ -95,7 +95,9 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/sports/proxy", s.HandleSportsProxy)
 	mux.HandleFunc("POST /api/v1/health/playback", s.HandleReportPlaybackHealth)
 
-	// Master Admin Only
+	// Master Admin Only & Signed Email Quick-Approve
+	mux.HandleFunc("GET /api/v1/admin/users/quick-approve", s.HandleAdminQuickApprove)
+	mux.HandleFunc("POST /api/v1/admin/users/quick-approve", s.HandleAdminQuickApprove)
 	mux.Handle("GET /api/v1/admin/users", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminListUsers)))
 	mux.Handle("PATCH /api/v1/admin/users/{id}", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminUpdateUser)))
 	mux.Handle("DELETE /api/v1/admin/users/{id}", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminDeleteUser)))

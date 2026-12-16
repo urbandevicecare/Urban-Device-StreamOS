@@ -248,3 +248,13 @@ export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
     supabaseUrl: meRes?.supabaseUrl,
   }
 }
+
+export function shouldApplyFixedTopbarOffset(opts: {
+  isTvUi: boolean
+  hasActiveWatch: boolean
+  nav: BrowseNavTab
+  hasSearchQuery: boolean
+}): boolean {
+  if (opts.isTvUi) return false
+  return opts.hasActiveWatch || opts.hasSearchQuery || (opts.nav !== 'all' && opts.nav !== 'channels')
+}

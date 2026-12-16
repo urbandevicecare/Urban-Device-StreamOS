@@ -167,3 +167,58 @@ func SendAdminNotificationEmail(ctx context.Context, cfg config.Config, toEmail,
 	}
 	return deliverSMTPMessage(ctx, cfg, toEmail, msg)
 }
+
+func buildMultipartEmailMessage(fromHeader, toEmail, subject, textBody, htmlBody string) (string, error) {
+	if strings.ContainsAny(fromHeader, "\r\n") || strings.ContainsAny(toEmail, "\r\n") || strings.ContainsAny(subject, "\r\n") {
+		return "", fmt.Errorf("invalid header character")
+	}
+	fromAddr, err := mail.ParseAddress(strings.TrimSpace(fromHeader))
+	if err != nil || fromAddr.Address == "" {
+		return "", fmt.Errorf("invalid sender address")
+	}
+	toAddr, err := mail.ParseAddress(strings.TrimSpace(toEmail))
+	if err != nil || toAddr.Address == "" {
+		return "", fmt.Errorf("invalid recipient address")
+	}
+	if strings.TrimSpace(htmlBody) == "" {
+		return buildPlainEmailMessage(fromHeader, toEmail, subject, textBody)
+	}
+
+	boundary := "streamos-" + RandomTokenHex(12)
+	var b strings.Builder
+	b.WriteString("From: " + strings.TrimSpace(fromHeader) + "\r\n")
+	b.WriteString("To: " + toAddr.Address + "\r\n")
+	b.WriteString("Subject: " + strings.TrimSpace(subject) + "\r\n")
+	b.WriteString("Date: " + time.Now().UTC().Format(time.RFC1123Z) + "\r\n")
+	b.WriteString("MIME-Version: 1.0\r\n")
+	b.WriteString(fmt.Sprintf("Content-Type: multipart/alternative; boundary=%q\r\n", boundary))
+	b.WriteString("\r\n")
+
+	b.WriteString("--" + boundary + "\r\n")
+	b.WriteString("Content-Type: text/plain; charset=UTF-8\r\n")
+	b.WriteString("\r\n")
+	b.WriteString(textBody)
+	if !strings.HasSuffix(textBody, "\n") {
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\r\n")
+
+	b.WriteString("--" + boundary + "\r\n")
+	b.WriteString("Content-Type: text/html; charset=UTF-8\r\n")
+	b.WriteString("\r\n")
+	b.WriteString(htmlBody)
+	if !strings.HasSuffix(htmlBody, "\n") {
+		b.WriteString("\r\n")
+	}
+	b.WriteString("\r\n--" + boundary + "--\r\n")
+	return b.String(), nil
+}
+
+// SendHTMLNotificationEmail delivers an email containing both plain-text and HTML parts over SMTP.
+func SendHTMLNotificationEmail(ctx context.Context, cfg config.Config, toEmail, subject, textBody, htmlBody string) error {
+	msg, err := buildMultipartEmailMessage(cfg.SMTPFrom, toEmail, subject, textBody, htmlBody)
+	if err != nil {
+		return err
+	}
+	return deliverSMTPMessage(ctx, cfg, toEmail, msg)
+}

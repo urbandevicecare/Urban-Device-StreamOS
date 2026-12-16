@@ -110,7 +110,7 @@ func TestShouldTreatReasonAsMissing(t *testing.T) {
 }
 
 func TestBuildPendingAccountApprovalEmail(t *testing.T) {
-	subj, body := buildPendingAccountApprovalEmail("newuser@example.com", "Alex", "google")
+	subj, body, _ := buildPendingAccountApprovalEmail("newuser@example.com", "Alex", "google", "", "")
 	if !strings.Contains(subj, "newuser@example.com") {
 		t.Fatalf("expected subject to include user email, got %q", subj)
 	}

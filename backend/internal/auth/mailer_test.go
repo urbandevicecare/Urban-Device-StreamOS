@@ -183,3 +183,27 @@ func TestSendAdminNotificationEmail(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildMultipartEmailMessage(t *testing.T) {
+	msg, err := buildMultipartEmailMessage(
+		"StreamOS <streamos@urbandevicecare.co.uk>",
+		"admin@urbandevicecare.co.uk",
+		"[StreamOS] New account awaiting approval",
+		"Approve: https://streamos.urbandevicecare.co.uk/api/v1/admin/users/quick-approve?token=abc",
+		"<p><a href=\"https://streamos.urbandevicecare.co.uk/api/v1/admin/users/quick-approve?token=abc\">Approve Account</a></p>",
+	)
+	if err != nil {
+		t.Fatalf("buildMultipartEmailMessage error: %v", err)
+	}
+	for _, want := range []string{
+		"multipart/alternative",
+		"Content-Type: text/plain; charset=UTF-8",
+		"Content-Type: text/html; charset=UTF-8",
+		"Approve Account",
+		"quick-approve?token=abc",
+	} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("multipart email missing %q:\n%s", want, msg)
+		}
+	}
+}

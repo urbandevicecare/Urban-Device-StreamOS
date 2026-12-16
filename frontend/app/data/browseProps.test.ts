@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ApiMediaItem } from './apiClient.ts'
-import { selectSsrEndpointsForNav, slimCatalogItemForSsr } from './browseProps.ts'
+import { selectSsrEndpointsForNav, shouldApplyFixedTopbarOffset, slimCatalogItemForSsr } from './browseProps.ts'
 
 describe('SSR route scoping & slimming (browseProps)', () => {
   it('selects minimal backend endpoints per route nav tab', () => {
@@ -94,5 +94,28 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     const slimManual = slimCatalogItemForSsr(manualItem)
     assert.equal(slimManual.sources?.length, 2)
     assert.equal(slimManual.desc, 'Short description.')
+  })
+
+  it('offsets main container below fixed desktop topbar whenever inline player is active', () => {
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: true, nav: 'all', hasSearchQuery: false }),
+      true,
+    )
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: true, nav: 'channels', hasSearchQuery: false }),
+      true,
+    )
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: false, nav: 'all', hasSearchQuery: false }),
+      false,
+    )
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: false, nav: 'sports', hasSearchQuery: false }),
+      true,
+    )
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: true, hasActiveWatch: true, nav: 'all', hasSearchQuery: false }),
+      false,
+    )
   })
 })

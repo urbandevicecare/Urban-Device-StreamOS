@@ -52,6 +52,7 @@ import {
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
 import { buildRotatingSpotlightPool, getRotationEpoch, isFocusLeavingSpotlight, rotateWindowSlice, useRotatingSpotlight } from '../data/spotlightCarousel'
+import { shouldApplyFixedTopbarOffset } from '../data/browseProps'
 import SpotlightDots from './SpotlightDots'
 import {
   balanceAnimeProviders,
@@ -2179,7 +2180,7 @@ export default function BrowseApp({
       </header>
       )}
 
-      <main class={`view-container${!isTvUi && !activeWatch && ((nav !== 'all' && nav !== 'channels') || Boolean(q)) ? ' with-fixed-topbar-offset' : ''}`}>
+      <main class={`view-container${shouldApplyFixedTopbarOffset({ isTvUi, hasActiveWatch: Boolean(activeWatch), nav, hasSearchQuery: Boolean(q) }) ? ' with-fixed-topbar-offset' : ''}`}>
         {previewResolveNotice && (
           <div
             role="status"
