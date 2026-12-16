@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StreamOS · Remote</title>
+<style>
+body{background:radial-gradient(ellipse at top,#32121e,#090a0e 65%);min-height:100vh;margin:auto;max-width:26rem;padding:10vh 6vw;color:white;font:1rem system-ui;text-align:center}
+strong{color:#ff5273;letter-spacing:.16em}h1{font-size:2.7rem;letter-spacing:-.05em}
+main{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+button{padding:2rem 0;font:600 1.2rem system-ui;background:#25262e;color:white;border:none;border-radius:1rem}
+button:first-child{background:#cc1439}button:active{background:white;color:#111}p{color:#d2d4de}
+</style>
+<strong>STREAMOS</strong><h1>TV remote</h1>
+<main><button data-id="play">▶ Play</button><button data-id="pause">Ⅱ Pause</button>
+<button data-id="rewind">−10 sec</button><button data-id="forward">+10 sec</button></main>
+<p role="status">Controls this playback session</p>
+<script>
+const [code,key]=location.hash.slice(1).split('.')
+history.replaceState(null,'','/')
+const statusLine=document.querySelector('p')
+if(!key)statusLine.textContent='Scan the QR code on your TV to pair.'
+for(const btn of document.querySelectorAll('button')){
+ btn.disabled=!key
+ btn.onclick=async()=>{
+   try{
+    const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,key,command:btn.dataset.id})})
+    statusLine.textContent=r.ok?'Sent to TV':r.status===429?'Please wait':'Session ended. Scan again.'
+   }catch{statusLine.textContent='Connection unavailable'}
+ }
+}
+</script></html>
