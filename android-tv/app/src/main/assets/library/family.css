@@ -1,0 +1,52 @@
+#meta .rating,.card .rating { display:inline-flex; align-items:center; border-radius:.38vw; background:#222431; color:white; padding:.25vw .55vw; font-size:1.1vw; letter-spacing:.03em; font-weight:bold; vertical-align:middle }
+.rating:before { content:""; background:#d6dbe4; margin-right:.38vw; width:.63vw; height:.63vw; border-radius:50% }
+.rating[data-tier="GE"]:before { background:#62e39b }
+.rating[data-tier="PG"]:before { background:#62bcff }
+.rating[data-tier="16"]:before { background:#ffce54 }
+.rating[data-tier="18"]:before { background:#ff4e67 }
+.card .rating { position:absolute; top:.65vw; left:.65vw; background:#0c1019ef }
+.card small { top:auto; bottom:3.1vw; left:.7vw; font-size:1vw }
+.card small.genre { display:none }
+#sheet.credits { width:68vw; max-height:88vh; overflow:auto }
+#sheet.credits p { line-height:1.65; font-size:1.48vw }
+#sheet.detail .controls { flex-wrap:wrap; gap:.6vw }
+#sheet.detail .controls button { padding:.74vw .95vw; font-size:1.24vw }
+#sheet.detail > h2 { font-size:4.1vw; margin:.8vh 0 }
+#sheet.detail p { margin:.8vh 0 2vh; width:55vw; max-width:55vw }
+#sheet.detail .credit { font-size:1.1vw }
+#sheet.detail .discover { bottom:5vh }
+body.child { background:#101337 }
+.child #art:after { background:linear-gradient(90deg,#13163d 5%,#13163ded 30%,transparent 84%),linear-gradient(#12184399,transparent 40%,#101337 80%) }
+.child header strong:after { content:"KIDS"; color:#ffdc68; letter-spacing:.075em; font-size:1.3vw; transform:rotate(-6deg); margin-left:.55vw }
+.child #category:before,.child #spotlight { display:none }
+.child #category { color:#77efdf; font-weight:900; letter-spacing:.14em }
+.child h1 { font-size:5.1vw; font-weight:900; line-height:1.15; max-width:60vw; letter-spacing:-.045em }
+.child #actions button,.child #sheet button { border-radius:2vw }
+.child #actions button:first-child:not(:focus) { background:#71ebdc; color:#141b3a }
+.child #actions button:focus,.child #sheet button:focus { background:#ffe47c; color:#17183b }
+.child #sheet:not(.detail) { background:linear-gradient(135deg,#343b86,#1a1c49); border-radius:2vw }
+.child #shelves .card,.topic { width:28.8vw; height:15.3vw; border-radius:1.7vw }
+.child #shelves .card label { font-size:1.8vw }
+.child section { height:34vh }
+.child #shelves h2 { font-size:1.8vw; color:white }
+.child #shelves .card:focus,.topic:focus { outline:.33vw solid #ffde70; transform:scale(1.035); outline-offset:.17vw }
+.child .topic { flex:none; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:.5vw; background:linear-gradient(145deg,#624ae0,#3c2886); color:white; box-shadow:inset 0 0 0 .13vw #ffffff2b }
+.child .topic:nth-child(2) { background:linear-gradient(145deg,#017f84,#075365) }
+.child .topic:nth-child(3) { background:linear-gradient(145deg,#ca4066,#831858) }
+.topic label { font-size:1.85vw; font-weight:bold }
+.topic b { font-size:4.8vw; color:#fff1ac; font-weight:900; line-height:1.05 }
+.child #viewport { top:59vh; height:41vh }
+.child #art:empty { background:radial-gradient(circle at 76% 33%,#7771ec 0,#373f93 20%,#191c58 51%) }
+.child #art:empty:before { content:""; position:absolute; width:19vw; height:15vw; inset:18vh auto auto 66vw; border-radius:42% 42% 49% 49%; transform:rotate(9deg); background:radial-gradient(ellipse at 36% 43%,#172044 0 6%,transparent 6.5%),radial-gradient(ellipse at 64% 43%,#172044 0 6%,transparent 6.5%),radial-gradient(ellipse at 50% 57%,#ffca66 0 14%,transparent 14.5%),radial-gradient(ellipse at 50% 60%,#172044 0 14%,transparent 14.5%),linear-gradient(145deg,#ffe9a4,#ffa83a); box-shadow:0 1vw 4vw #ffce641e, 8vw -4vw 0 -6vw #69efdf,-11vw 4vw 0 -6.5vw #fd7eaa; opacity:1 }
+@media(prefers-reduced-motion:no-preference) {
+  .child #art:empty:before,.child #profile,.profiles .face { animation:kidsFloat 4s ease-in-out infinite alternate }
+  @keyframes kidsFloat { from { translate:0 -.32vw } to { translate:0 .32vw } }
+}
+.child .topic b { background:transparent; padding:0 }
+.child .card .live { font-size:0; background:radial-gradient(circle at 68% 26%,#ffdf72 0 13%,transparent 13.5%),linear-gradient(155deg,transparent 52%,#268990 52.3%),linear-gradient(35deg,#775ee0 48%,#363c87 48.3%) }
+.child #art .live,.child .backdrop .live { color:transparent; background:radial-gradient(circle at 70% 30%,#ffbf68 0 11%,transparent 11.5%),linear-gradient(155deg,transparent 52%,#268990 52.3%),linear-gradient(35deg,#775ee0 48%,#363c87 48.3%) }
+#sheet .formats { display:flex; gap:.5vw; margin:1vh 0 }
+#sheet .formats span { font-size:1.1vw; border:1px solid #fffb; padding:.18vw .5vw; border-radius:.32vw }
+.child .face .eyes { animation:blinkKids 6s infinite }
+@keyframes blinkKids { 0%,93%,100% {transform:scaleY(1)} 96% {transform:scaleY(.12)} }
+@media(prefers-reduced-motion:reduce) { .child .face .eyes { animation:none } }

@@ -6,9 +6,14 @@ const available = item => tv.offline.includes(item.id)
 const rowLabels = ['Continue watching','Recently watched','Recommendations','My List','Collections']
 const hiddenRows = () => new Set(JSON.parse(localStorage.getItem('rows-'+viewer)||'[]'))
 function refreshLibrary() {
-  catalog = tv.child ? allTitles.filter(item => item.family) : allTitles
+  catalog = !tv.allowed || tv.blocked ? [] : allTitles.filter(item => tv.allowed.includes(item.id)).map(item=>{
+    if (!tv.child) return item
+    return {...item,preview:undefined,art:item.kidsArtwork===true?item.art:'',logo:''}
+  })
   header.forEach(node => {
-    if (['Live TV','Anime','YouTube'].includes(node.textContent.trim()) || node.id==='youtube') node.hidden=tv.child
+    if (node===header[2] || node.id==='youtube') node.hidden=tv.child
+    if ([header[0],header[3],header[4],header[5],header[6],$('#surprise')].includes(node)) node.hidden=tv.child && !catalog.length
+    if (tv.child && [header[3],header[4],header[5]].includes(node)) node.hidden=!catalog.some(item=>item.section===node.textContent)
   })
   $('#external').hidden=tv.child
   document.body.classList.toggle('child',tv.child)
@@ -27,6 +32,13 @@ function rowOptions() {
   ])
 }
 function showHome(items,shelf,ongoing) {
+  if(tv.child) {
+    shelf('Keep watching',ongoing)
+    shelf('For you',items)
+    for(const topic of new Set(items.flatMap(t=>t.education||[]))) shelf(topic,items.filter(t=>t.education?.includes(topic)))
+    shelf('My List',items.filter(t=>saved.has(t.id)))
+    return
+  }
   const hidden=hiddenRows()
   const recent=items.filter(item=>tv.recent[item.id]).sort((a,b)=>tv.recent[b.id]-tv.recent[a.id])
   const greeting=new Date().getHours()
@@ -92,12 +104,7 @@ function tvSettings() {
       tvSettings()
     }],
     ['Home rows',rowOptions],
-    [tv.child?'Exit kids mode':'Family mode',()=>{
-      if(tv.child) return native('family')
-      sheet('Family mode','Choose a separate profile, then set a parent PIN to restrict it to approved titles. Only StreamOS is affected.',[
-        ['Profiles',showViewers],...(viewer?[['Restrict this profile',()=>native('family')]]:[]),['Close',()=>{}]
-      ])
-    }]
+    ['Family settings',familySettings]
   ]
   if (!tv.child) actions.push(
     ['TV guide & sports',()=>{ guide('guide'); native('guide') }],

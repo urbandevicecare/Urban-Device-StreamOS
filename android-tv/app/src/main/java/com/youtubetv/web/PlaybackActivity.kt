@@ -28,6 +28,16 @@ import org.json.JSONObject
 
 @androidx.media3.common.util.UnstableApi
 class PlaybackActivity : Activity() {
+    private lateinit var advisory:TextView
+    private var announced=""
+    private fun announce() {
+        if(announced==id) return
+        announced=id
+        advisory.text=family.warning(item)
+        advisory.animate().cancel()
+        advisory.alpha=1f
+        advisory.animate().alpha(0f).setStartDelay(5800).setDuration(500).start()
+    }
     private val family by lazy { Family(this) }
     private val audio by lazy { TvAudio(this).apply {
         offset=settings.getInt("audioOffset",0)
@@ -202,7 +212,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun showThumbnail(target: Long) {
-        if (!item.has("thumbnails")) return
+        if (family.child || !item.has("thumbnails")) return
         if (thumbId != id) {
             thumbId = id
             sheet = runCatching {
@@ -412,6 +422,7 @@ class PlaybackActivity : Activity() {
 
     private fun recordTime(playing: Boolean) {
         val elapsed = clock.sample(now(), playing)
+        family.count(elapsed)
         if (elapsed > 0) watched.edit().putLong(id, watched.getLong(id, 0) + elapsed).apply()
     }
 
@@ -442,11 +453,11 @@ class PlaybackActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val catalog = JSONArray(assets.open("library/catalog.json").bufferedReader().use { it.readText() })
-        titles = (0 until catalog.length()).map { catalog.getJSONObject(it) }.filter { !family.child || it.optBoolean("family") }
+        titles = (0 until catalog.length()).map { catalog.getJSONObject(it) }.filter { family.allowed(it) }
         val selected = state?.getString("episode") ?: intent.getStringExtra("id")
         item = titles.firstOrNull { it.getString("id") == selected } ?: return finish()
         settings.edit().putString(viewer.lastPlayed, id).apply()
-        playNext = settings.getBoolean("playNext", true)
+        playNext = if(family.child) family.autoplay else settings.getBoolean("playNext", true)
         autoQuality = settings.getBoolean("adaptiveFiles", !settings.contains("quality"))
         quality = if (autoQuality) 480 else settings.getInt("quality", 480)
         if (!live && !intent.getBooleanExtra("restart", false)) {
@@ -471,7 +482,7 @@ class PlaybackActivity : Activity() {
         poster = android.widget.ImageView(this).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             alpha = 0.36f
-            if (!live) {
+            if (!live && (!family.child || item.optBoolean("kidsArtwork"))) {
                 val art = item.getString("art")
                 val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = 2 }
                 assets.open("library/$art").use { setImageBitmap(android.graphics.BitmapFactory.decodeStream(it, null, opts)) }
@@ -524,6 +535,18 @@ class PlaybackActivity : Activity() {
         root.addView(inset, FrameLayout.LayoutParams(dp(280),dp(158),Gravity.TOP or Gravity.END).apply {
             setMargins(0,dp(24),dp(32),0)
         })
+        advisory=TextView(this).apply {
+            alpha=0f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0xe6111220.toInt())
+            textSize=17f
+            maxWidth=resources.displayMetrics.widthPixels*3/5
+            setPadding(dp(14),dp(9),dp(14),dp(9))
+            typeface=android.graphics.Typeface.DEFAULT_BOLD
+        }
+        root.addView(advisory,FrameLayout.LayoutParams(-2,-2,Gravity.TOP or Gravity.START).apply {
+            setMargins(dp(40),dp(32),0,0)
+        })
         dimmer=View(this).apply {
             setBackgroundColor(0xff09041b.toInt())
             alpha=if (bedtime) .32f else 0f
@@ -536,6 +559,7 @@ class PlaybackActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (!::item.isInitialized) return
+        if (!family.allowed(item) || family.blocked().isNotEmpty()) return finish()
         if (ending || (bedtime && sleepAt>0 && now()>=sleepAt)) return finish()
         val slow = settings.getBoolean("slow", false)
         val load = DefaultLoadControl.Builder()
@@ -591,6 +615,7 @@ class PlaybackActivity : Activity() {
             }
 
             override fun onRenderedFirstFrame() {
+                announce()
                 if (firstFrame == 0L) {
                     firstFrame = now() - started
                     if (initialFrame == 0L) initialFrame = firstFrame
@@ -729,6 +754,7 @@ class PlaybackActivity : Activity() {
             player = null
             p.release()
         }
+        if (family.managed && !isFinishing && !isChangingConfigurations) finishAffinity()
         super.onStop()
     }
 
@@ -741,6 +767,16 @@ class PlaybackActivity : Activity() {
         override fun run() {
             val p = player ?: return
             if (ending) return
+            if (family.child) {
+                recordTime(p.isPlaying)
+                val blocked=family.blocked()
+                if(blocked.isNotEmpty()) {
+                    p.pause()
+                    android.widget.Toast.makeText(this@PlaybackActivity,blocked,android.widget.Toast.LENGTH_LONG).show()
+                    finish()
+                    return
+                }
+            }
             if (bedtime) {
                 val remaining = if (!live && p.duration>0) p.duration-p.currentPosition else null
                 p.volume=NightCinema.gain(now(),sleepAt,remaining,p.playbackParameters.speed)
@@ -899,14 +935,14 @@ class PlaybackActivity : Activity() {
         skipAction(p)?.let { actions[it.first] = it.second }
         if (nextTitle() != null) {
             actions["Next episode"] = { advance(p) }
-            if (!bedtime) actions[if (playNext) "Turn off autoplay" else "Turn on autoplay"] = {
+            if (!bedtime && !family.child) actions[if (playNext) "Turn off autoplay" else "Turn on autoplay"] = {
                 playNext = !playNext
                 settings.edit().putBoolean("playNext", playNext).apply()
                 updateQueue(p)
             }
         }
         if (!live) {
-            if (variants && !dataSaver) actions["Quality   ·   " + (if (autoQuality) "Auto · " else "") + "${quality}p"] = {
+            if (!family.child && variants && !dataSaver) actions["Quality   ·   " + (if (autoQuality) "Auto · " else "") + "${quality}p"] = {
                 val levels = listOf(480, 480, 1080, 240)
                 menu("Video quality", listOf("Auto   Adapt to slow connections", "480p   Balanced", "1080p   HD", "240p   Data saver"),if(autoQuality) 0 else levels.lastIndexOf(quality)) {
                     autoQuality = it == 0
@@ -922,7 +958,8 @@ class PlaybackActivity : Activity() {
             }
             actions["Start over"] = { p.seekTo(0) }
         } else actions["Jump to live"] = { p.seekToDefaultPosition() }
-        extraOptions(p,actions)
+        if (!family.child) extraOptions(p,actions)
+
         for (type in listOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT, C.TRACK_TYPE_VIDEO)) {
             if (type == C.TRACK_TYPE_VIDEO && (!adaptive || dataSaver)) continue
             val choices = p.currentTracks.groups.filter { it.type == type }.flatMap { group ->

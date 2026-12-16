@@ -45,7 +45,7 @@ function showViewers() {
     make(add,'span','Add profile')
     choices.push(add)
   }
-  modal.rows = [choices,[...(!tv.child?[button(box,'Edit current profile',() => editViewer(viewer))]:[]),button(box,'Close',closeSheet)]]
+  modal.rows = [choices,[...(!tv.child?[button(box,'Edit current profile',() => editViewer(viewer))]:[]),button(box,'Family settings',()=>{closeSheet();familySettings()}),button(box,'Close',closeSheet)]]
   nodeFocus(choices[viewer])
 }
 function editViewer(slot) {
@@ -100,7 +100,9 @@ document.addEventListener('keydown', event => {
 })
 window.updateProgress = (data,lastPlayed,slot=0,totals={},status=tv,storageOnly=false) => {
   const changed=JSON.stringify(status.offline)!==JSON.stringify(tv.offline) || status.recent && JSON.stringify(status.recent)!==JSON.stringify(tv.recent)
-  const switched = viewer !== slot || tv.child!==status.child
+  const initial = !tv.allowed
+  const switched = viewer !== slot || tv.child!==status.child || tv.blocked!==status.blocked ||
+    JSON.stringify(tv.allowed)!==JSON.stringify(status.allowed)
   if (slot<0 || slot>=5) return
   while (viewers.length<=slot) viewers.push({name:'Profile '+(viewers.length+1),avatar:viewers.length})
   tv = status
@@ -109,6 +111,12 @@ window.updateProgress = (data,lastPlayed,slot=0,totals={},status=tv,storageOnly=
   watched = totals
   progress = data
   if (switched) {
+    if(!initial) cancelSpotlight()
+    wake()
+    stopPreview()
+    images.clear()
+    $('#art').replaceChildren()
+    $('#sheet').replaceChildren()
     saved.clear()
     JSON.parse(localStorage.getItem(listKey()) || '[]').forEach(id => saved.add(id))
     draft = query = ''
@@ -116,7 +124,7 @@ window.updateProgress = (data,lastPlayed,slot=0,totals={},status=tv,storageOnly=
     $('#hits').replaceChildren()
     badge()
     if (modal) closeSheet()
-    if (catalog.length) browse('Home',lastPlayed)
+    if (allTitles.length) { browse('Home',lastPlayed); if(!tv.child) startSpotlight() }
   } else if (storageOnly) {
     if (!changed || modal || !catalog.length) return
     const focus = document.activeElement

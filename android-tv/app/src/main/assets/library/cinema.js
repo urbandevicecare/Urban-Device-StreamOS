@@ -36,11 +36,15 @@ function details(item, duration) {
   const returnTo = document.activeElement
   const box = $('#sheet')
   box.replaceChildren()
-  box.classList.add('detail')
+  box.className='detail'
   picture(make(box,'div','','backdrop'),item)
-  make(box,'small',[item.category, duration, resume(item) && minutes(item)+' min left'].filter(Boolean).join('   •   '))
+  make(box,'small',[advisory(item),item.year,item.category, duration, resume(item) && minutes(item)+' min left'].filter(Boolean).join('   •   '))
   make(box,'h2',item.title)
   make(box,'p',item.summary)
+  if (item.formats?.length) {
+    const badges=make(box,'div','','formats')
+    for(const value of item.formats.slice(0,5)) make(badges,'span',value)
+  }
   const controls = make(box,'div','','controls')
   const action = (name, icon, fn) => {
     const node = button(controls,name,() => { closeSheet(); fn() })
@@ -54,6 +58,7 @@ function details(item, duration) {
     () => $('#actions').children[1].click())
   if (item.seriesId) action(reminders()[item.seriesId] ? 'Unfollow' : 'Notify me',
     reminders()[item.seriesId] ? 'saved' : 'add', () => followSeries(item))
+  button(controls,'Film info',()=>{closeSheet();credits(item,duration)})
   if (!tv.child) button(controls,'More',()=>{ closeSheet();quick(item) })
   button(controls,'Close',closeSheet)
   make(box,'div',item.credit,'credit')
@@ -64,10 +69,10 @@ function details(item, duration) {
     lines.get(node.offsetTop).push(node)
   }
   const grid = [...lines.values()]
-  const others = catalog.filter(entry => entry !== item && !entry.live).slice(0,4)
+  const others = similar(item,catalog)
   if (others.length) {
     const shelf = make(box,'div','','discover')
-    make(shelf,'h2','Explore more')
+    make(shelf,'h2','More like this')
     const cards = make(shelf,'div','','cards')
     grid.push(others.map(entry => {
       const card = button(cards,'',() => {

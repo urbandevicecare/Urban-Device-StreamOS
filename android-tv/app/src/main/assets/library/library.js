@@ -75,14 +75,14 @@ function stopPreview() {
 }
 function preview(item, expanded) {
   stopPreview()
-  if (active !== item || modal || document.hidden || !item.preview) return
+  if (tv.child || !catalog.includes(item) || active !== item || modal || document.hidden || !item.preview) return
   const node = document.createElement('video')
   clip = node
   node.muted = true
   node.playsInline = true
   node.tabIndex = -1
   if (expanded) {
-    $('#caption').textContent = item.title + '    •    Preview     |     OK  Play title     •     Back  Close'
+    $('#caption').textContent = item.title + '    •    '+advisory(item)+'    •    Preview     |     OK  Play title     •     Back  Close'
     $('#meter').style.transform = 'scaleX(0)'
     $('#trailer').hidden = false
     $('#trailer').prepend(node)
@@ -144,10 +144,21 @@ function feature(item) {
   if (watched) $('#watchProgress span').style.width = 100 * watched.position / watched.duration + '%'
   backdrop(item)
   $('#actions').replaceChildren()
+  $('#meta .rating')?.remove()
+  if(item) make($('#meta'),'b',rating(item).label,'rating').dataset.tier=rating(item).tier
   $('#category').textContent = item ? item.category : section
   $('h1').textContent = item ? item.title : section === 'Search' ? 'No matches' : 'Nothing saved'
   $('#summary').textContent = item ? item.summary : section === 'Search'
     ? 'Try another title or search by category.' : 'Choose + My List on a title to save it here on this TV.'
+  if (!item && tv.child && section==='Home') {
+    $('#category').textContent='STREAMOS KIDS'
+    $('h1').textContent=tv.blocked || 'Hello, '+viewers[viewer].name+'!'
+    $('#summary').textContent=tv.blocked ? 'Take a break. Your stories will be here later.' : 'Pick a challenge below. Videos will appear here when they have a verified rating that fits your profile.'
+    if(!tv.blocked) button($('#actions'),'Let’s play',()=>lesson(topics[0]))
+    button($('#actions'),'Switch profile',showViewers)
+    button($('#actions'),'Parents',familySettings)
+    return
+  }
   if (!item) {
     button($('#actions'), section === 'Search' ? 'Search again' : 'Browse titles',
       () => section === 'Search' ? search() : browse('Home'))
@@ -175,7 +186,9 @@ function decorateCard(card, item) {
   card.dataset.id = item.id
   picture(card, item)
   make(card, 'label', item.title)
-  make(card, 'small', item.live ? '● LIVE' : available(item) ? '↓ Offline' : resume(item) ? minutes(item) + ' min left' : item.section)
+  make(card,'b',rating(item).label,'rating').dataset.tier=rating(item).tier
+  const status=make(card, 'small', item.live ? '● LIVE' : available(item) ? '↓ Offline' : resume(item) ? minutes(item) + ' min left' : item.section)
+  if(status.textContent===item.section) status.className='genre'
   if (saved.has(item.id)) withIcon(make(card, 'em'), 'saved')
   if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
 }
@@ -207,8 +220,8 @@ function browse(name, preferred, actionIndex = 0) {
         make(card,'strong',String(index+1),'rank')
       }
       card.onfocus = () => {
-        shelves.style.transform = 'translateY(-' + (rowIndex - 2) * 31 + 'vh)'
-        cards.style.transform = 'translateX(-' + Math.max(0,index-3) * 23 + 'vw)'
+        shelves.style.transform = 'translateY(-' + (rowIndex - 2) * (tv.child?34:31) + 'vh)'
+        cards.style.transform = 'translateX(-' + Math.max(0,index-(tv.child?2:3)) * (tv.child?30:23) + 'vw)'
         feature(item)
         rows[1] = [...$('#actions').children]
       }
@@ -218,6 +231,7 @@ function browse(name, preferred, actionIndex = 0) {
   }
   if (name !== 'Home') shelf(name === 'Search' ? 'Results for “' + query + '”' : name, items)
   if (name==='Home') showHome(items,shelf,ongoing)
+  if (name==='Home' && tv.child && !tv.blocked) learningRow(shelves)
   if (name==='Live TV') native('guide')
   if (name==='Live TV') shelf('Favourite channels',items.filter(i=>saved.has(i.id)))
   const alerts = name === 'Home' ? newEpisodes() : []
@@ -256,7 +270,7 @@ function sheet(title, text, choices) {
   nodeFocus(controls[0])
 }
 $('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
-$('#settings').onclick = tvSettings
+$('#settings').onclick = () => tv.child ? familySettings() : native('settings')
 window.__streamos_dpad = dir => {
   if (wake()) return true
   cancelSpotlight()
@@ -307,7 +321,6 @@ function loadLibrary() {
   fetch('catalog.json').then(res => res.json()).then(data => {
     allTitles = data
     refreshLibrary()
-    browse('Home')
-    startSpotlight()
+    if(tv.allowed) { browse('Home'); startSpotlight() }
   }).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })
 }

@@ -25,8 +25,15 @@
       "lighthearted"
     ],
     "postCreditsMs": 619000,
-    "family": true,
-    "download": true
+    "download": true,
+    "year": 2008,
+    "directors": [
+      "Sacha Goedegebure"
+    ],
+    "warnings": [
+      "Bullying",
+      "Cartoon violence"
+    ]
   },
   {
     "id": "llamigos",
@@ -57,8 +64,11 @@
       "relaxing",
       "playful"
     ],
-    "family": true,
-    "download": true
+    "download": true,
+    "year": 2016,
+    "directors": [
+      "Pablo Vazquez"
+    ]
   },
   {
     "id": "morevna",
@@ -89,7 +99,15 @@
       "dramatic"
     ],
     "postCreditsMs": 575000,
-    "download": true
+    "download": true,
+    "year": 2017,
+    "cast": [
+      "Duffy Weber",
+      "Marielena Alcaraz"
+    ],
+    "languages": [
+      "English"
+    ]
   },
   {
     "id": "dw",

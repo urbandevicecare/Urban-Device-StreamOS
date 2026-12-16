@@ -187,7 +187,13 @@ class MainActivity : Activity() {
         setupOfflineOverlay()
         configureWebView()
 
-        if (savedInstanceState == null) {
+        if (family.managed) {
+            webView.visibility=View.INVISIBLE
+            family.startup {
+                webView.visibility=View.VISIBLE
+                switchToAnimeHub(forceReload=true)
+            }
+        } else if (savedInstanceState == null) {
             switchToAnimeHub(forceReload = true)
         } else {
             webView.restoreState(savedInstanceState)
@@ -361,6 +367,7 @@ class MainActivity : Activity() {
     }
 
     private fun resolveStreamOsUrl(): String {
+        if (family.child) return LIBRARY_URL
         val saved = prefs.getString(KEY_STREAMOS_URL, null)?.trim()
         if (!saved.isNullOrEmpty()) {
             return saved
@@ -524,7 +531,11 @@ class MainActivity : Activity() {
             if (ms is Long) watched.put(id, ms)
         }
         val last = org.json.JSONObject.quote(prefs.getString(viewer.lastPlayed, ""))
+        val permitted=libraryTitles.filter { family.allowed(it) }
         val status=TvStorage.status(applicationContext).put("child",family.child)
+            .put("allowed",org.json.JSONArray(permitted.map { it.getString("id") }))
+            .put("blocked",family.blocked()).put("autoplay",family.autoplay)
+            .put("managed",family.managed)
             .put("updates",prefs.getBoolean("autoUpdates",false))
             .put("recent",org.json.JSONObject(getSharedPreferences(viewer.recent,MODE_PRIVATE).all))
         webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last, ${viewer.slot}, $watched, $status, $storageOnly)", null)
@@ -590,7 +601,20 @@ class MainActivity : Activity() {
                 val playback=getSharedPreferences("playback",MODE_PRIVATE)
                 val viewer=Viewer(family.slot)
                 when(action) {
-                    "family" -> family.toggle { sendLibraryProgress() }
+                    "family" -> {
+                        val labels=runCatching { org.json.JSONArray(id) }.getOrNull() ?: return@runOnUiThread
+                        if (labels.length() !in 1..5) return@runOnUiThread
+                        family.manage(List(labels.length()){ labels.optString(it).take(24) },libraryTitles) {
+                            sendLibraryProgress()
+                        }
+                    }
+                    "settings" -> if(!family.child) family.parent {
+                        if(webView.url==LIBRARY_URL) webView.evaluateJavascript("tvSettings()",null)
+                    }
+                    "limits" -> if(family.child) {
+                        val reason=org.json.JSONObject.quote(family.blocked())
+                        webView.evaluateJavascript("window.checkKidsTime($reason)",null)
+                    }
                     "forget","clear" -> {
                         if (family.child) return@runOnUiThread
                         for (key in listOf(viewer.progress,viewer.watched,viewer.recent)) {
@@ -640,7 +664,7 @@ class MainActivity : Activity() {
                                     .remove("lastFrame").remove("lastStalls").apply()
                             }.setNegativeButton("Close",null).show()
                     }
-                    "warm" -> if (!launchingPlayer) TvStorage.warm(applicationContext,item?.takeIf { !family.child || it.optBoolean("family") })
+                    "warm" -> if (!launchingPlayer) TvStorage.warm(applicationContext,item?.takeIf { family.allowed(it) && family.blocked().isEmpty() })
                     "updates" -> if(!family.child) {
                         playback.edit().putBoolean("autoUpdates",!playback.getBoolean("autoUpdates",false)).apply()
                         sendLibraryProgress()
@@ -669,7 +693,7 @@ class MainActivity : Activity() {
                     getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("viewer", slot).apply()
                     sendLibraryProgress()
                 }
-                if (family.child && slot!=family.slot) family.verify(switch) else switch()
+                if (slot!=family.slot) family.enter(slot,done=switch) else switch()
             }
         }
 
@@ -677,7 +701,13 @@ class MainActivity : Activity() {
         fun playLibraryItem(id: String, restart: Boolean, rewind:Boolean) {
             runOnUiThread {
                 if (webView.url != LIBRARY_URL || launchingPlayer || isFinishing) return@runOnUiThread
-                if (family.child && libraryTitles.none { it.getString("id")==id && it.optBoolean("family") }) return@runOnUiThread
+                if (libraryTitles.none { it.getString("id")==id && family.allowed(it) }) return@runOnUiThread
+                val blocked=family.blocked()
+                if(blocked.isNotEmpty()) {
+                    Toast.makeText(this@MainActivity,blocked,Toast.LENGTH_LONG).show()
+                    sendLibraryProgress()
+                    return@runOnUiThread
+                }
                 TvStorage.warm(applicationContext,null)
                 launchingPlayer = true
                 startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
@@ -1255,6 +1285,12 @@ class MainActivity : Activity() {
             return true
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Returning from another app requires a new profile selection.
+        if (family.managed && !launchingPlayer && !isChangingConfigurations) finish()
     }
 
     override fun onResume() {
