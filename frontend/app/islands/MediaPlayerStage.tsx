@@ -1409,6 +1409,35 @@ export default function MediaPlayerStage({
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
               return (
                 <div class="yt-controls-right">
+                  {showFullscreenIcon && onToggleFullscreen && (
+                    <button
+                      type="button"
+                      class="yt-tv-icon-btn yt-fullscreen-btn"
+                      aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                      title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                      onClick={() => {
+                        setSettingsOpen(false)
+                        bumpTvHud(true)
+                        onToggleFullscreen()
+                      }}
+                    >
+                      {isFullscreen ? (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                          <polyline points="20 10 14 10 14 4" />
+                          <line x1="21" y1="3" x2="14" y2="10" />
+                          <polyline points="4 14 10 14 10 20" />
+                          <line x1="3" y1="21" x2="10" y2="14" />
+                        </svg>
+                      ) : (
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                          <polyline points="14 3 21 3 21 10" />
+                          <line x1="14" y1="10" x2="21" y2="3" />
+                          <polyline points="10 21 3 21 3 14" />
+                          <line x1="10" y1="14" x2="3" y2="21" />
+                        </svg>
+                      )}
+                    </button>
+                  )}
                   {hasSettingsOptions && (
                     <div
                       ref={settingsDropupRef}
@@ -1647,35 +1676,6 @@ export default function MediaPlayerStage({
                         </svg>
                       </button>
                     </div>
-                  )}
-                  {showFullscreenIcon && onToggleFullscreen && (
-                    <button
-                      type="button"
-                      class="yt-tv-icon-btn yt-fullscreen-btn"
-                      aria-label={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                      title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                      onClick={() => {
-                        setSettingsOpen(false)
-                        bumpTvHud(true)
-                        onToggleFullscreen()
-                      }}
-                    >
-                      {isFullscreen ? (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
-                          <polyline points="20 10 14 10 14 4" />
-                          <line x1="21" y1="3" x2="14" y2="10" />
-                          <polyline points="4 14 10 14 10 20" />
-                          <line x1="3" y1="21" x2="10" y2="14" />
-                        </svg>
-                      ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
-                          <polyline points="14 3 21 3 21 10" />
-                          <line x1="14" y1="10" x2="21" y2="3" />
-                          <polyline points="10 21 3 21 3 14" />
-                          <line x1="10" y1="14" x2="3" y2="21" />
-                        </svg>
-                      )}
-                    </button>
                   )}
                 </div>
               )
