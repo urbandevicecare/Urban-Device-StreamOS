@@ -47,7 +47,7 @@ function updateSearch(value) {
     }
     return card
   })
-  if (!count) make(hits, 'p', 'Try a shorter title, a category like Anime, or search YouTube.')
+  if (!count) make(hits, 'p', tv.child?'Try another title.':'Try a shorter title, a category like Anime, or search YouTube.')
   searchHint()
 }
 function searchHint() {

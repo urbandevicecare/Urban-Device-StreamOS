@@ -382,6 +382,7 @@ class MainActivity : Activity() {
     }
 
     private fun showStreamOsUrlDialog() {
+        if (family.child) return
         val input = EditText(this).apply {
             setText(prefs.getString(KEY_STREAMOS_URL, ""))
             setTextColor(Color.WHITE)
@@ -427,7 +428,8 @@ class MainActivity : Activity() {
         if (isCheckingUpdate || isFinishing || isDestroyed) return
         isCheckingUpdate = true
         val currentVersion = currentAppVersionName()
-        appUpdateManager.checkForUpdate(currentVersion) { release, err ->
+        val origin=getSharedPreferences("playback",MODE_PRIVATE).getString("companion","").orEmpty()
+        appUpdateManager.checkForUpdate(currentVersion,packageName.endsWith(".standalone"),origin) { release, err ->
             isCheckingUpdate = false
             if (isFinishing || isDestroyed) return@checkForUpdate
             if (err != null) {
@@ -508,7 +510,9 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun sendLibraryProgress() {
+    private val family by lazy { Family(this) }
+    private val libraryTitles by lazy { TvStorage.catalog(applicationContext) }
+    private fun sendLibraryProgress(storageOnly:Boolean=false) {
         val prefs = getSharedPreferences("playback", MODE_PRIVATE)
         val viewer = Viewer(prefs.getInt("viewer", 0))
         val data = org.json.JSONObject()
@@ -520,10 +524,14 @@ class MainActivity : Activity() {
             if (ms is Long) watched.put(id, ms)
         }
         val last = org.json.JSONObject.quote(prefs.getString(viewer.lastPlayed, ""))
-        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last, ${viewer.slot}, $watched)", null)
+        val status=TvStorage.status(applicationContext).put("child",family.child)
+            .put("updates",prefs.getBoolean("autoUpdates",false))
+            .put("recent",org.json.JSONObject(getSharedPreferences(viewer.recent,MODE_PRIVATE).all))
+        webView.evaluateJavascript("window.updateProgress && window.updateProgress($data, $last, ${viewer.slot}, $watched, $status, $storageOnly)", null)
     }
 
     private fun openYoutubeStore() {
+        if (family.child) return
         val store = Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=com.google.android.youtube.tv"))
             .setPackage("com.android.vending")
         runCatching { startActivity(store) }.onFailure {
@@ -532,6 +540,7 @@ class MainActivity : Activity() {
     }
 
     private fun switchToYouTube() {
+        if (family.child) return
         keyHandler.cancelPending()
         val youtube = "com.google.android.youtube.tv"
         val launch = packageManager.getLeanbackLaunchIntentForPackage(youtube)
@@ -574,11 +583,93 @@ class MainActivity : Activity() {
 
     inner class AndroidHubInterface {
         @JavascriptInterface
+        fun libraryAction(action:String,id:String) {
+            runOnUiThread {
+                if (webView.url != LIBRARY_URL || launchingPlayer || isFinishing) return@runOnUiThread
+                val item=libraryTitles.firstOrNull { it.getString("id")==id }
+                val playback=getSharedPreferences("playback",MODE_PRIVATE)
+                val viewer=Viewer(family.slot)
+                when(action) {
+                    "family" -> family.toggle { sendLibraryProgress() }
+                    "forget","clear" -> {
+                        if (family.child) return@runOnUiThread
+                        for (key in listOf(viewer.progress,viewer.watched,viewer.recent)) {
+                            val edit=getSharedPreferences(key,MODE_PRIVATE).edit()
+                            if(action=="clear") edit.clear() else edit.remove(id)
+                            edit.apply()
+                        }
+                        if(action=="clear" || playback.getString(viewer.lastPlayed,null)==id)
+                            playback.edit().remove(viewer.lastPlayed).apply()
+                        sendLibraryProgress()
+                    }
+                    "companion" -> if(!family.child) {
+                        val input=android.widget.EditText(this@MainActivity).apply {
+                            hint="https://your-server.example"
+                            setSingleLine()
+                            setText(playback.getString("companion",""))
+                        }
+                        AlertDialog.Builder(this@MainActivity).setTitle("Companion server").setView(input)
+                            .setMessage("Optional. Use your trusted HTTPS origin for phone control, guide and releases. Clear to disconnect.")
+                            .setPositiveButton("Save") { _,_ ->
+                                val value=input.text.toString().trim().trimEnd('/')
+                                val uri=runCatching { java.net.URI(value) }.getOrNull()
+                                if(value.isEmpty() || (uri?.scheme=="https" && uri.host!=null && uri.userInfo==null &&
+                                    uri.path.isNullOrEmpty() && uri.query==null && uri.fragment==null)) {
+                                    playback.edit().putString("companion",value).remove("checked").apply()
+                                    webView.evaluateJavascript("window.receiveGuide && window.receiveGuide([])",null)
+                                } else Toast.makeText(this@MainActivity,"Enter a valid HTTPS origin",Toast.LENGTH_SHORT).show()
+                            }.setNegativeButton("Cancel",null).show()
+                    }
+                    "guide" -> if(!family.child) {
+                        val origin=playback.getString("companion","").orEmpty()
+                        if (origin.isNotEmpty()) TvStorage.guide(origin) { data ->
+                            runOnUiThread {
+                                if (!isDestroyed && webView.url==LIBRARY_URL && !family.child)
+                                    webView.evaluateJavascript("window.receiveGuide && window.receiveGuide($data)",null)
+                            }
+                        }
+                    }
+                    "diagnostics" -> if (!family.child) {
+                        val enabled=playback.getBoolean("diagnostics",false)
+                        val message=if(enabled) "Local only · Last crash · "+playback.getString("lastFault","None")+
+                            "\nFirst frame · "+playback.getLong("lastFrame",0)+" ms · Stalls · "+playback.getInt("lastStalls",0)
+                            else "Optional. Save the last exception type, time to first frame and stall count on this TV. No uploads."
+                        AlertDialog.Builder(this@MainActivity).setTitle("Local diagnostics").setMessage(message)
+                            .setPositiveButton(if(enabled) "Disable & erase" else "Enable"){ _,_ ->
+                                playback.edit().putBoolean("diagnostics",!enabled).remove("lastFault")
+                                    .remove("lastFrame").remove("lastStalls").apply()
+                            }.setNegativeButton("Close",null).show()
+                    }
+                    "warm" -> if (!launchingPlayer) TvStorage.warm(applicationContext,item?.takeIf { !family.child || it.optBoolean("family") })
+                    "updates" -> if(!family.child) {
+                        playback.edit().putBoolean("autoUpdates",!playback.getBoolean("autoUpdates",false)).apply()
+                        sendLibraryProgress()
+                    }
+                    "download","speed","remove" -> {
+                        if (item==null || family.child) return@runOnUiThread
+                        TvStorage.transfer(applicationContext,item,action) { result ->
+                            runOnUiThread {
+                                if (!isDestroyed && webView.url==LIBRARY_URL) {
+                                    Toast.makeText(this@MainActivity,result,Toast.LENGTH_LONG).show()
+                                    sendLibraryProgress(true)
+                                }
+                            }
+                        }
+                        sendLibraryProgress(true)
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun chooseViewer(slot: Int) {
             runOnUiThread {
                 if (webView.url != LIBRARY_URL || launchingPlayer || slot !in 0..4) return@runOnUiThread
-                getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("viewer", slot).apply()
-                sendLibraryProgress()
+                val switch = {
+                    getSharedPreferences("playback", MODE_PRIVATE).edit().putInt("viewer", slot).apply()
+                    sendLibraryProgress()
+                }
+                if (family.child && slot!=family.slot) family.verify(switch) else switch()
             }
         }
 
@@ -586,6 +677,8 @@ class MainActivity : Activity() {
         fun playLibraryItem(id: String, restart: Boolean) {
             runOnUiThread {
                 if (webView.url != LIBRARY_URL || launchingPlayer || isFinishing) return@runOnUiThread
+                if (family.child && libraryTitles.none { it.getString("id")==id && it.optBoolean("family") }) return@runOnUiThread
+                TvStorage.warm(applicationContext,null)
                 launchingPlayer = true
                 startActivity(Intent(this@MainActivity, PlaybackActivity::class.java)
                     .putExtra("id", id).putExtra("restart", restart))
@@ -603,6 +696,7 @@ class MainActivity : Activity() {
         fun searchYoutube(query: String) {
             runOnUiThread {
                 if (webView.url != LIBRARY_URL) return@runOnUiThread
+                if (family.child) return@runOnUiThread
                 if (query.isBlank()) {
                     switchToYouTube()
                     return@runOnUiThread
@@ -1003,7 +1097,15 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (url == LIBRARY_URL) sendLibraryProgress()
+                if (url == LIBRARY_URL) {
+                    sendLibraryProgress()
+                    val playback=getSharedPreferences("playback",MODE_PRIVATE)
+                    if (!family.child && playback.getBoolean("autoUpdates",false) &&
+                        System.currentTimeMillis()-playback.getLong("checked",0)>86400000L) {
+                        playback.edit().putLong("checked",System.currentTimeMillis()).apply()
+                        checkAppUpdates(false)
+                    }
+                }
                 updateScrollLock(url)
                 if (!hasDocumentStartScript && url != null && (url.contains("youtube.com") || url.contains("youtube-nocookie.com"))) {
                     view?.let { adBlockEngine.inject(it, hwCapsJson) }
@@ -1176,6 +1278,7 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        TvStorage.warm(applicationContext,null)
         keyHandler.cancelPending()
         android.webkit.CookieManager.getInstance().flush()
         if (backgroundPlayEnabled && !isFinishing && !isExitingApp && !isAnimeHubUrl(webView.url)) {

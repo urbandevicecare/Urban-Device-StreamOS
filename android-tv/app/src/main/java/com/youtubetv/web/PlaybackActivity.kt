@@ -17,12 +17,7 @@ import android.widget.TextView
 import androidx.media3.common.*
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.cache.CacheDataSource
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.SimpleCache
-import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
-import java.io.File
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -33,10 +28,54 @@ import org.json.JSONObject
 
 @androidx.media3.common.util.UnstableApi
 class PlaybackActivity : Activity() {
-    private companion object {
-        private var cache: SimpleCache? = null
+    private val family by lazy { Family(this) }
+    private val audio by lazy { TvAudio(this).apply {
+        offset=settings.getInt("audioOffset",0)
+        night=settings.getBoolean("night",false)
+    } }
+    private var reconnects=0
+    private var retryAt=0L
+    private var noted=""
+    private var downloaded=false
+    private var second:ExoPlayer?=null
+    private lateinit var inset:PlayerView
+    private val channels get()=titles.filter { it.optBoolean("live") }
+    private fun changeChannel(p:ExoPlayer,direction:Int) {
+        val list=channels
+        val i=TvPolicy.channel(list.indexOf(item),direction,list.size) ?: return
+        val next=list[i]
+        if (second!=null) closeInset()
+        p.setMediaItem(media(next))
+        p.prepare()
+        p.play()
+        overlayUntil=now()+3000
     }
-
+    private fun closeInset() {
+        inset.player=null
+        second?.release()
+        second=null
+        inset.visibility=View.GONE
+    }
+    private fun openInset(other:JSONObject) {
+        closeInset()
+        val p=ExoPlayer.Builder(this).build()
+        second=p
+        inset.player=p
+        inset.visibility=View.VISIBLE
+        p.trackSelectionParameters=p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO,true).setMaxVideoSize(854,480).build()
+        p.addListener(object:Player.Listener {
+            override fun onPlayerError(error:PlaybackException) {
+                handler.post { if(second===p) {
+                    closeInset()
+                    android.widget.Toast.makeText(this@PlaybackActivity,"Second stream unavailable",android.widget.Toast.LENGTH_SHORT).show()
+                } }
+            }
+        })
+        p.setMediaItem(media(other))
+        p.prepare()
+        p.play()
+    }
     private val bandwidth by lazy { DefaultBandwidthMeter.Builder(this).setInitialBitrateEstimate(1400000L).build() }
     private var stableSince = 0L
     private var dataSaver = false
@@ -47,7 +86,25 @@ class PlaybackActivity : Activity() {
     private lateinit var thumb: android.widget.ImageView
     private var thumbUntil = 0L
     private var speed = 1f
-    private val sync by lazy { CompanionLink(this, settings) { target -> player?.let { preciseSeek(it,target) } } }
+    private val sync by lazy { CompanionLink(this, settings,::chooseFilm) { target -> player?.let { preciseSeek(it,target) } } }
+
+    private fun chooseFilm(key:String):Boolean {
+        val p=player ?: return false
+        val next=titles.firstOrNull { it.getString("id")==key && !it.optBoolean("live") } ?: return false
+        if (family.child || live) return false
+        if (key!=id) {
+            save(p)
+            recordTime(false)
+            item=next
+            noted=""
+            settings.edit().putString(viewer.lastPlayed,key).apply()
+            position=PlaybackPolicy.smartResume(JSONObject(history.getString(id,"{}")!!).optLong("position"))
+            thumbUntil=0
+            autoPlay=true
+            open(p)
+        } else p.play()
+        return true
+    }
 
     private fun preciseSeek(p: ExoPlayer, target: Long) {
         handler.removeCallbacks(seek)
@@ -121,7 +178,7 @@ class PlaybackActivity : Activity() {
     private fun adapt(p: ExoPlayer) {
         if (!p.isPlaying || seeking) { stableSince = 0L; return }
         if (stableSince == 0L) stableSince = now()
-        if (dataSaver || now() < switchAt || now()-stableSince < 45000) return
+        if (dataSaver || downloaded || now() < switchAt || now()-stableSince < 45000) return
         val buffer = p.totalBufferedDuration
         val rate = bandwidth.bitrateEstimate
         if (variants && autoQuality && quality < 480 && p.duration-p.currentPosition > 60000 &&
@@ -176,6 +233,28 @@ class PlaybackActivity : Activity() {
             details = false
             overlayUntil = now()+1200
         }
+        actions["Sound   ·   ${audio.offset} ms"+if(audio.night) "   ·   Night" else ""] = {
+            val offsets=listOf(-500,-250,-150,-100,-50,0,50,100,150,250,500)
+            menu("Sound",listOf(if(audio.night) "Turn off Night mode" else "Night mode   ·   PCM audio","Audio sync   ·   ${audio.offset} ms")) {
+                if(it==0) {
+                    audio.night=!audio.night
+                    settings.edit().putBoolean("night",audio.night).apply()
+                } else menu("Audio delay",offsets.map { "$it ms" }) { i ->
+                    audio.offset=offsets[i]
+                    settings.edit().putInt("audioOffset",audio.offset).apply()
+                }
+            }
+        }
+        if (packageManager.hasSystemFeature("android.software.picture_in_picture") && second==null)
+            actions["Picture in picture"] = { runCatching { enterPictureInPictureMode() }; Unit }
+        if (live && channels.size>1 && !dataSaver && !getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) {
+            actions[if(second==null) "Multi-view" else "Close second channel"] = {
+                if (second!=null) closeInset() else {
+                    val others=channels.filter { it!=item }
+                    menu("Second channel",others.map { it.getString("title") }) { openInset(others[it]) }
+                }
+            }
+        }
         actions["Subtitle style"] = { captions() }
         val left = if (sleepAt > 0) "${(sleepAt-now()+59999)/60000} min left" else "Off"
         actions["Sleep timer   ·   $left"] = {
@@ -184,7 +263,7 @@ class PlaybackActivity : Activity() {
                 sleepAt = if (it==0) 0L else now()+minutes[it]*60000L
             }
         }
-        if (!live) actions["Phone remote & Watch Together"] = {
+        if (!live && !family.child) actions["Phone remote & Watch Together"] = {
             sync.options(p, id, live)
         }
     }
@@ -205,7 +284,7 @@ class PlaybackActivity : Activity() {
     private var switchAt = 0L
     private var slowStalls = 0
     private var savingData = false
-    private val variants get() = item.getString("stream").endsWith(".480p.vp9.webm")
+    private val variants get() = !downloaded && item.getString("stream").endsWith(".480p.vp9.webm")
     private val adaptive get() = live || item.getString("stream").substringBefore('?').endsWith(".m3u8")
 
     private fun episode(title: JSONObject) = PlaybackPolicy.Episode(
@@ -220,7 +299,8 @@ class PlaybackActivity : Activity() {
 
     private fun media(title: JSONObject): MediaItem = MediaItem.Builder()
         .setMediaId(title.getString("id"))
-        .setUri(PlaybackPolicy.resolution(title.getString("stream"), quality)).build()
+        .setUri(TvStorage.local(this,title.getString("id"))?.let { android.net.Uri.fromFile(it) }
+            ?: android.net.Uri.parse(PlaybackPolicy.resolution(title.getString("stream"),quality))).build()
 
     private fun updateQueue(p: ExoPlayer) {
         val next = nextTitle()
@@ -274,7 +354,7 @@ class PlaybackActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val catalog = JSONArray(assets.open("library/catalog.json").bufferedReader().use { it.readText() })
-        titles = (0 until catalog.length()).map { catalog.getJSONObject(it) }
+        titles = (0 until catalog.length()).map { catalog.getJSONObject(it) }.filter { !family.child || it.optBoolean("family") }
         val selected = state?.getString("episode") ?: intent.getStringExtra("id")
         item = titles.firstOrNull { it.getString("id") == selected } ?: return finish()
         settings.edit().putString(viewer.lastPlayed, id).apply()
@@ -288,6 +368,7 @@ class PlaybackActivity : Activity() {
         sleepAt = state?.getLong("sleepAt") ?: 0L
         speed = state?.getFloat("speed") ?: 1f
         dataSaver = settings.getBoolean("saver",false)
+        downloaded=TvStorage.local(this,id)!=null
         if (dataSaver && variants) { quality = 240; autoQuality = false }
         position = state?.getLong("position") ?: PlaybackPolicy.smartResume(position)
         val root = FrameLayout(this)
@@ -312,18 +393,25 @@ class PlaybackActivity : Activity() {
         }
         root.addView(shade, FrameLayout.LayoutParams(-1, dp(160), Gravity.BOTTOM))
         hud = TextView(this).apply {
-            textSize = 17f
+            textSize = 16f
+            background=GradientDrawable().apply {
+                cornerRadius=dp(16).toFloat()
+                setColor(0xd913151e.toInt())
+                setStroke(dp(1),0x34ffffff)
+            }
             setTextColor(Color.WHITE)
-            setPadding(dp(44), 0, dp(44), dp(31))
+            setPadding(dp(22), dp(12), dp(22), dp(23))
             setLineSpacing(dp(6).toFloat(), 1f)
         }
-        root.addView(hud, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(hud, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            setMargins(dp(32),0,dp(32),dp(22))
+        })
         bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progressTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 45, 75))
         }
         root.addView(bar, FrameLayout.LayoutParams(-1, dp(8), Gravity.BOTTOM).apply {
-            setMargins(dp(44), 0, dp(44), dp(16))
+            setMargins(dp(54),0,dp(54),dp(31))
         })
         info = TextView(this).apply {
             textSize = 14f
@@ -342,6 +430,10 @@ class PlaybackActivity : Activity() {
         root.addView(thumb,FrameLayout.LayoutParams(dp(180),dp(104),Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = dp(112)
         })
+        inset=PlayerView(this).apply { useController=false; visibility=View.GONE }
+        root.addView(inset, FrameLayout.LayoutParams(dp(280),dp(158),Gravity.TOP or Gravity.END).apply {
+            setMargins(0,dp(24),dp(32),0)
+        })
         captionStyle()
         setContentView(root)
     }
@@ -357,25 +449,19 @@ class PlaybackActivity : Activity() {
             .setBackBuffer(12000, true).build()
         val http = DefaultHttpDataSource.Factory().setConnectTimeoutMs(12000).setReadTimeoutMs(15000)
         // Never write live playlists or broadcasts to the on-demand cache.
-        val source = if (live) http else {
-            val storage = cache ?: SimpleCache(
-                File(cacheDir, "on-demand"), LeastRecentlyUsedCacheEvictor(96L * 1024 * 1024),
-                StandaloneDatabaseProvider(applicationContext)
-            ).also { cache = it }
-            CacheDataSource.Factory().setCache(storage).setUpstreamDataSourceFactory(http)
-                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
-        }
-        val p = ExoPlayer.Builder(this).setLoadControl(load)
+        val source=if(live) http else androidx.media3.datasource.DefaultDataSource.Factory(this,TvStorage.source(applicationContext,http))
+        val p = ExoPlayer.Builder(this,audio).setLoadControl(load)
             .setBandwidthMeter(bandwidth)
             .setMediaSourceFactory(DefaultMediaSourceFactory(source)).build()
         player = p
         if (adaptive) {
-            ceiling = if (dataSaver) 360 else 1080
+            val capable=android.os.Build.VERSION.SDK_INT>=24 && (windowManager.defaultDisplay.hdrCapabilities?.supportedHdrTypes?.isNotEmpty()==true)
+            ceiling = if (dataSaver) 360 else if (capable && windowManager.defaultDisplay.supportedModes.any { it.physicalHeight>=2160 }) 2160 else 1080
             automatic = true
             previousDrops = 0
             lastCheck = now()
             p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setMaxVideoSize(1920, ceiling).build()
+                .setMaxVideoSize(if (ceiling>1080) 3840 else 1920, ceiling).build()
         }
         p.setPlaybackSpeed(speed)
         video.player = p
@@ -391,6 +477,10 @@ class PlaybackActivity : Activity() {
                 // Close any open menu and discard delayed seeks belonging to the old episode.
                 recordTime(p.isPlaying)
                 item = selected
+                downloaded=TvStorage.local(this@PlaybackActivity,id)!=null
+                noted = ""
+                reconnects=0
+                retryAt=0
                 settings.edit().putString(viewer.lastPlayed, id).apply()
                 handler.removeCallbacks(seek)
                 pending = null
@@ -441,6 +531,15 @@ class PlaybackActivity : Activity() {
                 }
                 val status = generateSequence<Throwable>(error) { it.cause }
                     .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+                val delay=TvPolicy.retryDelay(reconnects)
+                if (delay!=null && !downloaded && (status==null || status in 500..599) &&
+                    (error.errorCode in 2001..2002 || status in 500..599 || error.errorCode==2000)) {
+                    position=p.currentPosition.coerceAtLeast(0L)
+                    autoPlay=p.playWhenReady
+                    retryAt=now()+delay
+                    reconnects++
+                    return
+                }
                 if (status == 429) {
                     dialog?.dismiss()
                     menu("The provider is busy. Please try again later.", listOf("Return to library")) { finish() }
@@ -468,6 +567,8 @@ class PlaybackActivity : Activity() {
     }
 
     private fun open(p: ExoPlayer) {
+        downloaded=TvStorage.local(this,id)!=null
+        retryAt=0
         handler.removeCallbacks(seek)
         pending = null
         stableSince = 0L
@@ -508,10 +609,14 @@ class PlaybackActivity : Activity() {
     }
 
     override fun onStop() {
+        if (::inset.isInitialized) closeInset()
+        retryAt=0
         sync.stop()
         handler.removeCallbacksAndMessages(null)
         dialog?.dismiss()
         player?.let { p ->
+            if(settings.getBoolean("diagnostics",false)) settings.edit()
+                .putLong("lastFrame",initialFrame).putInt("lastStalls",stalls).apply()
             if (stalls >= 2 || stallMs > 3500) settings.edit().putBoolean("slow",true).apply()
             else if (stableSince > 0 && now()-stableSince > 60000) settings.edit().putBoolean("slow",false).apply()
             recordTime(false)
@@ -532,6 +637,12 @@ class PlaybackActivity : Activity() {
     private val tick = object : Runnable {
         override fun run() {
             val p = player ?: return
+            if (retryAt>0 && now()>=retryAt) open(p)
+            if (p.isPlaying && stableSince>0 && now()-stableSince>15000) reconnects=0
+            if (p.isPlaying && firstFrame>0 && noted!=id) {
+                noted=id
+                getSharedPreferences(viewer.recent,MODE_PRIVATE).edit().putLong(id,System.currentTimeMillis()).apply()
+            }
             sync.tick(p,id)
             if (sleepAt > 0 && now() >= sleepAt) {
                 p.pause()
@@ -579,7 +690,7 @@ class PlaybackActivity : Activity() {
         val countdown = PlaybackPolicy.countdown(remaining,p.playbackParameters.speed)
         val next = if (p.hasNextMediaItem() && countdown != null && p.duration > 0) nextTitle() else null
         val skipNow = skipAction(p)
-        val show = skipNow != null || next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying
+        val show = !isInPictureInPictureMode && (skipNow != null || next != null || firstFrame == 0L || now() < overlayUntil || !p.isPlaying)
         hud.visibility = if (show) View.VISIBLE else View.GONE
         shade.visibility = hud.visibility
         bar.visibility = if (show && !live) View.VISIBLE else View.GONE
@@ -591,12 +702,13 @@ class PlaybackActivity : Activity() {
             val waiting = if (now() - started > 6500) "Still connecting…    Back to cancel" else "Opening stream…"
             val skip = if (live) "" else "      ◀ ▶  10s"
             val hint = when {
+                retryAt>0 -> "Reconnecting in ${(retryAt-now()+999)/1000}s     Back to cancel"
                 firstFrame == 0L && p.playWhenReady -> if (savingData) "Switching to ${quality}p…" else waiting
                 next != null -> "Up next in ${countdown}s  •  ${next.getString("title")}     ↓  Options"
                 skipNow != null -> "↓  ${skipNow.first}"
                 else -> "OK  $action$skip      ↓  Playback options"
             }
-            hud.text = if (cinema && firstFrame > 0 && next == null && skipNow == null) stamp else item.getString("title") + "     " + stamp + "\n" + hint
+            hud.text = if (retryAt==0L && cinema && firstFrame > 0 && next == null && skipNow == null) stamp else item.getString("title") + "     " + stamp + "\n" + hint
             if (duration > 0) {
                 bar.progress = (1000 * pos / duration).toInt()
                 bar.secondaryProgress = (1000 * p.bufferedPosition / duration).toInt()
@@ -609,7 +721,13 @@ class PlaybackActivity : Activity() {
             val elapsedStalls = stallMs + if (bufferingSince > 0) now() - bufferingSince else 0L
             val frame = if (initialFrame == 0L) "Starting…" else "First frame ${initialFrame} ms"
             val size = if (height > 0) "${height}p" else "Auto"
-            info.text = "$size    •    $frame    •    Buffer ${p.totalBufferedDuration / 1000}s\n" +
+            val hdr=when(p.videoFormat?.colorInfo?.colorTransfer) {
+                C.COLOR_TRANSFER_ST2084 -> "HDR10"
+                C.COLOR_TRANSFER_HLG -> "HLG"
+                else -> ""
+            }
+            val sound=p.audioFormat?.channelCount?.takeIf { it>0 }?.let { "$it ch source" }.orEmpty()
+            info.text = "$size  $hdr  $sound    •    $frame    •    Buffer ${p.totalBufferedDuration / 1000}s\n" +
                 "Rebuffers $stalls    •    ${elapsedStalls} ms    •    Decoder drops $dropped"
         }
     }
@@ -631,6 +749,7 @@ class PlaybackActivity : Activity() {
         when (key) {
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                if(live && event.repeatCount==0) changeChannel(p,if(key==KeyEvent.KEYCODE_DPAD_RIGHT || key==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) 1 else -1)
                 if (!live && p.isCurrentMediaItemSeekable && p.duration > 0) {
                     val forward = key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD
                     pending = PlaybackPolicy.seek(pending ?: p.currentPosition, if (forward) 1 else -1, p.duration)
@@ -641,6 +760,8 @@ class PlaybackActivity : Activity() {
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ->
                 if (event.repeatCount == 0) p.playWhenReady = !p.playWhenReady
+            KeyEvent.KEYCODE_CHANNEL_UP,KeyEvent.KEYCODE_CHANNEL_DOWN ->
+                if(live && event.repeatCount==0) changeChannel(p,if(key==KeyEvent.KEYCODE_CHANNEL_UP) 1 else -1)
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (event.repeatCount == 0) advance(p)
             KeyEvent.KEYCODE_MEDIA_PLAY -> p.play()
             KeyEvent.KEYCODE_MEDIA_PAUSE -> p.pause()

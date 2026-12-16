@@ -24,7 +24,9 @@
       "playful",
       "lighthearted"
     ],
-    "postCreditsMs": 619000
+    "postCreditsMs": 619000,
+    "family": true,
+    "download": true
   },
   {
     "id": "llamigos",
@@ -54,7 +56,9 @@
       "funny",
       "relaxing",
       "playful"
-    ]
+    ],
+    "family": true,
+    "download": true
   },
   {
     "id": "morevna",
@@ -84,7 +88,8 @@
       "intense",
       "dramatic"
     ],
-    "postCreditsMs": 575000
+    "postCreditsMs": 575000,
+    "download": true
   },
   {
     "id": "dw",

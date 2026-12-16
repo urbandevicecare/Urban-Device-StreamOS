@@ -39,13 +39,13 @@ function showViewers() {
     if (slot === viewer) make(node,'small','Watching')
     return node
   })
-  if (choices.length < 5) {
+  if (!tv.child && choices.length < 5) {
     const add = button(line,'',() => editViewer(viewers.length))
     make(add,'div','+','face more')
     make(add,'span','Add profile')
     choices.push(add)
   }
-  modal.rows = [choices,[button(box,'Edit current profile',() => editViewer(viewer)),button(box,'Close',closeSheet)]]
+  modal.rows = [choices,[...(!tv.child?[button(box,'Edit current profile',() => editViewer(viewer))]:[]),button(box,'Close',closeSheet)]]
   nodeFocus(choices[viewer])
 }
 function editViewer(slot) {
@@ -98,8 +98,13 @@ document.addEventListener('keydown', event => {
     modal.type(event.key)
   }
 })
-window.updateProgress = (data,lastPlayed,slot=0,totals={}) => {
-  const switched = viewer !== slot
+window.updateProgress = (data,lastPlayed,slot=0,totals={},status=tv,storageOnly=false) => {
+  const changed=JSON.stringify(status.offline)!==JSON.stringify(tv.offline) || status.recent && JSON.stringify(status.recent)!==JSON.stringify(tv.recent)
+  const switched = viewer !== slot || tv.child!==status.child
+  if (slot<0 || slot>=5) return
+  while (viewers.length<=slot) viewers.push({name:'Profile '+(viewers.length+1),avatar:viewers.length})
+  tv = status
+  refreshLibrary()
   viewer = slot
   watched = totals
   progress = data
@@ -112,7 +117,18 @@ window.updateProgress = (data,lastPlayed,slot=0,totals={}) => {
     badge()
     if (modal) closeSheet()
     if (catalog.length) browse('Home',lastPlayed)
-  } else if (catalog.length && !modal && !header.includes(document.activeElement)) {
+  } else if (storageOnly) {
+    if (!changed || modal || !catalog.length) return
+    const focus = document.activeElement
+    const heading = focus.closest('section')?.querySelector('h2')?.textContent
+    const id = focus.dataset.id
+    browse(section,active?.id,Math.max(0,rows[1]?.indexOf(focus) ?? 0))
+    if (header.includes(focus)) nodeFocus(focus)
+    if (id) {
+      const row = rows.slice(2).find(r => r[0]?.closest('section')?.querySelector('h2')?.textContent === heading)
+      nodeFocus(row?.find(n=>n.dataset.id===id) || rows.slice(2).flat().find(n=>n.dataset.id===id))
+    }
+  } else if (catalog.length && !modal && (changed || !header.includes(document.activeElement))) {
     browse(section,lastPlayed || active?.id)
   }
 }

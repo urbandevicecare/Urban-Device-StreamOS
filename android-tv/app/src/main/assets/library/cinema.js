@@ -15,7 +15,7 @@ function startSpotlight() {
   const titles = catalog.filter(item => item.preview)
   if (interacted || reduced.matches || titles.length < 2 || localStorage.getItem('previews') === 'off') return
   rotation = setInterval(() => {
-    if (document.hidden || reduced.matches || modal || section !== 'Home' ||
+    if (!catalog.includes(active) || document.hidden || reduced.matches || modal || section !== 'Home' ||
         document.activeElement !== rows[1][0] || !$('#trailer').hidden) return cancelSpotlight()
     const index = (titles.indexOf(active) + 1) % titles.length
     feature(titles[index])
@@ -54,9 +54,16 @@ function details(item, duration) {
     () => $('#actions').children[1].click())
   if (item.seriesId) action(reminders()[item.seriesId] ? 'Unfollow' : 'Notify me',
     reminders()[item.seriesId] ? 'saved' : 'add', () => followSeries(item))
+  if (!tv.child) button(controls,'More',()=>{ closeSheet();quick(item) })
   button(controls,'Close',closeSheet)
   make(box,'div',item.credit,'credit')
-  const grid = [[...controls.children]]
+  $('aside').hidden = false
+  const lines=new Map()
+  for (const node of controls.children) {
+    if(!lines.has(node.offsetTop)) lines.set(node.offsetTop,[])
+    lines.get(node.offsetTop).push(node)
+  }
+  const grid = [...lines.values()]
   const others = catalog.filter(entry => entry !== item && !entry.live).slice(0,4)
   if (others.length) {
     const shelf = make(box,'div','','discover')

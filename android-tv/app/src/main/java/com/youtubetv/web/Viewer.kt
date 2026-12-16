@@ -6,6 +6,7 @@ internal class Viewer(val slot: Int) {
     private val suffix = if (slot == 0) "" else "-$slot"
     val progress = "library-progress$suffix"
     val lastPlayed = "lastPlayed$suffix"
+    val recent = "library-recent$suffix"
     val watched = "library-watched$suffix"
 }
 

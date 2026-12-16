@@ -35,7 +35,7 @@
         android:supportsRtl="true"
         tools:ignore="UsesCleartextTraffic">
 
-        <activity android:name=".PlaybackActivity" android:exported="false"
+        <activity android:name=".PlaybackActivity" android:supportsPictureInPicture="true" android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" android:exported="false"
             android:screenOrientation="landscape" />
 
         <activity

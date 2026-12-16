@@ -113,10 +113,12 @@ header.forEach(node => node.addEventListener('focus', stopPreview))
 const minutes = item => Math.ceil((resume(item).duration - resume(item).position) / 60000)
 function nodeFocus(node) { if (node) node.focus({preventScroll:true}) }
 function picture(parent, item) {
-  if (!item.art) return make(parent, 'div', 'DW', 'live')
+  if (!item.art && !item.logo) return make(parent,'div',item.id==='dw'?'DW':item.title,'live')
   const image = make(parent, 'img')
+  if (parent.classList.contains('card')) image.loading='lazy'
+  image.decoding='async'
   image.alt = ''
-  image.src = item.art
+  image.src = item.art || item.logo
   return image
 }
 function feature(item) {
@@ -133,7 +135,7 @@ function feature(item) {
   $('#duration').textContent = watched ? minutes(item) + ' min left' : duration
   $('#watchProgress').hidden = !watched
   if (watched) $('#watchProgress span').style.width = 100 * watched.position / watched.duration + '%'
-  images.forEach((img, id) => img.classList.toggle('selected', id === item?.id))
+  backdrop(item)
   $('#actions').replaceChildren()
   $('#category').textContent = item ? item.category : section
   $('h1').textContent = item ? item.title : section === 'Search' ? 'No matches' : 'Nothing saved'
@@ -151,9 +153,13 @@ function feature(item) {
     localStorage.setItem(listKey(), JSON.stringify([...saved]))
     browse(section, item.id, 1)
   })
+  if (item.live) {
+    button($('#actions'),'TV guide',()=>guide('guide'))
+    button($('#actions'),'Sports',()=>guide('sports'))
+  }
   if (item.preview) button($('#actions'), 'Preview', () => preview(item, true))
   button($('#actions'), 'Details', () => details(item, duration)).className = 'detailsButton'
-  const icons = ['play', saved.has(item.id) ? 'saved' : 'add', ...(item.preview ? ['preview'] : []), 'details']
+  const icons = ['play', saved.has(item.id) ? 'saved' : 'add', ...(item.live ? ['preview','preview'] : []), ...(item.preview ? ['preview'] : []), 'details']
   Array.from($('#actions').children).forEach((node,i) => withIcon(node,icons[i]))
   $('#actions').children[1].setAttribute('aria-pressed', String(saved.has(item.id)))
 }
@@ -162,7 +168,7 @@ function decorateCard(card, item) {
   card.dataset.id = item.id
   picture(card, item)
   make(card, 'label', item.title)
-  make(card, 'small', item.live ? '● LIVE' : resume(item) ? minutes(item) + ' min left' : item.section)
+  make(card, 'small', item.live ? '● LIVE' : available(item) ? '↓ Offline' : resume(item) ? minutes(item) + ' min left' : item.section)
   if (saved.has(item.id)) withIcon(make(card, 'em'), 'saved')
   if (resume(item)) make(card, 'span').style.width = 100 * resume(item).position / resume(item).duration + '%'
 }
@@ -172,7 +178,7 @@ function browse(name, preferred, actionIndex = 0) {
   const shelves = $('#shelves')
   shelves.replaceChildren()
   shelves.style.transform = ''
-  rows = [header, []]
+  rows = [header.filter(node=>!node.hidden), []]
   const items = name === 'Search' ? matches(query) : catalog.filter(item => {
     if (name === 'Home') return true
     if (name === 'My List') return saved.has(item.id)
@@ -183,6 +189,7 @@ function browse(name, preferred, actionIndex = 0) {
     if (!titles.length) return
     const group = make(shelves, 'section')
     make(group, 'h2', heading)
+    if (heading.endsWith(' collection')) group.classList.add('collection')
     const cards = make(group, 'div', '', 'cards')
     const rowIndex = rows.length
     const nodes = titles.map((item, index) => {
@@ -202,15 +209,13 @@ function browse(name, preferred, actionIndex = 0) {
     })
     rows.push(nodes)
   }
-  shelf(name === 'Home' ? 'Watch now' : name === 'Search' ? 'Results for “' + query + '”' : name, items)
-  if (name === 'Home') {
-    shelf('New episodes · Your reminders',newEpisodes())
-    shelf('Continue watching', ongoing)
-    personalRows(items,shelf)
-    shelf('My List', items.filter(item => saved.has(item.id)))
-  }
+  if (name !== 'Home') shelf(name === 'Search' ? 'Results for “' + query + '”' : name, items)
+  if (name==='Home') showHome(items,shelf,ongoing)
+  if (name==='Live TV') native('guide')
+  if (name==='Live TV') shelf('Favourite channels',items.filter(i=>saved.has(i.id)))
   const alerts = name === 'Home' ? newEpisodes() : []
   $('#alerts').textContent = alerts.length ? 'New episode · '+alerts[0].title : ''
+  checkReminders()
   const featured = items.find(i => i.id === preferred) || ongoing[0] || items[0]
   feature(featured)
   rows[1] = [...$('#actions').children]
@@ -244,16 +249,7 @@ function sheet(title, text, choices) {
   nodeFocus(controls[0])
 }
 $('#youtube').onclick = () => AndroidHub.switchToYouTubeTV()
-$('#settings').onclick = () => sheet('StreamOS', 'Playback   •   Left and Right skip 10 seconds. Down opens quality, audio and available subtitles. Up shows performance.\n\nYouTube opens the official TV app. If unsupported, check for an update in Google Play.', [
-  ['Previews ' + (localStorage.getItem('previews') === 'off' ? 'off' : 'on'), () => {
-    localStorage.setItem('previews', localStorage.getItem('previews') === 'off' ? 'on' : 'off')
-    $('#settings').click()
-  }],
-  ['Picture & sound', () => ambienceSettings()],
-  ['Connect server', () => AndroidHub.configureStreamOsUrl()],
-  ['YouTube updates', () => AndroidHub.youtubeStore()],
-  ['Close', () => {}]
-])
+$('#settings').onclick = tvSettings
 window.__streamos_dpad = dir => {
   if (wake()) return true
   cancelSpotlight()
@@ -279,7 +275,14 @@ window.__streamos_dpad = dir => {
   if (!modal && y === 2 && dy === -1) return nodeFocus(rows[1][0])
   nodeFocus(next[Math.min(next.length - 1, Math.max(0,x + dx))])
 }
-window.__streamos_activate = () => { if (wake()) return 'handled'; cancelSpotlight(); $('#trailer').hidden ? document.activeElement?.click() : play(active); return 'handled' }
+window.__streamos_activate = held => {
+  if (wake()) return 'handled'
+  cancelSpotlight()
+  if (!$('#trailer').hidden) play(active)
+  else if (held && !modal && active && (document.activeElement?.classList.contains('card') || $('#actions').contains(document.activeElement))) quick(active)
+  else document.activeElement?.click()
+  return 'handled'
+}
 window.handleBack = () => {
   if (wake()) return true
   cancelSpotlight()
@@ -295,8 +298,8 @@ window.handleBack = () => {
 window.addEventListener('DOMContentLoaded', loadLibrary)
 function loadLibrary() {
   fetch('catalog.json').then(res => res.json()).then(data => {
-    catalog = data
-    catalog.forEach(item => images.set(item.id, picture($('#art'), item)))
+    allTitles = data
+    refreshLibrary()
     browse('Home')
     startSpotlight()
   }).catch(() => { $('#summary').textContent = 'Could not open the library. Please reopen StreamOS.' })

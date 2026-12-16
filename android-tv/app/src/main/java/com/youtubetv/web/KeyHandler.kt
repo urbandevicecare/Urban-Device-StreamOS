@@ -203,9 +203,16 @@ class KeyHandler(
      * after closing a video never causes dead DPAD_CENTER / ENTER clicks. Falls back to native
      * KEYCODE_ENTER only for editable controls (<input>/<select>/<textarea>).
      */
+    private var heldOk=false
     private fun dispatchStreamOsActivate(action: Int, event: KeyEvent): Boolean {
+        if (action==KeyEvent.ACTION_DOWN) {
+            if(event.repeatCount==0) heldOk=false
+            if(event.isLongPress || event.repeatCount>0 && event.eventTime-event.downTime>=450) heldOk=true
+        }
         if (action == KeyEvent.ACTION_UP && !event.isCanceled && event.repeatCount == 0) {
-            webView.evaluateJavascript("window.__streamos_activate ? window.__streamos_activate() : 'native'") { res ->
+            val held=heldOk || event.eventTime-event.downTime>=480
+            heldOk=false
+            webView.evaluateJavascript("window.__streamos_activate ? window.__streamos_activate($held) : 'native'") { res ->
                 if (res?.trim('"') == "native") {
                     val now = SystemClock.uptimeMillis()
                     webView.dispatchKeyEvent(

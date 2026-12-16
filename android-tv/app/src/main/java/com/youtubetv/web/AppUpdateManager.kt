@@ -27,7 +27,8 @@ class AppUpdateManager {
         val version: String,
         val tagName: String,
         val apkUrl: String,
-        val releaseNotes: String
+        val releaseNotes: String,
+        val hash: String? = null
     )
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -35,11 +36,14 @@ class AppUpdateManager {
 
     fun checkForUpdate(
         currentVersion: String,
+        standalone: Boolean,
+        origin: String,
         onResult: (ReleaseInfo?, String?) -> Unit
     ) {
         executor.execute {
             try {
-                val url = URL(RELEASES_API_URL)
+                val companion=standalone && origin.startsWith("https://")
+                val url = URL(if(companion) "$origin/release" else if (standalone) "https://api.github.com/repos/sharlmon/StreamOS/releases/latest" else RELEASES_API_URL)
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000
@@ -54,7 +58,15 @@ class AppUpdateManager {
                         return@execute
                     }
                     val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val release = parseReleaseJson(body, currentVersion)
+                    val release = if(companion) {
+                        val meta=org.json.JSONObject(body)
+                        val version=meta.getString("version")
+                        val hash=meta.getString("sha256")
+                        require(hash.matches(Regex("[a-f0-9]{64}")))
+                        if(isNewerVersion(version,currentVersion))
+                            ReleaseInfo(version,version,"$origin/standalone.apk",meta.optString("notes").take(1500),hash)
+                        else null
+                    } else parseReleaseJson(body, currentVersion)
                     postResult(onResult, release, null)
                 } finally {
                     conn.disconnect()
@@ -71,7 +83,10 @@ class AppUpdateManager {
         onProgress: (Int) -> Unit,
         onComplete: (File?, String?) -> Unit
     ) {
-        if (!isAllowedDownloadUrl(release.apkUrl)) {
+        val trustedOrigin=context.getSharedPreferences("playback",0).getString("companion","").orEmpty()
+        fun allowed(url:String):Boolean = if (release.hash!=null)
+            trustedOrigin.startsWith("https://") && url=="$trustedOrigin/standalone.apk" else isAllowedDownloadUrl(url)
+        if (!allowed(release.apkUrl)) {
             mainHandler.post { onComplete(null, "Untrusted update download URL") }
             return
         }
@@ -91,7 +106,7 @@ class AppUpdateManager {
                 try {
                     var redirects = 0
                     while (true) {
-                        if (!isAllowedDownloadUrl(currentUrl)) {
+                        if (!allowed(currentUrl)) {
                             mainHandler.post { onComplete(null, "Untrusted redirect URL") }
                             return@execute
                         }
@@ -136,6 +151,7 @@ class AppUpdateManager {
                             while (true) {
                                 val read = input.read(buf)
                                 if (read == -1) break
+                                check(downloaded+read<=128L*1024*1024)
                                 output.write(buf, 0, read)
                                 downloaded += read
                                 if (totalBytes > 0) {
@@ -154,6 +170,23 @@ class AppUpdateManager {
                         mainHandler.post { onComplete(null, "Downloaded APK file is empty") }
                         return@execute
                     }
+                    if(release.hash!=null) {
+                        val digest=java.security.MessageDigest.getInstance("SHA-256")
+                        destFile.inputStream().use { input ->
+                            val chunk=ByteArray(32768)
+                            while(true) {
+                                val n=input.read(chunk)
+                                if(n<0) break
+                                digest.update(chunk,0,n)
+                            }
+                        }
+                        val actual=digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
+                        if(actual!=release.hash) {
+                            destFile.delete()
+                            mainHandler.post { onComplete(null,"Update checksum mismatch") }
+                            return@execute
+                        }
+                    }
                     mainHandler.post { onComplete(destFile, null) }
                 } finally {
                     conn?.disconnect()
@@ -169,7 +202,21 @@ class AppUpdateManager {
      * permission on Android 8+ when not yet granted. Returns true if installer launched,
      * false if waiting for the user to grant permission in Settings.
      */
+    @Suppress("DEPRECATION")
     fun installApk(activity: Activity, apkFile: File): Boolean {
+        val valid = runCatching {
+            val pm=activity.packageManager
+            val flags=android.content.pm.PackageManager.GET_SIGNATURES
+            val installed=pm.getPackageInfo(activity.packageName,flags)
+            val candidate=pm.getPackageArchiveInfo(apkFile.absolutePath,flags) ?: return@runCatching false
+            val signers=installed.signatures?.toSet().orEmpty()
+            signers.isNotEmpty() && candidate.signatures?.toSet()==signers &&
+                candidate.packageName==activity.packageName && candidate.versionCode>installed.versionCode
+        }.getOrDefault(false)
+        if (!valid) {
+            Toast.makeText(activity,"Update rejected. Check the version, package and signature.",Toast.LENGTH_LONG).show()
+            return true
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             !activity.packageManager.canRequestPackageInstalls()
         ) {

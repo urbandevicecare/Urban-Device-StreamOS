@@ -213,3 +213,29 @@ h1 { font-size:5.65vw; margin:1.45vh 0 }
 
 #alerts:not(:empty) { position:absolute; top:48vh; right:4.6vw; padding:.6vw 1vw; border-left:.3vw solid #ff244e; background:#11131bea; font-weight:bold }
 .controls { flex-wrap:wrap }
+[hidden] { display:none!important }
+#art:before { content:""; position:absolute; inset:0; z-index:1; pointer-events:none;
+  background:radial-gradient(ellipse at 12% 50%,rgba(var(--tint,44,66,96),.19),transparent 66%) }
+#sheet.detail { padding-top:7vh }
+.controls button { padding:.92vw 1.18vw; font-size:1.25vw }
+#sheet.detail .credit { margin-top:1.5vh }
+#sheet.people { background:radial-gradient(ellipse at 50% 0,#272737,#101116 75%) }
+#shelves .card { contain:layout paint }
+.collection h2 { display:flex; align-items:center; gap:.7vw }
+.collection h2:before { content:""; background:#ff244e; width:.28vw; height:1.45vw }
+@media(prefers-reduced-motion:no-preference) {
+  .profiles button:focus .face, .portraits .face:focus { animation:bob 2s ease-in-out infinite }
+  .profiles button:focus .eyes { animation:blink 3.6s infinite }
+  @keyframes bob { 50% { transform:translateY(-.45vw) rotate(-3deg) } }
+  @keyframes blink { 0%,89%,99%,100% { transform:scaleY(1) } 94% {transform:scaleY(.12)} }
+  .collection .card:focus label { animation:titleIn .28s ease-out }
+  @keyframes titleIn { from {transform:translateY(.6vw)} }
+  #intro:before { content:""; position:absolute; inset:0; background:linear-gradient(112deg,transparent 37%,#ff234e55 48%,transparent 59%); animation:beam 1.3s both }
+  @keyframes beam { from {transform:translateX(-90%)} to {transform:translateX(90%)} }
+}
+#sheet.guide { width:68vw; padding:2.3vw }
+#sheet.guide p { font-size:1.24vw }
+#sheet .fixture { width:100%; text-align:left; display:flex; justify-content:space-between; gap:1vw; align-items:center; padding:1vw 1.2vw }
+.fixture span,.fixture small { text-overflow:ellipsis; overflow:hidden; white-space:nowrap }
+.fixture small { color:#ff8aa1 }
+.fixture:focus small { color:#941332 }

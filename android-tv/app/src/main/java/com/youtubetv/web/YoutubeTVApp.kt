@@ -15,7 +15,15 @@ class YoutubeTVApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        warmupConnection()
+        if (!packageName.endsWith(".standalone")) warmupConnection()
+        val previous=Thread.getDefaultUncaughtExceptionHandler()
+        if(previous!=null) Thread.setDefaultUncaughtExceptionHandler { thread,error ->
+            runCatching {
+                val prefs=getSharedPreferences("playback",MODE_PRIVATE)
+                if(prefs.getBoolean("diagnostics",false)) prefs.edit().putString("lastFault",error.javaClass.simpleName).commit()
+            }
+            previous.uncaughtException(thread,error)
+        }
     }
 
     private fun warmupConnection() {
