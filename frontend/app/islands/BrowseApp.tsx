@@ -19,6 +19,7 @@ import {
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
 import {
+  isDesktopViewport,
   isTvEnvironment,
   resolveTopbarVisibilityOnScroll,
   switchToYouTubeTvApp,
@@ -690,6 +691,13 @@ export default function BrowseApp({
         setPostLoginPath(nextParam)
         setLoginPrompt('Sign in to access your saved lists and personalized recommendations.')
       }
+      const queryParam = params.get('q')
+      if (queryParam && queryParam.trim() !== '') {
+        setSearchOpen(true)
+        setSearchQuery(queryParam.trim())
+      } else if (params.get('search') === '1') {
+        setSearchOpen(true)
+      }
     }
     try {
       const rawPinned = localStorage.getItem('streamos_pinned_channels_v1')
@@ -861,8 +869,12 @@ export default function BrowseApp({
   }, [nav])
 
   useEffect(() => {
+    setTopbarVisible(true)
+  }, [nav, activeWatch])
+
+  useEffect(() => {
     if (typeof window === 'undefined') return
-    if (isTvUi || searchOpen || activeWatch) {
+    if (isTvUi || searchOpen) {
       setTopbarVisible(true)
       return
     }
@@ -875,14 +887,24 @@ export default function BrowseApp({
           lastScrollY: lastScrollYRef.current,
           currentlyVisible: prev,
           isTv: false,
+          isDesktop: isDesktopViewport(),
           searchOpen: false,
         }),
       )
       lastScrollYRef.current = y
     }
+    const onResize = () => {
+      if (!isDesktopViewport()) {
+        setTopbarVisible(true)
+      }
+    }
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [isTvUi, searchOpen, activeWatch])
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [isTvUi, searchOpen])
 
   useEffect(() => {
     if (!isLoggedIn || !isApproved) return

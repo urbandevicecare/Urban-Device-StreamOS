@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { ApiMediaItem } from './apiClient.ts'
 import { selectSsrEndpointsForNav, shouldApplyFixedTopbarOffset, slimCatalogItemForSsr } from './browseProps.ts'
 
@@ -116,6 +119,26 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.equal(
       shouldApplyFixedTopbarOffset({ isTvUi: true, hasActiveWatch: true, nav: 'all', hasSearchQuery: false }),
       false,
+    )
+  })
+
+  it('keeps desktop topbar across detail/browse pages, auto-hides on desktop scroll, and clears inline video players', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const detailSrc = fs.readFileSync(path.resolve(testDir, '../islands/DetailApp.tsx'), 'utf8')
+    const browseSrc = fs.readFileSync(path.resolve(testDir, '../islands/BrowseApp.tsx'), 'utf8')
+    const stylesSrc = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+
+    assert.ok(detailSrc.includes('desktop-only-topbar'), 'DetailApp must render desktop-only top menu')
+    assert.ok(detailSrc.includes('resolveTopbarVisibilityOnScroll'), 'DetailApp must auto-hide topbar on desktop scroll')
+    assert.ok(browseSrc.includes('isDesktop: isDesktopViewport()'), 'BrowseApp must gate scroll auto-hide to PC/desktop')
+    assert.ok(
+      !browseSrc.includes('if (isTvUi || searchOpen || activeWatch)'),
+      'BrowseApp scroll listener must still auto-hide topbar on desktop when inline player is open',
+    )
+    assert.ok(
+      stylesSrc.includes('html:not(.tv-mode) .detail-player-drawer.is-open:not(.watch-tv-fullscreen)') &&
+        stylesSrc.includes('padding-top: 86px;'),
+      'styles.css must pad desktop inline VOD player below fixed topbar',
     )
   })
 })

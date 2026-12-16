@@ -1,6 +1,7 @@
 import { createRoute } from 'honox/factory'
 import type {
   ApiMediaItem,
+  AuthUser,
   HiddenEpisodeKeyDTO,
   SeasonGroupDTO,
   TraktNextEpisodeDTO,
@@ -38,15 +39,17 @@ export default createRoute(async (c) => {
   let initialSeasons: SeasonGroupDTO[] = []
   let initialHiddenEpisodes: HiddenEpisodeKeyDTO[] = []
 
+  let initialUser: AuthUser | null = null
   try {
     const [meRes, itemRes] = await Promise.all([
       fetch(`${goUrl}/api/v1/auth/me`, reqInit),
       fetch(`${goUrl}/api/v1/catalog/${encodeURIComponent(id)}${detailQs ? `?${detailQs}` : ''}`, reqInit),
     ])
-    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean; user?: { status?: string } }) : null
+    const meData = meRes.ok ? ((await meRes.json()) as { authenticated?: boolean; user?: AuthUser }) : null
     if (!meData?.authenticated || meData.user?.status !== 'approved') {
       return c.redirect(`/account?next=${encodeURIComponent(`/title/${id}`)}`, 302)
     }
+    initialUser = meData.user ?? null
 
     if (itemRes.ok) {
       const data = (await itemRes.json()) as {
@@ -129,6 +132,7 @@ export default createRoute(async (c) => {
       nextEpisode={nextEpisode}
       initialSeasons={initialSeasons}
       initialHiddenEpisodes={initialHiddenEpisodes}
+      initialUser={initialUser}
     />,
     {
       title: `${item.title} — StreamOS`,

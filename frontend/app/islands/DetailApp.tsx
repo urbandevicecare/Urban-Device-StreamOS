@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import {
   ApiClient,
   type ApiMediaItem,
+  type AuthUser,
   type HiddenEpisodeKeyDTO,
   type SeasonGroupDTO,
   type TraktNextEpisodeDTO,
@@ -17,7 +18,13 @@ import {
   type SeasonAccordionGroup,
   type SeasonEpisode,
 } from '../data/seasons'
-import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
+import {
+  isDesktopViewport,
+  isTvEnvironment,
+  resolveTopbarVisibilityOnScroll,
+  sortEpisodesAscending,
+  tvScrollBehavior,
+} from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
 import { formatAiringDate, isEpisodeComingSoon, isItemComingSoon } from '../data/comingSoon'
 import {
@@ -54,6 +61,7 @@ interface DetailAppProps {
   nextEpisode?: TraktNextEpisodeDTO
   initialSeasons?: SeasonGroupDTO[]
   initialHiddenEpisodes?: HiddenEpisodeKeyDTO[]
+  initialUser?: AuthUser | null
 }
 
 function setAmbient(color: string) {
@@ -70,6 +78,7 @@ export default function DetailApp({
   nextEpisode,
   initialSeasons = [],
   initialHiddenEpisodes = [],
+  initialUser = null,
 }: DetailAppProps) {
   const [hiddenEpisodesState, setHiddenEpisodesState] = useState<HiddenEpisodeKeyDTO[]>(initialHiddenEpisodes)
   const [seasonEpsCache, setSeasonEpsCache] = useState<Record<string, SeasonEpisode[]>>({})
@@ -99,7 +108,14 @@ export default function DetailApp({
   const [expandedSeasonKey, setExpandedSeasonKey] = useState<string | null>(defaultSeasonGroup?.key ?? 's1')
   const [loadingSeasonKey, setLoadingSeasonKey] = useState<string | null>(null)
   const [activeSeason, setActiveSeason] = useState<number>(defaultSeasonGroup?.seasonNumber ?? 1)
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false)
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(Boolean(initialUser))
+  const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
+  const [clock, setClock] = useState<string>('8:14 PM')
+  const [detailSearchOpen, setDetailSearchOpen] = useState<boolean>(false)
+  const [detailSearchQuery, setDetailSearchQuery] = useState<string>('')
+  const detailSearchInputRef = useRef<HTMLInputElement | null>(null)
+  const lastScrollYRef = useRef<number>(0)
   const [inMyList, setInMyList] = useState<boolean>(false)
   const [isFavorite, setIsFavorite] = useState<boolean>(false)
   const [userRating, setUserRating] = useState<number>(0)
@@ -188,6 +204,7 @@ export default function DetailApp({
       .then(async (me) => {
         const loggedIn = Boolean(me.authenticated && me.user)
         setIsLoggedIn(loggedIn)
+        setCurrentUser(loggedIn ? (me.user ?? null) : null)
         if (!loggedIn) return
         const [listsRes, progRes, ratRes] = await Promise.allSettled([
           ApiClient.getLists(),
@@ -377,6 +394,55 @@ export default function DetailApp({
       void playerSlotRef.current.requestFullscreen().catch(() => {})
     }
   }
+
+  useEffect(() => {
+    const updateClock = () => {
+      setClock(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+    }
+    updateClock()
+    const timer = setInterval(updateClock, 30000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (detailSearchOpen) {
+      detailSearchInputRef.current?.focus()
+    }
+  }, [detailSearchOpen])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    if (isTvEnvironment() || playerFullscreen || detailSearchOpen) {
+      setTopbarVisible(true)
+      return
+    }
+    lastScrollYRef.current = window.scrollY
+    const onScroll = () => {
+      const y = window.scrollY
+      setTopbarVisible((prev) =>
+        resolveTopbarVisibilityOnScroll({
+          currentScrollY: y,
+          lastScrollY: lastScrollYRef.current,
+          currentlyVisible: prev,
+          isTv: false,
+          isDesktop: isDesktopViewport(),
+          searchOpen: false,
+        }),
+      )
+      lastScrollYRef.current = y
+    }
+    const onResize = () => {
+      if (!isDesktopViewport()) {
+        setTopbarVisible(true)
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onResize, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [playerFullscreen, detailSearchOpen])
 
   useEffect(() => {
     const onFsChange = () => {
@@ -911,9 +977,103 @@ export default function DetailApp({
 
   const topbarThumb = enrichedPlayerState?.itemThumbnail || item.poster || playerState?.backdrop || ''
   const topbarDesc = (enrichedPlayerState?.description ?? '').trim()
+  const activeDetailNav = item.origin === 'anime' ? 'anime' : item.format === 'movie' ? 'movies' : 'series'
+  const detailNavTabs = [
+    { key: 'all', href: '/', label: 'Home' },
+    { key: 'channels', href: '/live-tv', label: 'Live TV' },
+    { key: 'sports', href: '/sports', label: 'Sports' },
+    { key: 'anime', href: '/anime', label: 'Anime' },
+    { key: 'series', href: '/series', label: 'Series' },
+    { key: 'movies', href: '/movies', label: 'Movies' },
+    ...(isLoggedIn ? [{ key: 'mylist', href: '/my-list', label: 'My List' }] : []),
+  ]
 
   return (
     <main class="detail-view" aria-label="Title details">
+      {!playerFullscreen && (
+        <header
+          class={`topbar desktop-only-topbar${topbarVisible ? '' : ' is-scroll-hidden'}`}
+          onFocusCapture={() => setTopbarVisible(true)}
+        >
+          <nav class="nav-group" aria-label="Primary navigation">
+            <form
+              class={`search-morph${detailSearchOpen ? ' is-open' : ''}`}
+              onSubmit={(e) => {
+                e.preventDefault()
+                const trimmed = detailSearchQuery.trim()
+                if (trimmed && typeof window !== 'undefined') {
+                  window.location.href = `/?q=${encodeURIComponent(trimmed)}`
+                }
+              }}
+            >
+              <button
+                type="button"
+                class="search-morph-btn"
+                aria-label={detailSearchOpen ? 'Close search' : 'Search titles'}
+                aria-expanded={detailSearchOpen}
+                onClick={() => {
+                  if (detailSearchOpen) {
+                    const trimmed = detailSearchQuery.trim()
+                    if (trimmed && typeof window !== 'undefined') {
+                      window.location.href = `/?q=${encodeURIComponent(trimmed)}`
+                      return
+                    }
+                    setDetailSearchQuery('')
+                    setDetailSearchOpen(false)
+                  } else {
+                    setDetailSearchOpen(true)
+                  }
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </button>
+              <input
+                ref={detailSearchInputRef}
+                type="search"
+                tabIndex={detailSearchOpen ? 0 : -1}
+                aria-hidden={!detailSearchOpen}
+                class="search-morph-input"
+                placeholder="Search full catalog & channels..."
+                value={detailSearchQuery}
+                onInput={(e) => setDetailSearchQuery((e.target as HTMLInputElement).value)}
+                onBlur={() => {
+                  if (!detailSearchQuery.trim()) setDetailSearchOpen(false)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setDetailSearchQuery('')
+                    setDetailSearchOpen(false)
+                  }
+                }}
+              />
+            </form>
+
+            <div class="nav-pills" role="navigation">
+              {detailNavTabs.map((tab) => (
+                <a
+                  key={tab.key}
+                  href={tab.href}
+                  class={`nav-pill${activeDetailNav === tab.key ? ' active' : ''}`}
+                >
+                  {tab.label}
+                </a>
+              ))}
+            </div>
+          </nav>
+
+          <div class="status-right">
+            <a href="/account" class="nav-pill account-nav-pill">
+              {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
+              {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
+            </a>
+            <span>{clock}</span>
+          </div>
+        </header>
+      )}
       <div class="detail-top-slot">
         {/* Poster / Backdrop Hero (closes from bottom when Play starts) */}
         <div class={`detail-stage-panel${isPlayingInline ? ' is-exited' : ''}`} aria-hidden={isPlayingInline}>

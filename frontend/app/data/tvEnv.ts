@@ -62,6 +62,15 @@ export function sortEpisodesAscending<T extends { season?: number; ep: number }>
   })
 }
 
+export const DESKTOP_TOPBAR_MIN_WIDTH = 901
+
+export function isDesktopViewport(): boolean {
+  if (typeof window === 'undefined' || isTvEnvironment()) {
+    return false
+  }
+  return window.innerWidth >= DESKTOP_TOPBAR_MIN_WIDTH
+}
+
 /**
  * Determines whether the PC sticky topbar should remain visible or slide away on scroll.
  */
@@ -70,10 +79,18 @@ export function resolveTopbarVisibilityOnScroll(params: {
   lastScrollY: number
   currentlyVisible: boolean
   isTv?: boolean
+  isDesktop?: boolean
   searchOpen?: boolean
 }): boolean {
-  const { currentScrollY, lastScrollY, currentlyVisible, isTv = false, searchOpen = false } = params
-  if (isTv || searchOpen || currentScrollY <= 48) {
+  const {
+    currentScrollY,
+    lastScrollY,
+    currentlyVisible,
+    isTv = false,
+    isDesktop = true,
+    searchOpen = false,
+  } = params
+  if (isTv || !isDesktop || searchOpen || currentScrollY <= 48) {
     return true
   }
   const delta = currentScrollY - lastScrollY

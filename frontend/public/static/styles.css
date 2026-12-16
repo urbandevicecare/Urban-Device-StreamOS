@@ -5106,7 +5106,8 @@ html.tv-mode .ambient-backdrop {
   position: static !important;
 }
 
-html.tv-mode .topbar {
+html.tv-mode .topbar,
+html.tv-mode .desktop-only-topbar {
   display: none !important;
 }
 
@@ -6915,4 +6916,26 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   letter-spacing: 0.05em;
   background: rgba(245, 158, 11, 0.25);
   color: #fcd34d;
+}
+
+.desktop-only-topbar {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  html:not(.tv-mode) .desktop-only-topbar {
+    display: flex;
+  }
+
+  html:not(.tv-mode) .detail-hero {
+    padding-top: 86px;
+  }
+
+  html:not(.tv-mode) .detail-player-drawer.is-open:not(.watch-tv-fullscreen) {
+    padding-top: 86px;
+  }
+
+  html:not(.tv-mode) .privacy-page-main {
+    padding-top: 96px !important;
+  }
 }

@@ -2,16 +2,47 @@ import { createRoute } from 'honox/factory'
 
 export default createRoute((c) => {
   return c.render(
-    <main
-      style={{
-        maxWidth: '780px',
-        margin: '0 auto',
-        padding: '48px 24px 80px',
-        color: '#e5e7eb',
-        lineHeight: 1.7,
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
+    <>
+      <header class="topbar desktop-only-topbar">
+        <nav class="nav-group" aria-label="Primary navigation">
+          <div class="nav-pills" role="navigation">
+            <a href="/" class="nav-pill">
+              Home
+            </a>
+            <a href="/live-tv" class="nav-pill">
+              Live TV
+            </a>
+            <a href="/sports" class="nav-pill">
+              Sports
+            </a>
+            <a href="/anime" class="nav-pill">
+              Anime
+            </a>
+            <a href="/series" class="nav-pill">
+              Series
+            </a>
+            <a href="/movies" class="nav-pill">
+              Movies
+            </a>
+          </div>
+        </nav>
+        <div class="status-right">
+          <a href="/account" class="nav-pill account-nav-pill">
+            Account
+          </a>
+        </div>
+      </header>
+      <main
+        class="privacy-page-main"
+        style={{
+          maxWidth: '780px',
+          margin: '0 auto',
+          padding: '48px 24px 80px',
+          color: '#e5e7eb',
+          lineHeight: 1.7,
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+        }}
+      >
       <p style={{ marginBottom: '24px' }}>
         <a href="/" style={{ color: '#60a5fa', textDecoration: 'none', fontWeight: 500 }}>
           ← Back to Urban Device StreamOS
@@ -112,7 +143,8 @@ export default createRoute((c) => {
           This product uses the TMDB API but is not endorsed or certified by TMDB.
         </p>
       </section>
-    </main>,
+      </main>
+    </>,
     {
       title: 'Privacy Policy & Legal Notice — Urban Device StreamOS',
     },

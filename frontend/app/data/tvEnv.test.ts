@@ -374,4 +374,13 @@ test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and
     resolveTopbarVisibilityOnScroll({ currentScrollY: 240, lastScrollY: 140, currentlyVisible: true, searchOpen: true }),
     true,
   )
+  // Mobile/non-desktop viewports keep topbar visible instead of scroll auto-hiding
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 240, lastScrollY: 140, currentlyVisible: true, isDesktop: false }),
+    true,
+  )
+  assert.equal(
+    resolveTopbarVisibilityOnScroll({ currentScrollY: 240, lastScrollY: 140, currentlyVisible: true, isDesktop: true }),
+    false,
+  )
 })
