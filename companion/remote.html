@@ -1,28 +1,73 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>StreamOS · Remote</title>
+<title>StreamOS Connect</title>
 <style>
-body{background:radial-gradient(ellipse at top,#32121e,#090a0e 65%);min-height:100vh;margin:auto;max-width:26rem;padding:10vh 6vw;color:white;font:1rem system-ui;text-align:center}
-strong{color:#ff5273;letter-spacing:.16em}h1{font-size:2.7rem;letter-spacing:-.05em}
-main{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
-button{padding:2rem 0;font:600 1.2rem system-ui;background:#25262e;color:white;border:none;border-radius:1rem}
-button:first-child{background:#cc1439}button:active{background:white;color:#111}p{color:#d2d4de}
+*{box-sizing:border-box}
+body{background:radial-gradient(ellipse at top,#35141e,#090a0e 65%);min-height:100vh;margin:auto;max-width:30rem;padding:6vh 1.3rem;color:white;font:1rem system-ui}
+strong{color:#ff6b85;letter-spacing:.14em;font-size:.86rem}h1{font-size:2.1rem;letter-spacing:-.05em;margin:.4rem 0 1.4rem}
+nav,main,form{display:flex;gap:.5rem}
+button,input{padding:.85rem .7rem;font:600 1rem system-ui;background:#25262e;color:white;border:none;border-radius:.9rem;min-height:48px}
+input{width:100%;min-width:0;background:#15161a;border:1px solid #43434d}
+main{display:grid;grid-template-columns:1fr 1fr}main button{padding:1.45rem}
+main button:first-child,form button{background:#cf1238}
+button:active{background:white;color:#111}p{color:#d2d4de;font-size:.93rem}
+h2{font-size:1.15rem;margin:1.4rem 0 .65rem}
+#films button{display:flex;width:100%;justify-content:space-between;margin:.5rem 0;text-align:left}
+#films button:after{content:'▶';color:#ff7793}nav button{flex:1;font-size:1.4rem}
+#latest{overflow-wrap:anywhere;min-height:1.3rem}
 </style>
-<strong>STREAMOS</strong><h1>TV remote</h1>
+<strong>STREAMOS CONNECT</strong><h1>TV remote</h1>
 <main><button data-id="play">▶ Play</button><button data-id="pause">Ⅱ Pause</button>
 <button data-id="rewind">−10 sec</button><button data-id="forward">+10 sec</button></main>
-<p role="status">Controls this playback session</p>
+<p id="status" role="status">Controls this playback session</p>
+<h2>Play on TV</h2><input type="search" id="query" placeholder="Find a title" aria-label="Find a title">
+<div id="films"></div>
+<h2>Watch Party</h2><nav><button>❤️</button><button>😂</button><button>👏</button><button>🔥</button></nav>
+<p id="latest" aria-live="polite"></p>
+<form><input id="message" placeholder="Send a short message" aria-label="Message" maxlength="45"><button>Send</button></form>
 <script>
 const [code,key]=location.hash.slice(1).split('.')
 history.replaceState(null,'','/')
-const statusLine=document.querySelector('p')
-if(!key)statusLine.textContent='Scan the QR code on your TV to pair.'
-for(const btn of document.querySelectorAll('button')){
- btn.disabled=!key
- btn.onclick=async()=>{
-   try{
-    const r=await fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,key,command:btn.dataset.id})})
-    statusLine.textContent=r.ok?'Sent to TV':r.status===429?'Please wait':'Session ended. Scan again.'
-   }catch{statusLine.textContent='Connection unavailable'}
- }
+const $=id=>document.querySelector(id)
+const line=$('#status')
+let films=[]
+async function request(path,fields={}){
+ if(!key){line.textContent='Scan the QR code on your TV to pair.';return}
+ try{
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code,key,...fields})})
+  if(!r.ok){line.textContent=r.status===429?'Please wait':'Session unavailable. Scan again.';return}
+  return await r.json()
+ }catch{line.textContent='Connection unavailable'}
 }
+async function control(command){
+ if(await request('/control',{command}))line.textContent='Sent to TV'
+}
+for(const btn of document.querySelectorAll('main button'))btn.onclick=()=>control(btn.dataset.id)
+function render(){
+ const matches=films.filter(t=>t.name.toLowerCase().includes($('#query').value.trim().toLowerCase()))
+ $('#films').replaceChildren()
+ for(const film of matches.slice(0,20)){
+  const b=document.createElement('button')
+  b.textContent=film.name
+  b.onclick=()=>control('title:'+film.id)
+  $('#films').appendChild(b)
+ }
+ if(!matches.length)$('#films').textContent='No matching titles'
+}
+$('#query').oninput=render
+async function refresh(){
+ if(document.hidden)return
+ const result=await request('/list')
+ if(!result)return
+ if(!films.length){films=result.items||[];render()}
+ $('#latest').textContent=result.event?.message||''
+}
+async function send(message){
+ if(!message.trim())return
+ const result=await request('/say',{message})
+ if(result){$('#latest').textContent=result.message;$('#message').value=''}
+}
+for(const btn of document.querySelectorAll('nav button'))btn.onclick=()=>send(btn.textContent)
+$('form').onsubmit=e=>{e.preventDefault();send($('#message').value)}
+refresh()
+if(key)setInterval(refresh,3000)
 </script></html>

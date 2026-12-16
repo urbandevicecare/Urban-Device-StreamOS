@@ -1,0 +1,79 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StreamOS Studio</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1120px;padding:4vh 4vw;font:16px/1.5 system-ui;background:radial-gradient(ellipse at top left,#351526,transparent 40%),#090a10;color:#fbfbfe}
+header,article,.line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}b{font-size:24px;letter-spacing:-1px}b:before{content:'◢';color:#ff365e;margin-right:9px}
+h1{font-size:clamp(32px,5vw,54px);letter-spacing:-2px;margin:48px 0 0}h2{margin:0 0 18px;letter-spacing:-.5px}
+p,small,label{color:#bcbdcc}small{font-size:14px}section{padding:24px;border-radius:18px;border:1px solid #ffffff17;background:#171822;margin:22px 0}
+form{display:grid;grid-template-columns:1fr 1fr;gap:16px}input,button,select,textarea{font:inherit;border:1px solid #383a48;color:white;border-radius:10px;padding:11px 14px;background:#0d0e17}input,textarea,select{width:100%;margin-top:5px;color-scheme:dark}label{font-size:15px}button{cursor:pointer;font-weight:600;background:#282936}button:hover{background:#404155}button.primary{background:#ca1641}button.primary:hover{background:#ed204e}button:focus-visible,input:focus-visible{outline:3px solid #ff658a}.wide{grid-column:1/-1}article{padding:15px 0;border-bottom:1px solid #fff2}article span{flex:1}.line{margin-top:18px}footer{color:#a3a5b7;margin:24px 0}#status{color:#ff97a6} @media(max-width:650px){form{display:block}label{display:block;margin:12px 0}section{padding:16px}article span{min-width:100%}}
+</style>
+<header><b>StreamOS Studio</b><small>Local workspace · Nothing publishes automatically</small></header>
+<h1>Programming & releases</h1><p>Prepare the TV guide and a release manifest. Changes stay in this tab until you export them.</p>
+<section><h2>Programme guide</h2>
+<form id="program">
+<label>Programme or match<input required name="title" maxlength="85"></label>
+<label>Channel ID<input required name="channel" placeholder="Use an ID from catalog.json" pattern="[a-zA-Z0-9_-]+"></label>
+<label>Starts · local time<input type="datetime-local" name="start" required></label>
+<label>Ends · local time<input type="datetime-local" name="end" required></label>
+<label>Type<select name="kind"><option>Programme</option><option>Sport</option></select></label>
+<label>Verified score · optional<input name="score" maxlength="24"></label>
+<div class="wide line"><button class="primary">Save entry</button><button type="reset">Clear editor</button></div>
+</form>
+<div id="entries"></div>
+<div class="line"><input type="file" id="source" accept=".json" hidden><button id="load">Import guide</button><button id="download">Export guide.json</button><small id="count">0 entries</small></div>
+<p role="status" id="status"></p></section>
+<section><h2>Standalone release</h2>
+<form id="release">
+<label>Version<input name="version" required placeholder="1.5.0" pattern="[0-9]+[.][0-9]+[.][0-9]+"></label>
+<label>Signed APK · processed locally<input name="apk" type="file" accept=".apk" required></label>
+<label class="wide">What changed<textarea rows="3" name="notes" required maxlength="1500"></textarea></label>
+<div class="line wide"><button class="primary">Export release.json</button><small id="hash"></small></div>
+</form></section><footer>Use only authorised programme data and an APK signed by your release key. Review files before placing them on the companion server.</footer>
+<script>
+const $=s=>document.querySelector(s)
+let entries=[],edit=null
+function save(filename,data){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+ const a=document.createElement('a');a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
+}
+const local=t=>new Date(t-new Date(t).getTimezoneOffset()*60000).toISOString().slice(0,16)
+function draw(){
+ const root=$('#entries');root.replaceChildren()
+ $('#count').textContent=entries.length+' entries'
+ for(const item of entries.sort((a,b)=>a.start-b.start)){
+  const row=document.createElement('article')
+  const description=document.createElement('span')
+  description.textContent=[item.name,item.channel,new Date(item.start).toLocaleString(),item.score].filter(Boolean).join(' · ')
+  row.append(description)
+  const btn=(name,fn)=>{const b=document.createElement('button');b.textContent=name;b.onclick=fn;row.append(b)}
+  btn('Edit',()=>{edit=item.id;const f=$('#program').elements
+   f.title.value=item.name;f.channel.value=item.channel;f.start.value=local(item.start);f.end.value=local(item.end);f.score.value=item.score||'';f.kind.value=item.sport?'Sport':'Programme';f.title.focus()})
+  btn('Remove',()=>{if(confirm('Remove this entry from the draft?')){entries=entries.filter(e=>e!==item);$('#program').reset();draw()}})
+  root.append(row)
+ }
+}
+$('#program').onreset=()=>edit=null
+$('#program').onsubmit=e=>{
+ e.preventDefault(); const f=new FormData(e.target)
+ const item={id:edit||crypto.randomUUID(),name:f.get('title').trim(),channel:f.get('channel'),start:Date.parse(f.get('start')),end:Date.parse(f.get('end')),sport:f.get('kind')==='Sport',score:f.get('score').trim()}
+ if(!item.name||item.end<=item.start||(!edit&&entries.length>=500)){ $('#status').textContent='Check the title, time range and 500-entry limit.';return }
+ entries=entries.filter(x=>x.id!==item.id);entries.push(item);e.target.reset();draw();$('#status').textContent='Saved in this tab.'
+}
+$('#load').onclick=()=>$('#source').click()
+$('#source').onchange=async e=>{
+ try{
+  const data=JSON.parse(await e.target.files[0].text())
+  if(!Array.isArray(data)||data.length>500||!data.every(x=>typeof x.name==='string'&&typeof x.id==='string'&&Number.isFinite(x.start)&&Number.isFinite(x.end)&&x.end>x.start&&typeof x.channel==='string'))throw Error()
+  if(entries.length&&!confirm('Replace this draft with the selected guide?'))return
+  entries=data;$('#program').reset();draw();$('#status').textContent='Imported.'
+ }catch{$('#status').textContent='Choose a valid guide file.'}
+}
+$('#download').onclick=()=>save('guide.json',entries)
+$('#release').onsubmit=async e=>{
+ e.preventDefault();const f=new FormData(e.target),file=f.get('apk')
+ const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
+ const sha256=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('')
+ save('release.json',{version:f.get('version'),notes:f.get('notes'),sha256})
+ $('#hash').textContent='SHA-256 · '+sha256.slice(0,16)+'…'
+}
+</script></html>

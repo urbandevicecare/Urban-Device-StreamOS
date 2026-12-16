@@ -27,16 +27,33 @@ type state struct {
 	Playing  bool    `json:"playing"`
 	Speed    float64 `json:"speed"`
 }
+type title struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+type event struct {
+	Serial  int64  `json:"serial"`
+	Message string `json:"message"`
+}
 type room struct {
+	titles        []title
+	event         event
+	lastMessage   time.Time
 	host, remote  string
 	expires, seen time.Time
 	state         state
 	pending       []string
 }
+type transfer struct {
+	title    string
+	position int64
+	expires  time.Time
+}
 type relay struct {
-	mu     sync.Mutex
-	rooms  map[string]*room
-	origin string
+	transfers map[string]transfer
+	mu        sync.Mutex
+	rooms     map[string]*room
+	origin    string
 }
 
 func randomKey() string {
@@ -51,6 +68,37 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+	if r.Method == "GET" && (r.URL.Path == "/release" || r.URL.Path == "/standalone.apk") {
+		manifest, apk := os.Getenv("STREAMOS_MANIFEST"), os.Getenv("STREAMOS_APK")
+		if manifest == "" || apk == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/release" {
+			w.Header().Set("Content-Type", "application/json")
+			http.ServeFile(w, r, manifest)
+		} else {
+			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+			http.ServeFile(w, r, apk)
+		}
+		return
+	}
+	if r.Method == "GET" && r.URL.Path == "/guide" {
+		w.Header().Set("Content-Type", "application/json")
+		file := os.Getenv("STREAMOS_GUIDE")
+		if file == "" {
+			w.Write([]byte("[]"))
+			return
+		}
+		data, err := os.ReadFile(file)
+		var events []json.RawMessage
+		if err != nil || len(data) > 256*1024 || json.Unmarshal(data, &events) != nil {
+			w.WriteHeader(503)
+			return
+		}
+		w.Write(data)
+		return
+	}
 	if r.Method == "GET" && r.URL.Path == "/" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(page)
@@ -62,11 +110,13 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		state
-		Code    string `json:"code"`
-		Key     string `json:"key"`
-		Command string `json:"command"`
+		Code    string  `json:"code"`
+		Key     string  `json:"key"`
+		Titles  []title `json:"titles"`
+		Message string  `json:"message"`
+		Command string  `json:"command"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req) != nil {
 		w.WriteHeader(400)
 		return
 	}
@@ -82,6 +132,51 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	send := func(data any) { _ = json.NewEncoder(w).Encode(data) }
 	if req.Position < 0 || req.Position > 86400000 || len(req.Title) > 100 || req.Speed < 0 || req.Speed > 2 {
 		w.WriteHeader(400)
+		return
+	}
+	if r.URL.Path == "/handoff" || r.URL.Path == "/resume" {
+		for key, v := range s.transfers {
+			if !now.Before(v.expires) {
+				delete(s.transfers, key)
+			}
+		}
+		if req.Title == "" {
+			w.WriteHeader(400)
+			return
+		}
+		if r.URL.Path == "/resume" {
+			v, ok := s.transfers[req.Code]
+			if !ok || req.Title != v.title {
+				w.WriteHeader(404)
+				return
+			}
+			delete(s.transfers, req.Code)
+			send(map[string]int64{"position": v.position})
+			return
+		}
+		if req.Position == 0 {
+			w.WriteHeader(400)
+			return
+		}
+		if len(s.transfers) >= 128 {
+			w.WriteHeader(429)
+			return
+		}
+		n, err := rand.Int(rand.Reader, big.NewInt(10000000000))
+		if err != nil {
+			w.WriteHeader(500)
+			return
+		}
+		key := fmt.Sprintf("%010d", n)
+		if s.transfers == nil {
+			s.transfers = make(map[string]transfer)
+		}
+		if _, exists := s.transfers[key]; exists {
+			w.WriteHeader(409)
+			return
+		}
+		s.transfers[key] = transfer{req.Title, req.Position, now.Add(3 * time.Minute)}
+		send(map[string]string{"code": key})
 		return
 	}
 	if r.URL.Path == "/create" {
@@ -105,6 +200,7 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(500)
 			return
 		}
+		rm.titles = req.Titles
 		s.rooms[code] = rm
 		send(map[string]any{"code": code, "key": rm.host, "qr": png})
 		return
@@ -127,7 +223,7 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			command = rm.pending[0]
 			rm.pending = rm.pending[1:]
 		}
-		send(map[string]string{"command": command})
+		send(map[string]any{"command": command, "event": rm.event})
 	case "/watch":
 		if rm.state.Title != req.Title {
 			w.WriteHeader(409)
@@ -137,10 +233,51 @@ func (s *relay) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if v.Playing {
 			v.Position += int64(float64(now.Sub(rm.seen).Milliseconds()) * v.Speed)
 		}
-		send(v)
+		send(struct {
+			state
+			Event event `json:"event"`
+		}{v, rm.event})
+	case "/list":
+		if req.Key != rm.remote {
+			w.WriteHeader(403)
+			return
+		}
+		send(map[string]any{"items": rm.titles, "event": rm.event})
+	case "/say":
+		if req.Key != rm.remote && req.Key != rm.host && (req.Key != "" || req.Title != rm.state.Title || req.Title == "") {
+			w.WriteHeader(403)
+			return
+		}
+		msg := strings.TrimSpace(req.Message)
+		if len(msg) == 0 || len(msg) > 180 {
+			w.WriteHeader(400)
+			return
+		}
+		if now.Sub(rm.lastMessage) < time.Second {
+			w.WriteHeader(429)
+			return
+		}
+		rm.lastMessage = now
+		role := "Guest"
+		if req.Key == rm.host || req.Key == rm.remote {
+			role = "Host"
+		}
+		rm.event = event{rm.event.Serial + 1, role + " · " + msg}
+		send(rm.event)
 	case "/control":
 		if req.Key != rm.remote {
 			w.WriteHeader(403)
+			return
+		}
+		if strings.HasPrefix(req.Command, "title:") {
+			for _, t := range rm.titles {
+				if req.Command == "title:"+t.ID && len(rm.pending) < 6 {
+					rm.pending = append(rm.pending, req.Command)
+					send(true)
+					return
+				}
+			}
+			w.WriteHeader(400)
 			return
 		}
 		switch req.Command {
