@@ -98,6 +98,7 @@ type PrivateIPTVItemDTO struct {
 	TrackGroup      string                 `json:"trackGroup,omitempty"`
 	SportCategory   string                 `json:"sportCategory,omitempty"`
 	Region          string                 `json:"region,omitempty"`
+	EPGChannelID    string                 `json:"epgChannelId,omitempty"`
 	NowPlaying      string                 `json:"nowPlaying,omitempty"`
 	NowDescription  string                 `json:"nowDescription,omitempty"`
 	NowIcon         string                 `json:"nowIcon,omitempty"`
@@ -498,10 +499,11 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 	selSeriesCats := SelectCuratedXtreamCategories(seriesCats, true, 4)
 
 	type rawLiveRow struct {
-		Name       string          `json:"name"`
-		StreamID   json.RawMessage `json:"stream_id"`
-		StreamIcon string          `json:"stream_icon"`
-		IsAdult    json.RawMessage `json:"is_adult"`
+		Name         string          `json:"name"`
+		StreamID     json.RawMessage `json:"stream_id"`
+		StreamIcon   string          `json:"stream_icon"`
+		EPGChannelID string          `json:"epg_channel_id"`
+		IsAdult      json.RawMessage `json:"is_adult"`
 	}
 	type rawVodRow struct {
 		Name               string          `json:"name"`
@@ -558,6 +560,7 @@ func FetchXtreamJSONCatalog(ctx context.Context, host, username, password string
 					Name:            name,
 					GroupTitle:      cat,
 					LogoURL:         strings.TrimSpace(r.StreamIcon),
+					EPGChannelID:    strings.TrimSpace(r.EPGChannelID),
 					StreamURL:       streamURL,
 					SourceType:      "hls",
 					Kind:            "live",
@@ -777,10 +780,11 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 
 	type rawLiveRow struct {
 		Name       string          `json:"name"`
-		StreamID   json.RawMessage `json:"stream_id"`
-		StreamIcon string          `json:"stream_icon"`
-		CategoryID string          `json:"category_id"`
-		IsAdult    json.RawMessage `json:"is_adult"`
+		StreamID     json.RawMessage `json:"stream_id"`
+		StreamIcon   string          `json:"stream_icon"`
+		EPGChannelID string          `json:"epg_channel_id"`
+		CategoryID   string          `json:"category_id"`
+		IsAdult      json.RawMessage `json:"is_adult"`
 	}
 	type rawVodRow struct {
 		Name               string          `json:"name"`
@@ -953,6 +957,7 @@ func FetchXtreamFullCatalog(ctx context.Context, host, username, password string
 			Name:            name,
 			GroupTitle:      cat,
 			LogoURL:         strings.TrimSpace(r.StreamIcon),
+			EPGChannelID:    strings.TrimSpace(r.EPGChannelID),
 			StreamURL:       streamURL,
 			SourceType:      "hls",
 			Kind:            "live",
@@ -1940,12 +1945,6 @@ func enrichItemWithTrackedSpec(ch *PrivateIPTVItemDTO) (iptv.TrackedChannelSpec,
 	return sp, true
 }
 
-var (
-	chRegionTokenRe = regexp.MustCompile(`\b(?:us|usa|uk|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|vip|raw|hevc|50fps|60fps|backup|reserve|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b`)
-	chFeedNumRe     = regexp.MustCompile(`\b(?:(\d{1,2})|(ppv|event|extra|plus|live|alternate|alt))\b`)
-	chCallsignRe    = regexp.MustCompile(`\b[wk][a-z]{3}\b`)
-)
-
 func mergeChannelMirrors(dst *PrivateIPTVItemDTO, src PrivateIPTVItemDTO) {
 	if len(dst.Mirrors) == 0 && dst.StreamURL != "" {
 		dst.Mirrors = []PrivateIPTVMirrorDTO{{
@@ -1987,103 +1986,9 @@ func mergeChannelMirrors(dst *PrivateIPTVItemDTO, src PrivateIPTVItemDTO) {
 }
 
 // ClassifyChannelFamily normalizes noisy IPTV/Viu station names into a flagship family key so
-// 20x local ABC/NBC/CBS/FOX affiliates or 15x DAZN overflow feeds merge cleanly into popular flagships.
+// regional/numbered variants collapse into popular flagships.
 func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dropOverflow bool) {
-	cleaned := strings.ToLower(strings.TrimSpace(CleanPrivateDisplayTitle(name)))
-	cleaned = iptvBracketRe.ReplaceAllString(cleaned, " ")
-	cleaned = chCallsignRe.ReplaceAllString(cleaned, " ")
-	cleaned = strings.NewReplacer("-", " ", "_", " ", "|", " ", ":", " ", "/", " ", ".", " ").Replace(cleaned)
-	cleaned = strings.TrimSpace(iptvMultiSpaceRe.ReplaceAllString(cleaned, " "))
-
-	// US broadcast flagships (keep ABC News, NBC Sports, CBS Sports, Fox News, FS1/FS2 separate)
-	switch {
-	case (cleaned == "abc" || strings.HasPrefix(cleaned, "abc ")) && !strings.Contains(cleaned, "news"):
-		return "net:abc", "ABC", false
-	case cleaned == "abc news" || strings.HasPrefix(cleaned, "abc news"):
-		if m := chFeedNumRe.FindStringSubmatch(cleaned); len(m) > 1 && m[1] != "" {
-			if n, _ := strconv.Atoi(m[1]); n >= 2 {
-				return "net:abcnews", "ABC News", true
-			}
-		}
-		return "net:abcnews", "ABC News", false
-	case (cleaned == "nbc" || strings.HasPrefix(cleaned, "nbc ")) && !strings.Contains(cleaned, "sport"):
-		return "net:nbc", "NBC", false
-	case (cleaned == "cbs" || strings.HasPrefix(cleaned, "cbs ")) && !strings.Contains(cleaned, "sport"):
-		return "net:cbs", "CBS", false
-	case (cleaned == "fox" || strings.HasPrefix(cleaned, "fox ")) && !strings.Contains(cleaned, "news") && !strings.Contains(cleaned, "sport") && !strings.Contains(cleaned, "business"):
-		return "net:fox", "FOX", false
-	}
-
-	stripped := strings.TrimSpace(iptvMultiSpaceRe.ReplaceAllString(chRegionTokenRe.ReplaceAllString(cleaned, " "), " "))
-	stripped = strings.TrimSpace(strings.ReplaceAll(stripped, "+1", ""))
-
-	// Multi-feed sports families: keep top 1-2 flagship feeds, mark numbered overflow (3+) & event/PPV clutter as overflow
-	multiSportBrands := []struct {
-		prefix string
-		label  string
-		maxNum int
-	}{
-		{"dazn", "DAZN", 2},
-		{"bein sports", "beIN Sports", 3},
-		{"optus sport", "Optus Sport", 2},
-		{"peacock", "Peacock", 2},
-		{"eurosport", "Eurosport", 2},
-		{"tnt sports", "TNT Sports", 4},
-		{"bt sport", "TNT Sports", 4},
-	}
-	for _, b := range multiSportBrands {
-		if stripped == b.prefix || strings.HasPrefix(stripped, b.prefix+" ") {
-			rest := strings.TrimSpace(strings.TrimPrefix(stripped, b.prefix))
-			if rest == "" {
-				return "sport:" + b.prefix + ":1", b.label + " 1", false
-			}
-			toks := strings.Fields(rest)
-			if len(toks) > 0 {
-				if n, err := strconv.Atoi(toks[0]); err == nil && n > 0 {
-					return fmt.Sprintf("sport:%s:%d", b.prefix, n), fmt.Sprintf("%s %d", b.label, n), n > b.maxNum
-				}
-				if toks[0] == "ppv" || toks[0] == "event" || toks[0] == "extra" || toks[0] == "laliga" || toks[0] == "f1" {
-					if toks[0] == "f1" || toks[0] == "laliga" {
-						return "sport:" + b.prefix + ":" + toks[0], b.label + " " + strings.ToUpper(toks[0]), false
-					}
-					return "sport:" + b.prefix + ":overflow", b.label, true
-				}
-			}
-			return "sport:" + b.prefix + ":" + strings.Join(toks, "_"), b.label + " " + rest, false
-		}
-	}
-
-	// Popular flagship networks whose East/West/UK/US/HD/SD regional clones collapse into one primary station
-	flagships := []struct {
-		key   string
-		match string
-		label string
-	}{
-		{"aande", "a&e", "A&E"},
-		{"aande", "ae ", "A&E"},
-		{"cnn", "cnn", "CNN"},
-		{"hbo", "hbo", "HBO"},
-		{"espn", "espn", "ESPN"},
-		{"discovery", "discovery", "Discovery Channel"},
-		{"natgeo", "national geographic", "National Geographic"},
-		{"natgeo", "nat geo", "National Geographic"},
-		{"disney", "disney channel", "Disney Channel"},
-		{"cartoonnetwork", "cartoon network", "Cartoon Network"},
-		{"nickelodeon", "nickelodeon", "Nickelodeon"},
-	}
-	for _, fl := range flagships {
-		if stripped == fl.match || (fl.match == "espn" && stripped == "espn2") {
-			if stripped == "espn2" {
-				return "flag:espn2", "ESPN 2", false
-			}
-			return "flag:" + fl.key, fl.label, false
-		}
-		if fl.match != "espn" && fl.match != "hbo" && strings.HasPrefix(stripped, fl.match+" ") {
-			return "flag:" + fl.key, fl.label, false
-		}
-	}
-
-	return CanonicalChannelKey(name), "", false
+	return iptv.ClassifyChannelFamily(CleanPrivateDisplayTitle(name))
 }
 
 // FilterPopularChannelVariants collapses redundant affiliate clones into flagship stations (preserving
@@ -2110,15 +2015,28 @@ func FilterPopularChannelVariants(channels []PrivateIPTVItemDTO) []PrivateIPTVIt
 			continue
 		}
 		if idx, exists := byFamily[famKey]; exists {
-			mergeChannelMirrors(&out[idx], ch)
-			if cleanLabel != "" && len(cleanLabel) < len(out[idx].Name) {
-				out[idx].Name = cleanLabel
+			existing := out[idx]
+			curScore := iptv.ScoreChannelVariantPopularity(famKey, existing.Name, existing.PopularityScore, existing.Tracked, existing.NowPlaying != "")
+			newScore := iptv.ScoreChannelVariantPopularity(famKey, ch.Name, ch.PopularityScore, ch.Tracked, ch.NowPlaying != "")
+			if newScore > curScore {
+				winner := ch
+				mergeChannelMirrors(&winner, existing)
+				if cleanLabel != "" && (strings.HasPrefix(famKey, "net:") || strings.HasPrefix(famKey, "news:")) {
+					winner.Name = cleanLabel
+				}
+				enrichItemWithTrackedSpec(&winner)
+				out[idx] = winner
+			} else {
+				mergeChannelMirrors(&out[idx], ch)
+				if cleanLabel != "" && (len(cleanLabel) < len(out[idx].Name) || strings.HasPrefix(famKey, "news:")) {
+					out[idx].Name = cleanLabel
+				}
+				enrichItemWithTrackedSpec(&out[idx])
 			}
-			enrichItemWithTrackedSpec(&out[idx])
 			continue
 		}
 		chCopy := ch
-		if cleanLabel != "" && strings.HasPrefix(famKey, "net:") {
+		if cleanLabel != "" && (strings.HasPrefix(famKey, "net:") || strings.HasPrefix(famKey, "news:")) {
 			chCopy.Name = cleanLabel
 		}
 		enrichItemWithTrackedSpec(&chCopy)
@@ -2202,8 +2120,22 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 		sp, isTracked := enrichItemWithTrackedSpec(ch)
 		ckey := CanonicalChannelKey(ch.Name)
 		slots := slotsByChannelKey[ckey]
+		if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, slots); !ok {
+			slots = nil
+		}
+		if len(slots) == 0 && strings.TrimSpace(ch.EPGChannelID) != "" {
+			if epgKey := CanonicalChannelKey(ch.EPGChannelID); epgKey != "" {
+				cand := slotsByChannelKey[epgKey]
+				if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
+					slots = cand
+				}
+			}
+		}
 		if len(slots) == 0 && isTracked && sp.HintBase != "" {
-			slots = slotsByChannelKey[sp.HintBase]
+			cand := slotsByChannelKey[sp.HintBase]
+			if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
+				slots = cand
+			}
 		}
 		needsMoreHorizon := len(slots) == 0
 		if !needsMoreHorizon {
@@ -2214,8 +2146,20 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 		}
 		if needsMoreHorizon {
 			onlineSlots := iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.GroupTitle, ch.LogoURL, now)
+			if len(onlineSlots) == 0 && strings.TrimSpace(ch.EPGChannelID) != "" {
+				cand := iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.EPGChannelID, ch.GroupTitle, ch.LogoURL, now)
+				if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
+					onlineSlots = cand
+				}
+			}
 			if len(onlineSlots) == 0 && isTracked && sp.EPGIDHint != "" && !strings.EqualFold(sp.EPGIDHint, "API_Schedule_Only") {
-				onlineSlots = iptv.LookupPopularOnlineEPG(ctx, ch.ID, sp.EPGIDHint, ch.GroupTitle, ch.LogoURL, now)
+				cand := iptv.LookupPopularOnlineEPG(ctx, ch.ID, sp.EPGIDHint, ch.GroupTitle, ch.LogoURL, now)
+				if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
+					onlineSlots = cand
+				}
+			}
+			if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, onlineSlots); !ok {
+				onlineSlots = nil
 			}
 			if len(onlineSlots) > 0 {
 				if len(slots) == 0 {

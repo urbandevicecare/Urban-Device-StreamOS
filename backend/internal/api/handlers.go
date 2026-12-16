@@ -2241,6 +2241,79 @@ func (s *Server) HandleAdminSyncEPG(w http.ResponseWriter, r *http.Request) {
 	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "report": report})
 }
 
+// HandleAdminAuditEPG reports EPG mapping provenance, tracked-key collisions, and any genre mismatches across live channels.
+func (s *Server) HandleAdminAuditEPG(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	var auditInputs []iptv.EPGAuditChannelInput
+	if claims, ok := auth.ClaimsFromContext(ctx); ok && s.Pool != nil {
+		if payload, err := s.getConsolidatedUserIPTVCached(ctx, claims.UserID, true, false); err == nil && len(payload.Live) > 0 {
+			slotsByID := make(map[string][]iptv.EPGSlotDTO, len(payload.EpgRows))
+			for _, row := range payload.EpgRows {
+				slotsByID[row.Channel.ID] = row.Slots
+			}
+			for _, ch := range payload.Live {
+				sp, hasTracked := iptv.MatchTrackedChannel(ch.Name, ch.ID)
+				src := "none"
+				if len(slotsByID[ch.ID]) > 0 {
+					src = "epg_slots"
+				} else if ch.NowPlaying != "" {
+					src = "now_playing"
+				}
+				in := iptv.EPGAuditChannelInput{
+					ChannelID:     ch.ID,
+					ChannelName:   ch.Name,
+					Category:      ch.GroupTitle,
+					TrackGroup:    ch.TrackGroup,
+					ProviderEPGID: ch.EPGChannelID,
+					MatchSource:   src,
+					Slots:         slotsByID[ch.ID],
+				}
+				if hasTracked {
+					in.MatchedTracked = sp.Name
+					in.EPGIDHint = sp.EPGIDHint
+				}
+				auditInputs = append(auditInputs, in)
+			}
+		}
+	}
+
+	if len(auditInputs) == 0 && s.Pool != nil {
+		if chs, err := iptv.ListChannelsWithSearch(ctx, s.Pool, "", "", "", 150, 0); err == nil {
+			chs = enrichAndInjectPublicTrackedChannels(chs, "", "")
+			epgRows, _ := iptv.BuildEPG(ctx, s.Pool, "")
+			slotsByID := make(map[string][]iptv.EPGSlotDTO, len(epgRows))
+			for _, row := range epgRows {
+				slotsByID[row.Channel.ID] = row.Slots
+			}
+			for _, ch := range chs {
+				sp, hasTracked := iptv.MatchTrackedChannel(ch.Name, ch.ID)
+				src := "none"
+				if len(slotsByID[ch.ID]) > 0 {
+					src = "db_or_xmltv"
+				}
+				in := iptv.EPGAuditChannelInput{
+					ChannelID:   ch.ID,
+					ChannelName: ch.Name,
+					Category:    ch.Category,
+					TrackGroup:  ch.TrackGroup,
+					MatchSource: src,
+					Slots:       slotsByID[ch.ID],
+				}
+				if hasTracked {
+					in.MatchedTracked = sp.Name
+					in.EPGIDHint = sp.EPGIDHint
+				}
+				auditInputs = append(auditInputs, in)
+			}
+		}
+	}
+
+	rep := iptv.BuildEPGAuditReport(auditInputs)
+	auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "audit": rep})
+}
+
 func (s *Server) HandleAdminSyncSports(w http.ResponseWriter, r *http.Request) {
 	res := s.ensureSportsEngine().LoadReplays(r.Context(), true)
 	if !res.Ok {
@@ -3100,16 +3173,17 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 					slots = iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.GroupTitle, ch.LogoURL, time.Now().UTC())
 				}
 				candidates = append(candidates, iptv.ChannelMatchCandidate{
-					ID:         ch.ID,
-					Name:       ch.Name,
-					Category:   ch.GroupTitle,
-					LogoURL:    ch.LogoURL,
-					StreamURL:  ch.StreamURL,
-					SourceType: ch.SourceType,
-					NowPlaying: ch.NowPlaying,
-					Tracked:    ch.Tracked,
-					TrackGroup: ch.TrackGroup,
-					Slots:      slots,
+					ID:              ch.ID,
+					Name:            ch.Name,
+					Category:        ch.GroupTitle,
+					LogoURL:         ch.LogoURL,
+					StreamURL:       ch.StreamURL,
+					SourceType:      ch.SourceType,
+					NowPlaying:      ch.NowPlaying,
+					Tracked:         ch.Tracked,
+					PopularityScore: ch.PopularityScore,
+					TrackGroup:      ch.TrackGroup,
+					Slots:           slots,
 				})
 			}
 		}
@@ -3131,16 +3205,17 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 					slots = iptv.LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.Category, ch.LogoURL, time.Now().UTC())
 				}
 				candidates = append(candidates, iptv.ChannelMatchCandidate{
-					ID:         ch.ID,
-					Name:       ch.Name,
-					Category:   ch.Category,
-					LogoURL:    ch.LogoURL,
-					StreamURL:  ch.StreamURL,
-					SourceType: ch.SourceType,
-					NowPlaying: ch.NowPlaying,
-					Tracked:    ch.Tracked,
-					TrackGroup: ch.TrackGroup,
-					Slots:      slots,
+					ID:              ch.ID,
+					Name:            ch.Name,
+					Category:        ch.Category,
+					LogoURL:         ch.LogoURL,
+					StreamURL:       ch.StreamURL,
+					SourceType:      ch.SourceType,
+					NowPlaying:      ch.NowPlaying,
+					Tracked:         ch.Tracked,
+					PopularityScore: ch.PopularityScore,
+					TrackGroup:      ch.TrackGroup,
+					Slots:           slots,
 				})
 			}
 		}

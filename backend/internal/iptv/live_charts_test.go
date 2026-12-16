@@ -156,3 +156,130 @@ func TestChartsAndSportsStrictAvailableChannelMatching(t *testing.T) {
 		t.Fatalf("expected F1 event bound directly to Sky Sports F1, got %+v", matched[1])
 	}
 }
+
+func TestChannelFamilyGroupingAndMostPopularRepresentativeInHighlights(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Minute)
+
+	for _, name := range []string{"BBC News US", "UK: BBC News HD", "BBC News 1", "BBC News 2", "BBC World News"} {
+		fam, _, drop := ClassifyChannelFamily(name)
+		if fam != "news:bbcnews" || drop {
+			t.Fatalf("expected %q to classify as news:bbcnews without dropping, got fam=%q drop=%v", name, fam, drop)
+		}
+	}
+	fam1, _, _ := ClassifyChannelFamily("BBC One London")
+	fam2, _, _ := ClassifyChannelFamily("BBC Two HD")
+	if fam1 == fam2 || fam1 == "news:bbcnews" {
+		t.Fatalf("expected BBC One, BBC Two, and BBC News in distinct families, got %q vs %q", fam1, fam2)
+	}
+
+	snap := &ChartsAndSportsSnapshot{
+		FetchedAt: now,
+		ChartShows: []ChartShowEntry{
+			{
+				Title:      "World Business Report",
+				Source:     "barb",
+				Rank:       4,
+				Network:    "BBC News",
+				NetworkKey: "bbcnews",
+				Badge:      "BARB #4",
+				Score:      95,
+			},
+			{
+				Title:      "Newsroom Live",
+				Source:     "nielsen",
+				Rank:       2,
+				Network:    "CNN",
+				NetworkKey: "cnn",
+				Badge:      "NIELSEN #2",
+				Score:      92,
+			},
+		},
+	}
+
+	// Put secondary clones FIRST in input order to verify national/international flagship wins!
+	candidates := []ChannelMatchCandidate{
+		{
+			ID:              "bbc_news_2",
+			Name:            "BBC News 2",
+			Category:        "News",
+			PopularityScore: 60,
+			Slots: []EPGSlotDTO{{
+				ID:        "sl_b2",
+				Title:     "World Business Report",
+				Category:  "News",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+		{
+			ID:              "bbc_news_us",
+			Name:            "BBC News US",
+			Category:        "News",
+			PopularityScore: 70,
+			Slots: []EPGSlotDTO{{
+				ID:        "sl_bus",
+				Title:     "World Business Report",
+				Category:  "News",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+		{
+			ID:              "bbc_news_uk",
+			Name:            "UK: BBC News HD",
+			Category:        "News",
+			Tracked:         true,
+			PopularityScore: 95,
+			Slots: []EPGSlotDTO{{
+				ID:        "sl_buk",
+				Title:     "World Business Report",
+				Category:  "News",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+		{
+			ID:              "cnn_uk",
+			Name:            "CNN UK",
+			Category:        "News",
+			PopularityScore: 72,
+			Slots: []EPGSlotDTO{{
+				ID:        "sl_cnn_uk",
+				Title:     "Newsroom Live",
+				Category:  "News",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+		{
+			ID:              "cnn_us",
+			Name:            "CNN US HD",
+			Category:        "News",
+			Tracked:         true,
+			PopularityScore: 94,
+			Slots: []EPGSlotDTO{{
+				ID:        "sl_cnn_us",
+				Title:     "Newsroom Live",
+				Category:  "News",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+	}
+
+	matched := MatchChartsAndSportsToChannels(candidates, snap, nil, now)
+	if len(matched) != 2 {
+		t.Fatalf("expected 1 slot for BBC News and 1 slot for CNN (2 total), got %d: %+v", len(matched), matched)
+	}
+	if matched[0].ChannelID != "bbc_news_uk" && matched[1].ChannelID != "bbc_news_uk" {
+		t.Fatalf("expected UK flagship bbc_news_uk selected for BBC News group, got %+v", matched)
+	}
+	if matched[0].ChannelID != "cnn_us" && matched[1].ChannelID != "cnn_us" {
+		t.Fatalf("expected US flagship cnn_us selected for CNN group, got %+v", matched)
+	}
+}

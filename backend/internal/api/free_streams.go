@@ -153,7 +153,7 @@ func (s *Server) findInCachedTraktPreview(ctx context.Context, targetID string) 
 	if s.Cache == nil || targetID == "" {
 		return nil
 	}
-	for _, k := range []string{"trakt:trending:preview:v7", "trakt:trending:preview:v6", "trakt:trending:preview:v5"} {
+	for _, k := range []string{"trakt:trending:preview:v8", "trakt:trending:preview:v7", "trakt:trending:preview:v6", "trakt:trending:preview:v5"} {
 		raw, ok := s.Cache.Get(ctx, k)
 		if !ok || raw == "" {
 			continue

@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { formatCompactMatchTitle, isFixtureLiveOrStartingSoon, isMajorEuropeanLeagueName, type MatchFixtureDTO } from './apiClient.ts'
+import {
+  buildHomepageFootballFeed,
+  formatCompactMatchTitle,
+  isExcludedFootballText,
+  isFixtureLiveOrStartingSoon,
+  isMajorEuropeanLeagueName,
+  type MatchFixtureDTO,
+  type MatchHighlightDTO,
+  type MatchReplayDTO,
+} from './apiClient.ts'
 
 function makeFixture(partial: Partial<MatchFixtureDTO>): MatchFixtureDTO {
   return {
@@ -88,5 +97,79 @@ describe('isMajorEuropeanLeagueName & isFixtureLiveOrStartingSoon', () => {
       formatCompactMatchTitle('Real Madrid vs Bayern Munich Full Match Replay'),
       'Real Madrid vs Bayern Munich',
     )
+  })
+
+  it('excludes WSL, women, and academy competitions while keeping Carabao/EFL Cup and sorting freshest first', () => {
+    assert.equal(isMajorEuropeanLeagueName('EFL Cup'), true)
+    assert.equal(isMajorEuropeanLeagueName('Carabao Cup'), true)
+    assert.equal(isMajorEuropeanLeagueName('EFL'), true)
+    assert.equal(isMajorEuropeanLeagueName('EFL Trophy'), false)
+    assert.equal(isMajorEuropeanLeagueName("Women's Super League"), false)
+    assert.equal(isExcludedFootballText('Birmingham City 2-4 Liverpool | WSL Highlights'), true)
+    assert.equal(isExcludedFootballText('Cobham Next Gen vs Wolves U21 | Premier League 2'), true)
+
+    const highlights: MatchHighlightDTO[] = [
+      {
+        id: 'hl_stale',
+        title: 'Liverpool 0-0 Leeds',
+        league: 'Premier League',
+        channel: 'LFC',
+        publishedAt: '2026-12-12T22:00:00Z',
+        dateLabel: '12 Dec 2026',
+        daysAgo: 4,
+        isExtended: false,
+        isEpl: true,
+        embedUrl: 'https://www.youtube.com/embed/1',
+        watchUrl: 'https://www.youtube.com/watch?v=1',
+        provider: 'youtube-official',
+      },
+      {
+        id: 'hl_wsl',
+        title: 'Birmingham City vs Liverpool WSL',
+        league: 'Premier League',
+        channel: 'LFC',
+        publishedAt: '2026-12-15T15:00:00Z',
+        dateLabel: '15 Dec 2026',
+        daysAgo: 1,
+        isExtended: false,
+        isEpl: true,
+        embedUrl: 'https://www.youtube.com/embed/2',
+        watchUrl: 'https://www.youtube.com/watch?v=2',
+        provider: 'youtube-official',
+      },
+      {
+        id: 'hl_carabao',
+        title: 'Manchester City vs Bradford City | Carabao Cup',
+        league: 'EFL',
+        channel: 'CBS Sports Golazo',
+        publishedAt: '2026-12-15T22:30:00Z',
+        dateLabel: '15 Dec 2026',
+        daysAgo: 1,
+        isExtended: true,
+        embedUrl: 'https://www.youtube.com/embed/3',
+        watchUrl: 'https://www.youtube.com/watch?v=3',
+        provider: 'youtube-official',
+      },
+    ]
+
+    const replays: MatchReplayDTO[] = [
+      {
+        id: 'rp_carabao',
+        title: 'Manchester City vs Bradford',
+        league: 'EFL Cup',
+        matchDate: '2026-12-15',
+        dateLabel: '15 Dec 2026',
+        daysAgo: 1,
+        provider: 'fullmatchreplays',
+        languages: ['en'],
+        mirrors: [],
+      },
+    ]
+
+    const feed = buildHomepageFootballFeed(highlights, replays)
+    assert.equal(feed.length, 3)
+    assert.equal(feed[0]?.item.id, 'rp_carabao')
+    assert.equal(feed[1]?.item.id, 'hl_carabao')
+    assert.equal(feed[2]?.item.id, 'hl_stale')
   })
 })

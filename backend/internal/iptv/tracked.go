@@ -556,16 +556,22 @@ func MatchTrackedChannel(name, tvgID string) (TrackedChannelSpec, bool) {
 		}
 	}
 
-	// Safe digit-preserving prefix match for multi-region suffixes (e.g. "supersportpremierleaguehdza")
+	// Safe digit/plus-preserving prefix match for multi-region suffixes (e.g. "supersportpremierleaguehdza")
+	expectedGenre := ChannelExpectedGenre(name, "", "")
 	for _, c := range candidates {
 		if len(c) < 5 {
 			continue
 		}
 		wantDigits := trailingChannelDigits(c)
+		wantPlus := strings.Contains(c, "plus")
 		var best TrackedChannelSpec
 		bestLen := 0
 		for k, sp := range trackedByKey {
-			if len(k) < 4 || trailingChannelDigits(k) != wantDigits {
+			if len(k) < 4 || trailingChannelDigits(k) != wantDigits || strings.Contains(k, "plus") != wantPlus {
+				continue
+			}
+			// Never allow a non-sports network (Documentary, Kids, News, Music, Movies) to prefix-match a sports channel.
+			if expectedGenre != "general" && expectedGenre != "sports" && strings.EqualFold(sp.UICategory, "Sports") {
 				continue
 			}
 			if strings.HasPrefix(c, k) && len(k) > bestLen {

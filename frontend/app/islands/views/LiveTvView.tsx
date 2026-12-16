@@ -3,7 +3,15 @@ import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChanne
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
-import { isLocalLiveChannel, rankDirectoryChannels, selectEpgChannelsWithPinnedPriority } from '../../data/mediaSeparation'
+import {
+  classifyLiveChannelFamily,
+  dedupeChannelsByFamily,
+  dedupeLiveHighlightsByFamily,
+  isLocalLiveChannel,
+  rankDirectoryChannels,
+  scoreChannelFamilyRepresentative,
+  selectEpgChannelsWithPinnedPriority,
+} from '../../data/mediaSeparation'
 import type { TasteProfile } from '../../data/personalization'
 import { rankProgramsByTaste } from '../../data/personalization'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
@@ -99,7 +107,7 @@ export default function LiveTvView({
   const [highlightedSlide, setHighlightedSlide] = useState<LiveSpotlightSlide | null>(null)
   const [lazyEpgByChannelId, setLazyEpgByChannelId] = useState<Record<string, EpgRowDTO>>({})
   const lazyEpgFetchedRef = useRef<Set<string>>(new Set())
-  const FIXED_CYCLES = isTvEnv ? 1 : 2
+  const FIXED_CYCLES = 1
   const sentinelRef = useRef<HTMLDivElement | null>(null)
   const tvRowRef = useRef<HTMLDivElement | null>(null)
   const horizTrackRef = useRef<HTMLDivElement | null>(null)
@@ -286,10 +294,11 @@ export default function LiveTvView({
     }
   }
 
-  // Featured Live Spotlight slides (matches Home Page unboxed backdrop hero)
+  // Featured Live Spotlight slides (matches Home Page unboxed backdrop hero; 1 representative per station family)
   const spotlightSlides = useMemo<LiveSpotlightSlide[]>(() => {
     const slides: LiveSpotlightSlide[] = []
     const seenIds = new Set<string>()
+    const seenFamilies = new Set<string>()
 
     activeFixtures.slice(0, 4).forEach((fx, idx) => {
       if (seenIds.has(fx.id)) return
@@ -304,7 +313,10 @@ export default function LiveTvView({
       const isGeneric = slot.title === `${ch.name} Live` && !ch.nowPlaying
       if (isGeneric && slides.length >= 2) continue
       if (seenIds.has(ch.id)) continue
+      const fam = classifyLiveChannelFamily(ch.name ?? ch.id)
+      if (fam && seenFamilies.has(fam)) continue
       seenIds.add(ch.id)
+      if (fam) seenFamilies.add(fam)
       slides.push(buildChannelSpotlightSlide(ch, slot))
       if (slides.length >= 8) break
     }
@@ -358,33 +370,57 @@ export default function LiveTvView({
     }),
   )
 
+  const channelById = useMemo(() => new Map(effectiveChannels.map((c) => [c.id, c])), [effectiveChannels])
   const matchedChannelIdSet = useMemo(() => new Set(effectiveChannels.map((c) => c.id)), [effectiveChannels])
 
   const filteredPopularUpcoming = useMemo(() => {
     const valid = popularUpcomingItems.filter((item) => item.channelId && matchedChannelIdSet.has(item.channelId))
-    return valid.filter((item) => {
+    const tabFiltered = valid.filter((item) => {
       if (activeTab === 'all') return true
       if (activeTab === 'recent') return Boolean(item.isLiveNow)
       return (item.category ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
         (item.channelName ?? '').toLowerCase().includes(activeTab.toLowerCase()) ||
         (item.sourceBadge ?? '').toLowerCase().includes(activeTab.toLowerCase())
     })
-  }, [popularUpcomingItems, matchedChannelIdSet, activeTab])
+    return dedupeLiveHighlightsByFamily(tabFiltered, channelById)
+  }, [popularUpcomingItems, matchedChannelIdSet, activeTab, channelById])
+
+  const popularHighlightFamilies = useMemo(() => {
+    const fams = new Set<string>()
+    for (const item of filteredPopularUpcoming) {
+      const ch = channelById.get(item.channelId)
+      const fam = classifyLiveChannelFamily(ch?.name || item.channelName || '')
+      if (fam) fams.add(fam)
+    }
+    return fams
+  }, [filteredPopularUpcoming, channelById])
+
+  const primarySportsCards = useMemo(() => {
+    const liveSports = [...effectiveChannels]
+      .filter((c) => (c.category ?? '').toLowerCase() === 'sports')
+      .sort((a, b) => scoreChannelFamilyRepresentative(b) - scoreChannelFamilyRepresentative(a))
+    return dedupeChannelsByFamily(liveSports, profile.topChannels)
+      .filter((ch) => {
+        const fam = classifyLiveChannelFamily(ch.name ?? ch.id)
+        return !fam || !popularHighlightFamilies.has(fam)
+      })
+      .slice(0, 4)
+  }, [effectiveChannels, profile.topChannels, popularHighlightFamilies])
 
   const orderedPrograms = useMemo(() => {
-    const seenPop = new Set(
-      filteredPopularUpcoming.map((item) => `${item.channelId}:${item.title.toLowerCase().trim()}`),
-    )
-    return rankProgramsByTaste(liveGuideFromEpg, profile)
-      .filter((p) => !seenPop.has(`${p.channelId}:${p.title.toLowerCase().trim()}`))
-      .filter((p) => {
-        if (activeTab === 'all') return true
-        if (activeTab === 'recent') return Boolean(p.isLiveNow)
-        return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
-          p.channelName.toLowerCase().includes(activeTab.toLowerCase())
-      })
-      .slice(0, isTvEnv ? 16 : 60)
-  }, [filteredPopularUpcoming, liveGuideFromEpg, profile, activeTab, isTvEnv])
+    const usedFamilies = new Set<string>(popularHighlightFamilies)
+    for (const ch of primarySportsCards) {
+      const fam = classifyLiveChannelFamily(ch.name ?? ch.id)
+      if (fam) usedFamilies.add(fam)
+    }
+    const tabFiltered = rankProgramsByTaste(liveGuideFromEpg, profile).filter((p) => {
+      if (activeTab === 'all') return true
+      if (activeTab === 'recent') return Boolean(p.isLiveNow)
+      return p.category.toLowerCase().includes(activeTab.toLowerCase()) ||
+        p.channelName.toLowerCase().includes(activeTab.toLowerCase())
+    })
+    return dedupeLiveHighlightsByFamily(tabFiltered, channelById, usedFamilies).slice(0, isTvEnv ? 16 : 60)
+  }, [popularHighlightFamilies, primarySportsCards, liveGuideFromEpg, profile, activeTab, isTvEnv, channelById])
 
   const directoryPool = useMemo(() => {
     const filtered = effectiveChannels.filter((ch) => {
@@ -482,9 +518,6 @@ export default function LiveTvView({
     const spaceLeft = tileRect.left - Math.max(wallRect.left, 0)
     setFlipLeftKey(spaceRight < 275 && spaceLeft >= 220 ? key : null)
   }
-
-  const liveSportsList = effectiveChannels.filter((c) => (c.category ?? '').toLowerCase() === 'sports')
-  const primarySportsCards = liveSportsList.slice(0, 4)
 
   useEffect(() => {
     const hSentinel = horizSentinelRef.current

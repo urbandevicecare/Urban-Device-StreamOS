@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import type { ApiMediaItem } from './apiClient.ts'
 import type { TitleItem } from './catalog.ts'
 import {
+  classifyLiveChannelFamily,
+  dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
   interleaveAllSources,
@@ -397,5 +399,37 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
       { id: 'viu_series_101', name: 'From Pole to Pole', format: 'series' },
     ])
     assert.equal(noMatch, undefined)
+  })
+
+  it('groups similar station variants (BBC News US/UK/1/2) into one highlight slot using flagship popularity', () => {
+    for (const name of ['BBC News US', 'UK: BBC News HD', 'BBC News 1', 'BBC News 2', 'BBC World News']) {
+      assert.equal(classifyLiveChannelFamily(name), 'news:bbcnews')
+    }
+    assert.notEqual(classifyLiveChannelFamily('BBC One London'), classifyLiveChannelFamily('BBC Two HD'))
+
+    const channels = [
+      { id: 'bbc_2', name: 'BBC News 2', popularityScore: 60, popular: false, hasLiveEpg: true },
+      { id: 'bbc_us', name: 'BBC News US', popularityScore: 72, popular: true, hasLiveEpg: true },
+      { id: 'bbc_uk', name: 'UK: BBC News HD', popularityScore: 95, popular: true, tracked: true, hasLiveEpg: true },
+      { id: 'cnn_intl', name: 'CNN International', popularityScore: 88, popular: true, hasLiveEpg: true },
+    ]
+    const chMap = new Map(channels.map((c) => [c.id, c]))
+
+    const highlights = [
+      { channelId: 'bbc_2', channelName: 'BBC News 2', title: 'World News', isLiveNow: true, popularity: 80 },
+      { channelId: 'bbc_us', channelName: 'BBC News US', title: 'World News', isLiveNow: true, popularity: 80 },
+      { channelId: 'bbc_uk', channelName: 'UK: BBC News HD', title: 'World News', isLiveNow: true, popularity: 80 },
+      { channelId: 'cnn_intl', channelName: 'CNN International', title: 'Global Desk', isLiveNow: true, popularity: 79 },
+    ]
+    const deduped = dedupeLiveHighlightsByFamily(highlights, chMap)
+    assert.equal(deduped.length, 2)
+    assert.equal(deduped[0].channelId, 'bbc_uk')
+    assert.equal(deduped[1].channelId, 'cnn_intl')
+
+    const guidePicks = selectEpgChannelsWithPinnedPriority(channels, [], [], 10)
+    assert.deepEqual(
+      guidePicks.map((c) => c.id),
+      ['bbc_uk', 'cnn_intl'],
+    )
   })
 })

@@ -65,3 +65,29 @@ export function formatAiringDate(dateStr?: string | null): string {
     timeZone: 'UTC',
   }).format(parsed)
 }
+
+export function shouldHideFromHomeCatalog(
+  item:
+    | {
+        id?: string
+        format?: string
+        provider?: string
+        isComingSoon?: boolean
+        availabilityStatus?: string
+        releaseDate?: string
+        badge?: string
+      }
+    | null
+    | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!item || item.format !== 'movie') return false
+  const prov = (item.provider ?? '').toLowerCase()
+  const isPrivateConnected =
+    prov === 'iptv' ||
+    prov === 'viu' ||
+    prov === 'xtream' ||
+    Boolean(item.id && (item.id.startsWith('viu_') || item.id.startsWith('iptv_')))
+  if (isPrivateConnected) return false
+  return isItemComingSoon(item, now)
+}

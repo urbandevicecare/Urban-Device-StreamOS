@@ -447,8 +447,9 @@ func IsMajorEuropeanCompetition(compID string, compName string) bool {
 	}
 
 	excludedTokens := []string{
-		"women", "femminile", "femenina", "frauen",
+		"women", "wsl", "ladies", "femminile", "femenina", "frauen",
 		"u17", "u18", "u19", "u20", "u21", "u23", "youth", "reserve", "friendly", "amateur",
+		"premier league 2", "efl trophy", "next gen", "academy",
 		"2.", "division 2", "second division", "b league", "c league", "segunda", "serie b", "ligue 2", "eerste", "semi-pro", "university",
 		"aus ", "australia", "azerbaijan", "bangladesh", "cambodia", "egypt", "ethiopia", "ghana", "ind-", "india",
 		"indonesia", "israel", "kenya", "liberia", "malaysia", "myanmar", "philippines", "vietnam", "saudi", "mexico",

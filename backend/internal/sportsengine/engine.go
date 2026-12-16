@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	replaysCacheKey = "sports:replays:v6"
+	replaysCacheKey = "sports:replays:v7"
 	replaysTTL      = 3 * time.Minute
 	httpTimeout     = 10 * time.Second
 	browserUA       = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -454,13 +454,22 @@ func enrichReplaysAndHighlights(replays []MatchReplay, highlights []MatchHighlig
 
 func canonicalMatchTitleOnlyKey(rawTitle string) string {
 	s := strings.ToLower(strings.TrimSpace(rawTitle))
-	// Strip highlight/uploader prefixes & suffixes like "Highlights: Liverpool 1-2 FC Porto | ..."
-	if idx := strings.Index(s, "|"); idx > 0 {
-		left := strings.TrimSpace(s[:idx])
-		if strings.Contains(left, " vs ") || strings.Contains(left, " v ") || strings.Contains(left, "-") {
-			s = left
-		} else if len(s) > idx+1 {
-			s = strings.TrimSpace(s[idx+1:])
+	normalizedSegs := strings.ReplaceAll(s, " l ", " | ")
+	if strings.Contains(normalizedSegs, "|") {
+		segs := strings.Split(normalizedSegs, "|")
+		best := ""
+		for _, seg := range segs {
+			seg = strings.TrimSpace(seg)
+			if strings.Contains(seg, " vs ") || strings.Contains(seg, " v ") {
+				best = seg
+				break
+			}
+			if best == "" && (strings.Contains(seg, "-") && (strings.Contains(seg, "0") || strings.Contains(seg, "1") || strings.Contains(seg, "2") || strings.Contains(seg, "3") || strings.Contains(seg, "4") || strings.Contains(seg, "5"))) {
+				best = seg
+			}
+		}
+		if best != "" {
+			s = best
 		}
 	}
 	for _, prefix := range []string{"extended highlights:", "highlights:", "highlights", "extended:"} {
@@ -469,10 +478,10 @@ func canonicalMatchTitleOnlyKey(rawTitle string) string {
 	s = nonAlphaNumRe.ReplaceAllString(s, " ")
 	var kept []string
 	for _, w := range strings.Fields(s) {
-		if w == "vs" || w == "v" || w == "fc" || w == "afc" {
+		if w == "vs" || w == "v" || w == "fc" || w == "afc" || w == "pl" || w == "ucl" {
 			continue
 		}
-		if len(w) == 1 && w[0] >= '0' && w[0] <= '9' {
+		if len(w) <= 2 && w[0] >= '0' && w[0] <= '9' {
 			continue
 		}
 		kept = append(kept, w)
@@ -534,10 +543,13 @@ func dedupeAndRankHighlights(items []MatchHighlight) []MatchHighlight {
 		out = append(out, byFixture[k])
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		// Prioritize EPL and UEFA Champions League recent highlights first!
+		// Newer match days always surface ahead of older days; within the same day prefer EPL/UCL/cups.
+		if out[i].DaysAgo != out[j].DaysAgo {
+			return out[i].DaysAgo < out[j].DaysAgo
+		}
 		iPri := highlightCompetitionPriority(out[i])
 		jPri := highlightCompetitionPriority(out[j])
-		if out[i].DaysAgo <= 5 && out[j].DaysAgo <= 5 && iPri != jPri {
+		if iPri != jPri {
 			return iPri < jPri
 		}
 		if out[i].PublishedTs != out[j].PublishedTs {
@@ -562,7 +574,7 @@ func highlightCompetitionPriority(h MatchHighlight) int {
 		return 1
 	}
 	lower := strings.ToLower(h.League)
-	if strings.Contains(lower, "europa") || strings.Contains(lower, "fa cup") || strings.Contains(lower, "efl") {
+	if strings.Contains(lower, "europa") || strings.Contains(lower, "fa cup") || strings.Contains(lower, "efl cup") || strings.Contains(lower, "carabao") || strings.Contains(lower, "copa del rey") || strings.Contains(lower, "coppa italia") {
 		return 2
 	}
 	return 3

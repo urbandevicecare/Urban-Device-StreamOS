@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type Child } from 'hono/jsx'
 import {
   ApiClient,
+  buildHomepageFootballFeed,
   formatCompactMatchTitle,
   isFixtureLiveOrStartingSoon,
-  isMajorEuropeanLeagueName,
   type ApiMediaItem,
   type AuthUser,
   type EpgRowDTO,
@@ -26,7 +26,7 @@ import {
   tvScrollBehavior,
 } from '../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
-import { isItemComingSoon } from '../data/comingSoon'
+import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import {
@@ -37,6 +37,7 @@ import {
 import { buildTitleDetailUrl } from '../data/freeStreams'
 import {
   cleanDisplayTitle,
+  dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
   enrichItemWithReference,
   findBestPlayableSearchMatch,
@@ -756,7 +757,11 @@ export default function BrowseApp({
           await syncUserState(me.user)
           if (me.user.status === 'approved') {
             await refreshBackendCatalog(true)
+          } else {
+            await refreshSportsReplays(false)
           }
+        } else {
+          await refreshSportsReplays(false)
         }
       } catch {
         // Go API optional offline fallback
@@ -1297,11 +1302,13 @@ export default function BrowseApp({
           mirrorLabels: fullCh.mirrors?.map((m) => m.label),
         }
       })
-    if (withRealSlots.length > 0) return withRealSlots.slice(0, 4)
+    if (withRealSlots.length > 0) {
+      return dedupeLiveHighlightsByFamily(withRealSlots, channelById).slice(0, 4)
+    }
 
     const withNow = mergedLiveChannels.filter((ch) => Boolean(ch.nowPlaying))
-    const pool = withNow.length > 0 ? withNow : mergedLiveChannels.slice(0, 6)
-    return pool.slice(0, 4).map((ch) => ({
+    const pool = withNow.length > 0 ? withNow : mergedLiveChannels
+    const fallbackItems = pool.slice(0, 16).map((ch) => ({
       id: ch.id,
       channelId: ch.id,
       channelName: ch.name,
@@ -1317,14 +1324,14 @@ export default function BrowseApp({
       mirrors: ch.mirrors?.map((m) => m.streamUrl),
       mirrorLabels: ch.mirrors?.map((m) => m.label),
     }))
+    return dedupeLiveHighlightsByFamily(fallbackItems, channelById).slice(0, 4)
   })()
 
   const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
   const balancedCatalog = balanceAnimeProviders(effectiveCatalog, tasteProfile.donghuaAffinity)
 
   const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
-  const europeanHighlights = matchHighlights.filter((hl) => isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl)
-  const europeanReplays = matchReplays.filter((rp) => isMajorEuropeanLeagueName(rp.league))
+  const homeFootballFeed = buildHomepageFootballFeed(matchHighlights, matchReplays, 6, 8)
   const activeCW = continueWatching.filter((c) => c.progress > 0 && c.progress < 100)
 
   const q = searchQuery.trim().toLowerCase()
@@ -1404,9 +1411,12 @@ export default function BrowseApp({
     : balanceAnimeProviders(trendingFiltered, tasteProfile.donghuaAffinity)
   const trendingItems = rotateWindowSlice(trendingRaw, rotationEpoch, adaptivePinFirst, 3, 28).slice(0, 16)
 
+  const homeCatalog = effectiveCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
+  const homeReferenceCatalog = realReferenceCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
+
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
-    : selectRealSeriesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+    : selectRealSeriesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
   const filteredSeriesRaw =
     homeSeriesSelection.mode === 'connected'
       ? homeSeriesSelection.items
@@ -1414,8 +1424,11 @@ export default function BrowseApp({
   const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
 
   const homeMoviesSelection = homePopularConnected
-    ? { mode: 'connected' as const, items: homePopularConnected.popularMovies }
-    : selectRealMoviesForView(realReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+    ? {
+        mode: 'connected' as const,
+        items: homePopularConnected.popularMovies.filter((item) => !shouldHideFromHomeCatalog(item)),
+      }
+    : selectRealMoviesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
   const filteredMoviesRaw =
     homeMoviesSelection.mode === 'connected'
       ? homeMoviesSelection.items
@@ -1433,18 +1446,20 @@ export default function BrowseApp({
     return hasPrivateVodAccount && traktResolveCompleted
   }
 
-  const africanRaw = selectAfricanItemsForHome(effectiveCatalog, 30, globalTop5Keys, tasteProfile).filter(
+  const africanRaw = selectAfricanItemsForHome(homeCatalog, 30, globalTop5Keys, tasteProfile).filter(
     (i) => !isUnplayableVerifiedPreview(i),
   )
   const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, adaptivePinFirst, 3, 30).slice(0, 20)
 
-  const netflixRaw = selectNetflixTopRatedForHome(effectiveCatalog, 24, tasteProfile).filter(
+  const netflixRaw = selectNetflixTopRatedForHome(homeCatalog, 24, tasteProfile).filter(
     (i) => !isUnplayableVerifiedPreview(i),
   )
   const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
 
   const heroFilterConnected = (items: ApiMediaItem[]) =>
-    hasPrivateVodAccount ? items.filter((i) => i.provider !== 'trakt_preview') : items
+    items.filter(
+      (i) => !shouldHideFromHomeCatalog(i) && !(hasPrivateVodAccount && i.provider === 'trakt_preview'),
+    )
   const heroPoolSources: ApiMediaItem[][] =
     tasteProfile.preferredOrigin === 'anime'
       ? [
@@ -1452,19 +1467,19 @@ export default function BrowseApp({
           rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
           rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
           rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 0, 2, 16),
-          rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24),
           rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
         ]
       : [
           rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
           rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
           rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 16),
-          rotateWindowSlice(filteredMoviesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
+          rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24),
           rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
           rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
         ]
   const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(heroPoolSources, 7)
-  const fallbackHero = balancedCatalog[0] ?? byId('berserk')
+  const fallbackHero = balancedCatalog.find((i) => !shouldHideFromHomeCatalog(i)) ?? balancedCatalog[0] ?? byId('berserk')
   const heroSpotlight = useRotatingSpotlight(
     homeSpotlightPool.length > 0 ? homeSpotlightPool : fallbackHero ? [fallbackHero] : [],
     7500,
@@ -1518,7 +1533,7 @@ export default function BrowseApp({
   ]
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
   const genreItems = rotateWindowSlice(
-    interleaveAllSources(effectiveCatalog.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
+    interleaveAllSources(homeCatalog.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
     rotationEpoch,
     2,
     3,
@@ -2785,8 +2800,8 @@ export default function BrowseApp({
           </section>
         )}
 
-        {/* Merged Football Row: Live & Starting Soon Football prioritized first, then European Replays & Highlights */}
-        {(activeHomeFixtures.length > 0 || europeanHighlights.length > 0 || europeanReplays.length > 0) && nav === 'all' && !q && (
+        {/* Merged Football Row: Live & Starting Soon Football prioritized first, then freshest European Replays & Highlights */}
+        {(activeHomeFixtures.length > 0 || homeFootballFeed.length > 0) && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -2831,74 +2846,80 @@ export default function BrowseApp({
                   }
                 />
               ))}
-              {europeanHighlights.slice(0, 5).map((hl, idx) => (
-                <MatchPosterCard
-                  key={`home_hl_${hl.id}`}
-                  wide={false}
-                  title={formatCompactMatchTitle(hl.title)}
-                  subtitle={`${hl.league} • ${hl.dateLabel}`}
-                  statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
-                  statusTone={hl.isExtended ? 'live' : 'upcoming'}
-                  rightBadge={hl.isEpl ? 'EPL' : hl.isUcl ? 'UCL' : 'HD'}
-                  coverUrl={hl.thumbnail || '/static/football-poster.jpg'}
-                  homeLogo={hl.homeLogo}
-                  awayLogo={hl.awayLogo}
-                  competitionLogo={hl.competitionLogo}
-                  variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
-                  onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
-                  onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                  onClick={() =>
-                    openPlayer({
-                      title: hl.title,
-                      subtitle: `${hl.league} • ${hl.dateLabel}`,
-                      backdrop: hl.thumbnail || hl.homeLogo || '/static/football-poster.jpg',
-                      progress: 0,
-                      timeText: hl.dateLabel,
-                      league: hl.league,
-                      sportsReplayMirrors: (hl.mirrors ?? []).map((m) => ({
-                        label: m.label,
-                        url: m.url,
-                        embedUrl: m.embedUrl,
-                      })),
-                      sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
-                      sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
-                    })
-                  }
-                />
-              ))}
-              {europeanReplays.slice(0, 8).map((rp, idx) => (
-                <MatchPosterCard
-                  key={`home_rp_${rp.id}`}
-                  wide={false}
-                  title={formatCompactMatchTitle(rp.title)}
-                  subtitle={`${rp.league} • ${rp.dateLabel}`}
-                  statusText="REPLAY"
-                  statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
-                  rightBadge={rp.languages.slice(0, 1).map((l) => l.toUpperCase()).join('') || 'HD'}
-                  coverUrl={rp.coverUrl || '/static/football-poster.jpg'}
-                  homeLogo={rp.homeLogo}
-                  awayLogo={rp.awayLogo}
-                  competitionLogo={rp.competitionLogo}
-                  variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
-                  onHover={() => setAmbient('rgba(32, 74, 178, 0.32)')}
-                  onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                  onClick={() =>
-                    openPlayer({
-                      title: rp.title,
-                      subtitle: `${rp.league} • ${rp.dateLabel}`,
-                      backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '/static/football-poster.jpg',
-                      progress: 0,
-                      timeText: rp.dateLabel,
-                      league: rp.league,
-                      sportsReplayMirrors: rp.mirrors.map((m) => ({
-                        label: m.label,
-                        url: m.url,
-                        embedUrl: m.embedUrl,
-                      })),
-                    })
-                  }
-                />
-              ))}
+              {homeFootballFeed.map((entry, idx) => {
+                if (entry.kind === 'highlight') {
+                  const hl = entry.item
+                  return (
+                    <MatchPosterCard
+                      key={`home_hl_${hl.id}`}
+                      wide={false}
+                      title={formatCompactMatchTitle(hl.title)}
+                      subtitle={`${hl.league} • ${hl.dateLabel}`}
+                      statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                      statusTone={hl.isExtended ? 'live' : 'upcoming'}
+                      rightBadge={hl.isEpl ? 'EPL' : hl.isUcl ? 'UCL' : 'HD'}
+                      coverUrl={hl.thumbnail || '/static/football-poster.jpg'}
+                      homeLogo={hl.homeLogo}
+                      awayLogo={hl.awayLogo}
+                      competitionLogo={hl.competitionLogo}
+                      variantClass={hl.isEpl ? 'sport-pl' : hl.isUcl ? 'sport-cl' : ['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                      onHover={() => setAmbient('rgba(16, 135, 92, 0.32)')}
+                      onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                      onClick={() =>
+                        openPlayer({
+                          title: hl.title,
+                          subtitle: `${hl.league} • ${hl.dateLabel}`,
+                          backdrop: hl.thumbnail || hl.homeLogo || '/static/football-poster.jpg',
+                          progress: 0,
+                          timeText: hl.dateLabel,
+                          league: hl.league,
+                          sportsReplayMirrors: (hl.mirrors ?? []).map((m) => ({
+                            label: m.label,
+                            url: m.url,
+                            embedUrl: m.embedUrl,
+                          })),
+                          sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
+                          sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
+                        })
+                      }
+                    />
+                  )
+                }
+                const rp = entry.item
+                return (
+                  <MatchPosterCard
+                    key={`home_rp_${rp.id}`}
+                    wide={false}
+                    title={formatCompactMatchTitle(rp.title)}
+                    subtitle={`${rp.league} • ${rp.dateLabel}`}
+                    statusText="REPLAY"
+                    statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
+                    rightBadge={rp.languages.slice(0, 1).map((l) => l.toUpperCase()).join('') || 'HD'}
+                    coverUrl={rp.coverUrl || '/static/football-poster.jpg'}
+                    homeLogo={rp.homeLogo}
+                    awayLogo={rp.awayLogo}
+                    competitionLogo={rp.competitionLogo}
+                    variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                    onHover={() => setAmbient('rgba(32, 74, 178, 0.32)')}
+                    onLeave={() => setAmbient(DEFAULT_AMBIENT)}
+                    onClick={() =>
+                      openPlayer({
+                        title: rp.title,
+                        subtitle: `${rp.league} • ${rp.dateLabel}`,
+                        backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '/static/football-poster.jpg',
+                        progress: 0,
+                        timeText: rp.dateLabel,
+                        league: rp.league,
+                        sportsReplayMirrors: rp.mirrors.map((m) => ({
+                          label: m.label,
+                          url: m.url,
+                          embedUrl: m.embedUrl,
+                        })),
+                      })
+                    }
+                  />
+                )
+              })}
             </ScrollableRow>
           </section>
         )}

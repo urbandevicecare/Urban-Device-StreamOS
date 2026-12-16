@@ -115,6 +115,9 @@ func ParsePrimaryCSV(rawCSV string, now time.Time) []MatchReplay {
 			parsedDate = now.UTC().Truncate(24 * time.Hour)
 		}
 		league := normalizeLeagueName(rawLeague)
+		if isNonFootballNoise(strings.ToLower(league + " " + title)) {
+			continue
+		}
 		sortMirrors(mirrors)
 
 		out = append(out, MatchReplay{
@@ -221,6 +224,9 @@ func ParseBackupWPPosts(rawJSON string, catMap map[int]string, now time.Time) []
 		}
 
 		league := resolveBackupLeague(post.Categories, catMap, post.Content.Rendered)
+		if isNonFootballNoise(strings.ToLower(league + " " + title)) {
+			continue
+		}
 		mirrors, langSet := extractWPPostMirrors(post.Content.Rendered)
 		if len(mirrors) == 0 {
 			continue
@@ -556,6 +562,33 @@ func buildReplayID(title string, matchDay time.Time) string {
 	return "replay_" + hex.EncodeToString(sum[:8])
 }
 
+// splitNormalizedFixtureTeams splits a canonical title key (e.g. "manchester-city-vs-bradford-city")
+// into its left and right team keys, returning ("", "") when no "vs" separator is present.
+func splitNormalizedFixtureTeams(key string) (string, string) {
+	base := key
+	if bar := strings.Index(base, "|"); bar >= 0 {
+		base = base[:bar]
+	}
+	parts := strings.SplitN(base, "-vs-", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", ""
+	}
+	return parts[0], parts[1]
+}
+
+func fixtureTeamSideMatches(a string, b string) bool {
+	if a == b {
+		return true
+	}
+	if len(a) >= 4 && strings.HasPrefix(b, a+"-") {
+		return true
+	}
+	if len(b) >= 4 && strings.HasPrefix(a, b+"-") {
+		return true
+	}
+	return false
+}
+
 // MergeAndRankReplays merges primary (fullmatchreplays.net) and backup (fullmatchshows.com) matches,
 // deduplicates same-day fixtures while preserving all unique mirrors, and sorts newest first.
 func MergeAndRankReplays(primary []MatchReplay, backup []MatchReplay) []MatchReplay {
@@ -565,6 +598,25 @@ func MergeAndRankReplays(primary []MatchReplay, backup []MatchReplay) []MatchRep
 	insertOrMerge := func(item MatchReplay) {
 		key := canonicalMatchKey(item.Title, item.MatchDate)
 		existing, exists := merged[key]
+		if !exists {
+			// Match same-day club aliases such as "Manchester City vs Bradford" and "Manchester City vs Bradford City".
+			homeNew, awayNew := splitNormalizedFixtureTeams(key)
+			if homeNew != "" {
+				for _, prevKey := range order {
+					prevItem := merged[prevKey]
+					if prevItem.MatchDate != item.MatchDate {
+						continue
+					}
+					homePrev, awayPrev := splitNormalizedFixtureTeams(prevKey)
+					if homePrev != "" && fixtureTeamSideMatches(homeNew, homePrev) && fixtureTeamSideMatches(awayNew, awayPrev) {
+						key = prevKey
+						existing = prevItem
+						exists = true
+						break
+					}
+				}
+			}
+		}
 		if !exists {
 			merged[key] = item
 			order = append(order, key)

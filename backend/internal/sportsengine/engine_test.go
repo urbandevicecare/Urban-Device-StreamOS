@@ -351,3 +351,102 @@ func TestResolveReplayStreamExtractsDoodAndMixdropAndSignsProxy(t *testing.T) {
 		t.Fatalf("expected HLS segments and keys rewritten through proxy, got:\n%s", rewritten)
 	}
 }
+
+func TestCarabaoCupRankingRecencyMergeAndExcludesWSL(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	// 1) Replay club-alias dedupe: "Bradford" vs "Bradford City" merge, Manchester derby separation preserved.
+	primary := ParsePrimaryCSV(strings.Join([]string{
+		"Tarih,Kategori,Baslik,Aciklama,en",
+		"15.12.2026,EFL CUP,Manchester City vs Bradford,,StreamRuby https://streamruby.com/carabao1.html",
+		"14.12.2026,PREMIER LEAGUE,Manchester City vs Everton,,StreamRuby https://streamruby.com/mci.html",
+	}, "\n"), now)
+	backup := ParseBackupWPPosts(`[{
+		"id": 771,
+		"date": "2026-12-15T22:10:00",
+		"link": "https://fullmatchshows.com/man-city-vs-bradford-city/",
+		"categories": [55],
+		"title": {"rendered": "Manchester City vs Bradford City Replay Match 15 Dec 2026"},
+		"content": {"rendered": "<a href=\"https://vidara.to/f/carabao2\">Full Match in en</a>"}
+	},{
+		"id": 772,
+		"date": "2026-12-14T22:10:00",
+		"link": "https://fullmatchshows.com/man-united-vs-everton/",
+		"categories": [10],
+		"title": {"rendered": "Manchester United vs Everton Replay Match 14 Dec 2026"},
+		"content": {"rendered": "<a href=\"https://vidara.to/f/mun\">Full Match in en</a>"}
+	},{
+		"id": 773,
+		"date": "2026-12-15T19:00:00",
+		"link": "https://fullmatchshows.com/wsl-chelsea/",
+		"categories": [99],
+		"title": {"rendered": "Chelsea Women vs Arsenal Women Replay Match 15 Dec 2026"},
+		"content": {"rendered": "<a href=\"https://vidara.to/f/wsl\">Full Match in en</a>"}
+	}]`, map[int]string{55: "Carabao Cup", 10: "Premier League", 99: "Women's Super League"}, now)
+
+	merged := MergeAndRankReplays(primary, backup)
+	if len(merged) != 3 {
+		t.Fatalf("expected 3 replays (WSL excluded, Bradford merged, Man Utd/City separate), got %d: %+v", len(merged), merged)
+	}
+	if merged[0].Title != "Manchester City vs Bradford" || len(merged[0].Mirrors) != 2 {
+		t.Fatalf("expected merged Carabao Cup replay with 2 mirrors first, got %+v", merged[0])
+	}
+
+	// 2) YouTube highlights filter WSL/U21/U18, map Carabao Cup cleanly, and rank fresher days before stale EPL clips.
+	cbsFeed := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>CBS Sports Golazo</title>
+  <entry>
+    <yt:videoId>carabaoVid1</yt:videoId>
+    <title>Manchester City vs. Bradford City: Extended Highlights | Carabao Cup | CBS Sports Golazo</title>
+    <published>2026-12-15T22:36:40Z</published>
+    <media:group><media:description>Carabao Cup soccer highlights</media:description></media:group>
+  </entry>
+  <entry>
+    <yt:videoId>coppaVid2</yt:videoId>
+    <title>Bologna vs. Palermo: Extended Highlights | Coppa Italia | CBS Sports Golazo</title>
+    <published>2026-12-16T01:23:01Z</published>
+    <media:group><media:description>Coppa Italia football highlights</media:description></media:group>
+  </entry>
+</feed>`
+	lfcFeed := `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <title>Liverpool FC</title>
+  <entry>
+    <yt:videoId>wslSkip1</yt:videoId>
+    <title>Highlights: Birmingham City 2-4 Liverpool | FOUR goals!</title>
+    <published>2026-12-16T09:00:00Z</published>
+    <media:group><media:description>Watch extended highlights from the Reds' WSL victory.</media:description></media:group>
+  </entry>
+  <entry>
+    <yt:videoId>u21Skip2</yt:videoId>
+    <title>Cobham Next Gen vs Wolves U21 | HIGHLIGHTS | Premier League 2</title>
+    <published>2026-12-16T08:00:00Z</published>
+    <media:group><media:description>U21 academy match</media:description></media:group>
+  </entry>
+  <entry>
+    <yt:videoId>oldEpl3</yt:videoId>
+    <title>Highlights: Liverpool 0-0 Leeds United</title>
+    <published>2026-12-12T22:00:00Z</published>
+    <media:group><media:description>Premier League draw</media:description></media:group>
+  </entry>
+</feed>`
+
+	var rawHL []MatchHighlight
+	rawHL = append(rawHL, ParseYouTubeHighlightsFeed(cbsFeed, DefaultHighlightFeeds[0], now)...)
+	rawHL = append(rawHL, ParseYouTubeHighlightsFeed(lfcFeed, HighlightFeedSource{ChannelName: "Liverpool FC", DefaultLeague: "Premier League"}, now)...)
+	rankedHL := dedupeAndRankHighlights(rawHL)
+
+	if len(rankedHL) != 3 {
+		t.Fatalf("expected 3 highlights after WSL and U21 filtered out, got %d: %+v", len(rankedHL), rankedHL)
+	}
+	if rankedHL[0].VideoID != "coppaVid2" || rankedHL[0].League != "Coppa Italia" {
+		t.Fatalf("expected today's Coppa Italia highlight first with accurate league, got %+v", rankedHL[0])
+	}
+	if rankedHL[1].VideoID != "carabaoVid1" || rankedHL[1].League != "EFL Cup" {
+		t.Fatalf("expected yesterday's Carabao Cup highlight second with League 'EFL Cup', got %+v", rankedHL[1])
+	}
+	if rankedHL[2].VideoID != "oldEpl3" {
+		t.Fatalf("expected 4-day-old EPL highlight behind today/yesterday games, got %+v", rankedHL[2])
+	}
+}

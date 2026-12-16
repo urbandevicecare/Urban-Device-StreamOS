@@ -128,6 +128,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("POST /api/v1/admin/sync/anime", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncAnime)))
 	mux.Handle("POST /api/v1/admin/sync/iptv", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncIPTV)))
 	mux.Handle("POST /api/v1/admin/sync/epg", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncEPG)))
+	mux.Handle("GET /api/v1/admin/epg/audit", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminAuditEPG)))
 	mux.Handle("POST /api/v1/admin/sync/sports", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminSyncSports)))
 	mux.Handle("POST /api/v1/admin/catalog/verify-all", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminVerifyCatalogAll)))
 	mux.Handle("POST /api/v1/admin/catalog/check-upcoming", auth.RequireAdmin(http.HandlerFunc(s.HandleAdminCheckUpcomingAvailability)))

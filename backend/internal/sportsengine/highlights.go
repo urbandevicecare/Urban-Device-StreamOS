@@ -3,9 +3,12 @@ package sportsengine
 import (
 	"encoding/json"
 	"encoding/xml"
+	"regexp"
 	"strings"
 	"time"
 )
+
+var excludedFootballRe = regexp.MustCompile(`(?i)\b(?:nfl|nba|nhl|mlb|ncaa|touchdown|quarterback|nascar|indycar|pga\s+tour|formula\s+1|wwe|ufc|cricket|wsl|women|women's|womens|femminile|femenina|frauen|ladies|uswnt|u17|u18|u19|u20|u21|u23|premier\s+league\s+2|efl\s+trophy|next\s+gen|academy)\b`)
 
 // DefaultHighlightFeeds lists verified official football YouTube Atom RSS feeds
 // focused on English Premier League, UEFA Champions League, and top European leagues.
@@ -27,6 +30,7 @@ var HighlightSearchQueries = []struct {
 }{
 	{Query: "Premier League highlights", League: "Premier League"},
 	{Query: "UEFA Champions League extended highlights", League: "UEFA Champions League"},
+	{Query: "Carabao Cup FA Cup highlights", League: "EFL Cup"},
 	{Query: "La Liga Serie A Bundesliga highlights", League: "La Liga"},
 }
 
@@ -257,15 +261,7 @@ func containsHighlightCue(lower string) bool {
 }
 
 func isNonFootballNoise(lower string) bool {
-	for _, bad := range []string{
-		"nfl", "nba", "nhl", "mlb", "ncaa football", "touchdown", "quarterback",
-		"nascar", "indycar", "pga tour", "formula 1", "wwe", "ufc", "cricket",
-	} {
-		if strings.Contains(lower, bad) {
-			return true
-		}
-	}
-	return false
+	return excludedFootballRe.MatchString(lower)
 }
 
 func containsSoccerHint(text string) bool {
@@ -316,10 +312,20 @@ func inferHighlightLeague(text string, fallback string) string {
 		return "La Liga"
 	case strings.Contains(text, "ligue 1"):
 		return "Ligue 1"
-	case strings.Contains(text, "efl") || strings.Contains(text, "carabao") || strings.Contains(text, "championship"):
-		return "EFL"
+	case strings.Contains(text, "carabao") || strings.Contains(text, "efl cup"):
+		return "EFL Cup"
+	case strings.Contains(text, "coppa italia"):
+		return "Coppa Italia"
+	case strings.Contains(text, "copa del rey"):
+		return "Copa del Rey"
+	case strings.Contains(text, "dfb-pokal") || strings.Contains(text, "dfb pokal"):
+		return "DFB-Pokal"
+	case strings.Contains(text, "coupe de france"):
+		return "Coupe de France"
 	case strings.Contains(text, "fa cup"):
 		return "FA Cup"
+	case strings.Contains(text, "efl") || strings.Contains(text, "championship"):
+		return "EFL Championship"
 	default:
 		if fallback != "" {
 			return fallback

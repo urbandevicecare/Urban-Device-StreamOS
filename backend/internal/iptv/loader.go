@@ -328,12 +328,16 @@ func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDT
 			now,
 		))
 	}
-	if len(slots) == 0 {
+	clean := NormalizeNonOverlappingSlots(slots)
+	if ok, _ := AssessEPGSlotsAccuracy(ch.Name, ch.Category, ch.TrackGroup, clean); !ok {
+		clean = nil
+	}
+	if len(clean) == 0 {
 		if onlineSlots := LookupPopularOnlineEPG(ctx, ch.ID, ch.Name, ch.Category, ch.LogoURL, now); len(onlineSlots) > 0 {
-			slots = onlineSlots
+			clean = onlineSlots
 		}
 	}
-	return NormalizeNonOverlappingSlots(slots)
+	return clean
 }
 
 func BuildEPG(ctx context.Context, pool *pgxpool.Pool, userID string) ([]EPGRowDTO, error) {

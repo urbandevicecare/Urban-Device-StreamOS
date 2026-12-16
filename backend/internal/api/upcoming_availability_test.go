@@ -125,3 +125,10 @@ func TestTMDBDetailsToMediaItemMarksComingSoonAndStripsSources(t *testing.T) {
 		t.Fatalf("expected released title to carry CineHD sources, got %+v", released)
 	}
 }
+
+func TestTrendingPreviewV8CacheKeyLookup(t *testing.T) {
+	s := &Server{}
+	if got := s.findInCachedTraktPreview(context.Background(), "trakt_movie_1"); got != nil {
+		t.Fatalf("expected nil with nil cache, got %+v", got)
+	}
+}

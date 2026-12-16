@@ -88,7 +88,7 @@ export function slimCatalogItemForSsr(item: ApiMediaItem): ApiMediaItem {
 const PUBLIC_SSR_CACHE_TTL_MS = 60_000
 const PUBLIC_SSR_CACHE = new Map<string, { expiresAt: number; data: unknown }>()
 
-async function fetchPublicSsrJson<T>(goUrl: string, path: string): Promise<T | null> {
+async function fetchPublicSsrJson<T>(goUrl: string, path: string, timeoutMs = 3000): Promise<T | null> {
   const cacheKey = `${goUrl}${path}`
   const now = Date.now()
   const hit = PUBLIC_SSR_CACHE.get(cacheKey)
@@ -97,7 +97,7 @@ async function fetchPublicSsrJson<T>(goUrl: string, path: string): Promise<T | n
   }
   try {
     const ctrl = new AbortController()
-    const t = setTimeout(() => ctrl.abort(), 3000)
+    const t = setTimeout(() => ctrl.abort(), timeoutMs)
     const res = await fetch(cacheKey, { signal: ctrl.signal })
     clearTimeout(t)
     if (!res.ok) return null
@@ -176,7 +176,7 @@ export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
       ? fetchJson<{ ok?: boolean; rows?: EpgRowDTO[] }>('/api/v1/livetv/epg')
       : Promise.resolve(null),
     plan.replays
-      ? fetchPublicSsrJson<SportsReplaysResponseDTO>(goUrl, `/api/v1/sports/replays?limit=${plan.replaysLimit}`)
+      ? fetchPublicSsrJson<SportsReplaysResponseDTO>(goUrl, `/api/v1/sports/replays?limit=${plan.replaysLimit}`, 6000)
       : Promise.resolve(null),
     fetchAuthConfigOrMe(),
     shouldFetchUserLists

@@ -292,6 +292,9 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 			if strings.Contains(norm, "plus1") != strings.Contains(k, "plus1") {
 				continue
 			}
+			if strings.Contains(norm, "plus") != strings.Contains(k, "plus") {
+				continue
+			}
 			if strings.HasPrefix(norm, k) && len(k) > bestLen {
 				progs = list
 				bestLen = len(k)
@@ -329,7 +332,12 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 			break
 		}
 	}
-	return NormalizeNonOverlappingSlots(out)
+	clean := NormalizeNonOverlappingSlots(out)
+	if ok, reason := AssessEPGSlotsAccuracy(chName, chCat, "", clean); !ok {
+		log.Printf("[epg/accuracy] rejected online EPG for %q (cat=%q): %s", chName, chCat, reason)
+		return nil
+	}
+	return clean
 }
 
 // StorePopularOnlineEPGForTest seeds the in-memory popular EPG cache in tests.
@@ -370,6 +378,8 @@ func normalizeChannelKey(s string) string {
 	lower = resTagRe.ReplaceAllString(lower, " ")
 	lower = strings.ReplaceAll(lower, " +1", " plus1")
 	lower = strings.ReplaceAll(lower, "+1", " plus1")
+	// Preserve trailing "+" on streaming services (discovery+, ESPN+, Paramount+, RTL+) so they stay distinct from linear TV channels.
+	lower = strings.ReplaceAll(lower, "+", " plus ")
 	lower = strings.ReplaceAll(lower, "&", "and")
 	lower = strings.ReplaceAll(lower, ".", " ")
 	lower = strings.ReplaceAll(lower, "'", "")
@@ -810,6 +820,19 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 	for chID, cleanList := range resolvedByChannel {
 		if strings.HasPrefix(chID, "pop:") {
 			popKey := strings.TrimPrefix(chID, "pop:")
+			if sp, ok := MatchTrackedChannel(popKey, popKey); ok && sp.Name != "" {
+				sample := make([]EPGSlotDTO, 0, min(len(cleanList), 16))
+				for idx, rec := range cleanList {
+					if idx >= 16 {
+						break
+					}
+					sample = append(sample, EPGSlotDTO{Title: rec.Title, Category: rec.Category})
+				}
+				if okAcc, reason := AssessEPGSlotsAccuracy(sp.Name, sp.UICategory, sp.PartGroup, sample); !okAcc {
+					log.Printf("[epg/accuracy] skipped storing mismatched XMLTV schedule for pop:%s (%s): %s", popKey, sp.Name, reason)
+					continue
+				}
+			}
 			for _, rec := range cleanList {
 				popularNext[popKey] = append(popularNext[popKey], cachedEPGProgram{
 					Title:       rec.Title,

@@ -579,6 +579,215 @@ export interface LiveChannelLike {
   hasLiveEpg?: boolean
   popularityScore?: number
   nowPlaying?: string
+  tracked?: boolean
+}
+
+const CHANNEL_FAMILY_CLEAN_RE = /\[[^\]]*\]|\([^\)]*\)/g
+const CHANNEL_FAMILY_CALLSIGN_RE = /\b[wk][a-z]{3}\b/g
+const CHANNEL_FAMILY_REGION_RE = /\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b/g
+const CHANNEL_FAMILY_STRIP_RE = /\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|midlands|hd|fhd|uhd|sd|4k|8k|live)\b/g
+const CHANNEL_PREFIX_RE = /^(?:us|uk|ca|ke|za|ea|af|int|vip|raw|hd)\s*[:|\-]\s*/i
+
+/**
+ * Normalizes a Live TV station name into a canonical channel-family key so regional,
+ * quality, and numbered variants (e.g. BBC News US, BBC News UK, BBC News 1, BBC News 2)
+ * collapse into a single representative highlights slot.
+ */
+export function classifyLiveChannelFamily(name: string): string {
+  const withoutPrefix = name.trim().replace(CHANNEL_PREFIX_RE, '')
+  const cleaned = withoutPrefix
+    .toLowerCase()
+    .replace(CHANNEL_FAMILY_CLEAN_RE, ' ')
+    .replace(CHANNEL_FAMILY_CALLSIGN_RE, ' ')
+    .replace(/[-_|:/.]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return ''
+
+  const stripped = cleaned
+    .replace(CHANNEL_FAMILY_REGION_RE, ' ')
+    .replace(/\+1/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  if (cleaned.includes('bbc world news') || cleaned === 'bbc news' || cleaned.startsWith('bbc news ')) return 'news:bbcnews'
+  if (cleaned === 'sky news' || cleaned.startsWith('sky news ')) return 'news:skynews'
+  if ((cleaned === 'cnn' || cleaned.startsWith('cnn ')) && !cleaned.includes('news18') && !cleaned.includes('news 18')) return 'news:cnn'
+  if (cleaned.startsWith('fox news')) return 'news:foxnews'
+  if (cleaned.startsWith('fox business')) return 'news:foxbusiness'
+  if (cleaned === 'msnbc' || cleaned.startsWith('msnbc ')) return 'news:msnbc'
+  if (cleaned === 'cnbc' || cleaned.startsWith('cnbc ')) return 'news:cnbc'
+  if (cleaned.startsWith('al jazeera')) return 'news:aljazeera'
+  if (cleaned === 'bloomberg' || cleaned.startsWith('bloomberg ')) return 'news:bloomberg'
+  if (cleaned.startsWith('france 24')) return 'news:france24'
+  if (cleaned.startsWith('euronews')) return 'news:euronews'
+  if (cleaned === 'dw' || cleaned.startsWith('dw ') || cleaned.startsWith('deutsche welle')) return 'news:dw'
+  if (cleaned.startsWith('abc news')) return 'net:abcnews'
+  if (cleaned.startsWith('cbs news')) return 'net:cbsnews'
+  if (cleaned.startsWith('nbc news')) return 'net:nbcnews'
+
+  if (stripped === 'bbc one' || stripped.startsWith('bbc one ') || stripped === 'bbc 1' || stripped.startsWith('bbc 1 ')) return 'uk:bbcone'
+  if (stripped === 'bbc two' || stripped.startsWith('bbc two ') || stripped === 'bbc 2' || stripped.startsWith('bbc 2 ')) return 'uk:bbctwo'
+  if (stripped === 'bbc three' || stripped.startsWith('bbc three ') || stripped === 'bbc 3') return 'uk:bbcthree'
+  if (stripped === 'bbc four' || stripped.startsWith('bbc four ') || stripped === 'bbc 4') return 'uk:bbcfour'
+  if (stripped === 'itv' || stripped === 'itv1' || stripped === 'itv 1' || stripped.startsWith('itv1 ') || stripped.startsWith('itv 1 ')) return 'uk:itv1'
+  if (stripped === 'itv2' || stripped === 'itv 2' || stripped.startsWith('itv2 ') || stripped.startsWith('itv 2 ')) return 'uk:itv2'
+  if (stripped === 'itv3' || stripped === 'itv 3' || stripped.startsWith('itv3 ') || stripped.startsWith('itv 3 ')) return 'uk:itv3'
+  if (stripped === 'itv4' || stripped === 'itv 4' || stripped.startsWith('itv4 ') || stripped.startsWith('itv 4 ')) return 'uk:itv4'
+  if (stripped === 'channel 4' || stripped.startsWith('channel 4 ')) return 'uk:channel4'
+  if (stripped === 'channel 5' || stripped.startsWith('channel 5 ')) return 'uk:channel5'
+
+  if ((cleaned === 'abc' || cleaned.startsWith('abc ')) && !cleaned.includes('news')) return 'net:abc'
+  if ((cleaned === 'nbc' || cleaned.startsWith('nbc ')) && !cleaned.includes('sport')) return 'net:nbc'
+  if ((cleaned === 'cbs' || cleaned.startsWith('cbs ')) && !cleaned.includes('sport')) return 'net:cbs'
+  if ((cleaned === 'fox' || cleaned.startsWith('fox ')) && !cleaned.includes('news') && !cleaned.includes('sport') && !cleaned.includes('business')) return 'net:fox'
+
+  if (stripped === 'citizen' || stripped.startsWith('citizen ')) return 'af:citizentv'
+  if (stripped.startsWith('ktn news')) return 'af:ktnnews'
+  if (stripped.startsWith('ktn')) return 'af:ktnhome'
+  if (stripped.startsWith('k24')) return 'af:k24'
+  if (stripped.startsWith('tv47')) return 'af:tv47'
+  if (stripped.startsWith('inooro')) return 'af:inooro'
+  if ((stripped === 'ntv' || stripped.startsWith('ntv ')) && !cleaned.includes('uganda') && !cleaned.includes(' ug ')) return 'af:ntvke'
+
+  if (stripped.startsWith('sky sports ')) {
+    const sub = stripped.slice('sky sports '.length).replace(/\s+\d{1,2}$/, '').trim() || 'main'
+    return `sport:skysports:${sub.replace(/\s+/g, '_')}`
+  }
+
+  for (const [key, match] of [
+    ['aande', 'a&e'],
+    ['hbo', 'hbo'],
+    ['espn', 'espn'],
+    ['discovery', 'discovery'],
+    ['natgeo', 'national geographic'],
+    ['natgeo', 'nat geo'],
+    ['disney', 'disney channel'],
+    ['cartoonnetwork', 'cartoon network'],
+    ['nickelodeon', 'nickelodeon'],
+  ] as const) {
+    if (stripped === match || (match === 'espn' && stripped === 'espn2')) {
+      return stripped === 'espn2' ? 'flag:espn2' : `flag:${key}`
+    }
+    if (match !== 'espn' && match !== 'hbo' && stripped.startsWith(`${match} `)) {
+      return `flag:${key}`
+    }
+  }
+
+  const baseStripped = stripped.replace(CHANNEL_FAMILY_STRIP_RE, ' ').replace(/[^a-z0-9]/g, '')
+  return baseStripped || cleaned.replace(/[^a-z0-9]/g, '')
+}
+
+/**
+ * Scores how strongly a candidate represents its channel family nationally and internationally
+ * (e.g. BBC News UK/World ahead of BBC News US/1/2; CNN US/International ahead of regional clones).
+ */
+export function scoreChannelFamilyRepresentative(
+  ch: Pick<LiveChannelLike, 'name' | 'popularityScore' | 'popular' | 'hasLiveEpg' | 'nowPlaying' | 'tracked'>,
+): number {
+  const name = ch.name ?? ''
+  const famKey = classifyLiveChannelFamily(name)
+  let score = typeof ch.popularityScore === 'number' && ch.popularityScore > 0 ? ch.popularityScore : ch.popular ? 75 : 40
+  if (ch.tracked) score += 40
+  if (ch.hasLiveEpg || (ch.nowPlaying ?? '').trim()) score += 35
+
+  const norm = ` ${name.toLowerCase().replace(/[:|\-_()]/g, ' ').replace(/\s+/g, ' ').trim()} `
+  const hasAny = (tokens: readonly string[]) => tokens.some((t) => norm.includes(` ${t} `))
+
+  if (famKey.startsWith('uk:') || famKey === 'news:bbcnews' || famKey === 'news:skynews' || famKey.startsWith('sport:skysports:')) {
+    if (hasAny(['uk', 'gb', 'london']) || !hasAny(['us', 'usa', 'au', 'australia', 'ca', 'canada', 'asia', 'arabia', 'africa', 'world', 'international'])) {
+      score += 35
+    } else if (hasAny(['world', 'international', 'global'])) {
+      score += 25
+    }
+  } else if (famKey.startsWith('net:') || famKey.startsWith('flag:') || ['news:cnn', 'news:foxnews', 'news:foxbusiness', 'news:msnbc', 'news:cnbc'].includes(famKey)) {
+    if (hasAny(['us', 'usa', 'east']) || !hasAny(['uk', 'gb', 'au', 'australia', 'ca', 'canada', 'asia', 'europe', 'africa', 'world', 'international'])) {
+      score += 35
+    } else if (hasAny(['international', 'world', 'global', 'english'])) {
+      score += 25
+    }
+  } else if (['news:aljazeera', 'news:bloomberg', 'news:france24', 'news:euronews', 'news:dw'].includes(famKey)) {
+    score += hasAny(['english', 'world', 'international', 'global']) || !hasAny(['arabic', 'balkans', 'spanish', 'french', 'german', 'asia', 'europe']) ? 35 : 10
+  } else if (famKey.startsWith('af:') || famKey.includes('supersport')) {
+    if (hasAny(['ke', 'kenya', 'za']) || !hasAny(['uk', 'us'])) score += 35
+  }
+
+  if (famKey.startsWith('news:') && /\s+\d{1,2}$/.test(norm.replace(CHANNEL_FAMILY_STRIP_RE, ' ').trim())) {
+    score -= 40
+  }
+  if (norm.includes('+1') || hasAny(['backup', 'reserve', 'alt', 'sd', 'scotland', 'wales', 'granada', 'midlands'])) {
+    score -= 25
+  }
+  if (hasAny(['uhd', '4k', 'fhd', 'hd'])) {
+    score += 6
+  }
+  return score
+}
+
+/**
+ * Deduplicates channel lists by family while keeping the highest national/international popularity variant.
+ */
+export function dedupeChannelsByFamily<T extends LiveChannelLike>(
+  channels: readonly T[],
+  topChannels: readonly string[] = [],
+): T[] {
+  const bestByFamily = new Map<string, { item: T; score: number; order: number }>()
+  const passthrough: Array<{ item: T; order: number }> = []
+
+  channels.forEach((ch, idx) => {
+    if (!ch?.id) return
+    const fam = classifyLiveChannelFamily(ch.name ?? ch.id)
+    const combinedScore = scorePopularLiveChannel(ch, topChannels) + scoreChannelFamilyRepresentative(ch)
+    if (!fam) {
+      passthrough.push({ item: ch, order: idx })
+      return
+    }
+    const prev = bestByFamily.get(fam)
+    if (!prev || combinedScore > prev.score) {
+      bestByFamily.set(fam, { item: ch, score: combinedScore, order: prev ? prev.order : idx })
+    }
+  })
+
+  return [...passthrough, ...Array.from(bestByFamily.values())]
+    .sort((a, b) => a.order - b.order)
+    .map((entry) => entry.item)
+}
+
+/**
+ * Deduplicates Live TV highlight cards (Popular & Upcoming / On Now / Guide programs)
+ * so similar station variants (e.g. BBC News US/UK/1/2) occupy at most one highlight slot,
+ * retaining the highest-scoring broadcast from the most popular national/international feed.
+ */
+export function dedupeLiveHighlightsByFamily<
+  T extends { channelId?: string; channelName?: string; title?: string; isLiveNow?: boolean; popularity?: number },
+>(items: readonly T[], channelById?: ReadonlyMap<string, LiveChannelLike>, excludedFamilies?: ReadonlySet<string>): T[] {
+  const bestByFamily = new Map<string, { item: T; score: number; order: number }>()
+  const outOrder: Array<{ key: string; passthrough?: T }> = []
+
+  items.forEach((item, idx) => {
+    const ch = item.channelId && channelById ? channelById.get(item.channelId) : undefined
+    const nameForFamily = ch?.name || item.channelName || item.title || ''
+    const fam = classifyLiveChannelFamily(nameForFamily) || (item.channelId ?? '')
+    if (fam && excludedFamilies?.has(fam)) return
+    if (!fam) {
+      outOrder.push({ key: `__raw_${idx}`, passthrough: item })
+      return
+    }
+    const repScore = ch
+      ? scoreChannelFamilyRepresentative(ch)
+      : scoreChannelFamilyRepresentative({ name: item.channelName ?? '', hasLiveEpg: item.isLiveNow, nowPlaying: item.title })
+    const itemScore = (item.isLiveNow ? 10_000 : 0) + (typeof item.popularity === 'number' ? item.popularity * 10 : 0) + repScore
+
+    const prev = bestByFamily.get(fam)
+    if (!prev) {
+      bestByFamily.set(fam, { item, score: itemScore, order: idx })
+      outOrder.push({ key: fam })
+    } else if (itemScore > prev.score) {
+      bestByFamily.set(fam, { item, score: itemScore, order: prev.order })
+    }
+  })
+
+  return outOrder.map((slot) => (slot.passthrough ? slot.passthrough : bestByFamily.get(slot.key)!.item))
 }
 
 const LOCAL_CHANNEL_RE =
@@ -639,8 +848,17 @@ export function selectEpgChannelsWithPinnedPriority<T extends LiveChannelLike>(
   if (channels.length === 0 || limit <= 0) return []
   const pinned = selectPinnedHomeChannels(channels, pinnedChannelIds)
   const pinnedSet = new Set(pinned.map((c) => c.id))
-  const defaults = channels
-    .filter((c) => c?.id && !pinnedSet.has(c.id))
+  const pinnedFamilies = new Set(
+    pinned.map((c) => classifyLiveChannelFamily(c.name ?? c.id)).filter(Boolean),
+  )
+  const defaults = dedupeChannelsByFamily(
+    channels.filter((c) => c?.id && !pinnedSet.has(c.id)),
+    topChannels,
+  )
+    .filter((c) => {
+      const fam = classifyLiveChannelFamily(c.name ?? c.id)
+      return !fam || !pinnedFamilies.has(fam)
+    })
     .sort((a, b) => scorePopularLiveChannel(b, topChannels) - scorePopularLiveChannel(a, topChannels))
 
   if (pinned.length === 0) {

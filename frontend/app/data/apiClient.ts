@@ -404,13 +404,25 @@ const MAJOR_EUROPEAN_COMP_IDS = new Set([
 ])
 
 const EXCLUDED_COMP_TOKENS = [
-  'women', 'femminile', 'femenina', 'frauen',
+  'women', 'wsl', 'ladies', 'femminile', 'femenina', 'frauen',
   'u17', 'u18', 'u19', 'u20', 'u21', 'u23', 'youth', 'reserve', 'friendly', 'amateur',
+  'premier league 2', 'efl trophy', 'next gen', 'academy',
   '2.', 'division 2', 'second division', 'b league', 'c league', 'segunda', 'serie b', 'ligue 2', 'eerste', 'semi-pro', 'university',
   'aus ', 'australia', 'azerbaijan', 'bangladesh', 'cambodia', 'egypt', 'ethiopia', 'ghana', 'ind-', 'india',
   'indonesia', 'israel', 'kenya', 'liberia', 'malaysia', 'myanmar', 'philippines', 'vietnam', 'saudi', 'mexico',
   'afc', 'caf', 'concacaf', 'conmebol', 'russian', 'austrian', 'ecuador', 'brazil', 'alg ', 'algeria',
 ]
+
+const EXCLUDED_FOOTBALL_TEXT_RE =
+  /\b(?:wsl|women|women's|womens|femminile|femenina|frauen|ladies|uswnt|u17|u18|u19|u20|u21|u23|premier\s+league\s+2|efl\s+trophy|next\s+gen|academy)\b/i
+
+/**
+ * Returns true when a football replay, highlight, or fixture belongs to WSL/women's
+ * or academy/youth competitions excluded from the main European football feed.
+ */
+export function isExcludedFootballText(text: string): boolean {
+  return EXCLUDED_FOOTBALL_TEXT_RE.test(text)
+}
 
 export function isMajorEuropeanLeagueName(league: string, competitionId?: string): boolean {
   if (competitionId && MAJOR_EUROPEAN_COMP_IDS.has(competitionId.trim())) {
@@ -418,7 +430,7 @@ export function isMajorEuropeanLeagueName(league: string, competitionId?: string
   }
   const lower = league.trim().replace(/\s+/g, ' ').toLowerCase()
   if (!lower) return false
-  if (EXCLUDED_COMP_TOKENS.some((bad) => lower.includes(bad))) {
+  if (EXCLUDED_COMP_TOKENS.some((bad) => lower.includes(bad)) || isExcludedFootballText(lower)) {
     return false
   }
   if (
@@ -436,6 +448,7 @@ export function isMajorEuropeanLeagueName(league: string, competitionId?: string
     lower === 'english fa cup' ||
     lower === 'efl cup' ||
     lower === 'carabao cup' ||
+    lower === 'efl' ||
     lower === 'community shield' ||
     lower === 'copa del rey' ||
     lower === 'coppa italia' ||
@@ -455,6 +468,44 @@ export function isMajorEuropeanLeagueName(league: string, competitionId?: string
     lower.includes('conference league') ||
     lower.includes('uefa euro')
   )
+}
+
+export type HomepageFootballCard =
+  | { kind: 'highlight'; item: MatchHighlightDTO }
+  | { kind: 'replay'; item: MatchReplayDTO }
+
+/**
+ * Combines eligible major European highlights and full-match replays into a single
+ * homepage feed ordered freshest match day first (with replays leading equal-age buckets)
+ * so recent fixtures like midweek cup ties are not buried behind older league clips.
+ */
+export function buildHomepageFootballFeed(
+  highlights: MatchHighlightDTO[],
+  replays: MatchReplayDTO[],
+  maxHighlights = 6,
+  maxReplays = 8,
+): HomepageFootballCard[] {
+  const cleanHighlights = highlights
+    .filter(
+      (hl) =>
+        (isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl) &&
+        !isExcludedFootballText(`${hl.title} ${hl.league}`),
+    )
+    .slice(0, maxHighlights)
+    .map((item): HomepageFootballCard => ({ kind: 'highlight', item }))
+
+  const cleanReplays = replays
+    .filter((rp) => isMajorEuropeanLeagueName(rp.league) && !isExcludedFootballText(`${rp.title} ${rp.league}`))
+    .slice(0, maxReplays)
+    .map((item): HomepageFootballCard => ({ kind: 'replay', item }))
+
+  return [...cleanReplays, ...cleanHighlights].sort((a, b) => {
+    const dayA = typeof a.item.daysAgo === 'number' ? a.item.daysAgo : 99
+    const dayB = typeof b.item.daysAgo === 'number' ? b.item.daysAgo : 99
+    if (dayA !== dayB) return dayA - dayB
+    if (a.kind !== b.kind) return a.kind === 'replay' ? -1 : 1
+    return 0
+  })
 }
 
 /**

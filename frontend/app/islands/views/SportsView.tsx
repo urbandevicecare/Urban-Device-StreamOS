@@ -1,5 +1,6 @@
 import { useState } from 'hono/jsx'
 import {
+  isExcludedFootballText,
   isFixtureLiveOrStartingSoon,
   isMajorEuropeanLeagueName,
   type LiveChannelDTO,
@@ -93,7 +94,9 @@ export default function SportsView({
       : Array.from(new Set(matchReplays.map((r) => r.league).filter(Boolean)))
   const availableLeagues = rawLeagues.filter((lg) => isMajorEuropeanLeagueName(lg))
 
-  const europeanReplays = matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league))
+  const europeanReplays = matchReplays.filter(
+    (r) => isMajorEuropeanLeagueName(r.league) && !isExcludedFootballText(`${r.title} ${r.league}`),
+  )
   const replayPool = europeanReplays.length > 0 ? europeanReplays : matchReplays
 
   const filteredReplays = replayPool.filter((r) => {
@@ -115,6 +118,7 @@ export default function SportsView({
   const visibleReplays = filteredReplays.slice(0, replayLimit)
 
   const filteredHighlights = matchHighlights.filter((hl) => {
+    if (isExcludedFootballText(`${hl.title} ${hl.league}`)) return false
     if (highlightMode === 'extended' && !hl.isExtended) return false
     if (highlightMode === 'epl' && !hl.isEpl && !hl.isUcl) return false
     if (leagueFilter !== 'all' && !hl.league.toLowerCase().includes(leagueFilter.toLowerCase())) {

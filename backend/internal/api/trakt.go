@@ -1322,7 +1322,7 @@ func (s *Server) HandleCuratedCatalog(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Request) {
-	const cacheKey = "trakt:trending:preview:v7"
+	const cacheKey = "trakt:trending:preview:v8"
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -1449,7 +1449,9 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 		poster   string
 		backdrop string
 		desc     string
+		noVodYet bool
 	}
+	nowUTC := time.Now().UTC()
 	results := make([]enrichedItem, len(picked))
 	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
@@ -1460,42 +1462,70 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 			poster := strings.TrimSpace(cand.PosterURL)
 			backdrop := strings.TrimSpace(cand.BackdropURL)
 			desc := strings.TrimSpace(cand.Overview)
+			releaseDate := strings.TrimSpace(cand.ReleaseDate)
+			hasVODRelease := true
+
+			format := "series"
+			if cand.Category == "movies" {
+				format = "movie"
+			}
 			if cand.TMDBID == 0 && cfg.TMDBAPIKey != "" {
 				sem <- struct{}{}
-				format := "series"
-				if cand.Category == "movies" {
-					format = "movie"
-				}
 				if resolvedID, rErr := metadata.ResolveTMDBID(r.Context(), cfg.TMDBAPIKey, format, cand.Title, 0); rErr == nil && resolvedID > 0 {
 					cand.TMDBID = resolvedID
 				}
 				<-sem
 			}
-			if (poster == "" || backdrop == "" || desc == "") && cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
-				sem <- struct{}{}
-				format := "series"
-				if cand.Category == "movies" {
-					format = "movie"
+			if cfg.TMDBAPIKey != "" && cand.TMDBID > 0 {
+				if releaseDate == "" {
+					sem <- struct{}{}
+					if det, dErr := metadata.FetchTMDBDetails(r.Context(), cfg.TMDBAPIKey, format, cand.TMDBID); dErr == nil && det != nil {
+						if releaseDate == "" {
+							releaseDate = strings.TrimSpace(det.ReleaseDate)
+						}
+						if poster == "" {
+							poster = det.PosterURL
+						}
+						if backdrop == "" {
+							backdrop = det.BackdropURL
+						}
+						if desc == "" {
+							desc = det.Overview
+						}
+					}
+					<-sem
+				} else if poster == "" || backdrop == "" || desc == "" {
+					sem <- struct{}{}
+					p, b, ov, aErr := metadata.FetchTMDBArtworkByID(r.Context(), cfg.TMDBAPIKey, format, cand.TMDBID)
+					<-sem
+					if aErr == nil {
+						if poster == "" {
+							poster = p
+						}
+						if backdrop == "" {
+							backdrop = b
+						}
+						if desc == "" {
+							desc = ov
+						}
+					}
 				}
-				p, b, ov, aErr := metadata.FetchTMDBArtworkByID(r.Context(), cfg.TMDBAPIKey, format, cand.TMDBID)
-				<-sem
-				if aErr == nil {
-					if poster == "" {
-						poster = p
-					}
-					if backdrop == "" {
-						backdrop = b
-					}
-					if desc == "" {
-						desc = ov
+				if format == "movie" && releaseDate != "" && !IsDateUnreleased(releaseDate, nowUTC) && !IsPastAvailabilityWindow(releaseDate, time.Time{}, nowUTC, 45) {
+					sem <- struct{}{}
+					okVOD, _, vErr := metadata.FetchTMDBMovieHasVODRelease(r.Context(), cfg.TMDBAPIKey, cand.TMDBID, nowUTC)
+					<-sem
+					if vErr == nil && !okVOD {
+						hasVODRelease = false
 					}
 				}
 			}
+			cand.ReleaseDate = releaseDate
 			results[idx] = enrichedItem{
 				cand:     cand,
 				poster:   poster,
 				backdrop: backdrop,
 				desc:     desc,
+				noVodYet: !hasVODRelease,
 			}
 		}(i, c)
 	}
@@ -1624,7 +1654,7 @@ func (s *Server) HandleTraktTrendingPreview(w http.ResponseWriter, r *http.Reque
 		if backdrop == "" {
 			backdrop = res.poster
 		}
-		comingSoon := IsDateUnreleased(c.ReleaseDate, time.Now().UTC())
+		comingSoon := IsDateUnreleased(c.ReleaseDate, nowUTC) || res.noVodYet
 		availStatus := "available"
 		if comingSoon {
 			badge = "COMING SOON"

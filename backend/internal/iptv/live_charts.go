@@ -700,10 +700,11 @@ type ChannelMatchCandidate struct {
 	LogoURL    string
 	StreamURL  string
 	SourceType string
-	NowPlaying string
-	Tracked    bool
-	TrackGroup string
-	Slots      []EPGSlotDTO
+	NowPlaying      string
+	Tracked         bool
+	PopularityScore int
+	TrackGroup      string
+	Slots           []EPGSlotDTO
 }
 
 func titleMatchesAny(slotTitleNorm string, targets ...string) bool {
@@ -733,12 +734,35 @@ func MatchChartsAndSportsToChannels(
 	if len(candidates) == 0 {
 		return nil
 	}
-	byKey := make(map[string]ChannelMatchCandidate, len(candidates)*2)
-	for _, c := range candidates {
+	// Sort candidates highest-national/international-popularity first so flagship stations win
+	// both lookup bindings (byKey) and single-slot family deduplication in Live & Upcoming Today.
+	rankedCandidates := make([]ChannelMatchCandidate, len(candidates))
+	copy(rankedCandidates, candidates)
+	sort.SliceStable(rankedCandidates, func(i, j int) bool {
+		fi, _, _ := ClassifyChannelFamily(rankedCandidates[i].Name)
+		fj, _, _ := ClassifyChannelFamily(rankedCandidates[j].Name)
+		si := ScoreChannelVariantPopularity(fi, rankedCandidates[i].Name, rankedCandidates[i].PopularityScore, rankedCandidates[i].Tracked, rankedCandidates[i].NowPlaying != "" || len(rankedCandidates[i].Slots) > 0)
+		sj := ScoreChannelVariantPopularity(fj, rankedCandidates[j].Name, rankedCandidates[j].PopularityScore, rankedCandidates[j].Tracked, rankedCandidates[j].NowPlaying != "" || len(rankedCandidates[j].Slots) > 0)
+		return si > sj
+	})
+
+	byKey := make(map[string]ChannelMatchCandidate, len(rankedCandidates)*2)
+	for _, c := range rankedCandidates {
 		nk := normalizeChannelKey(foldDiacritics(c.Name))
 		if nk != "" {
 			if _, exists := byKey[nk]; !exists {
 				byKey[nk] = c
+			}
+		}
+		if fk, _, _ := ClassifyChannelFamily(c.Name); fk != "" {
+			famClean := strings.TrimPrefix(fk, "news:")
+			if idx := strings.LastIndex(famClean, ":"); idx >= 0 {
+				famClean = famClean[idx+1:]
+			}
+			if famClean != "" {
+				if _, exists := byKey[famClean]; !exists {
+					byKey[famClean] = c
+				}
 			}
 		}
 		if sp, ok := MatchTrackedChannel(c.Name, c.ID); ok {
@@ -784,7 +808,7 @@ func MatchChartsAndSportsToChannels(
 	}
 
 	// 1. Scan all available channels' EPG slots directly against BARB, Nielsen, TVMaze, and Major Sports keywords
-	for _, ch := range candidates {
+	for _, ch := range rankedCandidates {
 		for _, sl := range ch.Slots {
 			tNorm := normalizeChartTitle(sl.Title)
 			matchedChart := false
@@ -827,6 +851,13 @@ func MatchChartsAndSportsToChannels(
 
 			// Detect live/upcoming Football, F1, Boxing, UFC/MMA Fights, Wrestling, and Tennis inside channel EPG slots
 			if badge, kind, spScore, ok := classifySportsBroadcastTitle(sl.Title, sl.Category); ok {
+				if isFoot, isTopEuroMens := classifyFootballPriority(sl.Title, sl.Category, badge); isFoot {
+					if isTopEuroMens {
+						spScore += 45
+					} else {
+						spScore -= 15
+					}
+				}
 				addResult(LivePopularUpcomingDTO{
 					ID:             fmt.Sprintf("sp-epg-%s-%s", ch.ID, sl.ID),
 					Title:          sl.Title,
@@ -863,7 +894,7 @@ func MatchChartsAndSportsToChannels(
 		var matchedCh ChannelMatchCandidate
 		var found bool
 		var matchedSlot *EPGSlotDTO
-		for _, ch := range candidates {
+		for _, ch := range rankedCandidates {
 			for idx := range ch.Slots {
 				sl := &ch.Slots[idx]
 				if titleMatchesAny(normalizeChartTitle(sl.Title), ev.Title, ev.Competition) {
@@ -889,6 +920,14 @@ func MatchChartsAndSportsToChannels(
 			st = matchedSlot.StartTime
 			endT = matchedSlot.EndTime
 		}
+		evScore := ev.Score + boolBoost(matchedCh.Tracked, 25)
+		if isFoot, isTopEuroMens := classifyFootballPriority(ev.Title, ev.Competition, ev.Badge); isFoot {
+			if isTopEuroMens {
+				evScore += 45
+			} else {
+				evScore -= 15
+			}
+		}
 		addResult(LivePopularUpcomingDTO{
 			ID:             "ev-" + ev.ID + "-" + matchedCh.ID,
 			Title:          ev.Title,
@@ -908,7 +947,7 @@ func MatchChartsAndSportsToChannels(
 			Description:    firstNonEmptyGuide(ev.Description, fmt.Sprintf("%s broadcast on %s.", ev.Competition, matchedCh.Name)),
 			Backdrop:       firstNonEmptyGuide(ev.PosterURL, matchedCh.LogoURL),
 			Ambient:        "rgba(28, 231, 131, 0.26)",
-			Popularity:     ev.Score + boolBoost(matchedCh.Tracked, 25),
+			Popularity:     evScore,
 		})
 	}
 
@@ -976,6 +1015,112 @@ func MatchChartsAndSportsToChannels(
 		}
 	}
 
+	// 4. Fill Entertainment, Cartoons/Kids, and News highlights from live/upcoming EPG slots on remaining channels
+	// so every priority category has strong representation even without BARB/Nielsen chart matches.
+	matchedChannels := make(map[string]bool, len(results))
+	for _, item := range results {
+		matchedChannels[item.ChannelID] = true
+	}
+	for _, ch := range rankedCandidates {
+		if matchedChannels[ch.ID] {
+			continue
+		}
+		var chosen *EPGSlotDTO
+		for idx := range ch.Slots {
+			sl := &ch.Slots[idx]
+			if strings.TrimSpace(sl.Title) == "" {
+				continue
+			}
+			if sl.IsLiveNow {
+				chosen = sl
+				break
+			}
+			if chosen == nil {
+				chosen = sl
+			}
+		}
+		progTitle := strings.TrimSpace(ch.NowPlaying)
+		stStr, endStr, timeLbl, isLive := "", "", "ON NOW • "+ch.Name, progTitle != ""
+		progCat := ch.Category
+		progDesc := fmt.Sprintf("Streaming live on %s.", ch.Name)
+		backdrop := ch.LogoURL
+		if chosen != nil {
+			progTitle = strings.TrimSpace(chosen.Title)
+			stStr = chosen.StartTime
+			endStr = chosen.EndTime
+			timeLbl = slotTimeLabel(*chosen)
+			isLive = chosen.IsLiveNow
+			if chosen.Category != "" {
+				progCat = chosen.Category
+			}
+			if chosen.Description != "" {
+				progDesc = chosen.Description
+			}
+			if chosen.Backdrop != "" {
+				backdrop = chosen.Backdrop
+			}
+		}
+		if progTitle == "" || strings.EqualFold(progTitle, ch.Name+" Live") {
+			continue
+		}
+		genre := ChannelExpectedGenre(ch.Name, firstNonEmptyGuide(ch.Category, progCat), ch.TrackGroup)
+		var badge, catLabel, amb string
+		baseScore := 92
+		switch genre {
+		case "kids":
+			badge = "KIDS & CARTOONS"
+			catLabel = "Kids"
+			amb = "rgba(250, 204, 21, 0.24)"
+			baseScore = 104
+		case "news":
+			badge = "LIVE NEWS"
+			catLabel = "News"
+			amb = "rgba(239, 68, 68, 0.24)"
+			baseScore = 102
+		case "general", "movies":
+			badge = "ENTERTAINMENT"
+			catLabel = firstNonEmptyGuide(progCat, ch.Category, "Entertainment")
+			amb = "rgba(56, 102, 184, 0.28)"
+			baseScore = 108
+		default:
+			continue
+		}
+		addResult(LivePopularUpcomingDTO{
+			ID:             fmt.Sprintf("epg-cur-%s", ch.ID),
+			Title:          progTitle,
+			Subtitle:       fmt.Sprintf("%s • %s", ch.Name, catLabel),
+			Category:       catLabel,
+			SourceBadge:    badge,
+			SourceKind:     "epg",
+			ChannelID:      ch.ID,
+			ChannelName:    ch.Name,
+			ChannelLogoURL: ch.LogoURL,
+			StreamURL:      ch.StreamURL,
+			SourceType:     ch.SourceType,
+			StartTime:      stStr,
+			EndTime:        endStr,
+			TimeLabel:      timeLbl,
+			IsLiveNow:      isLive,
+			Description:    progDesc,
+			Backdrop:       backdrop,
+			Ambient:        amb,
+			Popularity:     baseScore + boolBoost(isLive, 25) + boolBoost(ch.Tracked, 15),
+		})
+	}
+
+	candWeightByID := make(map[string]int, len(rankedCandidates))
+	candFamByID := make(map[string]string, len(rankedCandidates))
+	candMetaByID := make(map[string]ChannelMatchCandidate, len(rankedCandidates))
+	for _, c := range rankedCandidates {
+		fk, _, _ := ClassifyChannelFamily(c.Name)
+		if fk == "" {
+			fk = normalizeChannelKey(c.Name)
+		}
+		candFamByID[c.ID] = fk
+		candMetaByID[c.ID] = c
+		candWeightByID[c.ID] = ScoreChannelVariantPopularity(fk, c.Name, c.PopularityScore, c.Tracked, c.NowPlaying != "" || len(c.Slots) > 0)
+	}
+
 	sort.SliceStable(results, func(i, j int) bool {
 		if results[i].IsLiveNow != results[j].IsLiveNow {
 			return results[i].IsLiveNow
@@ -983,12 +1128,140 @@ func MatchChartsAndSportsToChannels(
 		if results[i].Popularity != results[j].Popularity {
 			return results[i].Popularity > results[j].Popularity
 		}
+		wi := candWeightByID[results[i].ChannelID]
+		wj := candWeightByID[results[j].ChannelID]
+		if wi != wj {
+			return wi > wj
+		}
 		return results[i].Title < results[j].Title
 	})
-	if len(results) > 48 {
-		results = results[:48]
+
+	// Keep at most one highlight card per channel family (selecting the highest-scoring / flagship station).
+	deduped := make([]LivePopularUpcomingDTO, 0, len(results))
+	seenFamily := make(map[string]bool, len(results))
+	for _, item := range results {
+		fk := candFamByID[item.ChannelID]
+		if fk == "" {
+			fk, _, _ = ClassifyChannelFamily(item.ChannelName)
+		}
+		if fk != "" {
+			if seenFamily[fk] {
+				continue
+			}
+			seenFamily[fk] = true
+		}
+		deduped = append(deduped, item)
 	}
-	return results
+	return rebalanceLiveUpcomingHighlights(deduped, candMetaByID, 40)
+}
+
+func classifyFootballPriority(title, compOrCat, badge string) (isFoot bool, isTopEuroMens bool) {
+	combined := strings.ToLower(strings.TrimSpace(title + " " + compOrCat + " " + badge))
+	for _, excluded := range []string{
+		"women", "wsl", "femeni", "féminine", "frauen", "girls", "ladies",
+		"u23", "u21", "u19", "u18", "youth", "academy", "reserves",
+	} {
+		if strings.Contains(combined, excluded) {
+			return strings.Contains(combined, "football") || strings.Contains(combined, "soccer") || strings.Contains(combined, "league") || strings.EqualFold(badge, "FOOTBALL"), false
+		}
+	}
+	for _, topLeague := range []string{
+		"premier league", "epl", "champions league", "ucl", "europa league",
+		"conference league", "la liga", "laliga", "bundesliga", "serie a",
+		"ligue 1", "fa cup", "carabao cup", "copa del rey", "dfb pokal", "coppa italia",
+	} {
+		if strings.Contains(combined, topLeague) {
+			return true, true
+		}
+	}
+	if strings.EqualFold(badge, "FOOTBALL") || strings.Contains(combined, "football") || strings.Contains(combined, "soccer") {
+		return true, false
+	}
+	return false, false
+}
+
+func classifyLiveUpcomingBucket(item LivePopularUpcomingDTO, candMeta map[string]ChannelMatchCandidate) string {
+	meta := candMeta[item.ChannelID]
+	genre := ChannelExpectedGenre(item.ChannelName, firstNonEmptyGuide(item.Category, meta.Category), meta.TrackGroup)
+	badgeLow := strings.ToLower(item.SourceBadge)
+	catLow := strings.ToLower(item.Category)
+
+	if strings.Contains(badgeLow, "football") || (genre == "sports" && strings.Contains(strings.ToLower(item.Title+" "+item.Subtitle), "league")) {
+		return "football"
+	}
+	if isFoot, _ := classifyFootballPriority(item.Title, item.Subtitle+" "+item.Category, item.SourceBadge); isFoot {
+		return "football"
+	}
+	if genre == "sports" || strings.EqualFold(item.Category, "Sports") || item.SourceKind == "sports" {
+		return "other"
+	}
+	if genre == "kids" || strings.Contains(catLow, "kid") || strings.Contains(catLow, "cartoon") || strings.Contains(catLow, "anim") || strings.Contains(badgeLow, "cartoon") || strings.Contains(badgeLow, "kids") {
+		return "cartoon"
+	}
+	if genre == "news" || strings.Contains(catLow, "news") || strings.Contains(badgeLow, "news") {
+		return "news"
+	}
+	if genre == "documentary" || genre == "music" {
+		return "other"
+	}
+	return "entertainment"
+}
+
+// rebalanceLiveUpcomingHighlights builds a balanced Live & Upcoming Today mix prioritizing
+// Entertainment (~45%+ biggest share), Football (EPL + top major European men's leagues first, ~22.5%),
+// News (~15%), and Cartoons/Kids (~15%), with fallback backfill up to limit.
+func rebalanceLiveUpcomingHighlights(deduped []LivePopularUpcomingDTO, candMeta map[string]ChannelMatchCandidate, limit int) []LivePopularUpcomingDTO {
+	if len(deduped) <= 1 {
+		return deduped
+	}
+	buckets := map[string][]LivePopularUpcomingDTO{
+		"entertainment": make([]LivePopularUpcomingDTO, 0),
+		"football":      make([]LivePopularUpcomingDTO, 0),
+		"news":          make([]LivePopularUpcomingDTO, 0),
+		"cartoon":       make([]LivePopularUpcomingDTO, 0),
+		"other":         make([]LivePopularUpcomingDTO, 0),
+	}
+	for _, item := range deduped {
+		b := classifyLiveUpcomingBucket(item, candMeta)
+		buckets[b] = append(buckets[b], item)
+	}
+
+	popBucket := func(name string) (LivePopularUpcomingDTO, bool) {
+		q := buckets[name]
+		if len(q) == 0 {
+			return LivePopularUpcomingDTO{}, false
+		}
+		top := q[0]
+		buckets[name] = q[1:]
+		return top, true
+	}
+
+	// 13-slot weighted cadence: 6 Entertainment, 3 Football, 2 News, 2 Cartoon.
+	cadence := []string{
+		"entertainment", "football", "entertainment", "news",
+		"entertainment", "cartoon", "football", "entertainment",
+		"entertainment", "news", "football", "cartoon",
+		"entertainment",
+	}
+	fallbackOrder := []string{"entertainment", "football", "news", "cartoon", "other"}
+
+	out := make([]LivePopularUpcomingDTO, 0, min(limit, len(deduped)))
+	for i := 0; len(out) < limit; i++ {
+		target := cadence[i%len(cadence)]
+		picked, ok := popBucket(target)
+		if !ok {
+			for _, fb := range fallbackOrder {
+				if picked, ok = popBucket(fb); ok {
+					break
+				}
+			}
+		}
+		if !ok {
+			break
+		}
+		out = append(out, picked)
+	}
+	return out
 }
 
 func slotTimeLabel(sl EPGSlotDTO) string {
