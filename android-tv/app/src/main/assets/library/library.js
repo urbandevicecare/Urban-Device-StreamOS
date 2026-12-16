@@ -36,13 +36,15 @@ const header = tabs.map(name => button($('nav'), name, () => {
   else browse(name)
 }))
 withIcon(header[0], 'search')
-header.push($('#youtube'), $('#settings'), $('#profile'))
+$('#surprise').onclick = () => surprise()
+header.push($('#surprise'), $('#youtube'), $('#settings'), $('#profile'))
 let catalog = [], progress = {}, rows = [], active, section = 'Home', query = ''
 let modal = null
 const images = new Map()
 const resume = item => progress[item.id]
 const play = (item, restart = false) => {
   stopPreview()
+  markEpisodeSeen(item)
   AndroidHub.playLibraryItem(item.id, restart)
 }
 let clip = null, previewTimer = null
@@ -150,7 +152,7 @@ function feature(item) {
     browse(section, item.id, 1)
   })
   if (item.preview) button($('#actions'), 'Preview', () => preview(item, true))
-  button($('#actions'), 'Details', () => details(item, duration))
+  button($('#actions'), 'Details', () => details(item, duration)).className = 'detailsButton'
   const icons = ['play', saved.has(item.id) ? 'saved' : 'add', ...(item.preview ? ['preview'] : []), 'details']
   Array.from($('#actions').children).forEach((node,i) => withIcon(node,icons[i]))
   $('#actions').children[1].setAttribute('aria-pressed', String(saved.has(item.id)))
@@ -202,10 +204,13 @@ function browse(name, preferred, actionIndex = 0) {
   }
   shelf(name === 'Home' ? 'Watch now' : name === 'Search' ? 'Results for “' + query + '”' : name, items)
   if (name === 'Home') {
+    shelf('New episodes · Your reminders',newEpisodes())
     shelf('Continue watching', ongoing)
     personalRows(items,shelf)
     shelf('My List', items.filter(item => saved.has(item.id)))
   }
+  const alerts = name === 'Home' ? newEpisodes() : []
+  $('#alerts').textContent = alerts.length ? 'New episode · '+alerts[0].title : ''
   const featured = items.find(i => i.id === preferred) || ongoing[0] || items[0]
   feature(featured)
   rows[1] = [...$('#actions').children]

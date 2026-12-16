@@ -52,6 +52,8 @@ function details(item, duration) {
   if (item.preview) action('Preview','preview',() => preview(item,true))
   action(saved.has(item.id) ? 'Remove from My List' : 'My List',saved.has(item.id) ? 'saved' : 'add',
     () => $('#actions').children[1].click())
+  if (item.seriesId) action(reminders()[item.seriesId] ? 'Unfollow' : 'Notify me',
+    reminders()[item.seriesId] ? 'saved' : 'add', () => followSeries(item))
   button(controls,'Close',closeSheet)
   make(box,'div',item.credit,'credit')
   const grid = [[...controls.children]]

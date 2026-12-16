@@ -210,3 +210,6 @@ h1 { font-size:5.65vw; margin:1.45vh 0 }
   .slide img { animation:drift 16s linear both }
   @keyframes appear { from {opacity:0} to {opacity:1} }
 }
+
+#alerts:not(:empty) { position:absolute; top:48vh; right:4.6vw; padding:.6vw 1vw; border-left:.3vw solid #ff244e; background:#11131bea; font-weight:bold }
+.controls { flex-wrap:wrap }

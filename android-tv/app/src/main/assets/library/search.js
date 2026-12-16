@@ -9,7 +9,7 @@ function matches(value) {
   const ranked = []
   for (const item of catalog) {
     const title = normalize(item.title)
-    const fields = normalize([title, item.category, item.section].join(' '))
+    const fields = normalize([title, item.category, item.section, ...(item.tags||[]), ...(item.moods||[])].join(' '))
     if (!words.every(word => fields.includes(word))) continue
     const rank = title === term ? 0 : title.startsWith(term) ? 1 : title.includes(term) ? 2 : 3
     ranked.push({ item, rank })
@@ -26,7 +26,7 @@ function search() {
 function updateSearch(value) {
   draft = value.toUpperCase().replace(/^ +/, '').replace(/ +/g,' ').slice(0,40)
   const term = $('#term')
-  term.textContent = draft || 'Titles or categories'
+  term.textContent = draft || 'Title, genre or mood'
   term.scrollLeft = term.scrollWidth
   const results = matches(draft)
   const count = results.length
@@ -51,7 +51,7 @@ function updateSearch(value) {
   searchHint()
 }
 function searchHint() {
-  $('#hint').textContent = modal.cards.length ? 'Move right to browse titles' : 'Clear to explore all titles'
+  $('#hint').textContent = !draft ? 'Try a mood   •   Funny, relaxing or adventurous' : modal.cards.length ? 'Move right to browse titles' : 'Clear to explore all titles'
 }
 const keys = []
 for (const char of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') {
