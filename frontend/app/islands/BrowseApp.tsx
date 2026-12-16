@@ -45,7 +45,9 @@ import {
   isAfricanSpotlightItem,
   matchesGenreKeywords,
   normalizeCatalogTitle,
+  rankAllChannelsWithPriority,
   rankDirectoryChannels,
+  classifyLiveChannelTabCategory,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectPinnedHomeChannels,
@@ -409,18 +411,6 @@ export default function BrowseApp({
     }
   }
 
-  const mapIptvGroupToChannelCategory = (groupTitle: string): LiveChannelDTO['category'] => {
-    const g = groupTitle.toLowerCase()
-    if (g.includes('music')) return 'Music'
-    if (g.includes('sport') || g.includes('epl') || g.includes('football') || g.includes('soccer')) return 'Sports'
-    if (g.includes('news')) return 'News'
-    if (g.includes('anime')) return 'Anime'
-    if (g.includes('movie') || g.includes('film') || g.includes('cinema')) return 'Movies'
-    if (g.includes('doc')) return 'Documentary'
-    if (g.includes('kid') || g.includes('cartoon') || g.includes('junior')) return 'Kids'
-    return 'Entertainment'
-  }
-
   const mapPrivateItemToMedia = (v: PrivateIPTVItemDTO): ApiMediaItem => {
     const lowerGroup = (v.groupTitle || '').toLowerCase()
     const isSeries = v.format === 'series' || lowerGroup.includes('series') || /\bs\d{1,2}e\d{1,2}\b/i.test(v.name)
@@ -479,16 +469,25 @@ export default function BrowseApp({
 
   const mapPrivateChannelToLive = (ch: PrivateIPTVItemDTO, idx: number): LiveChannelDTO => {
     const chName = ch.name || 'Live Channel'
+    const resolvedCategory = classifyLiveChannelTabCategory({
+      name: chName,
+      category: ch.groupTitle || '',
+      trackGroup: ch.trackGroup,
+    })
     return {
       id: ch.id,
       name: chName,
       logoText: chName.slice(0, 3).toUpperCase(),
-    logoClass: 'c-blue',
-    category: mapIptvGroupToChannelCategory(ch.groupTitle || ''),
-    dot: (ch.groupTitle || '').toLowerCase() === 'news' ? 'red' : 'green',
-    active: true,
-    popular: Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70),
-    number: 101 + idx,
+      logoClass: 'c-blue',
+      category: resolvedCategory,
+      dot: resolvedCategory === 'News' ? 'red' : 'green',
+      active: true,
+      popular: Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70),
+      tracked: ch.tracked,
+      trackGroup: ch.trackGroup,
+      sportCategory: ch.sportCategory,
+      region: ch.region,
+      number: 101 + idx,
     logoUrl: ch.logoUrl,
     streamUrl: ch.streamUrl,
     sourceType:

@@ -1155,7 +1155,7 @@ func MatchChartsAndSportsToChannels(
 		}
 		deduped = append(deduped, item)
 	}
-	return rebalanceLiveUpcomingHighlights(deduped, candMetaByID, 40)
+	return rebalanceLiveUpcomingHighlights(deduped, candMetaByID, 60)
 }
 
 func classifyFootballPriority(title, compOrCat, badge string) (isFoot bool, isTopEuroMens bool) {

@@ -185,57 +185,68 @@ func CanonicalChannelKey(name string) string {
 }
 
 // ClassifyPrivateChannelCategory maps raw IPTV tags/names into standard StreamOS channel categories.
+// Known station brands in the channel name take precedence over noisy provider folder/group tags.
 func ClassifyPrivateChannelCategory(name, group string) string {
 	lowName := strings.ToLower(strings.TrimSpace(name))
 	lowGroup := strings.ToLower(strings.TrimSpace(group))
-	combined := lowName + " " + lowGroup
-	isDiscoveryPlus := strings.Contains(combined, "discovery+") || strings.Contains(combined, "discovery plus")
+	isDiscoveryPlus := strings.Contains(lowName, "discovery+") || strings.Contains(lowName, "discovery plus") ||
+		strings.Contains(lowGroup, "discovery+") || strings.Contains(lowGroup, "discovery plus")
 
-	// Check explicit Sports networks before generic checks (keeping "TNT" drama & "Cinema Premiere" separate from Sports).
-	switch {
-	case isDiscoveryPlus ||
-		strings.Contains(combined, "sport") || strings.Contains(combined, "espn") || strings.Contains(combined, "bein") ||
-		strings.Contains(combined, "dazn") || strings.Contains(combined, "premier league") || strings.Contains(combined, "premier sports") ||
-		strings.Contains(combined, "epl") || strings.Contains(combined, "nba") || strings.Contains(combined, "nfl") ||
-		strings.Contains(combined, "ufc") || strings.Contains(combined, "tnt sport") || strings.Contains(combined, "bt sport") ||
-		strings.Contains(combined, "eurosport") || strings.Contains(combined, "tsn") || strings.Contains(combined, "f1") ||
-		strings.Contains(combined, "formula 1") || strings.Contains(combined, "golf") || strings.Contains(combined, "tennis") ||
-		strings.Contains(combined, "arena") || strings.Contains(combined, "peacock") || strings.Contains(combined, "optus") ||
-		strings.Contains(combined, "boxing") || strings.Contains(combined, "wwe") || strings.Contains(combined, "wrestling") ||
-		strings.Contains(combined, "paramount+") || strings.Contains(combined, "paramount plus"):
-		return "Sports"
-	case strings.Contains(combined, "mtv") || strings.Contains(combined, "vh1") || strings.Contains(combined, "trace") ||
-		strings.Contains(combined, "channel o") || strings.Contains(combined, "bet soul") || strings.Contains(combined, "kiss tv") ||
-		strings.Contains(combined, "kerrang") || strings.Contains(combined, "music") || strings.Contains(combined, "now 80s") ||
-		strings.Contains(combined, "now 90s") || strings.Contains(combined, "now 70s") || strings.Contains(combined, "clubland"):
-		return "Music"
-	case strings.Contains(combined, "kid") || strings.Contains(combined, "cartoon") || strings.Contains(combined, "disney") ||
-		strings.Contains(combined, "nick") || strings.Contains(combined, "cbeebies") || strings.Contains(combined, "cbbc") ||
-		strings.Contains(combined, "boomerang") || strings.Contains(combined, "babytv") || strings.Contains(combined, "baby tv") ||
-		strings.Contains(combined, "jimjam") || strings.Contains(combined, "akili"):
-		return "Kids"
-	case strings.Contains(combined, "news") || strings.Contains(combined, "cnn") || strings.Contains(combined, "bbc world") ||
-		strings.Contains(combined, "msnbc") || strings.Contains(combined, "cnbc") || strings.Contains(combined, "fox business") ||
-		strings.Contains(combined, "al jazeera") || strings.Contains(combined, "bloomberg") || strings.Contains(combined, "euronews") ||
-		strings.Contains(combined, "france 24") || strings.Contains(combined, "dw ") || strings.Contains(combined, "deutsche welle") ||
-		strings.Contains(combined, "cgtn") || strings.Contains(combined, "nhk world") || strings.Contains(combined, "newsmax"):
-		return "News"
-	case strings.Contains(combined, "movie") || strings.Contains(combined, "cinema") || strings.Contains(combined, "film") ||
-		strings.Contains(combined, "hbo") || strings.Contains(combined, "showtime") || strings.Contains(combined, "starz") ||
-		strings.Contains(combined, "cinemax") || strings.Contains(combined, "tcm") || strings.Contains(combined, "turner classic") ||
-		strings.Contains(combined, "mmovies") || strings.Contains(combined, "hallmark") || strings.Contains(combined, "amc"):
-		return "Movies"
-	case strings.Contains(combined, "doc") || (!isDiscoveryPlus && strings.Contains(combined, "discovery")) ||
-		strings.Contains(combined, "nat geo") || strings.Contains(combined, "national geographic") ||
-		strings.Contains(combined, "history") || strings.Contains(combined, "animal planet") ||
-		strings.Contains(combined, "curiosity") || strings.Contains(combined, "smithsonian") ||
-		strings.Contains(combined, "love nature") || strings.Contains(combined, "viasat explore") ||
-		strings.Contains(combined, "viasat nature") || strings.Contains(combined, "tlc") || strings.Contains(combined, "hgtv") ||
-		strings.Contains(combined, "food network") || strings.Contains(combined, "travel channel"):
-		return "Documentary"
-	default:
-		return "Entertainment"
+	classifyText := func(txt string, allowDiscoveryPlus bool) string {
+		switch {
+		case (allowDiscoveryPlus && isDiscoveryPlus) ||
+			strings.Contains(txt, "sport") || strings.Contains(txt, "espn") || strings.Contains(txt, "bein") ||
+			strings.Contains(txt, "dazn") || strings.Contains(txt, "premier league") || strings.Contains(txt, "premier sports") ||
+			strings.Contains(txt, "epl") || strings.Contains(txt, "nba") || strings.Contains(txt, "nfl") ||
+			strings.Contains(txt, "ufc") || strings.Contains(txt, "tnt sport") || strings.Contains(txt, "bt sport") ||
+			strings.Contains(txt, "eurosport") || strings.Contains(txt, "tsn") || strings.Contains(txt, "f1") ||
+			strings.Contains(txt, "formula 1") || strings.Contains(txt, "golf") || strings.Contains(txt, "tennis") ||
+			strings.Contains(txt, "arena") || strings.Contains(txt, "peacock") || strings.Contains(txt, "optus") ||
+			strings.Contains(txt, "boxing") || strings.Contains(txt, "wwe") || strings.Contains(txt, "wrestling") ||
+			strings.Contains(txt, "paramount+") || strings.Contains(txt, "paramount plus"):
+			return "Sports"
+		case strings.Contains(txt, "news") || strings.Contains(txt, "cnn") || strings.Contains(txt, "bbc world") ||
+			strings.Contains(txt, "msnbc") || strings.Contains(txt, "cnbc") || strings.Contains(txt, "fox business") ||
+			strings.Contains(txt, "al jazeera") || strings.Contains(txt, "bloomberg") || strings.Contains(txt, "euronews") ||
+			strings.Contains(txt, "france 24") || strings.Contains(txt, "dw ") || strings.Contains(txt, "deutsche welle") ||
+			strings.Contains(txt, "cgtn") || strings.Contains(txt, "nhk world") || strings.Contains(txt, "newsmax") ||
+			strings.Contains(txt, "gb news"):
+			return "News"
+		case strings.Contains(txt, "mtv") || strings.Contains(txt, "vh1") || strings.Contains(txt, "trace") ||
+			strings.Contains(txt, "channel o") || strings.Contains(txt, "bet soul") || strings.Contains(txt, "kiss tv") ||
+			strings.Contains(txt, "kerrang") || strings.Contains(txt, "music") || strings.Contains(txt, "now 80s") ||
+			strings.Contains(txt, "now 90s") || strings.Contains(txt, "now 70s") || strings.Contains(txt, "clubland"):
+			return "Music"
+		case strings.Contains(txt, "kid") || strings.Contains(txt, "cartoon") || strings.Contains(txt, "disney") ||
+			strings.Contains(txt, "nick") || strings.Contains(txt, "cbeebies") || strings.Contains(txt, "cbbc") ||
+			strings.Contains(txt, "boomerang") || strings.Contains(txt, "babytv") || strings.Contains(txt, "baby tv") ||
+			strings.Contains(txt, "jimjam") || strings.Contains(txt, "akili") || strings.Contains(txt, "pbs kids"):
+			return "Kids"
+		case strings.Contains(txt, "movie") || strings.Contains(txt, "cinema") || strings.Contains(txt, "film") ||
+			strings.Contains(txt, "hbo") || strings.Contains(txt, "showtime") || strings.Contains(txt, "starz") ||
+			strings.Contains(txt, "cinemax") || strings.Contains(txt, "tcm") || strings.Contains(txt, "turner classic") ||
+			strings.Contains(txt, "mmovies") || strings.Contains(txt, "hallmark") || strings.Contains(txt, "amc"):
+			return "Movies"
+		case strings.Contains(txt, "doc") || (!isDiscoveryPlus && strings.Contains(txt, "discovery")) ||
+			strings.Contains(txt, "nat geo") || strings.Contains(txt, "national geographic") ||
+			strings.Contains(txt, "history") || strings.Contains(txt, "animal planet") ||
+			strings.Contains(txt, "curiosity") || strings.Contains(txt, "smithsonian") ||
+			strings.Contains(txt, "love nature") || strings.Contains(txt, "viasat explore") ||
+			strings.Contains(txt, "viasat nature") || strings.Contains(txt, "tlc") || strings.Contains(txt, "hgtv") ||
+			strings.Contains(txt, "food network") || strings.Contains(txt, "travel channel"):
+			return "Documentary"
+		default:
+			return ""
+		}
 	}
+
+	if cat := classifyText(lowName, true); cat != "" {
+		return cat
+	}
+	if cat := classifyText(lowGroup, false); cat != "" {
+		return cat
+	}
+	return "Entertainment"
 }
 
 // ScorePrivateChannel ranks known popular sports & broadcast networks highest.

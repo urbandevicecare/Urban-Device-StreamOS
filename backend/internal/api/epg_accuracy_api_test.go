@@ -145,6 +145,7 @@ func TestClassifyPrivateChannelCategoryAccurateTabs(t *testing.T) {
 		{"UK: MTV 90s", "Live TV", "Music"},
 		{"Trace Urban Africa", "Music Videos", "Music"},
 		{"France 24 English", "International", "News"},
+		{"CNN International", "Kids & Family", "News"},
 		{"Nick Jr. UK", "Family", "Kids"},
 	}
 	for _, tc := range cases {

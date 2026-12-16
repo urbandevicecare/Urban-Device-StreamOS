@@ -906,6 +906,30 @@ export function classifyLiveChannelTabCategory(ch: {
   const nameLow = (ch.name ?? '').trim().toLowerCase()
   const isDiscoveryPlus = nameLow.includes('discovery+') || nameLow.includes('discovery plus')
 
+  // Brand-level identity takes precedence over noisy upstream folder/group tags so News/Sports channels
+  // (e.g. CNN, BBC News, Sky News, ESPN) never leak into Kids or unrelated tabs.
+  if (
+    isDiscoveryPlus ||
+    /\b(espn|bein|dazn|supersport|tnt sport|bt sport|sky sport|fox sport|fs1|fs2|eurosport|optus|tsn|motorsport|f1|ufc|wwe)\b/.test(nameLow)
+  ) {
+    return 'Sports'
+  }
+  if (/\b(news|cnn|bbc world|bbc news|sky news|fox news|msnbc|cnbc|al jazeera|bloomberg|euronews|france 24|dw|cgtn|nhk world|gb news|newsmax)\b/.test(nameLow)) {
+    return 'News'
+  }
+  if (/\b(mtv|vh1|trace|channel o|bet soul|kiss tv|kerrang|now 80s|now 90s|now 70s|clubland|music)\b/.test(nameLow)) {
+    return 'Music'
+  }
+  if (/\b(cartoon|nickelodeon|nick jr|nicktoons|disney|cbeebies|cbbc|boomerang|babytv|baby tv|jimjam|akili|pbs kids|kids)\b/.test(nameLow)) {
+    return 'Kids'
+  }
+  if (!isDiscoveryPlus && /\b(discovery|nat geo|national geographic|animal planet|history|curiosity|smithsonian|love nature|tlc|hgtv|investigation discovery)\b/.test(nameLow)) {
+    return 'Documentary'
+  }
+  if (/\b(sky cinema|m-?net movies|mmovies|tcm|film4)\b/.test(nameLow)) {
+    return 'Movies'
+  }
+
   if (catLow === 'sports' || catLow.includes('sport') || catLow.includes('football') || catLow.includes('racing') || catLow.includes('boxing')) {
     return 'Sports'
   }
@@ -922,32 +946,11 @@ export function classifyLiveChannelTabCategory(ch: {
   if (catLow === 'documentary' || catLow.includes('doc') || catLow.includes('nature') || catLow.includes('wildlife') || catLow.includes('science') || catLow.includes('history')) {
     return 'Documentary'
   }
-
   if (catLow === 'entertainment' || catLow.includes('entertain') || catLow.includes('drama') || catLow.includes('series') || catLow.includes('comedy') || catLow.includes('reality') || catLow.includes('soap')) {
     return 'Entertainment'
   }
-
-  // Fallback inference from station name when raw category is empty or generic ("Live", "General", region tags)
-  if (
-    isDiscoveryPlus ||
-    /\b(espn|bein|dazn|supersport|tnt sport|bt sport|sky sport|fox sport|fs1|fs2|eurosport|optus|tsn|motorsport|f1|ufc|wwe)\b/.test(nameLow)
-  ) {
-    return 'Sports'
-  }
-  if (/\b(mtv|vh1|trace|channel o|bet soul|kiss tv|kerrang|now 80s|now 90s|now 70s|clubland|music)\b/.test(nameLow)) {
-    return 'Music'
-  }
-  if (/\b(cartoon|nickelodeon|nick jr|nicktoons|disney|cbeebies|cbbc|boomerang|babytv|baby tv|jimjam|akili|kids)\b/.test(nameLow)) {
-    return 'Kids'
-  }
-  if (/\b(news|cnn|msnbc|cnbc|al jazeera|bloomberg|euronews|france 24|dw|cgtn|nhk world)\b/.test(nameLow)) {
-    return 'News'
-  }
-  if (/\b(sky cinema|m-?net movies|mmovies|hbo|showtime|starz|cinemax|tcm|film4|movie)\b/.test(nameLow)) {
+  if (/\b(hbo|showtime|starz|cinemax|movie)\b/.test(nameLow)) {
     return 'Movies'
-  }
-  if (!isDiscoveryPlus && /\b(discovery|nat geo|national geographic|animal planet|history|curiosity|smithsonian|love nature|tlc|hgtv)\b/.test(nameLow)) {
-    return 'Documentary'
   }
   return 'Entertainment'
 }

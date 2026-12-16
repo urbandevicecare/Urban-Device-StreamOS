@@ -94,7 +94,7 @@ function isGenericLiveDescription(desc: string | undefined, chName?: string): bo
 }
 
 const DIRECTORY_INITIAL_VISIBLE = 10
-const DIRECTORY_MAX_CHANNELS = 48
+const DIRECTORY_MAX_CHANNELS = 150
 const DEFAULT_EPG_CHANNEL_COUNT = 10
 
 const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
@@ -233,9 +233,7 @@ export default function LiveTvView({
     const filteredCandidates = effectiveChannels.filter((ch) => {
       if (activeTab === 'all') return true
       if (activeTab === 'recent') return Boolean(recentSet?.has(ch.id))
-      if (classifyLiveChannelTabCategory(ch) === activeTab) return true
-      const existing = rowByChId.get(ch.id)
-      return Boolean(existing?.slots?.some((s) => (s.category ?? '').toLowerCase().includes(activeTab.toLowerCase())))
+      return classifyLiveChannelTabCategory(ch) === activeTab
     })
 
     const selected = selectEpgChannelsWithPinnedPriority(
@@ -469,10 +467,10 @@ export default function LiveTvView({
       const ch = channelById.get(item.channelId)
       const itemCat = classifyLiveChannelTabCategory({
         name: item.channelName,
-        category: item.category || ch?.category,
+        category: ch?.category || item.category,
         trackGroup: ch?.trackGroup,
       })
-      return itemCat === activeTab || (item.category ?? '').toLowerCase() === activeTab.toLowerCase()
+      return itemCat === activeTab
     })
     return dedupeLiveHighlightsByFamily(tabFiltered, channelById)
   }, [popularUpcomingItems, matchedChannelIdSet, activeTab, channelById, effectiveChannels, profile.topChannels, pinnedChannelIds])
@@ -516,7 +514,7 @@ export default function LiveTvView({
         category: ch?.category || p.category,
         trackGroup: ch?.trackGroup,
       })
-      return tabCat === activeTab || p.category.toLowerCase() === activeTab.toLowerCase()
+      return tabCat === activeTab
     })
     return dedupeLiveHighlightsByFamily(tabFiltered, channelById, usedFamilies).slice(0, isTvEnv ? 16 : 60)
   }, [popularHighlightFamilies, primarySportsCards, liveGuideFromEpg, profile, activeTab, isTvEnv, channelById, effectiveChannels, pinnedChannelIds])
@@ -753,22 +751,6 @@ export default function LiveTvView({
               )}
             </div>
           </div>
-
-          {(displaySlide.posterUrl || (!displaySlide.isLogoBackdrop && displaySlide.backdrop)) && (
-            <div key={`hulu-poster-${displaySlide.id}`} class="hulu-hero-poster-card spotlight-fade-stage" aria-hidden="true">
-              <img
-                src={sanitizeImageUrl(displaySlide.posterUrl || displaySlide.backdrop)}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                onError={(e: Event) => {
-                  const box = (e.currentTarget as HTMLImageElement).parentElement
-                  if (box) box.style.display = 'none'
-                }}
-              />
-            </div>
-          )}
         </section>
       )}
 
@@ -1043,7 +1025,7 @@ export default function LiveTvView({
                   </button>
                 )
               })}
-              {activeFixtures.map((fx, idx) => (
+              {(activeTab === 'all' || activeTab === 'Sports') && activeFixtures.map((fx, idx) => (
                 <MatchPosterCard
                   key={`fx-livetv-${fx.id}`}
                   wide={false}

@@ -443,6 +443,7 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(classifyLiveChannelTabCategory({ name: 'France 24 English', category: 'World' }), 'News')
     assert.equal(classifyLiveChannelTabCategory({ name: 'Discovery Channel', category: 'Docs' }), 'Documentary')
     assert.equal(classifyLiveChannelTabCategory({ name: 'discovery+', category: 'Live' }), 'Sports')
+    assert.equal(classifyLiveChannelTabCategory({ name: 'CNN International', category: 'Kids & Family' }), 'News')
     assert.equal(classifyLiveChannelTabCategory({ name: 'HBO East', category: 'Drama & Series' }), 'Entertainment')
 
     const pool = [
