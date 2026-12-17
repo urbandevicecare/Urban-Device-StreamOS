@@ -226,9 +226,13 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
 
-    // Sandbox-compatible CineHD servers (cinesrc) stay sandboxed (omitting allow-popups),
+    // Sandbox-compatible CineHD servers (cinesrc, vidfast) stay sandboxed (omitting allow-popups),
     // while sandbox-detecting CineHD servers (vidcore.io, vidlink.pro, cinemaos.tech, play.xpass.top) stay unsandboxed.
-    for (const cineUrl of ['https://cinesrc.st/embed/tv/1396?s=2&e=4', 'https://cinesrc.st/embed/movie/550']) {
+    for (const cineUrl of [
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux',
+      'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=light',
+      'https://vidfast.vc/movie/550',
+    ]) {
       assert.equal(isCineHdEmbedHost(cineUrl), true)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, false), true, `Expected sandboxed CineHD desktop embed: ${cineUrl}`)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, true), true, `Expected sandboxed CineHD TV embed: ${cineUrl}`)
@@ -253,14 +257,21 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
       'https://vidlink.pro/movie/550?autoplay=true&primaryColor=e50914',
     )
     assert.equal(
-      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4', false, 125),
-      'https://cinesrc.st/embed/tv/1396?s=2&e=4&autoplay=true&controls=false&autonext=false&back=close&color=%23e50914&t=125&continueprompt=false',
+      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux', false, 125, '720p'),
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux&autoplay=true&controls=false&autonext=false&back=close&color=%23e50914&quality=720p&t=125&continueprompt=false',
+    )
+    assert.equal(
+      enhanceIframeEmbedUrl('https://vidfast.vc/movie/550', false, 200),
+      'https://vidfast.vc/movie/550?autoPlay=true&theme=E50914&startAt=200',
     )
     assert.equal(enhanceIframeEmbedUrl('https://vidcore.io/movie/550', false), 'https://vidcore.io/movie/550')
 
     // CineSrc official telemetry + command generation
     assert.equal(parseIframeMessage({ type: 'cinesrc:play' })?.telemetry?.paused, false)
     assert.equal(parseIframeMessage({ type: 'cinesrc:pause' })?.telemetry?.paused, true)
+    const srcUsed = parseIframeMessage({ type: 'cinesrc:sourceused', sourceId: 'flux' })
+    assert.equal(srcUsed?.sourceUsedId, 'flux')
+    assert.equal(srcUsed?.telemetry?.ready, true)
     const cineTime = parseIframeMessage({ type: 'cinesrc:timeupdate', currentTime: 88, duration: 1800 })
     assert.equal(cineTime?.telemetry?.currentTime, 88)
     assert.equal(cineTime?.telemetry?.duration, 1800)
@@ -269,6 +280,8 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
 
     const cineCmds = buildIframeCommandMessages('toggle', undefined, true, 90, true, 'https://cinesrc.st/embed/movie/550', { paused: true })
     assert.deepEqual(cineCmds[1], { type: 'cinesrc:command', command: 'play', args: [] })
+    const cineTvOnly = buildIframeCommandMessages('play', undefined, true, 0, true, 'https://cinesrc.st/embed/movie/550', undefined, true)
+    assert.equal(cineTvOnly.length, 1)
     const cineSeek = buildIframeCommandMessages('seekRelative', 10, true, 90, true, 'https://cinesrc.st/embed/movie/550')
     assert.deepEqual(cineSeek[1], { type: 'cinesrc:command', command: 'seek', args: [100] })
     const cinePing = buildIframeCommandMessages('ping', undefined, true, 0, true, 'https://cinesrc.st/embed/movie/550')

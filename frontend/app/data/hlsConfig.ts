@@ -25,7 +25,7 @@ export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsC
   return {
     enableWorker: true,
     lowLatencyMode: false,
-    capLevelToPlayerSize: opts.isTV,
+    capLevelToPlayerSize: true,
     liveSyncDuration: 22,
     liveMaxLatencyDuration: 36,
     liveDurationInfinity: true,

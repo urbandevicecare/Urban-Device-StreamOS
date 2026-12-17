@@ -5,6 +5,7 @@ import {
   orderMirrorsForQualityPreference,
   pickHlsLevelForPreference,
   resolveAutoTargetHeight,
+  resolveCineSrcQualityParam,
 } from './qualityPreference.ts'
 
 describe('qualityPreference (auto network speed + sticky manual quality selection)', () => {
@@ -52,10 +53,19 @@ describe('qualityPreference (auto network speed + sticky manual quality selectio
     assert.equal(midNet[0].height, 720)
   })
 
-  it('maps sticky preference onto hls.js levels', () => {
+  it('maps sticky preference onto hls.js levels and CineSrc quality query params', () => {
     const hlsLevels = [{ height: 360 }, { height: 720 }, { height: 1080 }, { height: 2160 }]
     assert.equal(pickHlsLevelForPreference(hlsLevels, 'auto'), -1)
     assert.equal(pickHlsLevelForPreference(hlsLevels, '720p'), 1)
     assert.equal(pickHlsLevelForPreference(hlsLevels, '1080p'), 2)
+
+    assert.equal(resolveCineSrcQualityParam('4K'), '4k')
+    assert.equal(resolveCineSrcQualityParam('1080p'), '1080p')
+    assert.equal(resolveCineSrcQualityParam('720p'), '720p')
+    assert.equal(resolveCineSrcQualityParam('360p'), '360p')
+    assert.equal(resolveCineSrcQualityParam('auto', 1.8), '360p')
+    assert.equal(resolveCineSrcQualityParam('auto', 4.5), '720p')
+    assert.equal(resolveCineSrcQualityParam('auto', 15), '1080p')
+    assert.equal(resolveCineSrcQualityParam('auto'), '1080p')
   })
 })

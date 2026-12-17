@@ -40,6 +40,8 @@ export default jsxRenderer(({ children, title }, c) => {
         <link rel="alternate icon" href="/favicon.ico" />
         <link rel="preconnect" href="https://image.tmdb.org" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://image.tmdb.org" />
+        <link rel="preconnect" href="https://cinesrc.st" crossOrigin="anonymous" />
+        <link rel="dns-prefetch" href="https://cinesrc.st" />
         <script
           dangerouslySetInnerHTML={{
             __html:

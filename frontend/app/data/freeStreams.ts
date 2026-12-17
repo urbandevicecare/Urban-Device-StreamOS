@@ -1,16 +1,20 @@
 import type { ApiMediaItem } from './apiClient'
 
 export interface CineHdServerSpec {
-  id: 'cinesrc' | 'vidcore' | 'cinemaos' | 'vidlink' | 'vidify'
+  id: 'cinesrc' | 'cinesrc_light' | 'cinesrc_comet' | 'cinesrc_erebus' | 'vidfast' | 'vidcore' | 'cinemaos' | 'vidlink' | 'vidify'
   label: string
 }
 
 export const CINEHD_SERVERS: readonly CineHdServerSpec[] = [
-  { id: 'cinesrc', label: 'Server 1 · CineSrc' },
-  { id: 'vidcore', label: 'Server 2 · Vidcore' },
-  { id: 'cinemaos', label: 'Server 3 · CinemaOS' },
-  { id: 'vidlink', label: 'Server 4 · VidLink Pro' },
-  { id: 'vidify', label: 'Server 5 · Vidify' },
+  { id: 'cinesrc', label: 'Server 1 · CineSrc Flux' },
+  { id: 'cinesrc_light', label: 'Server 2 · CineSrc Light' },
+  { id: 'cinesrc_comet', label: 'Server 3 · CineSrc Comet' },
+  { id: 'cinesrc_erebus', label: 'Server 4 · CineSrc Erebus' },
+  { id: 'vidfast', label: 'Server 5 · VidFast' },
+  { id: 'vidcore', label: 'Server 6 · Vidcore' },
+  { id: 'cinemaos', label: 'Server 7 · CinemaOS' },
+  { id: 'vidlink', label: 'Server 8 · VidLink Pro' },
+  { id: 'vidify', label: 'Server 9 · Vidify' },
 ]
 
 const DESKTOP_UNSAFE_CINEHD_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|play\.xpass\.top/i
@@ -79,6 +83,26 @@ export function isFreeCineHdItem(
   return false
 }
 
+export function extractTmdbIdFromMediaItem(
+  item?: Pick<ApiMediaItem, 'id' | 'tmdbId' | 'detailUrl'> | null,
+): number {
+  if (!item) return 0
+  if (typeof item.tmdbId === 'number' && Number.isFinite(item.tmdbId) && item.tmdbId > 0) {
+    return Math.floor(item.tmdbId)
+  }
+  const idMatch = (item.id ?? '').match(/^tmdb_(?:movie|series|tv)_(\d+)$/i)
+  if (idMatch?.[1]) {
+    const parsed = Number(idMatch[1])
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  const detailMatch = (item.detailUrl ?? '').match(/[?&]tmdbId=(\d+)/i)
+  if (detailMatch?.[1]) {
+    const parsed = Number(detailMatch[1])
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 0
+}
+
 export function buildCineHdEmbedUrl(
   serverId: CineHdServerSpec['id'],
   format: string,
@@ -91,9 +115,21 @@ export function buildCineHdEmbedUrl(
   const isMovie = format === 'movie' || format === 'movies'
   const s = Number.isFinite(season) && season > 0 ? Math.floor(season) : 1
   const e = Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
+  const buildCineSrc = (lastServer: string) =>
+    isMovie
+      ? `https://cinesrc.st/embed/movie/${id}?prioritize=true&lastserver=${lastServer}`
+      : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&prioritize=true&lastserver=${lastServer}`
   switch (serverId) {
     case 'cinesrc':
-      return isMovie ? `https://cinesrc.st/embed/movie/${id}` : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}`
+      return buildCineSrc('flux')
+    case 'cinesrc_light':
+      return buildCineSrc('light')
+    case 'cinesrc_comet':
+      return buildCineSrc('comet')
+    case 'cinesrc_erebus':
+      return buildCineSrc('erebus')
+    case 'vidfast':
+      return isMovie ? `https://vidfast.vc/movie/${id}` : `https://vidfast.vc/tv/${id}/${s}/${e}`
     case 'vidcore':
       return isMovie ? `https://vidcore.io/movie/${id}` : `https://vidcore.io/tv/${id}/${s}/${e}`
     case 'cinemaos':
@@ -126,7 +162,7 @@ export function buildCineHdSources(
   const e = isMovie ? 1 : Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
   const servers = allowUnsandboxed
     ? CINEHD_SERVERS
-    : CINEHD_SERVERS.filter((srv) => srv.id === 'cinesrc')
+    : CINEHD_SERVERS.filter((srv) => isDesktopAllowedCineHdUrl(buildCineHdEmbedUrl(srv.id, 'movie', 1), false))
   return servers.map((srv) => ({
     id: `cinehd:${srv.id}:${Math.floor(tmdbId)}:${s}:${e}`,
     label: srv.label,

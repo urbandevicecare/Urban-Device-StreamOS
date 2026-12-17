@@ -561,6 +561,20 @@
       idleSweepCount++;
     }
     const v = pickBestVideo();
+    if (window.cinesrcPlayer && typeof window.cinesrcPlayer.play === 'function' && !window.cinesrcPlayer.__streamosPatched) {
+      try {
+        const origPlay = window.cinesrcPlayer.play;
+        window.cinesrcPlayer.play = function () {
+          try {
+            const res = origPlay.apply(this, arguments);
+            if (res && typeof res.catch === 'function') {
+              res.catch(function () {});
+            }
+          } catch (_) {}
+        };
+        window.cinesrcPlayer.__streamosPatched = true;
+      } catch (_) {}
+    }
     if (autoStartActive) {
       if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {
         safePlay(v, '', false);

@@ -20,13 +20,17 @@ type CineHDProviderSpec struct {
 	Label string
 }
 
-// CineHDProviders enumerates verified HTTP-200 embed servers in fallback order (sandbox-safe CineSrc first, followed by unsandboxed TV servers).
+// CineHDProviders enumerates verified HTTP-200 embed servers in fallback order (fast sandbox-safe CineSrc/VidFast CDNs first, bypassing slow nebula, followed by unsandboxed TV servers).
 var CineHDProviders = []CineHDProviderSpec{
-	{ID: "cinesrc", Label: "Server 1 · CineSrc"},
-	{ID: "vidcore", Label: "Server 2 · Vidcore"},
-	{ID: "cinemaos", Label: "Server 3 · CinemaOS"},
-	{ID: "vidlink", Label: "Server 4 · VidLink Pro"},
-	{ID: "vidify", Label: "Server 5 · Vidify"},
+	{ID: "cinesrc", Label: "Server 1 · CineSrc Flux"},
+	{ID: "cinesrc_light", Label: "Server 2 · CineSrc Light"},
+	{ID: "cinesrc_comet", Label: "Server 3 · CineSrc Comet"},
+	{ID: "cinesrc_erebus", Label: "Server 4 · CineSrc Erebus"},
+	{ID: "vidfast", Label: "Server 5 · VidFast"},
+	{ID: "vidcore", Label: "Server 6 · Vidcore"},
+	{ID: "cinemaos", Label: "Server 7 · CinemaOS"},
+	{ID: "vidlink", Label: "Server 8 · VidLink Pro"},
+	{ID: "vidify", Label: "Server 9 · Vidify"},
 }
 
 func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int) string {
@@ -42,12 +46,26 @@ func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int)
 			episode = 1
 		}
 	}
+	buildCineSrc := func(lastServer string) string {
+		if isMovie {
+			return fmt.Sprintf("https://cinesrc.st/embed/movie/%d?prioritize=true&lastserver=%s", tmdbID, lastServer)
+		}
+		return fmt.Sprintf("https://cinesrc.st/embed/tv/%d?s=%d&e=%d&prioritize=true&lastserver=%s", tmdbID, season, episode, lastServer)
+	}
 	switch providerID {
 	case "cinesrc":
+		return buildCineSrc("flux")
+	case "cinesrc_light":
+		return buildCineSrc("light")
+	case "cinesrc_comet":
+		return buildCineSrc("comet")
+	case "cinesrc_erebus":
+		return buildCineSrc("erebus")
+	case "vidfast":
 		if isMovie {
-			return fmt.Sprintf("https://cinesrc.st/embed/movie/%d", tmdbID)
+			return fmt.Sprintf("https://vidfast.vc/movie/%d", tmdbID)
 		}
-		return fmt.Sprintf("https://cinesrc.st/embed/tv/%d?s=%d&e=%d", tmdbID, season, episode)
+		return fmt.Sprintf("https://vidfast.vc/tv/%d/%d/%d", tmdbID, season, episode)
 	case "vidcore":
 		if isMovie {
 			return fmt.Sprintf("https://vidcore.io/movie/%d", tmdbID)

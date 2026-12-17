@@ -6,6 +6,7 @@ import {
   enhanceIframeEmbedUrl,
   formatMediaClock,
   isCineHdEmbedHost,
+  isVidFastEmbedHost,
   parseIframeMessage,
   shouldSandboxIframeEmbed,
   type IframeCommandType,
@@ -26,11 +27,14 @@ import {
   shouldDeferStallSwitch,
 } from '../data/serverSwitch'
 import {
+  getNavigatorDownlinkMbps,
   inferMirrorQualityHeight,
   loadPreferredStreamQuality,
   normalizeStreamQualityPref,
   pickHlsLevelForPreference,
+  resolveCineSrcQualityParam,
   savePreferredStreamQuality,
+  STREAM_QUALITY_OPTIONS,
   type StreamQualityPreference,
 } from '../data/qualityPreference'
 
@@ -239,6 +243,25 @@ export default function MediaPlayerStage({
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
   const activeMediaSessionRef = useRef<{ season: number; episode: number; streamUrl: string } | null>(null)
+  const lastPlaybackPosRef = useRef<{ identity: string; seconds: number }>({ identity: '', seconds: 0 })
+
+  const currentPlaybackIdentity = `${playerData?.mediaItemId ?? playerData?.title ?? ''}|${playerData?.channelId ?? ''}|${playerData?.activeSeasonNum ?? 1}|${playerData?.activeEpNum ?? 1}`
+  if (lastPlaybackPosRef.current.identity !== currentPlaybackIdentity) {
+    lastPlaybackPosRef.current = { identity: currentPlaybackIdentity, seconds: 0 }
+  }
+
+  const recordPlaybackPosSample = (curSec: number, durSec: number) => {
+    if (!Number.isFinite(curSec) || curSec < 5) return
+    if (Number.isFinite(durSec) && durSec > 20 && curSec >= durSec - 10) return
+    if (lastPlaybackPosRef.current.identity === currentPlaybackIdentity) {
+      lastPlaybackPosRef.current.seconds = Math.floor(curSec)
+    }
+  }
+
+  const effectiveResumeSeconds = Math.max(
+    Math.floor(playerData?.resumeSeconds ?? 0),
+    lastPlaybackPosRef.current.identity === currentPlaybackIdentity ? lastPlaybackPosRef.current.seconds : 0,
+  )
 
   const flashResumeBadge = (targetSec: number) => {
     if (targetSec <= 0) return
@@ -500,6 +523,7 @@ export default function MediaPlayerStage({
     } catch {
       // Ignore buffered range read error
     }
+    recordPlaybackPosSample(cur, dur)
     setVideoState({
       ready: v.readyState >= 1 || dur > 0 || cur > 0,
       paused: pausedNow,
@@ -548,10 +572,21 @@ export default function MediaPlayerStage({
     const targetUrl = playerData?.streamUrl ?? ''
     const cur = telemetryRef.current?.currentTime ?? 0
     const useFallbacks = telemetryRef.current?.source !== 'webview-bridge'
-    const messages = buildIframeCommandMessages(cmd, value, tvMode && !passthroughMode, cur, useFallbacks, targetUrl, {
-      paused: telemetryRef.current?.paused ?? true,
-      muted: telemetryRef.current?.muted ?? false,
-    })
+    const preferWebviewBridgeOnly =
+      typeof window !== 'undefined' && (Boolean(window.AndroidHub) || telemetryRef.current?.source === 'webview-bridge')
+    const messages = buildIframeCommandMessages(
+      cmd,
+      value,
+      tvMode && !passthroughMode,
+      cur,
+      useFallbacks,
+      targetUrl,
+      {
+        paused: telemetryRef.current?.paused ?? true,
+        muted: telemetryRef.current?.muted ?? false,
+      },
+      preferWebviewBridgeOnly,
+    )
     for (const msg of messages) {
       try {
         win.postMessage(msg, '*')
@@ -691,9 +726,12 @@ export default function MediaPlayerStage({
       episode: playerData?.activeEpNum ?? 1,
       streamUrl: url,
     }
-    const iframeResumeTarget = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
+    const iframeResumeTarget = Math.max(0, Math.floor(effectiveResumeSeconds))
     pendingResumeRef.current = iframeResumeTarget
     iframeResumeSentRef.current = iframeResumeTarget <= 0
+    const isCineSrcEmbed = /cinesrc\./i.test(url)
+    const isVidFastEmbed = isVidFastEmbedHost(url)
+    const stallWatchState = { sampleWallTs: Date.now(), sampleMediaTime: -1, strikes: 0 }
 
     const flushIframeProgress = () => {
       const cb = onProgressUpdateRef.current
@@ -746,6 +784,7 @@ export default function MediaPlayerStage({
         }
         telemetryRef.current = next
         setIframeTelemetry(next)
+        recordPlaybackPosSample(next.currentTime, next.duration)
         reportOkOnce(url)
 
         if (next.ready && pendingResumeRef.current > 0 && !iframeResumeSentRef.current) {
@@ -825,14 +864,67 @@ export default function MediaPlayerStage({
     document.addEventListener('visibilitychange', onVisibility)
     const pingTimer = window.setInterval(() => {
       const tel = telemetryRef.current
+      if (isCineSrcEmbed) {
+        // CineSrc handles autoplay via ?autoplay=true; avoid auto-sending cinesrc:command "play"
+        // (whose returned Promise triggers DataCloneError inside CineSrc's postMessage listener).
+        if (!tel?.ready && Date.now() - mountTsRef.current > 2500) {
+          sendIframeCommand('ping')
+        }
+        return
+      }
       if (!tel?.ready) {
         sendIframeCommand('ping')
       }
-      if (!userPausedRef.current && (!tel?.ready || tel.paused) && Date.now() - mountTsRef.current < 12000) {
+      if (
+        (!isVidFastEmbed || tvMode) &&
+        !userPausedRef.current &&
+        (!tel?.ready || tel.paused) &&
+        Date.now() - mountTsRef.current < 12000
+      ) {
         sendIframeCommand('unmute')
         sendIframeCommand('play')
       }
     }, 800)
+
+    const healthTimer = window.setInterval(() => {
+      if (serverLockedRef.current || passthroughMode) return
+      const now = Date.now()
+      const tel = telemetryRef.current
+      if ((isCineSrcEmbed || isVidFastEmbed || tvMode) && !tel?.ready) {
+        if (now - mountTsRef.current >= 16000) {
+          setStreamErr(
+            canAutoSwitchRef.current
+              ? 'Server slow to respond — switching server…'
+              : 'Server slow to respond — try another server.',
+          )
+          reportFailedOnce('buffering_stalled', url)
+        }
+        return
+      }
+      if (tel?.ready && !tel.paused && !tel.ended && !userPausedRef.current && (isCineSrcEmbed || isVidFastEmbed)) {
+        if (now - stallWatchState.sampleWallTs >= 7500) {
+          if (stallWatchState.sampleMediaTime >= 0) {
+            const advancedSec = tel.currentTime - stallWatchState.sampleMediaTime
+            if (advancedSec < 2.0) {
+              stallWatchState.strikes += 1
+            } else if (advancedSec >= 4.0) {
+              stallWatchState.strikes = 0
+            }
+          }
+          stallWatchState.sampleWallTs = now
+          stallWatchState.sampleMediaTime = tel.currentTime
+          if (stallWatchState.strikes >= 2 && canAutoSwitchRef.current) {
+            setStreamErr('Buffering too long — switching server…')
+            reportFailedOnce('buffering_stalled', url)
+          }
+        }
+      } else {
+        stallWatchState.sampleWallTs = now
+        if (tel?.ready) {
+          stallWatchState.sampleMediaTime = tel.currentTime
+        }
+      }
+    }, 2500)
 
     return () => {
       flushIframeProgress()
@@ -840,6 +932,7 @@ export default function MediaPlayerStage({
       window.removeEventListener('pagehide', flushIframeProgress)
       document.removeEventListener('visibilitychange', onVisibility)
       window.clearInterval(pingTimer)
+      window.clearInterval(healthTimer)
       if (hudTimerRef.current !== null) {
         window.clearTimeout(hudTimerRef.current)
         hudTimerRef.current = null
@@ -1599,6 +1692,7 @@ export default function MediaPlayerStage({
               const inTvApp = isTvEnvironment()
               const hasServers = mirrors.length > 1 && Boolean(onSelectMirror)
               const hasHlsQuality = hlsLevels.length > 1 && hlsInstanceRef.current !== null
+              const isCineSrcIframe = playerData?.sourceType === 'iframe' && /cinesrc\./i.test(playerData?.streamUrl ?? '')
               const showFullscreenIcon = Boolean(onToggleFullscreen && !inTvApp)
               const qualityMirrorOptions = mirrors
                 .map((url, idx) => {
@@ -1612,6 +1706,7 @@ export default function MediaPlayerStage({
                 hasServers ||
                 hasHlsQuality ||
                 hasMirrorQualities ||
+                isCineSrcIframe ||
                 onToggleLock ||
                 onReloadCurrent ||
                 onToggleAutoSkip ||
@@ -1719,7 +1814,7 @@ export default function MediaPlayerStage({
                             </div>
                           )}
 
-                          {(hasHlsQuality || hasMirrorQualities) && (
+                          {(hasHlsQuality || hasMirrorQualities || isCineSrcIframe) && (
                             <div class="yt-settings-section">
                               <div class="yt-settings-section-label">Quality · {preferredQuality === 'auto' ? activeQualityLabel : `${preferredQuality} (Sticky)`}</div>
                               <div class="yt-settings-list">
@@ -1773,6 +1868,32 @@ export default function MediaPlayerStage({
                                         </button>
                                       )
                                     })
+                                  : isCineSrcIframe && !hasHlsQuality
+                                    ? STREAM_QUALITY_OPTIONS.filter((opt) => opt.key !== 'auto').map((opt) => {
+                                        const isSelected = preferredQuality === opt.key
+                                        return (
+                                          <button
+                                            key={`cq-${opt.key}`}
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={isSelected}
+                                            class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                            onClick={() => {
+                                              savePreferredStreamQuality(opt.key)
+                                              setPreferredQuality(opt.key)
+                                              setSettingsOpen(false)
+                                              flashCustomToast(`Quality: ${opt.label}`)
+                                              focusHudControl(settingsBtnRef.current)
+                                            }}
+                                          >
+                                            <span class="yt-settings-item-left">
+                                              <span class="yt-settings-dot" aria-hidden="true" />
+                                              <span class="yt-settings-item-label">{opt.label}</span>
+                                            </span>
+                                            {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                          </button>
+                                        )
+                                      })
                                   : hlsLevels.map((lvl) => {
                                       const prefKey = normalizeStreamQualityPref(lvl.label)
                                       const isSelected = selectedHlsLevel === lvl.index || (preferredQuality !== 'auto' && preferredQuality === prefKey)
@@ -1922,7 +2043,17 @@ export default function MediaPlayerStage({
 
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
-    const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode, playerData.resumeSeconds ?? 0)
+    const isCineSrc = /cinesrc\./i.test(rawIframeUrl)
+    const isVidFast = isVidFastEmbedHost(rawIframeUrl)
+    const cineSrcQualityParam = isCineSrc
+      ? resolveCineSrcQualityParam(preferredQuality, getNavigatorDownlinkMbps())
+      : ''
+    const effectiveIframeUrl = enhanceIframeEmbedUrl(
+      rawIframeUrl,
+      tvMode,
+      effectiveResumeSeconds,
+      cineSrcQualityParam,
+    )
     const isSportsContext = Boolean(
       playerData.sportsReplayMirrors?.length ||
       playerData.sportsHighlightVideoId ||
@@ -1932,7 +2063,7 @@ export default function MediaPlayerStage({
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const isCineHd = isCineHdEmbedHost(rawIframeUrl)
     const showYoutubeHud = !passthroughMode && (tvMode || isCineHd || bridgeReady)
-    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (showYoutubeHud && bridgeReady)
+    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (!isVidFast && showYoutubeHud && bridgeReady)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
     const fillPct = durSec > 0 ? Math.max(0, Math.min(100, (curSec / durSec) * 100)) : 0
@@ -1968,25 +2099,37 @@ export default function MediaPlayerStage({
         }}
       >
         <iframe
-          key={`${rawIframeUrl}|${shouldSandbox ? 1 : 0}|${playerData.reloadKey ?? 0}`}
+          key={`${rawIframeUrl}|${shouldSandbox ? 1 : 0}|${isCineSrc ? cineSrcQualityParam : ''}|${playerData.reloadKey ?? 0}`}
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
           tabIndex={lockIframeSurface ? -1 : undefined}
           class={lockIframeSurface ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
-          allow="autoplay; fullscreen; encrypted-media; picture-in-picture"
+          allow="autoplay; fullscreen; encrypted-media; picture-in-picture; screen-wake-lock"
           sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
-          referrerPolicy={shouldSandbox ? 'no-referrer' : undefined}
+          referrerPolicy={shouldSandbox ? 'origin' : undefined}
           onLoad={() => {
-            reportOkOnce(rawIframeUrl)
             bumpTvHud(true)
+            if (!isCineSrc) {
+              reportOkOnce(rawIframeUrl)
+            }
+            if (isCineSrc) {
+              window.setTimeout(() => {
+                if (!telemetryRef.current?.ready) {
+                  sendIframeCommand('ping')
+                }
+              }, 800)
+              return
+            }
             window.setTimeout(() => {
               sendIframeCommand('ping')
-              sendIframeCommand('unmute')
-              sendIframeCommand('play')
+              if (!isVidFast || tvMode) {
+                sendIframeCommand('unmute')
+                sendIframeCommand('play')
+              }
             }, 300)
             window.setTimeout(() => {
-              if (!userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
+              if ((!isVidFast || tvMode) && !userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
                 sendIframeCommand('unmute')
                 sendIframeCommand('play')
               }
@@ -2011,7 +2154,7 @@ export default function MediaPlayerStage({
             durSec,
             bufPct,
             fillPct,
-            disableCenterShield: !tvMode && !bridgeReady,
+            disableCenterShield: !tvMode && (isVidFast || !bridgeReady),
             forceServerChips: isCineHd && !hideServerChips,
             onTogglePlay: toggleIframePlayPause,
             onSeekRelative: seekIframeRelative,

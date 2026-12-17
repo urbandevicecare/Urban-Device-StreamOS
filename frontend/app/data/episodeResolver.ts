@@ -1,6 +1,6 @@
 import { ApiClient, type ApiMediaItem, type StreamResolutionDTO } from './apiClient'
 import type { Episode } from './catalog'
-import { buildCineHdSources, filterCineHdMirrors, isFreeCineHdItem } from './freeStreams'
+import { buildCineHdSources, extractTmdbIdFromMediaItem, filterCineHdMirrors, isFreeCineHdItem } from './freeStreams'
 import { isAnimeHeavenDecoyUrl } from './streamProxy'
 
 async function resolveEpisodeViaAndroidHub(
@@ -218,10 +218,11 @@ export async function resolveEpisodePlayback(opts: {
     }
 
     const fmt = mediaItem?.format === 'movie' ? 'movie' : 'series'
-    if (mediaItem?.tmdbId && mediaItem.tmdbId > 0) {
-      const built = buildCineHdSources(fmt, mediaItem.tmdbId, season, epNum)
+    const resolvedTmdbId = extractTmdbIdFromMediaItem(mediaItem)
+    if (resolvedTmdbId > 0) {
+      const built = buildCineHdSources(fmt, resolvedTmdbId, season, epNum)
       if (built.length > 0) {
-        if (mediaItem.id && recordProgress) {
+        if (mediaItem?.id && recordProgress) {
           void ApiClient.recordProgress({
             mediaItemId: mediaItem.id,
             season,

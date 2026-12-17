@@ -189,3 +189,33 @@ export function pickHlsLevelForPreference(
   })
   return bestIdx
 }
+
+/**
+ * Resolves a CineSrc `?quality=` query parameter so embeds cap segment bitrate cleanly on slow Wi-Fi
+ * or respect explicit sticky quality tiers (4k, 1080p, 720p, 480p, 360p).
+ */
+export function resolveCineSrcQualityParam(
+  pref: StreamQualityPreference,
+  downlinkMbps?: number,
+): string {
+  switch (pref) {
+    case '4K':
+      return '4k'
+    case '1080p':
+      return '1080p'
+    case '720p':
+      return '720p'
+    case '480p':
+      return '480p'
+    case '360p':
+      return '360p'
+    case 'auto':
+    default:
+      if (typeof downlinkMbps === 'number' && Number.isFinite(downlinkMbps) && downlinkMbps > 0) {
+        if (downlinkMbps < 2.5) return '360p'
+        if (downlinkMbps < 7) return '720p'
+        return '1080p'
+      }
+      return '1080p'
+  }
+}

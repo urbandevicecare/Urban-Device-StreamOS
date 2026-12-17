@@ -26,6 +26,7 @@ export interface ParsedIframeMessage {
   telemetry?: Partial<IframeTelemetry>
   needTap?: boolean
   errorReason?: string
+  sourceUsedId?: string
 }
 
 const SANDBOX_INCOMPATIBLE_HOST_RE =
@@ -33,10 +34,16 @@ const SANDBOX_INCOMPATIBLE_HOST_RE =
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 
-const CINEHD_EMBED_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|cinesrc\.st|play\.xpass\.top/i
+const CINEHD_EMBED_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|cinesrc\.st|vidfast\.(?:vc|pro)|play\.xpass\.top/i
+
+const VIDFAST_EMBED_HOST_RE = /vidfast\.(?:vc|pro)/i
 
 export function isCineHdEmbedHost(rawUrl: string): boolean {
   return CINEHD_EMBED_HOST_RE.test(rawUrl)
+}
+
+export function isVidFastEmbedHost(rawUrl: string): boolean {
+  return VIDFAST_EMBED_HOST_RE.test(rawUrl)
 }
 
 /**
@@ -89,7 +96,12 @@ export function inferMediaSourceType(url: string, fallback: MediaSourceKind = 'i
  * Enhances known embed URLs so embedded videos autostart with sound when selected,
  * and hides native embed chrome on TV while enabling cross-origin postMessage APIs.
  */
-export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean, resumeSeconds = 0): string {
+export function enhanceIframeEmbedUrl(
+  rawUrl: string,
+  tvMode: boolean,
+  resumeSeconds = 0,
+  qualityParam = '',
+): string {
   if (!rawUrl) return rawUrl
   try {
     const parsed = new URL(rawUrl)
@@ -139,9 +151,21 @@ export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean, resumeSec
       parsed.searchParams.set('autonext', 'false')
       parsed.searchParams.set('back', 'close')
       parsed.searchParams.set('color', '#e50914')
+      const cleanQuality = qualityParam.trim().toLowerCase()
+      if (cleanQuality && cleanQuality !== 'auto') {
+        parsed.searchParams.set('quality', cleanQuality)
+      }
       if (Number.isFinite(resumeSeconds) && resumeSeconds > 5) {
         parsed.searchParams.set('t', String(Math.floor(resumeSeconds)))
         parsed.searchParams.set('continueprompt', 'false')
+      }
+      return parsed.toString()
+    }
+    if (host.includes('vidfast.')) {
+      parsed.searchParams.set('autoPlay', 'true')
+      parsed.searchParams.set('theme', 'E50914')
+      if (Number.isFinite(resumeSeconds) && resumeSeconds > 5) {
+        parsed.searchParams.set('startAt', String(Math.floor(resumeSeconds)))
       }
       return parsed.toString()
     }
@@ -266,6 +290,13 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
       }
       return null
     }
+    if (evType === 'sourceused') {
+      const srcId = typeof data.sourceId === 'string' ? data.sourceId.trim() : ''
+      return {
+        sourceUsedId: srcId || undefined,
+        telemetry: { ...patch, ready: true },
+      }
+    }
     if (evType === 'error') {
       return {
         errorReason: typeof data.error === 'string' && data.error.trim() ? data.error.trim() : 'cinesrc_error',
@@ -274,13 +305,33 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
     return null
   }
 
-  // CineHD (VidLink Pro / CinemaOS) standard PLAYER_EVENT telemetry envelope
+  // CineHD / VidFast (PLAYER_EVENT) standard telemetry envelope
   if (data.type === 'PLAYER_EVENT') {
     const payload = asRecord(data.data)
     if (!payload) return null
     const rawEv = typeof payload.event === 'string' ? payload.event.toLowerCase() : ''
     const curTime = asNum(payload.currentTime)
     const durTime = asNum(payload.duration)
+    if (rawEv === 'ready' || rawEv === 'playerstatus') {
+      const pausedFlag = typeof payload.paused === 'boolean' ? payload.paused : true
+      const mutedFlag = typeof payload.muted === 'boolean' ? payload.muted : undefined
+      return {
+        telemetry: {
+          ready: true,
+          paused: pausedFlag,
+          ...(mutedFlag !== undefined ? { muted: mutedFlag } : {}),
+          ...(curTime !== undefined ? { currentTime: Math.max(0, curTime) } : {}),
+          ...(durTime !== undefined && durTime > 0 ? { duration: durTime } : {}),
+          ts: Date.now(),
+          source: 'embed-api',
+        },
+      }
+    }
+    if (rawEv === 'error' && payload.fatal === true) {
+      return {
+        errorReason: typeof payload.code === 'string' && payload.code.trim() ? payload.code.trim() : 'embed_fatal_error',
+      }
+    }
     if (rawEv === 'play' || rawEv === 'playing') {
       return {
         telemetry: {
@@ -457,6 +508,7 @@ export function buildIframeCommandMessages(
   includeEmbedApiFallbacks: boolean,
   targetUrl = '',
   currentState?: { paused?: boolean; muted?: boolean },
+  preferWebviewBridgeOnly = false,
 ): unknown[] {
   const reqId = `${cmd}_${Date.now()}`
   const out: unknown[] = [
@@ -473,6 +525,9 @@ export function buildIframeCommandMessages(
 
   const isCineSrc = /cinesrc\./i.test(targetUrl)
   if (isCineSrc) {
+    if (preferWebviewBridgeOnly) {
+      return out
+    }
     if (cmd === 'play') {
       out.push({ type: 'cinesrc:command', command: 'play', args: [] })
     } else if (cmd === 'pause') {
