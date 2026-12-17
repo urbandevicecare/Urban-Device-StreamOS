@@ -143,13 +143,15 @@ class MediaAssetAndScriptTest {
         assertTrue(bridge.contains("ytp-ad-skip-button"))
 
         // Clean Stereo Guard must run on top-level non-YouTube StreamOS pages as well as subframes,
-        // while excluding YouTube hosts (handled by adblock.js)
+        // while excluding YouTube hosts (handled by adblock.js) and keeping YouTube /embed/ control bridge active
         val stereoGuardIdx = bridge.indexOf("SURROUND_RE")
         val mseIdx = bridge.indexOf("MediaSource.isTypeSupported")
         val topReturnIdx = bridge.indexOf("if (window === window.top) return;")
         assertTrue("Expected YouTube host exclusion in iframe_bridge.js", bridge.contains("youtube-nocookie.com"))
         assertTrue("Expected Clean Stereo Guard before subframe return", stereoGuardIdx in 0 until topReturnIdx)
         assertTrue("Expected MSE hook before subframe return", mseIdx in 0 until topReturnIdx)
+        assertTrue("Expected YouTube /embed/ subframes inside StreamOS to retain bridge", bridge.contains("isHostedInsideYouTubeTv"))
+        assertTrue("Expected subframe D-Pad key forwarding to parent HUD", bridge.contains("__streamos_iframe_key"))
     }
 
     @Test

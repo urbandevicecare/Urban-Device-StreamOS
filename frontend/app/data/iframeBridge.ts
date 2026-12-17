@@ -27,6 +27,7 @@ export interface ParsedIframeMessage {
   needTap?: boolean
   errorReason?: string
   sourceUsedId?: string
+  forwardedKey?: string
 }
 
 const SANDBOX_INCOMPATIBLE_HOST_RE =
@@ -223,6 +224,10 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
 
   if (data.__streamos_iframe_need_tap === true) {
     return { needTap: true }
+  }
+
+  if (typeof data.__streamos_iframe_key === 'string' && data.__streamos_iframe_key) {
+    return { forwardedKey: data.__streamos_iframe_key }
   }
 
   const bridge = asRecord(data.__streamos_iframe_telemetry)

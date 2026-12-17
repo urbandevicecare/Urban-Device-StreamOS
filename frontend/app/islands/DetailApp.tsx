@@ -201,37 +201,73 @@ export default function DetailApp({
         setNextUnwatched({ season: lastEp.season, episode: lastEp.episode })
       }
     }
-    void ApiClient.getMe()
-      .then(async (me) => {
-        const loggedIn = Boolean(me.authenticated && me.user)
-        setIsLoggedIn(loggedIn)
-        setCurrentUser(loggedIn ? (me.user ?? null) : null)
-        if (!loggedIn) return
-        const [listsRes, progRes, ratRes] = await Promise.allSettled([
-          ApiClient.getLists(),
-          ApiClient.getShowProgress(item.id),
-          ApiClient.getRating(item.id),
-        ])
-        if (listsRes.status === 'fulfilled' && listsRes.value) {
-          const myListIds = listsRes.value.myList ?? []
-          const favIds = listsRes.value.favorites ?? []
-          if (listsRes.value.myList) setInMyList(myListIds.includes(item.id))
-          if (listsRes.value.favorites) setIsFavorite(favIds.includes(item.id))
-          if (suggestions.length > 1) {
-            const enrichedProfile = computeTasteProfile(suggestions, prefs, [], myListIds, favIds)
-            setRankedSuggestions(rankSimilarDetailTitles(item, suggestions, enrichedProfile))
-          }
+    const hydrateUserData = async () => {
+      const [listsRes, progRes, ratRes] = await Promise.allSettled([
+        ApiClient.getLists(),
+        ApiClient.getShowProgress(item.id),
+        ApiClient.getRating(item.id),
+      ])
+      let myListIds: string[] = []
+      let favIds: string[] = []
+      if (listsRes.status === 'fulfilled' && listsRes.value) {
+        myListIds = listsRes.value.myList ?? []
+        favIds = listsRes.value.favorites ?? []
+        if (listsRes.value.myList) setInMyList(myListIds.includes(item.id))
+        if (listsRes.value.favorites) setIsFavorite(favIds.includes(item.id))
+        if (suggestions.length > 1) {
+          const enrichedProfile = computeTasteProfile(suggestions, prefs, [], myListIds, favIds)
+          setRankedSuggestions(rankSimilarDetailTitles(item, suggestions, enrichedProfile))
         }
-        if (progRes.status === 'fulfilled' && progRes.value) {
-          const mergedMap = mergeShowProgressMaps(getLocalShowRecord(item.id), progRes.value.episodes ?? [])
-          setShowProgressMap(mergedMap)
-          setNextUnwatched((prev) => prev ?? progRes.value.nextUnwatched ?? null)
-        }
-        if (ratRes.status === 'fulfilled' && ratRes.value) {
-          setUserRating(ratRes.value.rating || 0)
-        }
-      })
-      .catch(() => {})
+      }
+      if (progRes.status === 'fulfilled' && progRes.value) {
+        const mergedMap = mergeShowProgressMaps(getLocalShowRecord(item.id), progRes.value.episodes ?? [])
+        setShowProgressMap(mergedMap)
+        setNextUnwatched((prev) => prev ?? progRes.value.nextUnwatched ?? null)
+      }
+      if (ratRes.status === 'fulfilled' && ratRes.value) {
+        setUserRating(ratRes.value.rating || 0)
+      }
+      return { myListIds, favIds }
+    }
+
+    const hydrateLazySuggestions = (myListIds: string[] = [], favIds: string[] = []) => {
+      if (suggestions.length >= 6) return
+      void ApiClient.getCatalog()
+        .then((catRes) => {
+          const allItems = catRes.items ?? []
+          if (!allItems.length) return
+          const seen = new Set([
+            item.id,
+            ...initialSeasons.map((s) => s.mediaItemId),
+            ...suggestions.map((s) => s.id),
+          ])
+          const enrichedProfile = computeTasteProfile(allItems, prefs, [], myListIds, favIds)
+          const remaining = rankSimilarDetailTitles(
+            item,
+            allItems.filter((s) => !seen.has(s.id)),
+            enrichedProfile,
+          )
+          setRankedSuggestions([...suggestions, ...remaining].slice(0, 10))
+        })
+        .catch(() => {})
+    }
+
+    if (initialUser) {
+      void hydrateUserData()
+        .then(({ myListIds, favIds }) => hydrateLazySuggestions(myListIds, favIds))
+        .catch(() => {})
+    } else {
+      void ApiClient.getMe()
+        .then(async (me) => {
+          const loggedIn = Boolean(me.authenticated && me.user)
+          setIsLoggedIn(loggedIn)
+          setCurrentUser(loggedIn ? (me.user ?? null) : null)
+          if (!loggedIn) return
+          const { myListIds, favIds } = await hydrateUserData()
+          hydrateLazySuggestions(myListIds, favIds)
+        })
+        .catch(() => {})
+    }
 
     if ((item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && item.detailUrl) {
       void ApiClient.getAnimeDetails(item.provider, item.detailUrl)

@@ -4,63 +4,68 @@
   if (window.__streamos_iframe_bridge_v1) return;
   window.__streamos_iframe_bridge_v1 = true;
 
-  // Never alter YouTube pages here (YouTube TV & embeds are managed by adblock.js)
+  // Never alter top-level YouTube or subframes hosted inside YouTube TV Leanback (managed by adblock.js);
+  // DO allow YouTube /embed/ subframes hosted inside StreamOS to bind to our YouTube HUD controls.
+  const hostNow = String((window.location && window.location.hostname) || '').toLowerCase();
+  const isYouTubeHostNow = hostNow.includes('youtube.com') || hostNow.includes('youtube-nocookie.com');
+  let isHostedInsideYouTubeTv = false;
   try {
-    const h = String((window.location && window.location.hostname) || '').toLowerCase();
-    if (h.includes('youtube.com') || h.includes('youtube-nocookie.com')) {
-      return;
-    }
     if (
       window.top &&
       window.top !== window &&
       window.top.location &&
       String(window.top.location.hostname || '').toLowerCase().includes('youtube.com')
     ) {
-      return;
+      isHostedInsideYouTubeTv = true;
     }
   } catch (_) {
     if (typeof document !== 'undefined' && String(document.referrer).includes('youtube.com/tv')) {
-      return;
+      isHostedInsideYouTubeTv = true;
     }
   }
+  if ((window === window.top && isYouTubeHostNow) || isHostedInsideYouTubeTv) {
+    return;
+  }
 
-  // Clean Stereo Guard for both top-level StreamOS playback and non-YouTube video subframes
+  // Clean Stereo Guard for non-YouTube pages (top-level StreamOS & non-YouTube embeds)
   // (blocks 5.1/AC-3/EC-3/DTS/xHE-AAC software downmix volume pumping on Android TV)
-  try {
-    const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
-    const MULTI_CH_RE = /;\s*channels\s*=\s*"?([3-9]|\d{2,})/i;
-    const isSurroundOrUnsupported = function (mime) {
-      if (typeof mime !== 'string') return false;
-      return SURROUND_RE.test(mime) || MULTI_CH_RE.test(mime);
-    };
-    if (typeof window.MediaSource === 'function' && typeof window.MediaSource.isTypeSupported === 'function') {
-      const origMse = window.MediaSource.isTypeSupported.bind(window.MediaSource);
-      window.MediaSource.isTypeSupported = function (mime) {
-        if (isSurroundOrUnsupported(mime)) return false;
-        return origMse(mime);
+  if (!isYouTubeHostNow) {
+    try {
+      const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
+      const MULTI_CH_RE = /;\s*channels\s*=\s*"?([3-9]|\d{2,})/i;
+      const isSurroundOrUnsupported = function (mime) {
+        if (typeof mime !== 'string') return false;
+        return SURROUND_RE.test(mime) || MULTI_CH_RE.test(mime);
       };
-    }
-    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
-      const origCpt = HTMLMediaElement.prototype.canPlayType;
-      HTMLMediaElement.prototype.canPlayType = function (mime) {
-        if (isSurroundOrUnsupported(mime)) return '';
-        return origCpt.call(this, mime);
-      };
-    }
-    if (navigator && navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
-      const origDec = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
-      navigator.mediaCapabilities.decodingInfo = async function (cfg) {
-        const audio = cfg && cfg.audio;
-        if (audio) {
-          const ch = parseInt(String(audio.channels || '2'), 10);
-          if (audio.spatialRendering === true || (Number.isFinite(ch) && ch > 2) || isSurroundOrUnsupported(audio.contentType)) {
-            return { supported: false, smooth: false, powerEfficient: false };
+      if (typeof window.MediaSource === 'function' && typeof window.MediaSource.isTypeSupported === 'function') {
+        const origMse = window.MediaSource.isTypeSupported.bind(window.MediaSource);
+        window.MediaSource.isTypeSupported = function (mime) {
+          if (isSurroundOrUnsupported(mime)) return false;
+          return origMse(mime);
+        };
+      }
+      if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
+        const origCpt = HTMLMediaElement.prototype.canPlayType;
+        HTMLMediaElement.prototype.canPlayType = function (mime) {
+          if (isSurroundOrUnsupported(mime)) return '';
+          return origCpt.call(this, mime);
+        };
+      }
+      if (navigator && navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
+        const origDec = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
+        navigator.mediaCapabilities.decodingInfo = async function (cfg) {
+          const audio = cfg && cfg.audio;
+          if (audio) {
+            const ch = parseInt(String(audio.channels || '2'), 10);
+            if (audio.spatialRendering === true || (Number.isFinite(ch) && ch > 2) || isSurroundOrUnsupported(audio.contentType)) {
+              return { supported: false, smooth: false, powerEfficient: false };
+            }
           }
-        }
-        return origDec(cfg);
-      };
-    }
-  } catch (_) {}
+          return origDec(cfg);
+        };
+      }
+    } catch (_) {}
+  }
 
   // Only activate embed UI hiding, popup blocking, autoplay & telemetry hooks inside subframes
   if (window === window.top) return;
@@ -164,7 +169,8 @@
   let pendingPlayCmd = false;
 
   const CLEAN_EMBED_CSS =
-    '.vjs-control-bar,.vjs-big-play-button,.jw-controls,.jw-display,.plyr__controls,.plyr__control--overlaid,' +
+    '.vjs-control-bar,.vjs-big-play-button,.jw-controls,.jw-controlbar,.jw-display,.plyr__controls,.plyr__control--overlaid,' +
+    '.art-bottom,.art-mask,.art-control,.shaka-controls-container,.shaka-play-button,[data-media-controls],' +
     '.dmp_Controls,.dmp_TopBar,.dmp_StartScreen,.audio_player_controls,' +
     '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
     '.ytp-ad-preview-container,.ytp-ad-skip-button-container,' +
@@ -301,6 +307,9 @@
       '.vjs-big-play-button',
       '.jw-icon-display',
       '.plyr__control--overlaid',
+      '.art-state button',
+      '.art-icon-state',
+      '.shaka-play-button',
     ];
     for (let i = 0; i < selectors.length; i++) {
       try {
@@ -564,6 +573,29 @@
       executeCommand(data.__streamos_iframe_cmd);
     }
   });
+
+  // Prevent third-party embeds from swallowing D-Pad / Media keys when YouTube HUD locks the iframe
+  const FORWARDED_DPAD_KEYS = new Set([
+    'ArrowUp',
+    'ArrowDown',
+    'ArrowLeft',
+    'ArrowRight',
+    'Enter',
+    'Escape',
+    'MediaPlayPause',
+  ]);
+  window.addEventListener(
+    'keydown',
+    function (ev) {
+      if (!nativeUiHidden || !ev || !FORWARDED_DPAD_KEYS.has(ev.key)) return;
+      ev.preventDefault();
+      if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+      try {
+        window.top.postMessage({ __streamos_iframe_key: ev.key }, '*');
+      } catch (_) {}
+    },
+    true
+  );
 
   let idleSweepCount = 0;
   const scanTimer = setInterval(function () {

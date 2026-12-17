@@ -872,7 +872,11 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	s.ensureFranchiseSiblingsIndexed(r.Context(), it)
+	go func(item MediaItemDTO) {
+		bgCtx, bgCancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer bgCancel()
+		s.ensureFranchiseSiblingsIndexed(bgCtx, item)
+	}(it)
 
 	resp := map[string]any{"ok": true, "item": it}
 	seasonMemberIDs := map[string]bool{it.ID: true}
@@ -913,14 +917,17 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if strings.TrimSpace(it.Desc) == "" {
-		if ov, still, ovYear := s.resolveVodOverview(r.Context(), resolvedMediaRefs{
+		ovCtx, ovCancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+		ov, still, ovYear := s.resolveVodOverview(ovCtx, resolvedMediaRefs{
 			MediaID: it.ID,
 			Title:   it.Title,
 			Format:  it.Format,
 			Origin:  it.Origin,
 			Year:    it.Year,
 			TraktID: traktID,
-		}); ov != "" {
+		})
+		ovCancel()
+		if ov != "" {
 			it.Desc = ov
 			if strings.TrimSpace(it.Backdrop) == "" && still != "" {
 				it.Backdrop = still
@@ -940,9 +947,11 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		userID = claims.UserID
 	}
+	relCtx, relCancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
 	relMovies, mergedRelated, nextEp := s.buildPersonalizedDetailRelations(
-		r.Context(), userID, it, traktID, 0, seasonMemberIDs, sisterTitles, allActive,
+		relCtx, userID, it, traktID, 0, seasonMemberIDs, sisterTitles, allActive,
 	)
+	relCancel()
 	if len(relatedMovies) == 0 && len(relMovies) > 0 {
 		relatedMovies = relMovies
 	}

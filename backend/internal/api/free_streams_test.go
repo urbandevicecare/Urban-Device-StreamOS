@@ -1,10 +1,15 @@
 package api
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"encoding/json"
 	"testing"
+	"time"
+
+	"streamflix-api/internal/cache"
+	"streamflix-api/internal/config"
 )
 
 func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
@@ -103,5 +108,33 @@ func TestHandleFreeStreamDiscoverEmptyKeyGraceful(t *testing.T) {
 	}
 	if !payload.OK || payload.Page != 2 || payload.HasMore || len(payload.Items) != 0 {
 		t.Fatalf("unexpected discover response without key: %+v", payload)
+	}
+}
+
+func TestLoadFreeCatalogDetailCacheHit(t *testing.T) {
+	mem := cache.NewMemoryStore()
+	payload, err := json.Marshal(cachedFreeDetailPayload{
+		Item: MediaItemDTO{
+			ID:     "tmdb_movie_550",
+			Title:  "Fight Club",
+			Format: "movie",
+			TMDBID: 550,
+		},
+		Related: []MediaItemDTO{
+			{ID: "tmdb_movie_807", Title: "Se7en", Format: "movie", TMDBID: 807},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal cachedFreeDetailPayload: %v", err)
+	}
+	mem.Set(context.Background(), "free:detail:v1:movie:550", string(payload), 5*time.Minute)
+
+	srv := &Server{
+		Cfg:   config.Config{TMDBAPIKey: "fake-key"},
+		Cache: mem,
+	}
+	item, _, related, ok := srv.loadFreeCatalogDetail(context.Background(), "tmdb_movie_550", "Fight Club", "movie", 550)
+	if !ok || item.Title != "Fight Club" || len(related) != 1 || related[0].Title != "Se7en" {
+		t.Fatalf("expected cache hit without network calls, got ok=%v item=%+v related=%+v", ok, item, related)
 	}
 }

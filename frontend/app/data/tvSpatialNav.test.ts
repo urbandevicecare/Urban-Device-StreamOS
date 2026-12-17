@@ -4,7 +4,9 @@ import {
   computeCenteredScrollTarget,
   computeHorizontalCenterScrollLeft,
   findNextSpatialTarget,
+  isTvFocusPrefetchHref,
   shouldKeepTopScrollVisible,
+  shouldRescueTrappedIframeFocus,
   type SpatialNode,
 } from './tvSpatialNav.ts'
 
@@ -229,4 +231,18 @@ test('findNextSpatialTarget navigates player controls row to right-aligned gear/
   // Pressing Up from an inline episode returns cleanly to player controls instead of trapping focus
   const fromEp2Up = findNextSpatialTarget(nodes[7], nodes, 'up', 1280)
   assert.equal(fromEp2Up?.el, 'prev-btn')
+})
+
+test('TV focus prefetch allowlist and iframe focus-trap detection helpers behave deterministically', () => {
+  assert.equal(isTvFocusPrefetchHref('/title/tmdb_movie_278?tmdbId=278&format=movie'), true)
+  assert.equal(isTvFocusPrefetchHref('/movies'), true)
+  assert.equal(isTvFocusPrefetchHref('/series?genre=Action'), true)
+  assert.equal(isTvFocusPrefetchHref('/account'), false)
+  assert.equal(isTvFocusPrefetchHref('https://evil.example/phish'), false)
+
+  assert.equal(shouldRescueTrappedIframeFocus('IFRAME', false), true)
+  assert.equal(shouldRescueTrappedIframeFocus('IFRAME', true), true)
+  assert.equal(shouldRescueTrappedIframeFocus('BODY', true), true)
+  assert.equal(shouldRescueTrappedIframeFocus('BODY', false), false)
+  assert.equal(shouldRescueTrappedIframeFocus('BUTTON', true), false)
 })

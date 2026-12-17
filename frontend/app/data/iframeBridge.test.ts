@@ -308,6 +308,8 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(inferMediaSourceType('/api/v1/sports/proxy?url=https%3A%2F%2Fwww.animegg.org%2Fplay%2F558244%2Fvideo.mp4%3Ffor%3D1&ref=def&exp=1&sig=2', 'iframe'), 'direct_url')
     assert.equal(inferMediaSourceType('https://cdn.example.com/master.m3u8?t=1', 'iframe'), 'hls')
     assert.equal(inferMediaSourceType('/api/v1/stream/proxy?url=abc', 'iframe'), 'direct_url')
+    assert.deepEqual(parseIframeMessage({ __streamos_iframe_key: 'ArrowRight' }), { forwardedKey: 'ArrowRight' })
+    assert.deepEqual(parseIframeMessage({ __streamos_iframe_key: 'Enter' }), { forwardedKey: 'Enter' })
     assert.equal(inferMediaSourceType('https://rumble.com/embed/v7h6v16/?pub=4pc9ma', 'hls'), 'iframe')
     assert.equal(inferMediaSourceType('https://geo.dailymotion.com/player/xdcdz.html?video=1', 'hls'), 'iframe')
   })

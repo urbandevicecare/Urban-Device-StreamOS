@@ -489,6 +489,8 @@ export default function MediaPlayerStage({
       if (shield) shield.style.pointerEvents = ''
       if (iframe) iframe.style.pointerEvents = ''
       tapTimerRef.current = null
+      window.focus()
+      ;(tvScrubberRef.current ?? tvPlayBtnRef.current)?.focus({ preventScroll: true })
     }, 220)
   }
 
@@ -615,7 +617,7 @@ export default function MediaPlayerStage({
       triggerNativeIframeTap()
     }
     sendIframeCommand(wasPaused ? 'play' : 'pause')
-    if (!/cinesrc\./i.test(playerData?.streamUrl ?? '')) {
+    if (!telemetryRef.current?.ready && !/cinesrc\./i.test(playerData?.streamUrl ?? '')) {
       sendIframeCommand('toggle')
     }
   }
@@ -761,6 +763,30 @@ export default function MediaPlayerStage({
           )
         }
         reportFailedOnce(parsed.errorReason, url)
+        return
+      }
+
+      if (parsed.forwardedKey && tvMode && !passthroughMode) {
+        window.focus()
+        if (parsed.forwardedKey === 'ArrowLeft') {
+          seekIframeRelative(-10)
+          tvScrubberRef.current?.focus({ preventScroll: true })
+        } else if (parsed.forwardedKey === 'ArrowRight') {
+          seekIframeRelative(10)
+          tvScrubberRef.current?.focus({ preventScroll: true })
+        } else if (parsed.forwardedKey === 'Enter' || parsed.forwardedKey === 'MediaPlayPause') {
+          toggleIframePlayPause()
+          tvScrubberRef.current?.focus({ preventScroll: true })
+        } else if (parsed.forwardedKey === 'ArrowDown') {
+          focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current)
+        } else if (parsed.forwardedKey === 'ArrowUp') {
+          const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
+          const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+          const topbarTarget =
+            stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
+            null
+          focusHudControl(skipBtn ?? topbarTarget ?? tvScrubberRef.current)
+        }
         return
       }
 
@@ -1132,12 +1158,13 @@ export default function MediaPlayerStage({
     }
 
     const onWindowBlurRescue = () => {
-      if (inlineFocusScope && !isFullscreen) return
       window.setTimeout(() => {
-        if (document.hasFocus()) {
+        const activeEl = document.activeElement as HTMLElement | null
+        if (activeEl?.tagName === 'IFRAME') {
+          window.focus()
           rescueTrappedIframeFocus()
         }
-      }, 60)
+      }, 0)
     }
 
     document.addEventListener('focusin', onHudFocusIn)

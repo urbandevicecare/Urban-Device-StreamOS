@@ -507,6 +507,77 @@ function recoverLostFocus(): boolean {
   return focusInitialTvTarget()
 }
 
+const prefetchedTvUrls = new Set<string>()
+let tvFocusPrefetchTimer: number | null = null
+let lastSpatialScrolledEl: HTMLElement | null = null
+
+export function isTvFocusPrefetchHref(href: string | null | undefined): boolean {
+  if (!href || typeof href !== 'string') return false
+  const trimmed = href.trim()
+  if (!trimmed.startsWith('/')) return false
+  if (trimmed.startsWith('/title/')) return true
+  const basePath = trimmed.split('?')[0].split('#')[0]
+  return (
+    basePath === '/movies' ||
+    basePath === '/series' ||
+    basePath === '/anime' ||
+    basePath === '/live-tv' ||
+    basePath === '/sports'
+  )
+}
+
+export function shouldRescueTrappedIframeFocus(
+  activeTagName: string | null | undefined,
+  hasPlayerScrubber: boolean,
+): boolean {
+  const tag = String(activeTagName || '').toUpperCase()
+  if (tag === 'IFRAME') return true
+  if (hasPlayerScrubber && (!tag || tag === 'BODY' || tag === 'HTML')) return true
+  return false
+}
+
+function showInstantTvNavBar(): void {
+  if (typeof document === 'undefined') return
+  let bar = document.getElementById('__streamos_tv_nav_bar')
+  if (!bar) {
+    bar = document.createElement('div')
+    bar.id = '__streamos_tv_nav_bar'
+    bar.style.cssText =
+      'position:fixed;top:0;left:0;width:100%;height:3px;background:#e50914;z-index:2147483647;pointer-events:none;'
+    const host = document.body || document.documentElement
+    host?.appendChild(bar)
+  } else {
+    bar.style.display = 'block'
+  }
+}
+
+function scheduleTvFocusPrefetch(target: HTMLElement | null): void {
+  if (typeof window === 'undefined' || !target) return
+  const link = target.tagName === 'A' ? target : (target.closest('a[href]') as HTMLElement | null)
+  const href = link?.getAttribute('href')
+  if (!isTvFocusPrefetchHref(href) || !href) return
+  if (prefetchedTvUrls.has(href) || prefetchedTvUrls.size >= 40) return
+  if (tvFocusPrefetchTimer !== null) {
+    window.clearTimeout(tvFocusPrefetchTimer)
+  }
+  tvFocusPrefetchTimer = window.setTimeout(() => {
+    tvFocusPrefetchTimer = null
+    if (prefetchedTvUrls.has(href) || prefetchedTvUrls.size >= 40) return
+    prefetchedTvUrls.add(href)
+    void fetch(href, { credentials: 'same-origin' }).catch(() => {})
+  }, 160)
+}
+
+function findActiveTvPlayerScrubber(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  if (document.querySelector('.player-passthrough-exit')) return null
+  const scrubber = document.querySelector<HTMLElement>(
+    '.watch-tv-fullscreen .player-tv-scrubber, .player-stage .player-tv-scrubber',
+  )
+  if (!scrubber || !isElementFocusableVisible(scrubber)) return null
+  return scrubber
+}
+
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const openDialog = document.querySelector('dialog[open]')
   const active = document.activeElement as HTMLElement | null
@@ -526,11 +597,18 @@ function handleSpatialArrowKey(dir: SpatialDirection): boolean {
 
   const next = findNextSpatialTarget(currentNode, nodes, dir, window.innerWidth)
   if (next) {
+    lastSpatialScrolledEl = next.el
     next.el.focus({ preventScroll: true })
     if (document.activeElement === next.el) {
       rememberFocusedRect(next.el)
       scrollFocusedTargetIntoView(next.el)
+      scheduleTvFocusPrefetch(next.el)
     }
+    window.requestAnimationFrame(() => {
+      if (lastSpatialScrolledEl === next.el) {
+        lastSpatialScrolledEl = null
+      }
+    })
     return true
   }
   return Boolean(openPlayerMenu)
@@ -561,12 +639,32 @@ export function installTvSpatialNav(): void {
     const target = e.target as HTMLElement | null
     if (!target || target === document.body || target === document.documentElement) return
     rememberFocusedRect(target)
+    scheduleTvFocusPrefetch(target)
     if (target.closest('.player-tv-scrubber, .player-tv-shield')) return
+    if (lastSpatialScrolledEl === target) {
+      lastSpatialScrolledEl = null
+      return
+    }
     window.requestAnimationFrame(() => {
       if (document.activeElement === target) {
         scrollFocusedTargetIntoView(target)
       }
     })
+  })
+
+  window.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      const active = document.activeElement as HTMLElement | null
+      const scrubber = findActiveTvPlayerScrubber()
+      if (active?.tagName === 'IFRAME' && (active.classList.contains('player-iframe-tv-locked') || scrubber)) {
+        window.focus()
+        if (scrubber) {
+          scrubber.focus({ preventScroll: true })
+        } else {
+          recoverLostFocus()
+        }
+      }
+    }, 0)
   })
 
   document.addEventListener('focusout', () => {
@@ -610,10 +708,29 @@ export function installTvSpatialNav(): void {
   }
 
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
-    const active = document.activeElement as HTMLElement | null
+    let active = document.activeElement as HTMLElement | null
+    const scrubber = findActiveTvPlayerScrubber()
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber)) && scrubber) {
+      window.focus()
+      scrubber.focus({ preventScroll: true })
+      active = scrubber
+    }
     if (isPlayerStageHandlingArrows(active, dir)) {
       const spec = ARROW_KEY_MAP[dir]
-      const targetEl: EventTarget = active ?? window
+      const inOwnPlayerControl = Boolean(
+        active &&
+          (active.closest(
+            '.player-tv-scrubber, .player-tv-shield, .cinema-topbar, .player-tv-controls-row, .yt-settings-glass-menu, .yt-tv-server-dropup-menu',
+          ) ||
+            active.tagName === 'INPUT' ||
+            active.tagName === 'SELECT' ||
+            active.tagName === 'TEXTAREA'),
+      )
+      const targetEl: EventTarget = inOwnPlayerControl && active ? active : (scrubber ?? window)
+      if (!inOwnPlayerControl && scrubber) {
+        window.focus()
+        scrubber.focus({ preventScroll: true })
+      }
       targetEl.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: spec.key,
@@ -632,6 +749,16 @@ export function installTvSpatialNav(): void {
   window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
     window.focus()
     let active = document.activeElement as HTMLElement | null
+    const scrubber = findActiveTvPlayerScrubber()
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber))) {
+      if (scrubber) {
+        scrubber.focus({ preventScroll: true })
+        active = scrubber
+      } else {
+        recoverLostFocus()
+        active = document.activeElement as HTMLElement | null
+      }
+    }
     if (!active || active === document.body || active === document.documentElement || !isElementFocusableVisible(active)) {
       recoverLostFocus()
       active = document.activeElement as HTMLElement | null
@@ -664,6 +791,11 @@ export function installTvSpatialNav(): void {
         }),
       )
       return 'activated'
+    }
+    const linkEl = active.tagName === 'A' ? active : (active.closest('a[href]') as HTMLElement | null)
+    const linkHref = linkEl?.getAttribute('href') ?? ''
+    if (linkHref.startsWith('/') && !linkHref.startsWith('//')) {
+      showInstantTvNavBar()
     }
     active.click()
     return 'activated'

@@ -14,6 +14,14 @@ import (
 	"streamflix-api/internal/metadata"
 )
 
+	var freeRecHTTPClient = &http.Client{Timeout: 1800 * time.Millisecond}
+
+type cachedFreeDetailPayload struct {
+	Item    MediaItemDTO     `json:"item"`
+	Seasons []SeasonGroupDTO `json:"seasons,omitempty"`
+	Related []MediaItemDTO   `json:"related,omitempty"`
+}
+
 // CineHDProviderSpec describes one TMDB-keyed embed server discovered from cinehd.stream.
 type CineHDProviderSpec struct {
 	ID    string
@@ -521,6 +529,20 @@ func (s *Server) loadFreeCatalogDetail(ctx context.Context, id, titleHint, forma
 		return MediaItemDTO{}, nil, nil, false
 	}
 
+	normFmtHint := "series"
+	if strings.EqualFold(formatHint, "movie") || strings.EqualFold(formatHint, "movies") {
+		normFmtHint = "movie"
+	}
+	cacheKey := fmt.Sprintf("free:detail:v1:%s:%d", normFmtHint, tmdbID)
+	if s.Cache != nil {
+		if raw, cachedOk := s.Cache.Get(ctx, cacheKey); cachedOk && raw != "" {
+			var cached cachedFreeDetailPayload
+			if json.Unmarshal([]byte(raw), &cached) == nil && cached.Item.ID != "" {
+				return cached.Item, cached.Seasons, cached.Related, true
+			}
+		}
+	}
+
 	cfg := s.EffectiveConfig()
 	if cfg.TMDBAPIKey == "" {
 		// Still provide functional CineHD embed item even if TMDB API key isn't configured.
@@ -530,7 +552,7 @@ func (s *Server) loadFreeCatalogDetail(ctx context.Context, id, titleHint, forma
 		}
 		cat := "movies"
 		typeLabel := "Movie"
-		if formatHint == "series" {
+		if normFmtHint == "series" {
 			cat = "series"
 			typeLabel = "Series"
 		}
@@ -549,7 +571,7 @@ func (s *Server) loadFreeCatalogDetail(ctx context.Context, id, titleHint, forma
 			Title:         title,
 			Type:          typeLabel,
 			Category:      cat,
-			Format:        formatHint,
+			Format:        normFmtHint,
 			Origin:        "real",
 			Provider:      "cinehd",
 			DetailURL:     strconv.Itoa(tmdbID),
@@ -566,12 +588,86 @@ func (s *Server) loadFreeCatalogDetail(ctx context.Context, id, titleHint, forma
 			Backdrop:      backdrop,
 			Ambient:       "rgba(229, 9, 20, 0.28)",
 			TMDBID:        tmdbID,
-			Sources:       BuildCineHDSources(id, formatHint, tmdbID, 1, 1, title, desc),
+			Sources:       BuildCineHDSources(id, normFmtHint, tmdbID, 1, 1, title, desc),
 		}, nil, nil, true
 	}
 
-	detCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	det, err := metadata.FetchTMDBDetails(detCtx, cfg.TMDBAPIKey, formatHint, tmdbID)
+	// Fetch TMDB details and recommendations in parallel to eliminate sequential latency on title open.
+	recEndpoint := "tv"
+	recItemFmt := "series"
+	recItemType := "Series"
+	recItemCat := "series"
+	if normFmtHint == "movie" {
+		recEndpoint = "movie"
+		recItemFmt = "movie"
+		recItemType = "Movie"
+		recItemCat = "movies"
+	}
+	recCh := make(chan []MediaItemDTO, 1)
+	go func() {
+		recURL := fmt.Sprintf("https://api.themoviedb.org/3/%s/%d/recommendations?api_key=%s", recEndpoint, tmdbID, url.QueryEscape(cfg.TMDBAPIKey))
+		recCtx, recCancel := context.WithTimeout(ctx, 1600*time.Millisecond)
+		defer recCancel()
+		var out []MediaItemDTO
+		recReq, reqErr := http.NewRequestWithContext(recCtx, http.MethodGet, recURL, nil)
+		if reqErr == nil {
+			if resp, rErr := freeRecHTTPClient.Do(recReq); rErr == nil {
+				var parsed struct {
+					Results []struct {
+						ID           int     `json:"id"`
+						Title        string  `json:"title"`
+						Name         string  `json:"name"`
+						Overview     string  `json:"overview"`
+						PosterPath   string  `json:"poster_path"`
+						BackdropPath string  `json:"backdrop_path"`
+						VoteAverage  float64 `json:"vote_average"`
+					} `json:"results"`
+				}
+				_ = json.NewDecoder(resp.Body).Decode(&parsed)
+				resp.Body.Close()
+				for i, rec := range parsed.Results {
+					if i >= 12 || rec.ID <= 0 || rec.PosterPath == "" {
+						continue
+					}
+					rTitle := strings.TrimSpace(rec.Title)
+					if rTitle == "" {
+						rTitle = strings.TrimSpace(rec.Name)
+					}
+					if rTitle == "" {
+						continue
+					}
+					rating := "HD"
+					if rec.VoteAverage > 0 {
+						rating = fmt.Sprintf("TMDB %.1f", rec.VoteAverage)
+					}
+					recID := fmt.Sprintf("tmdb_%s_%d", recItemFmt, rec.ID)
+					out = append(out, MediaItemDTO{
+						ID:       recID,
+						Title:    rTitle,
+						Type:     recItemType,
+						Category: recItemCat,
+						Format:   recItemFmt,
+						Origin:   "real",
+						Provider: "cinehd",
+						Genres:   []string{"Featured", "HD"},
+						Rating:   rating,
+						Studio:   "CineHD",
+						Quality:  "HD",
+						Desc:     strings.TrimSpace(rec.Overview),
+						Poster:   "https://image.tmdb.org/t/p/w500" + rec.PosterPath,
+						Backdrop: "https://image.tmdb.org/t/p/w1280" + rec.BackdropPath,
+						Ambient:  "rgba(229, 9, 20, 0.28)",
+						TMDBID:   rec.ID,
+						Sources:  BuildCineHDSources(recID, recItemFmt, rec.ID, 1, 1, rTitle, rec.Overview),
+					})
+				}
+			}
+		}
+		recCh <- out
+	}()
+
+	detCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	det, err := metadata.FetchTMDBDetails(detCtx, cfg.TMDBAPIKey, normFmtHint, tmdbID)
 	cancel()
 	if err != nil || det == nil {
 		return MediaItemDTO{}, nil, nil, false
@@ -579,69 +675,26 @@ func (s *Server) loadFreeCatalogDetail(ctx context.Context, id, titleHint, forma
 	item := tmdbDetailsToMediaItem(id, det, previewHint)
 	seasons := s.buildTMDBSeasonGroups(ctx, id, det)
 
-	// Fetch TMDB recommendations for "More Like This"
 	var related []MediaItemDTO
-	recEndpoint := "tv"
-	if det.Format == "movie" {
-		recEndpoint = "movie"
+	select {
+	case related = <-recCh:
+	case <-time.After(250 * time.Millisecond):
 	}
-	recURL := fmt.Sprintf("https://api.themoviedb.org/3/%s/%d/recommendations?api_key=%s", recEndpoint, det.TMDBID, url.QueryEscape(cfg.TMDBAPIKey))
-	recCtx, recCancel := context.WithTimeout(ctx, 4*time.Second)
-	recReq, _ := http.NewRequestWithContext(recCtx, http.MethodGet, recURL, nil)
-	if recReq != nil {
-		if resp, rErr := (&http.Client{Timeout: 4 * time.Second}).Do(recReq); rErr == nil {
-			var parsed struct {
-				Results []struct {
-					ID           int     `json:"id"`
-					Title        string  `json:"title"`
-					Name         string  `json:"name"`
-					Overview     string  `json:"overview"`
-					PosterPath   string  `json:"poster_path"`
-					BackdropPath string  `json:"backdrop_path"`
-					VoteAverage  float64 `json:"vote_average"`
-				} `json:"results"`
-			}
-			_ = json.NewDecoder(resp.Body).Decode(&parsed)
-			resp.Body.Close()
-			for i, rec := range parsed.Results {
-				if i >= 12 || rec.ID <= 0 || rec.PosterPath == "" {
-					continue
-				}
-				rTitle := strings.TrimSpace(rec.Title)
-				if rTitle == "" {
-					rTitle = strings.TrimSpace(rec.Name)
-				}
-				if rTitle == "" {
-					continue
-				}
-				rating := "HD"
-				if rec.VoteAverage > 0 {
-					rating = fmt.Sprintf("TMDB %.1f", rec.VoteAverage)
-				}
-				related = append(related, MediaItemDTO{
-					ID:        fmt.Sprintf("tmdb_%s_%d", det.Format, rec.ID),
-					Title:     rTitle,
-					Type:      item.Type,
-					Category:  item.Category,
-					Format:    det.Format,
-					Origin:    "real",
-					Provider:  "cinehd",
-					Genres:    item.Genres,
-					Rating:    rating,
-					Studio:    "CineHD",
-					Quality:   "HD",
-					Desc:      strings.TrimSpace(rec.Overview),
-					Poster:    "https://image.tmdb.org/t/p/w500" + rec.PosterPath,
-					Backdrop:  "https://image.tmdb.org/t/p/w1280" + rec.BackdropPath,
-					Ambient:   "rgba(229, 9, 20, 0.28)",
-					TMDBID:    rec.ID,
-					Sources:   BuildCineHDSources(fmt.Sprintf("tmdb_%s_%d", det.Format, rec.ID), det.Format, rec.ID, 1, 1, rTitle, rec.Overview),
-				})
-			}
+	if len(related) > 0 && len(item.Genres) > 0 {
+		for i := range related {
+			related[i].Genres = item.Genres
 		}
 	}
-	recCancel()
 
+	if s.Cache != nil {
+		if encoded, mErr := json.Marshal(cachedFreeDetailPayload{
+			Item:    item,
+			Seasons: seasons,
+			Related: related,
+		}); mErr == nil {
+			s.Cache.Set(ctx, cacheKey, string(encoded), 30*time.Minute)
+		}
+	}
 	return item, seasons, related, true
 }
 
