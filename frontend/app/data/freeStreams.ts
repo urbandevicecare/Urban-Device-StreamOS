@@ -1,20 +1,16 @@
 import type { ApiMediaItem } from './apiClient'
 
 export interface CineHdServerSpec {
-  id: 'cinesrc' | 'cinesrc_light' | 'cinesrc_comet' | 'cinesrc_erebus' | 'vidfast' | 'vidcore' | 'cinemaos' | 'vidlink' | 'vidify'
+  id: 'cinesrc' | 'cinesrc_backup' | 'vidcore' | 'cinemaos' | 'vidlink'
   label: string
 }
 
 export const CINEHD_SERVERS: readonly CineHdServerSpec[] = [
-  { id: 'cinesrc', label: 'Server 1 · CineSrc Flux' },
-  { id: 'cinesrc_light', label: 'Server 2 · CineSrc Light' },
-  { id: 'cinesrc_comet', label: 'Server 3 · CineSrc Comet' },
-  { id: 'cinesrc_erebus', label: 'Server 4 · CineSrc Erebus' },
-  { id: 'vidfast', label: 'Server 5 · VidFast' },
-  { id: 'vidcore', label: 'Server 6 · Vidcore' },
-  { id: 'cinemaos', label: 'Server 7 · CinemaOS' },
-  { id: 'vidlink', label: 'Server 8 · VidLink Pro' },
-  { id: 'vidify', label: 'Server 9 · Vidify' },
+  { id: 'cinesrc', label: 'Server 1 · CineSrc' },
+  { id: 'cinesrc_backup', label: 'Server 2 · CineSrc Backup' },
+  { id: 'vidcore', label: 'Server 3 · Vidcore' },
+  { id: 'cinemaos', label: 'Server 4 · CinemaOS' },
+  { id: 'vidlink', label: 'Server 5 · VidLink Pro' },
 ]
 
 const DESKTOP_UNSAFE_CINEHD_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|play\.xpass\.top/i
@@ -115,29 +111,19 @@ export function buildCineHdEmbedUrl(
   const isMovie = format === 'movie' || format === 'movies'
   const s = Number.isFinite(season) && season > 0 ? Math.floor(season) : 1
   const e = Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
-  const buildCineSrc = (lastServer: string) =>
-    isMovie
-      ? `https://cinesrc.st/embed/movie/${id}?prioritize=true&lastserver=${lastServer}`
-      : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&prioritize=true&lastserver=${lastServer}`
   switch (serverId) {
     case 'cinesrc':
-      return buildCineSrc('flux')
-    case 'cinesrc_light':
-      return buildCineSrc('light')
-    case 'cinesrc_comet':
-      return buildCineSrc('comet')
-    case 'cinesrc_erebus':
-      return buildCineSrc('erebus')
-    case 'vidfast':
-      return isMovie ? `https://vidfast.vc/movie/${id}` : `https://vidfast.vc/tv/${id}/${s}/${e}`
+      return isMovie ? `https://cinesrc.st/embed/movie/${id}` : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}`
+    case 'cinesrc_backup':
+      return isMovie
+        ? `https://cinesrc.st/embed/movie/${id}?prioritize=true&lastserver=tempest`
+        : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&prioritize=true&lastserver=tempest`
     case 'vidcore':
       return isMovie ? `https://vidcore.io/movie/${id}` : `https://vidcore.io/tv/${id}/${s}/${e}`
     case 'cinemaos':
       return isMovie ? `https://cinemaos.tech/player/${id}` : `https://cinemaos.tech/player/${id}/${s}/${e}`
     case 'vidlink':
       return isMovie ? `https://vidlink.pro/movie/${id}` : `https://vidlink.pro/tv/${id}/${s}/${e}`
-    case 'vidify':
-      return isMovie ? `https://play.xpass.top/e/movie/${id}` : `https://play.xpass.top/e/tv/${id}/${s}/${e}`
   }
 }
 

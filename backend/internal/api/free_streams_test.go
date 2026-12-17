@@ -9,19 +9,15 @@ import (
 
 func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	movieSources := BuildCineHDSources("tmdb_movie_550", "movie", 550, 1, 1, "Fight Club", "Insomnia club.")
-	if len(movieSources) != 9 {
-		t.Fatalf("expected 9 CineHD movie sources, got %d", len(movieSources))
+	if len(movieSources) != 5 {
+		t.Fatalf("expected 5 CineHD movie sources, got %d", len(movieSources))
 	}
 	wantMovieURLs := []string{
-		"https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=flux",
-		"https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=light",
-		"https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=comet",
-		"https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=erebus",
-		"https://vidfast.vc/movie/550",
+		"https://cinesrc.st/embed/movie/550",
+		"https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=tempest",
 		"https://vidcore.io/movie/550",
 		"https://cinemaos.tech/player/550",
 		"https://vidlink.pro/movie/550",
-		"https://play.xpass.top/e/movie/550",
 	}
 	for i, want := range wantMovieURLs {
 		if movieSources[i].URL != want {
@@ -33,19 +29,15 @@ func TestBuildCineHDSourcesMovieAndSeries(t *testing.T) {
 	}
 
 	tvSources := BuildCineHDSources("trakt_series_1388", "series", 1396, 2, 4, "Down", "Walt episode")
-	if len(tvSources) != 9 {
-		t.Fatalf("expected 9 CineHD series sources, got %d", len(tvSources))
+	if len(tvSources) != 5 {
+		t.Fatalf("expected 5 CineHD series sources, got %d", len(tvSources))
 	}
 	wantSeriesURLs := []string{
-		"https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux",
-		"https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=light",
-		"https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=comet",
-		"https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=erebus",
-		"https://vidfast.vc/tv/1396/2/4",
+		"https://cinesrc.st/embed/tv/1396?s=2&e=4",
+		"https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=tempest",
 		"https://vidcore.io/tv/1396/2/4",
 		"https://cinemaos.tech/player/1396/2/4",
 		"https://vidlink.pro/tv/1396/2/4",
-		"https://play.xpass.top/e/tv/1396/2/4",
 	}
 	for i, want := range wantSeriesURLs {
 		if tvSources[i].URL != want {
@@ -86,7 +78,7 @@ func TestHandleFreeStreamSourcesHTTP(t *testing.T) {
 	if !payload.OK || payload.TMDBID != 1396 || payload.Season != 3 || payload.Episode != 7 || payload.Provider != "cinehd" {
 		t.Fatalf("unexpected payload header: %+v", payload)
 	}
-	if len(payload.Sources) != 9 || payload.Sources[0].URL != "https://cinesrc.st/embed/tv/1396?s=3&e=7&prioritize=true&lastserver=flux" {
+	if len(payload.Sources) != 5 || payload.Sources[0].URL != "https://cinesrc.st/embed/tv/1396?s=3&e=7" {
 		t.Fatalf("unexpected sources: %+v", payload.Sources)
 	}
 }

@@ -6,8 +6,8 @@ import {
   enhanceIframeEmbedUrl,
   formatMediaClock,
   isCineHdEmbedHost,
-  isVidFastEmbedHost,
   parseIframeMessage,
+  resolveLatchedIframeResumeSeconds,
   shouldSandboxIframeEmbed,
   type IframeCommandType,
   type IframeTelemetry,
@@ -244,6 +244,7 @@ export default function MediaPlayerStage({
   onEndedRef.current = onEnded
   const activeMediaSessionRef = useRef<{ season: number; episode: number; streamUrl: string } | null>(null)
   const lastPlaybackPosRef = useRef<{ identity: string; seconds: number }>({ identity: '', seconds: 0 })
+  const latchedIframeResumeRef = useRef<{ mountKey: string; seconds: number }>({ mountKey: '', seconds: 0 })
 
   const currentPlaybackIdentity = `${playerData?.mediaItemId ?? playerData?.title ?? ''}|${playerData?.channelId ?? ''}|${playerData?.activeSeasonNum ?? 1}|${playerData?.activeEpNum ?? 1}`
   if (lastPlaybackPosRef.current.identity !== currentPlaybackIdentity) {
@@ -257,11 +258,6 @@ export default function MediaPlayerStage({
       lastPlaybackPosRef.current.seconds = Math.floor(curSec)
     }
   }
-
-  const effectiveResumeSeconds = Math.max(
-    Math.floor(playerData?.resumeSeconds ?? 0),
-    lastPlaybackPosRef.current.identity === currentPlaybackIdentity ? lastPlaybackPosRef.current.seconds : 0,
-  )
 
   const flashResumeBadge = (targetSec: number) => {
     if (targetSec <= 0) return
@@ -726,11 +722,14 @@ export default function MediaPlayerStage({
       episode: playerData?.activeEpNum ?? 1,
       streamUrl: url,
     }
-    const iframeResumeTarget = Math.max(0, Math.floor(effectiveResumeSeconds))
+    const iframeResumeTarget = Math.max(
+      0,
+      Math.floor(playerData?.resumeSeconds ?? 0),
+      lastPlaybackPosRef.current.identity === currentPlaybackIdentity ? lastPlaybackPosRef.current.seconds : 0,
+    )
     pendingResumeRef.current = iframeResumeTarget
     iframeResumeSentRef.current = iframeResumeTarget <= 0
     const isCineSrcEmbed = /cinesrc\./i.test(url)
-    const isVidFastEmbed = isVidFastEmbedHost(url)
     const stallWatchState = { sampleWallTs: Date.now(), sampleMediaTime: -1, strikes: 0 }
 
     const flushIframeProgress = () => {
@@ -876,7 +875,6 @@ export default function MediaPlayerStage({
         sendIframeCommand('ping')
       }
       if (
-        (!isVidFastEmbed || tvMode) &&
         !userPausedRef.current &&
         (!tel?.ready || tel.paused) &&
         Date.now() - mountTsRef.current < 12000
@@ -890,8 +888,8 @@ export default function MediaPlayerStage({
       if (serverLockedRef.current || passthroughMode) return
       const now = Date.now()
       const tel = telemetryRef.current
-      if ((isCineSrcEmbed || isVidFastEmbed || tvMode) && !tel?.ready) {
-        if (now - mountTsRef.current >= 16000) {
+      if (tvMode && !isCineSrcEmbed && !tel?.ready) {
+        if (now - mountTsRef.current >= 35000) {
           setStreamErr(
             canAutoSwitchRef.current
               ? 'Server slow to respond — switching server…'
@@ -901,8 +899,8 @@ export default function MediaPlayerStage({
         }
         return
       }
-      if (tel?.ready && !tel.paused && !tel.ended && !userPausedRef.current && (isCineSrcEmbed || isVidFastEmbed)) {
-        if (now - stallWatchState.sampleWallTs >= 7500) {
+      if (tel?.ready && !tel.paused && !tel.ended && !userPausedRef.current && isCineSrcEmbed) {
+        if (now - stallWatchState.sampleWallTs >= 8000) {
           if (stallWatchState.sampleMediaTime >= 0) {
             const advancedSec = tel.currentTime - stallWatchState.sampleMediaTime
             if (advancedSec < 2.0) {
@@ -913,7 +911,7 @@ export default function MediaPlayerStage({
           }
           stallWatchState.sampleWallTs = now
           stallWatchState.sampleMediaTime = tel.currentTime
-          if (stallWatchState.strikes >= 2 && canAutoSwitchRef.current) {
+          if (stallWatchState.strikes >= 3 && canAutoSwitchRef.current) {
             setStreamErr('Buffering too long — switching server…')
             reportFailedOnce('buffering_stalled', url)
           }
@@ -2044,14 +2042,20 @@ export default function MediaPlayerStage({
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
     const isCineSrc = /cinesrc\./i.test(rawIframeUrl)
-    const isVidFast = isVidFastEmbedHost(rawIframeUrl)
     const cineSrcQualityParam = isCineSrc
       ? resolveCineSrcQualityParam(preferredQuality, getNavigatorDownlinkMbps())
       : ''
+    const iframeMountKey = `${currentPlaybackIdentity}|${rawIframeUrl}|${isCineSrc ? cineSrcQualityParam : ''}|${playerData.reloadKey ?? 0}`
+    latchedIframeResumeRef.current = resolveLatchedIframeResumeSeconds(
+      latchedIframeResumeRef.current,
+      iframeMountKey,
+      playerData.resumeSeconds ?? 0,
+      lastPlaybackPosRef.current.identity === currentPlaybackIdentity ? lastPlaybackPosRef.current.seconds : 0,
+    )
     const effectiveIframeUrl = enhanceIframeEmbedUrl(
       rawIframeUrl,
       tvMode,
-      effectiveResumeSeconds,
+      latchedIframeResumeRef.current.seconds,
       cineSrcQualityParam,
     )
     const isSportsContext = Boolean(
@@ -2063,7 +2067,7 @@ export default function MediaPlayerStage({
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const isCineHd = isCineHdEmbedHost(rawIframeUrl)
     const showYoutubeHud = !passthroughMode && (tvMode || isCineHd || bridgeReady)
-    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (!isVidFast && showYoutubeHud && bridgeReady)
+    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (showYoutubeHud && bridgeReady)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
     const fillPct = durSec > 0 ? Math.max(0, Math.min(100, (curSec / durSec) * 100)) : 0
@@ -2123,13 +2127,11 @@ export default function MediaPlayerStage({
             }
             window.setTimeout(() => {
               sendIframeCommand('ping')
-              if (!isVidFast || tvMode) {
-                sendIframeCommand('unmute')
-                sendIframeCommand('play')
-              }
+              sendIframeCommand('unmute')
+              sendIframeCommand('play')
             }, 300)
             window.setTimeout(() => {
-              if ((!isVidFast || tvMode) && !userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
+              if (!userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
                 sendIframeCommand('unmute')
                 sendIframeCommand('play')
               }
@@ -2154,7 +2156,7 @@ export default function MediaPlayerStage({
             durSec,
             bufPct,
             fillPct,
-            disableCenterShield: !tvMode && (isVidFast || !bridgeReady),
+            disableCenterShield: !tvMode && !bridgeReady,
             forceServerChips: isCineHd && !hideServerChips,
             onTogglePlay: toggleIframePlayPause,
             onSeekRelative: seekIframeRelative,

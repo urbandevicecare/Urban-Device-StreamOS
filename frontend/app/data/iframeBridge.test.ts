@@ -10,6 +10,7 @@ import {
   inferMediaSourceType,
   isCineHdEmbedHost,
   parseIframeMessage,
+  resolveLatchedIframeResumeSeconds,
   shouldSandboxIframeEmbed,
 } from './iframeBridge.ts'
 
@@ -226,12 +227,11 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
 
-    // Sandbox-compatible CineHD servers (cinesrc, vidfast) stay sandboxed (omitting allow-popups),
+    // Sandbox-compatible CineHD servers (cinesrc) stay sandboxed (omitting allow-popups),
     // while sandbox-detecting CineHD servers (vidcore.io, vidlink.pro, cinemaos.tech, play.xpass.top) stay unsandboxed.
     for (const cineUrl of [
-      'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux',
-      'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=light',
-      'https://vidfast.vc/movie/550',
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4',
+      'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=tempest',
     ]) {
       assert.equal(isCineHdEmbedHost(cineUrl), true)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, false), true, `Expected sandboxed CineHD desktop embed: ${cineUrl}`)
@@ -257,14 +257,22 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
       'https://vidlink.pro/movie/550?autoplay=true&primaryColor=e50914',
     )
     assert.equal(
-      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux', false, 125, '720p'),
-      'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux&autoplay=true&controls=false&autonext=false&back=close&color=%23e50914&quality=720p&t=125&continueprompt=false',
-    )
-    assert.equal(
-      enhanceIframeEmbedUrl('https://vidfast.vc/movie/550', false, 200),
-      'https://vidfast.vc/movie/550?autoPlay=true&theme=E50914&startAt=200',
+      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=tempest', false, 125, '720p'),
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=tempest&autoplay=true&controls=false&autonext=false&back=close&color=%23e50914&quality=720p&t=125&continueprompt=false',
     )
     assert.equal(enhanceIframeEmbedUrl('https://vidcore.io/movie/550', false), 'https://vidcore.io/movie/550')
+
+    // Latched iframe resume stays fixed during live timeupdate ticks (preventing 1s embed reload loops)
+    let latched = resolveLatchedIframeResumeSeconds({ mountKey: '', seconds: 0 }, 'm44018|srv1|1080p|0', 0, 0)
+    assert.equal(latched.seconds, 0)
+    latched = resolveLatchedIframeResumeSeconds(latched, 'm44018|srv1|1080p|0', 0, 5)
+    assert.equal(latched.seconds, 0)
+    latched = resolveLatchedIframeResumeSeconds(latched, 'm44018|srv1|1080p|0', 0, 6)
+    assert.equal(latched.seconds, 0)
+    latched = resolveLatchedIframeResumeSeconds(latched, 'm44018|srv1|720p|0', 0, 42)
+    assert.equal(latched.seconds, 42)
+    latched = resolveLatchedIframeResumeSeconds(latched, 'm1396|1|2|srv1|720p|0', 0, 0)
+    assert.equal(latched.seconds, 0)
 
     // CineSrc official telemetry + command generation
     assert.equal(parseIframeMessage({ type: 'cinesrc:play' })?.telemetry?.paused, false)

@@ -11,61 +11,44 @@ import {
 } from './freeStreams.ts'
 
 describe('CineHD free streaming helpers', () => {
-  it('builds verified clean movie and series embed URLs for all 9 servers', () => {
-    assert.equal(CINEHD_SERVERS.length, 9)
+  it('builds verified clean movie and series embed URLs for all 5 servers', () => {
+    assert.equal(CINEHD_SERVERS.length, 5)
 
-    assert.equal(buildCineHdEmbedUrl('cinesrc', 'movie', 550), 'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=flux')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_light', 'movie', 550), 'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=light')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_comet', 'movie', 550), 'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=comet')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_erebus', 'movie', 550), 'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=erebus')
-    assert.equal(buildCineHdEmbedUrl('vidfast', 'movie', 550), 'https://vidfast.vc/movie/550')
+    assert.equal(buildCineHdEmbedUrl('cinesrc', 'movie', 550), 'https://cinesrc.st/embed/movie/550')
+    assert.equal(buildCineHdEmbedUrl('cinesrc_backup', 'movie', 550), 'https://cinesrc.st/embed/movie/550?prioritize=true&lastserver=tempest')
     assert.equal(buildCineHdEmbedUrl('vidcore', 'movie', 550), 'https://vidcore.io/movie/550')
     assert.equal(buildCineHdEmbedUrl('cinemaos', 'movie', 550), 'https://cinemaos.tech/player/550')
     assert.equal(buildCineHdEmbedUrl('vidlink', 'movie', 550), 'https://vidlink.pro/movie/550')
-    assert.equal(buildCineHdEmbedUrl('vidify', 'movie', 550), 'https://play.xpass.top/e/movie/550')
 
-    assert.equal(buildCineHdEmbedUrl('cinesrc', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=flux')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_light', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=light')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_comet', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=comet')
-    assert.equal(buildCineHdEmbedUrl('cinesrc_erebus', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=erebus')
-    assert.equal(buildCineHdEmbedUrl('vidfast', 'series', 1396, 2, 4), 'https://vidfast.vc/tv/1396/2/4')
+    assert.equal(buildCineHdEmbedUrl('cinesrc', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4')
+    assert.equal(buildCineHdEmbedUrl('cinesrc_backup', 'series', 1396, 2, 4), 'https://cinesrc.st/embed/tv/1396?s=2&e=4&prioritize=true&lastserver=tempest')
     assert.equal(buildCineHdEmbedUrl('vidcore', 'series', 1396, 2, 4), 'https://vidcore.io/tv/1396/2/4')
     assert.equal(buildCineHdEmbedUrl('cinemaos', 'series', 1396, 2, 4), 'https://cinemaos.tech/player/1396/2/4')
     assert.equal(buildCineHdEmbedUrl('vidlink', 'series', 1396, 2, 4), 'https://vidlink.pro/tv/1396/2/4')
-    assert.equal(buildCineHdEmbedUrl('vidify', 'series', 1396, 2, 4), 'https://play.xpass.top/e/tv/1396/2/4')
   })
 
-  it('orders sandbox-safe CineSrc & VidFast servers on desktop and keeps all 9 on TV', () => {
-    // Desktop regular web browser (allowUnsandboxed = false): 5 sandbox-safe servers (4 CineSrc CDNs + VidFast)
+  it('orders 2 sandbox-safe CineSrc servers on desktop and keeps all 5 on TV', () => {
+    // Desktop regular web browser (allowUnsandboxed = false): 2 sandbox-safe CineSrc servers
     const desktopSources = buildCineHdSources('movie', 27205, 3, 9, false)
-    assert.equal(desktopSources.length, 5)
+    assert.equal(desktopSources.length, 2)
     assert.deepEqual(
       desktopSources.map((s) => s.label),
-      [
-        'Server 1 · CineSrc Flux',
-        'Server 2 · CineSrc Light',
-        'Server 3 · CineSrc Comet',
-        'Server 4 · CineSrc Erebus',
-        'Server 5 · VidFast',
-      ],
+      ['Server 1 · CineSrc', 'Server 2 · CineSrc Backup'],
     )
-    assert.equal(desktopSources[0].url, 'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=flux')
+    assert.equal(desktopSources[0].url, 'https://cinesrc.st/embed/movie/27205')
+    assert.equal(desktopSources[1].url, 'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=tempest')
 
-    // Android TV APK with native popup blocker (allowUnsandboxed = true): all 9 servers
+    // Android TV APK with native popup blocker (allowUnsandboxed = true): all 5 servers
     const tvSources = buildCineHdSources('movie', 27205, 3, 9, true)
-    assert.equal(tvSources.length, 9)
+    assert.equal(tvSources.length, 5)
     assert.deepEqual(
       tvSources.map((s) => s.url),
       [
-        'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=flux',
-        'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=light',
-        'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=comet',
-        'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=erebus',
-        'https://vidfast.vc/movie/27205',
+        'https://cinesrc.st/embed/movie/27205',
+        'https://cinesrc.st/embed/movie/27205?prioritize=true&lastserver=tempest',
         'https://vidcore.io/movie/27205',
         'https://cinemaos.tech/player/27205',
         'https://vidlink.pro/movie/27205',
-        'https://play.xpass.top/e/movie/27205',
       ],
     )
     assert.deepEqual(buildCineHdSources('movie', 0), [])
@@ -77,7 +60,7 @@ describe('CineHD free streaming helpers', () => {
     assert.deepEqual(desktopFiltered.urls, desktopSources.map((s) => s.url))
     assert.deepEqual(desktopFiltered.labels, desktopSources.map((s) => s.label))
 
-    // TV keeps all 9 mirrors and labels intact
+    // TV keeps all 5 mirrors and labels intact
     const tvFiltered = filterCineHdMirrors(allUrls, allLabels, true)
     assert.deepEqual(tvFiltered.urls, allUrls)
     assert.deepEqual(tvFiltered.labels, allLabels)

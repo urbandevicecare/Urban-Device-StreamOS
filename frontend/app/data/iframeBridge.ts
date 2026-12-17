@@ -34,16 +34,31 @@ const SANDBOX_INCOMPATIBLE_HOST_RE =
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 
-const CINEHD_EMBED_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|cinesrc\.st|vidfast\.(?:vc|pro)|play\.xpass\.top/i
-
-const VIDFAST_EMBED_HOST_RE = /vidfast\.(?:vc|pro)/i
+const CINEHD_EMBED_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|cinesrc\.st|play\.xpass\.top/i
 
 export function isCineHdEmbedHost(rawUrl: string): boolean {
   return CINEHD_EMBED_HOST_RE.test(rawUrl)
 }
 
-export function isVidFastEmbedHost(rawUrl: string): boolean {
-  return VIDFAST_EMBED_HOST_RE.test(rawUrl)
+/**
+ * Latches an iframe resume timestamp per mountKey so live playback `timeupdate` re-renders
+ * never mutate `&t=` on `<iframe src>` and reload the embed mid-playback.
+ */
+export function resolveLatchedIframeResumeSeconds(
+  prev: { mountKey: string; seconds: number },
+  nextMountKey: string,
+  propResumeSeconds: number,
+  carriedSeconds: number,
+): { mountKey: string; seconds: number } {
+  if (prev.mountKey === nextMountKey) {
+    return prev
+  }
+  const base = Number.isFinite(propResumeSeconds) && propResumeSeconds > 0 ? Math.floor(propResumeSeconds) : 0
+  const carried = Number.isFinite(carriedSeconds) && carriedSeconds > 0 ? Math.floor(carriedSeconds) : 0
+  return {
+    mountKey: nextMountKey,
+    seconds: Math.max(base, carried),
+  }
 }
 
 /**
@@ -158,14 +173,6 @@ export function enhanceIframeEmbedUrl(
       if (Number.isFinite(resumeSeconds) && resumeSeconds > 5) {
         parsed.searchParams.set('t', String(Math.floor(resumeSeconds)))
         parsed.searchParams.set('continueprompt', 'false')
-      }
-      return parsed.toString()
-    }
-    if (host.includes('vidfast.')) {
-      parsed.searchParams.set('autoPlay', 'true')
-      parsed.searchParams.set('theme', 'E50914')
-      if (Number.isFinite(resumeSeconds) && resumeSeconds > 5) {
-        parsed.searchParams.set('startAt', String(Math.floor(resumeSeconds)))
       }
       return parsed.toString()
     }
