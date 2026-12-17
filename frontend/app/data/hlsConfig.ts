@@ -17,6 +17,72 @@ export interface HlsRecoveryDecision {
   delayMs: number
 }
 
+export interface HlsAudioTrackLike {
+  name?: string
+  lang?: string
+  audioCodec?: string
+  channels?: string | number
+  characteristics?: string
+  default?: boolean
+  autoselect?: boolean
+  bitrate?: number
+}
+
+const SURROUND_CODEC_RE = /(ec-3|ec\+3|eac3|ac-3|ac3|ac-4|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)/i
+const SURROUND_LABEL_RE = /\b(5\.1|7\.1|surround|dolby|atmos|ac-?3|e-?ac-?3)\b/i
+const DESCRIPTIVE_TRACK_RE = /\b(audio\s*description|described|commentary|narration|accessibility)\b/i
+const AAC_LC_CODEC_RE = /mp4a\.40\.0?2(?![0-9])/i
+const HE_AAC_CODEC_RE = /mp4a\.40\.(?:5|29)(?![0-9])/i
+
+function parseTrackChannelCount(channels?: string | number): number {
+  if (typeof channels === 'number') return Number.isFinite(channels) ? channels : 0
+  if (typeof channels !== 'string') return 0
+  const trimmed = channels.trim().replace(/^["']|["']$/g, '')
+  if (!trimmed) return 0
+  if (/^\d+(?:\.\d+)*$/.test(trimmed)) {
+    return trimmed.split('.').reduce((acc, n) => acc + parseInt(n, 10), 0)
+  }
+  const firstNum = parseInt(trimmed, 10)
+  return Number.isFinite(firstNum) ? firstNum : 0
+}
+
+/**
+ * Picks the cleanest stereo non-surround, non-descriptive audio track index from hls.audioTracks.
+ * Returns -1 when only one track exists or no clean non-surround track is distinguishable.
+ */
+export function pickCleanStereoAudioTrack(tracks: ReadonlyArray<HlsAudioTrackLike>): number {
+  if (!Array.isArray(tracks) || tracks.length <= 1) return -1
+  let bestIdx = -1
+  let bestScore = -1
+  for (let i = 0; i < tracks.length; i += 1) {
+    const t = tracks[i]
+    if (!t || typeof t !== 'object') continue
+    const codec = String(t.audioCodec || '').toLowerCase()
+    const name = String(t.name || '').toLowerCase()
+    const chars = String(t.characteristics || '').toLowerCase()
+    const ch = parseTrackChannelCount(t.channels)
+    const isSurround = SURROUND_CODEC_RE.test(codec) || SURROUND_LABEL_RE.test(name) || ch > 2
+    const isDescriptive = chars.includes('describes-video') || DESCRIPTIVE_TRACK_RE.test(name)
+    if (isSurround || isDescriptive) continue
+
+    let score = 100
+    if (AAC_LC_CODEC_RE.test(codec)) score += 200
+    else if (!HE_AAC_CODEC_RE.test(codec) && codec) score += 60
+    if (ch === 2 || /\bstereo\b/.test(name)) score += 80
+    if (!HE_AAC_CODEC_RE.test(codec)) score += 40
+    if (t.default) score += 30
+    if (t.autoselect) score += 15
+    if (typeof t.bitrate === 'number' && Number.isFinite(t.bitrate) && t.bitrate > 0) {
+      score += Math.min(Math.round(t.bitrate / 10000), 25)
+    }
+    if (score > bestScore) {
+      bestScore = score
+      bestIdx = i
+    }
+  }
+  return bestIdx
+}
+
 /**
  * Builds client-side hls.js buffering, live-delay (22s sync target), and retry config
  * to absorb upstream HLS micro-stalls without incurring any extra server bandwidth.
@@ -32,8 +98,8 @@ export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsC
     maxBufferLength: opts.isTV ? (opts.isLive ? 18 : 24) : (opts.isLive ? 30 : 45),
     maxMaxBufferLength: opts.isTV ? (opts.isLive ? 30 : 40) : (opts.isLive ? 60 : 90),
     backBufferLength: opts.isTV ? 10 : 30,
-    maxBufferHole: 0.8,
-    nudgeOffset: 0.2,
+    maxBufferHole: opts.isTV ? 0.5 : 0.8,
+    nudgeOffset: opts.isTV ? 0.1 : 0.2,
     nudgeMaxRetry: 5,
     startFragPrefetch: true,
     manifestLoadPolicy: {

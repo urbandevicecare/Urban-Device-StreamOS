@@ -72,12 +72,14 @@
     }
 
     // 0. Hardware Codec, Clean Stereo Audio, Frame-Rate & Display Resolution Guard
-    // Forces hardware-accelerated H.264 (avc1) <=1080p@30fps and clean native stereo AAC-LC
-    // (mp4a.40.2 <=2ch), blocking surround passthrough (ac-3/ec-3/ac-4/5.1/Atmos), low-bitrate SBR
-    // HE-AAC (mp4a.40.5), xHE-AAC (mp4a.40.42), and software Opus resampling/timestamp drift in WebView.
+    // Forces hardware-accelerated H.264 (avc1) <=1080p@30fps and high-clarity native stereo audio:
+    // 256k AAC-LC (141), 48 kHz high-bitrate Opus (251, zero 44.1->48 kHz resampling), or 128k AAC-LC (140),
+    // while blocking surround passthrough (ac-3/ec-3/ac-4/5.1/Atmos), low-bitrate SBR HE-AAC (mp4a.40.5),
+    // xHE-AAC (mp4a.40.42), Vorbis, FLAC/ALAC, and low-bitrate (<96kbps) audio tracks.
     const AVC_HEX_RE = /avc1\.[0-9a-f]{4}([0-9a-f]{2})/i;
     const ALWAYS_BLOCKED_AUDIO_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa)(?:[",\s;]|$)/i;
-    const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(opus|vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
+    const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
+    const OPUS_CODEC_RE = /(?:^|[",\s;=])opus(?:[",\s;]|$)/i;
     const AAC_LC_CODEC_RE = /mp4a\.40\.0?2(?![0-9])/i;
     const SURROUND_AUDIO_ITAGS = new Set([256, 258, 325, 327, 328, 338, 380, 774]);
     const COBALT_PARAM_KEYS_RE = /^(width|height|framerate|bitrate|eotf|channels|cryptoblockformat|decode-to-texture|experimental|tunnelmode|spatialrendering|min_bitrate|max_bitrate|samplerate)\s*=/i;
@@ -209,8 +211,8 @@
                 return true;
             }
         }
-        // WebM audio only carries Opus/Vorbis; force clean fMP4 stereo AAC-LC unless fallback active
-        if (m.startsWith('audio/webm') && !fallbackAllowedAudioCodecs.has('audio/webm')) {
+        // Allow native 48 kHz stereo WebM Opus (high-clarity itag 251); block other WebM codecs unless fallback active
+        if (m.startsWith('audio/webm') && !OPUS_CODEC_RE.test(m) && !fallbackAllowedAudioCodecs.has('audio/webm')) {
             return true;
         }
         return false;
@@ -954,9 +956,19 @@
     function scoreAudioCandidate(f) {
         const br = Number(f.averageBitrate || f.bitrate || 0);
         const sr = f.audioSampleRate ? parseInt(String(f.audioSampleRate), 10) : 0;
+        const m = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
         const isHighQuality = (br >= 96000 || (br === 0 && f.audioQuality !== 'AUDIO_QUALITY_LOW')) &&
             (sr === 0 || sr >= 44100);
-        return (isHighQuality ? 100000000 : 0) + (Number.isFinite(br) ? br : 0);
+        // Prefer 256k AAC-LC (141) > 48 kHz high-bitrate Opus (251) > 128k 44.1 kHz AAC-LC (140)
+        // Native 48 kHz avoids Android TV AudioFlinger sample-rate conversion artifacts.
+        const premiumBitrateBonus = br >= 224000 ? 100000 : 0;
+        const native48kBonus = sr >= 48000 ? 50000 : 0;
+        const opusClarityBonus = (OPUS_CODEC_RE.test(m) && br >= 110000) ? 45000 : 0;
+        return (isHighQuality ? 100000000 : 0) +
+            premiumBitrateBonus +
+            native48kBonus +
+            opusClarityBonus +
+            (Number.isFinite(br) ? br : 0);
     }
 
     function sanitizeAudioConfig(cfg) {
@@ -991,8 +1003,22 @@
         if (!isStereoNonDolbyFormat(f)) return false;
         const m = f.mimeType.toLowerCase();
         if (!m.startsWith('audio/mp4') || !AAC_LC_CODEC_RE.test(m)) return false;
-        if (NON_AAC_LC_AUDIO_RE.test(m)) return false;
+        if (NON_AAC_LC_AUDIO_RE.test(m) || OPUS_CODEC_RE.test(m)) return false;
         return true;
+    }
+
+    function isStereoOpusFormat(f) {
+        if (!isStereoNonDolbyFormat(f)) return false;
+        const m = f.mimeType.toLowerCase();
+        if (!OPUS_CODEC_RE.test(m)) return false;
+        if (f.audioQuality === 'AUDIO_QUALITY_LOW') return false;
+        const itag = f.itag !== undefined ? Number(f.itag) : 0;
+        const br = Number(f.averageBitrate || f.bitrate || 0);
+        return itag === 251 || br >= 96000;
+    }
+
+    function isHighClarityStereoFormat(f) {
+        return isCleanStereoAacFormat(f) || isStereoOpusFormat(f);
     }
 
     function registerFallbackAudioMime(mime) {
@@ -1092,6 +1118,8 @@
             return;
         }
         const formats = sd.adaptiveFormats;
+        let nonDrcHighClarityCount = 0;
+        let highClarityCount = 0;
         let nonDrcCleanAacCount = 0;
         let cleanAacCount = 0;
         let nonDrcStereoFallbackCount = 0;
@@ -1102,6 +1130,10 @@
             if (!f || typeof f.mimeType !== 'string') continue;
             if (!f.mimeType.toLowerCase().startsWith('audio/')) continue;
             const drc = isDrcAudioFormat(f);
+            if (isHighClarityStereoFormat(f)) {
+                highClarityCount++;
+                if (!drc) nonDrcHighClarityCount++;
+            }
             if (isCleanStereoAacFormat(f)) {
                 cleanAacCount++;
                 if (!drc) nonDrcCleanAacCount++;
@@ -1112,12 +1144,18 @@
             }
         }
 
-        if (nonDrcCleanAacCount > 0) {
+        if (nonDrcHighClarityCount > 0) {
+            fallbackAllowedAudioCodecs.clear();
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isHighClarityStereoFormat, registerFallbackAudioMime);
+        } else if (nonDrcCleanAacCount > 0) {
             fallbackAllowedAudioCodecs.clear();
             sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isCleanStereoAacFormat, null);
         } else if (nonDrcStereoFallbackCount > 0) {
             fallbackAllowedAudioCodecs.clear();
             sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isStereoNonDolbyFormat, registerFallbackAudioMime);
+        } else if (highClarityCount > 0) {
+            fallbackAllowedAudioCodecs.clear();
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isHighClarityStereoFormat, registerFallbackAudioMime);
         } else if (cleanAacCount > 0) {
             fallbackAllowedAudioCodecs.clear();
             sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isCleanStereoAacFormat, null);

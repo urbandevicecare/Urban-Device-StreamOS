@@ -16,6 +16,7 @@ import { resolvePlayableVideoUrl } from '../data/streamProxy'
 import {
   buildHlsPlayerConfig,
   decideHlsFatalRecovery,
+  pickCleanStereoAudioTrack,
   shouldIgnoreSpuriousMediaElementError,
 } from '../data/hlsConfig'
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
@@ -752,6 +753,13 @@ export default function MediaPlayerStage({
       if (!parsed) return
 
       if (parsed.errorReason) {
+        if (isCineSrcEmbed) {
+          setStreamErr(
+            canAutoSwitchRef.current
+              ? 'Server 1 had no stream — trying Server 2…'
+              : 'Not currently hosted on Free CineHD — try connected Viu/IPTV or search another title.',
+          )
+        }
         reportFailedOnce(parsed.errorReason, url)
         return
       }
@@ -888,6 +896,17 @@ export default function MediaPlayerStage({
       if (serverLockedRef.current || passthroughMode) return
       const now = Date.now()
       const tel = telemetryRef.current
+      if (isCineSrcEmbed && !tel?.ready) {
+        if (now - mountTsRef.current >= 65000) {
+          setStreamErr(
+            canAutoSwitchRef.current
+              ? 'Server 1 had no stream — trying Server 2…'
+              : 'Not currently hosted on Free CineHD — try connected Viu/IPTV or search another title.',
+          )
+          reportFailedOnce('no_playable_stream', url)
+        }
+        return
+      }
       if (tvMode && !isCineSrcEmbed && !tel?.ready) {
         if (now - mountTsRef.current >= 35000) {
           setStreamErr(
@@ -1229,9 +1248,20 @@ export default function MediaPlayerStage({
             let mediaRecoveries = 0
             hlsManagedRef.current = true
             hlsInstanceRef.current = hls
+            const applyPreferredAudioTrack = () => {
+              const tracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : []
+              const bestAudioIdx = pickCleanStereoAudioTrack(tracks)
+              if (bestAudioIdx >= 0 && bestAudioIdx !== hls.audioTrack) {
+                hls.audioTrack = bestAudioIdx
+              }
+            }
             hls.loadSource(playbackUrl)
             hls.attachMedia(video)
+            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+              applyPreferredAudioTrack()
+            })
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              applyPreferredAudioTrack()
               const rawLevels = Array.isArray(hls.levels) ? hls.levels : []
               const seenHeights = new Set<number>()
               const parsedLevels: Array<{ index: number; label: string; sortKey: number }> = []

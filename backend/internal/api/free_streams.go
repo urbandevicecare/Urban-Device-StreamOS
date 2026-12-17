@@ -902,7 +902,7 @@ func (s *Server) HandleFreeStreamDiscover(w http.ResponseWriter, r *http.Request
 		page = 1
 	}
 
-	cacheKey := fmt.Sprintf("free:discover:v1:%s:%s:%d", format, preset, page)
+	cacheKey := fmt.Sprintf("free:discover:v2:%s:%s:%d", format, preset, page)
 	if s.Cache != nil {
 		if raw, ok := s.Cache.Get(r.Context(), cacheKey); ok && raw != "" {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -967,6 +967,8 @@ func (s *Server) HandleFreeStreamDiscover(w http.ResponseWriter, r *http.Request
 		}
 		items = append(items, dto)
 	}
+	deadMap := s.loadCineHDUnavailableMap(r.Context(), format)
+	items = applyCineHDDeadTitleFilter(items, deadMap)
 
 	payload, _ := json.Marshal(map[string]any{
 		"ok":           true,

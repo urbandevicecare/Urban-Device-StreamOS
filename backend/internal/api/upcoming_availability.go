@@ -424,6 +424,7 @@ func (s *Server) RunDailyUpcomingAvailabilityCheck(ctx context.Context) Upcoming
 	if s.Cache != nil && (report.SyncedUpcoming > 0 || report.PromotedAvailable > 0 || report.RemovedExpired > 0) {
 		s.Cache.DeletePrefix(ctx, "catalog:")
 	}
+	s.PruneExpiredCineHDUnavailable(ctx)
 	return report
 }
 

@@ -502,35 +502,88 @@ func DiscoverTMDBCatalog(ctx context.Context, apiKey, format, preset string, pag
 		kind = "movie"
 	}
 
+	todayUTC := time.Now().UTC().Format("2006-01-02")
+	monetization := url.QueryEscape("flatrate|free|ads")
+
 	buildURL := func(tmdbPage int) string {
 		escKey := url.QueryEscape(key)
 		switch strings.ToLower(strings.TrimSpace(preset)) {
 		case "top_rated":
-			return fmt.Sprintf("%s/%s/top_rated?api_key=%s&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+			if isMovie {
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&sort_by=vote_average.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=300&page=%d",
+					tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+				)
+			}
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&sort_by=vote_average.desc&without_genres=16,10763,10767&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=250&page=%d",
+				tmdbAPIBase, escKey, monetization, tmdbPage,
+			)
 		case "now_playing":
 			if isMovie {
-				return fmt.Sprintf("%s/movie/now_playing?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&sort_by=popularity.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=40&page=%d",
+					tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+				)
 			}
-			return fmt.Sprintf("%s/tv/on_the_air?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&sort_by=popularity.desc&without_genres=16,10763,10767&air_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=30&page=%d",
+				tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+			)
 		case "airing_today":
 			if isMovie {
 				return fmt.Sprintf("%s/movie/upcoming?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
 			}
 			return fmt.Sprintf("%s/tv/airing_today?api_key=%s&page=%d", tmdbAPIBase, escKey, tmdbPage)
 		case "action":
-			genres := "10759,10765"
 			if isMovie {
-				genres = "28,12,878"
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&with_genres=%s&sort_by=popularity.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=40&page=%d",
+					tmdbAPIBase, escKey, url.QueryEscape("28,12,878"), todayUTC, monetization, tmdbPage,
+				)
 			}
-			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=%s&sort_by=popularity.desc&vote_count.gte=40&page=%d", tmdbAPIBase, kind, escKey, url.QueryEscape(genres), tmdbPage)
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&with_genres=%s&without_genres=16,10763,10767&sort_by=popularity.desc&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=40&page=%d",
+				tmdbAPIBase, escKey, url.QueryEscape("10759,10765"), monetization, tmdbPage,
+			)
 		case "comedy":
-			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=35&sort_by=popularity.desc&vote_count.gte=30&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+			if isMovie {
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&with_genres=35&sort_by=popularity.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=30&page=%d",
+					tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+				)
+			}
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&with_genres=35&without_genres=16,10763,10767&sort_by=popularity.desc&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=30&page=%d",
+				tmdbAPIBase, escKey, monetization, tmdbPage,
+			)
 		case "drama":
-			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_genres=18&sort_by=popularity.desc&vote_count.gte=30&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+			if isMovie {
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&with_genres=18&sort_by=popularity.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=30&page=%d",
+					tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+				)
+			}
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&with_genres=18&without_genres=16,10763,10767&sort_by=popularity.desc&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=30&page=%d",
+				tmdbAPIBase, escKey, monetization, tmdbPage,
+			)
 		case "africa":
-			return fmt.Sprintf("%s/discover/%s?api_key=%s&with_origin_country=%s&sort_by=popularity.desc&page=%d", tmdbAPIBase, kind, escKey, url.QueryEscape("KE|ZA|NG|GH"), tmdbPage)
+			if isMovie {
+				return fmt.Sprintf("%s/discover/movie?api_key=%s&with_origin_country=%s&sort_by=popularity.desc&page=%d", tmdbAPIBase, escKey, url.QueryEscape("KE|ZA|NG|GH"), tmdbPage)
+			}
+			return fmt.Sprintf("%s/discover/tv?api_key=%s&with_origin_country=%s&without_genres=16,10763,10767&sort_by=popularity.desc&page=%d", tmdbAPIBase, escKey, url.QueryEscape("KE|ZA|NG|GH"), tmdbPage)
 		default: // popular
-			return fmt.Sprintf("%s/%s/popular?api_key=%s&page=%d", tmdbAPIBase, kind, escKey, tmdbPage)
+			if isMovie {
+				return fmt.Sprintf(
+					"%s/discover/movie?api_key=%s&sort_by=popularity.desc&primary_release_date.lte=%s&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=150&page=%d",
+					tmdbAPIBase, escKey, todayUTC, monetization, tmdbPage,
+				)
+			}
+			return fmt.Sprintf(
+				"%s/discover/tv?api_key=%s&sort_by=popularity.desc&without_genres=16,10763,10767&with_watch_monetization_types=%s&watch_region=US&vote_count.gte=150&page=%d",
+				tmdbAPIBase, escKey, monetization, tmdbPage,
+			)
 		}
 	}
 
@@ -570,6 +623,9 @@ func DiscoverTMDBCatalog(ctx context.Context, apiKey, format, preset string, pag
 		}
 		for _, item := range batch {
 			if item.TMDBID <= 0 || seen[item.TMDBID] || item.PosterURL == "" {
+				continue
+			}
+			if !isMovie && hasDisallowedSeriesDiscoverGenre(item.Genres) {
 				continue
 			}
 			seen[item.TMDBID] = true
@@ -661,4 +717,77 @@ func FetchTMDBMovieHasVODRelease(ctx context.Context, apiKey string, tmdbID int,
 		return true, earliestVOD, nil
 	}
 	return false, earliestTheatrical, nil
+}
+
+func hasDisallowedSeriesDiscoverGenre(genres []string) bool {
+	for _, g := range genres {
+		switch strings.ToLower(strings.TrimSpace(g)) {
+		case "animation", "news", "talk":
+			return true
+		}
+	}
+	return false
+}
+
+// FetchTMDBHasStreamingProviders checks TMDB watch/providers for any digital streaming availability
+// (flatrate, free, ads, rent, or buy) across US, GB, or any listed region.
+func FetchTMDBHasStreamingProviders(ctx context.Context, apiKey, format string, tmdbID int) (bool, error) {
+	key := strings.TrimSpace(apiKey)
+	if key == "" || tmdbID <= 0 {
+		return false, nil
+	}
+	kind := "tv"
+	if strings.EqualFold(format, "movie") || strings.EqualFold(format, "movies") {
+		kind = "movie"
+	}
+	u := fmt.Sprintf("%s/%s/%d/watch/providers?api_key=%s", tmdbAPIBase, kind, tmdbID, url.QueryEscape(key))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := metaHTTP.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("tmdb watch/providers status %d", resp.StatusCode)
+	}
+	type providerRegion struct {
+		Flatrate []struct {
+			ProviderID int `json:"provider_id"`
+		} `json:"flatrate"`
+		Free []struct {
+			ProviderID int `json:"provider_id"`
+		} `json:"free"`
+		Ads []struct {
+			ProviderID int `json:"provider_id"`
+		} `json:"ads"`
+		Rent []struct {
+			ProviderID int `json:"provider_id"`
+		} `json:"rent"`
+		Buy []struct {
+			ProviderID int `json:"provider_id"`
+		} `json:"buy"`
+	}
+	var payload struct {
+		Results map[string]providerRegion `json:"results"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return false, err
+	}
+	regionHasProvider := func(r providerRegion) bool {
+		return len(r.Flatrate) > 0 || len(r.Free) > 0 || len(r.Ads) > 0 || len(r.Rent) > 0 || len(r.Buy) > 0
+	}
+	for _, code := range []string{"US", "GB"} {
+		if r, ok := payload.Results[code]; ok && regionHasProvider(r) {
+			return true, nil
+		}
+	}
+	for _, r := range payload.Results {
+		if regionHasProvider(r) {
+			return true, nil
+		}
+	}
+	return false, nil
 }

@@ -8,7 +8,7 @@ import {
   type TraktNextEpisodeDTO,
 } from '../data/apiClient'
 import { resolveEpisodePlayback } from '../data/episodeResolver'
-import { filterCineHdMirrors } from '../data/freeStreams'
+import { filterCineHdMirrors, isFreeCineHdItem } from '../data/freeStreams'
 import { inferMediaSourceType } from '../data/iframeBridge'
 import { isAnimeHeavenDecoyUrl } from '../data/streamProxy'
 import {
@@ -906,7 +906,13 @@ export default function DetailApp({
           markEpisodeHiddenLocally(targetMediaId, activeEpSeason, activeEpNum, activePlayEpMeta?.target)
           setPlayerError(`Missing/broken episode (S${activeEpSeason} E${activeEpNum}) automatically hidden and admin notified.`)
         } else if (res.deactivated || res.deleted) {
-          setPlayerError('Offline stream detected — automatically hidden from catalog.')
+          setPlayerError(
+            isFreeCineHdItem(item)
+              ? 'Not currently hosted on Free CineHD — automatically hidden from browse feeds.'
+              : 'Offline stream detected — automatically hidden from catalog.',
+          )
+        } else if (reason === 'no_playable_stream' && isFreeCineHdItem(item)) {
+          setPlayerError('Not currently hosted on Free CineHD — try connected Viu/IPTV or search another title.')
         }
       })
       .catch(() => {})

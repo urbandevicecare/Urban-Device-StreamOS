@@ -141,19 +141,47 @@ class MediaAssetAndScriptTest {
         assertTrue(bridge.contains("shadowRoots"))
         assertTrue(bridge.contains("stripSubframeAdsAndOverlays"))
         assertTrue(bridge.contains("ytp-ad-skip-button"))
+
+        // Clean Stereo Guard must run on top-level non-YouTube StreamOS pages as well as subframes,
+        // while excluding YouTube hosts (handled by adblock.js)
+        val stereoGuardIdx = bridge.indexOf("SURROUND_RE")
+        val mseIdx = bridge.indexOf("MediaSource.isTypeSupported")
+        val topReturnIdx = bridge.indexOf("if (window === window.top) return;")
+        assertTrue("Expected YouTube host exclusion in iframe_bridge.js", bridge.contains("youtube-nocookie.com"))
+        assertTrue("Expected Clean Stereo Guard before subframe return", stereoGuardIdx in 0 until topReturnIdx)
+        assertTrue("Expected MSE hook before subframe return", mseIdx in 0 until topReturnIdx)
+    }
+
+    @Test
+    fun mainActivityDelegatesAudioFocusToWebViewAndKeepsWifiLock() {
+        val mainActivityCandidates = listOf(
+            File("src/main/java/com/youtubetv/web/MainActivity.kt"),
+            File("app/src/main/java/com/youtubetv/web/MainActivity.kt")
+        )
+        val mainActivityFile = mainActivityCandidates.firstOrNull { it.isFile }
+            ?: error("Could not locate MainActivity.kt")
+        val src = mainActivityFile.readText()
+
+        assertFalse("MainActivity must not force CONTENT_TYPE_MOVIE DSP on WebView audio", src.contains("CONTENT_TYPE_MOVIE"))
+        assertFalse("MainActivity must not request competing AudioFocus", src.contains("requestAudioFocus"))
+        assertTrue("MainActivity must keep STREAM_MUSIC volume routing", src.contains("AudioManager.STREAM_MUSIC"))
+        assertTrue("MainActivity must keep low-latency foreground Wi-Fi lock", src.contains("WIFI_MODE_FULL_LOW_LATENCY"))
     }
 
     @Test
     fun adblockScriptContainsAudioNoiseGuardAndHighResThumbnailUpgrades() {
         val script = File(resolveAssetsDir(), "adblock.js").readText()
 
-        // Clean stereo AAC-LC audio guard (blocks surround/Dolby/SBR/xHE-AAC/Opus/DRC distortion sources
-        // while keeping stereo fallback playable in MSE/canPlayType/decodingInfo)
+        // Clean stereo audio guard (blocks surround/Dolby/SBR/xHE-AAC/DRC distortion sources,
+        // prioritizes 48 kHz high-bitrate stereo Opus & AAC-LC, and keeps stereo fallback playable)
         assertTrue(script.contains("ec-3"))
         assertTrue(script.contains("ac-3"))
         assertTrue(script.contains("mp4a.40.5"))
         assertTrue(script.contains("mp4a.40.42"))
         assertTrue(script.contains("opus"))
+        assertTrue(script.contains("isStereoOpusFormat"))
+        assertTrue(script.contains("isHighClarityStereoFormat"))
+        assertTrue(script.contains("native48kBonus"))
         assertTrue(script.contains("canPlayType"))
         assertTrue(script.contains("sanitizeStreamingAudio"))
         assertTrue(script.contains("spatialRendering"))

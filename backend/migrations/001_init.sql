@@ -347,3 +347,16 @@ ALTER TABLE media_items
 
 CREATE INDEX IF NOT EXISTS idx_media_items_availability
   ON media_items (availability_status, is_active, release_date);
+
+CREATE TABLE IF NOT EXISTS cinehd_unavailable (
+  tmdb_id INT NOT NULL,
+  format TEXT NOT NULL,
+  fail_count INT NOT NULL DEFAULT 1,
+  last_reason TEXT NOT NULL DEFAULT '',
+  last_failed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (tmdb_id, format)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cinehd_unavailable_expires
+  ON cinehd_unavailable (format, expires_at);

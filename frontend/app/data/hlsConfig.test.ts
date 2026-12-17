@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   buildHlsPlayerConfig,
   decideHlsFatalRecovery,
+  pickCleanStereoAudioTrack,
   shouldIgnoreSpuriousMediaElementError,
 } from './hlsConfig.ts'
 
@@ -16,6 +17,8 @@ test('buildHlsPlayerConfig configures 20-25s live-delay buffer, TV headroom, and
   assert.equal(desktopLive.maxBufferLength, 30)
   assert.equal(desktopLive.maxMaxBufferLength, 60)
   assert.equal(desktopLive.backBufferLength, 30)
+  assert.equal(desktopLive.maxBufferHole, 0.8)
+  assert.equal(desktopLive.nudgeOffset, 0.2)
   assert.equal(desktopLive.startFragPrefetch, true)
   assert.equal(desktopLive.fragLoadPolicy?.default.timeoutRetry?.maxNumRetry, 5)
   assert.equal(desktopLive.manifestLoadPolicy?.default.errorRetry?.maxNumRetry, 3)
@@ -25,11 +28,36 @@ test('buildHlsPlayerConfig configures 20-25s live-delay buffer, TV headroom, and
   assert.equal(tvVod.maxBufferLength, 24)
   assert.equal(tvVod.maxMaxBufferLength, 40)
   assert.equal(tvVod.backBufferLength, 10)
+  assert.equal(tvVod.maxBufferHole, 0.5)
+  assert.equal(tvVod.nudgeOffset, 0.1)
 
   const tvLive = buildHlsPlayerConfig({ isLive: true, isTV: true })
   assert.equal(tvLive.maxBufferLength, 18)
   assert.equal(tvLive.maxMaxBufferLength, 30)
   assert.equal(tvLive.backBufferLength, 10)
+  assert.equal(tvLive.maxBufferHole, 0.5)
+  assert.equal(tvLive.nudgeOffset, 0.1)
+})
+
+test('pickCleanStereoAudioTrack prefers clean 2ch AAC-LC over 5.1/AC-3/EC-3/descriptive tracks', () => {
+  assert.equal(pickCleanStereoAudioTrack([]), -1)
+  assert.equal(pickCleanStereoAudioTrack([{ name: 'English Stereo', audioCodec: 'mp4a.40.2', channels: '2' }]), -1)
+
+  const idx = pickCleanStereoAudioTrack([
+    { name: 'English 5.1 Dolby', audioCodec: 'ec-3', channels: '6', default: true },
+    { name: 'English Audio Description', audioCodec: 'mp4a.40.2', channels: '2', characteristics: 'public.accessibility.describes-video' },
+    { name: 'English HE-AAC', audioCodec: 'mp4a.40.5', channels: '2', autoselect: true },
+    { name: 'English Stereo AAC-LC', audioCodec: 'mp4a.40.2', channels: '2', bitrate: 128000 },
+  ])
+  assert.equal(idx, 3)
+
+  assert.equal(
+    pickCleanStereoAudioTrack([
+      { name: 'English 5.1', audioCodec: 'ac-3', channels: '6' },
+      { name: 'French 5.1', audioCodec: 'ec-3', channels: '5.1' },
+    ]),
+    -1,
+  )
 })
 
 test('decideHlsFatalRecovery bounds network retries, aborts on HTTP 403/404, and swaps audio codec on 2nd media recovery', () => {

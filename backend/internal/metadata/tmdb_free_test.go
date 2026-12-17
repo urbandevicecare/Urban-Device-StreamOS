@@ -70,7 +70,10 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 					]
 				}`))
 			}
-		case "/movie/top_rated":
+		case "/discover/movie":
+			if r.URL.Query().Get("primary_release_date.lte") == "" || r.URL.Query().Get("with_watch_monetization_types") == "" {
+				t.Errorf("expected primary_release_date.lte and with_watch_monetization_types on /discover/movie, got %q", r.URL.RawQuery)
+			}
 			_, _ = w.Write([]byte(`{
 				"total_pages": 2,
 				"total_results": 40,
@@ -82,6 +85,33 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 						"poster_path": "/shawshank.jpg",
 						"release_date": "1994-09-23",
 						"vote_average": 8.7,
+						"genre_ids": [18, 80]
+					}
+				]
+			}`))
+		case "/discover/tv":
+			if r.URL.Query().Get("without_genres") != "16,10763,10767" {
+				t.Errorf("expected without_genres=16,10763,10767 on /discover/tv, got %q", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{
+				"total_pages": 1,
+				"total_results": 2,
+				"results": [
+					{
+						"id": 99999,
+						"name": "Evening News Bulletin",
+						"poster_path": "/news.jpg",
+						"first_air_date": "1995-01-01",
+						"vote_average": 5.0,
+						"genre_ids": [10763]
+					},
+					{
+						"id": 1396,
+						"name": "Breaking Bad",
+						"overview": "Chemistry teacher turned manufacturer.",
+						"poster_path": "/bb.jpg",
+						"first_air_date": "2008-01-20",
+						"vote_average": 8.9,
 						"genre_ids": [18, 80]
 					}
 				]
@@ -126,6 +156,14 @@ func TestFetchTMDBDetailsAndSearchTMDBCatalog(t *testing.T) {
 	}
 	if len(disc.Items) != 1 || disc.Items[0].TMDBID != 278 || disc.Items[0].Genres[0] != "Drama" {
 		t.Fatalf("unexpected DiscoverTMDBCatalog result: %+v", disc)
+	}
+
+	tvDisc, err := DiscoverTMDBCatalog(context.Background(), "test-key", "series", "popular", 1, 10)
+	if err != nil {
+		t.Fatalf("DiscoverTMDBCatalog(series) err: %v", err)
+	}
+	if len(tvDisc.Items) != 1 || tvDisc.Items[0].TMDBID != 1396 {
+		t.Fatalf("expected news/talk/animation to be excluded leaving Breaking Bad, got %+v", tvDisc.Items)
 	}
 }
 
@@ -180,5 +218,32 @@ func TestFetchTMDBMovieHasVODRelease(t *testing.T) {
 	}
 	if !hasVOD102 || date102 != "2026-12-10" {
 		t.Fatalf("expected digital-released 102 to return hasVOD=true & date=2026-12-10, got hasVOD=%v date=%q", hasVOD102, date102)
+	}
+}
+
+func TestFetchTMDBHasStreamingProviders(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/movie/278/watch/providers":
+			_, _ = w.Write([]byte(`{"results":{"US":{"flatrate":[{"provider_id":8}]}}}`))
+		case "/tv/999/watch/providers":
+			_, _ = w.Write([]byte(`{"results":{}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origBase := tmdbAPIBase
+	tmdbAPIBase = srv.URL
+	defer func() { tmdbAPIBase = origBase }()
+
+	okMovie, err := FetchTMDBHasStreamingProviders(context.Background(), "key", "movie", 278)
+	if err != nil || !okMovie {
+		t.Fatalf("expected movie 278 to have streaming providers, got ok=%v err=%v", okMovie, err)
+	}
+	okSeries, err := FetchTMDBHasStreamingProviders(context.Background(), "key", "series", 999)
+	if err != nil || okSeries {
+		t.Fatalf("expected tv 999 to have no streaming providers, got ok=%v err=%v", okSeries, err)
 	}
 }

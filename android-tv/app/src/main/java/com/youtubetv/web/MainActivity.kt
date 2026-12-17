@@ -10,8 +10,6 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaCodecList
 import android.net.wifi.WifiManager
@@ -90,12 +88,7 @@ class MainActivity : Activity() {
     private var audioOnlyEnabled: Boolean = false
     private var isExitingApp: Boolean = false
     private var bgAudioReceiverRegistered: Boolean = false
-    private var foregroundAudioFocusRequest: AudioFocusRequest? = null
-    private var foregroundAudioManager: AudioManager? = null
     private var foregroundWifiLock: WifiManager.WifiLock? = null
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        Log.d(TAG, "Audio focus changed: $focusChange (keeping WebView media volume stable)")
-    }
     private val animeCatalogEngine = AnimeCatalogEngine()
     private val catalogExecutor: ExecutorService = Executors.newFixedThreadPool(6)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -163,7 +156,7 @@ class MainActivity : Activity() {
         // Keep TV display active during video playback and route volume keys to media audio
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        requestForegroundStreamLocks()
+        acquireForegroundWifiLock()
 
         mainContainer = findViewById(R.id.main_container)
         webView = findViewById(R.id.web_view)
@@ -1050,39 +1043,7 @@ class MainActivity : Activity() {
         webView.loadUrl(targetUrl)
     }
 
-    private fun requestForegroundStreamLocks() {
-        try {
-            val am = foregroundAudioManager
-                ?: (applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
-                    ?.also { foregroundAudioManager = it }
-            if (am != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val req = foregroundAudioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                                .build()
-                        )
-                        .setAcceptsDelayedFocusGain(false)
-                        .setWillPauseWhenDucked(false)
-                        .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
-                        .build()
-                        .also { foregroundAudioFocusRequest = it }
-                    am.requestAudioFocus(req)
-                } else {
-                    @Suppress("DEPRECATION")
-                    am.requestAudioFocus(
-                        audioFocusChangeListener,
-                        AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "AudioFocus request skipped: ${e.message}")
-        }
-
+    private fun acquireForegroundWifiLock() {
         try {
             if (foregroundWifiLock == null) {
                 val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -1103,21 +1064,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun releaseForegroundStreamLocks(releaseAudioFocus: Boolean) {
-        if (releaseAudioFocus) {
-            try {
-                val am = foregroundAudioManager
-                if (am != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        foregroundAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
-                    } else {
-                        @Suppress("DEPRECATION")
-                        am.abandonAudioFocus(audioFocusChangeListener)
-                    }
-                }
-            } catch (_: Exception) {
-            }
-        }
+    private fun releaseForegroundWifiLock() {
         try {
             if (foregroundWifiLock?.isHeld == true) {
                 foregroundWifiLock?.release()
@@ -1179,7 +1126,7 @@ class MainActivity : Activity() {
         super.onResume()
         isExitingApp = false
         setupImmersiveMode()
-        requestForegroundStreamLocks()
+        acquireForegroundWifiLock()
         webView.allowBackgroundPlayback = backgroundPlayEnabled
         webView.onResume()
         webView.resumeTimers()
@@ -1200,10 +1147,10 @@ class MainActivity : Activity() {
         if (backgroundPlayEnabled && !isFinishing && !isExitingApp && !isAnimeHubUrl(webView.url)) {
             webView.allowBackgroundPlayback = true
             webView.resumeTimers()
-            releaseForegroundStreamLocks(releaseAudioFocus = false)
+            releaseForegroundWifiLock()
             startBackgroundAudioServiceIfNeeded()
         } else {
-            releaseForegroundStreamLocks(releaseAudioFocus = true)
+            releaseForegroundWifiLock()
             webView.onPause()
         }
         super.onPause()
@@ -1216,7 +1163,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
-        releaseForegroundStreamLocks(releaseAudioFocus = true)
+        releaseForegroundWifiLock()
         appUpdateManager.shutdown()
         BackgroundAudioService.stop(this)
         catalogExecutor.shutdownNow()

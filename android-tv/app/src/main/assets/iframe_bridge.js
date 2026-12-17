@@ -4,10 +4,18 @@
   if (window.__streamos_iframe_bridge_v1) return;
   window.__streamos_iframe_bridge_v1 = true;
 
-  // Only activate inside subframes hosted outside YouTube TV Leanback
-  if (window === window.top) return;
+  // Never alter YouTube pages here (YouTube TV & embeds are managed by adblock.js)
   try {
-    if (window.top && window.top.location && String(window.top.location.hostname).includes('youtube.com')) {
+    const h = String((window.location && window.location.hostname) || '').toLowerCase();
+    if (h.includes('youtube.com') || h.includes('youtube-nocookie.com')) {
+      return;
+    }
+    if (
+      window.top &&
+      window.top !== window &&
+      window.top.location &&
+      String(window.top.location.hostname || '').toLowerCase().includes('youtube.com')
+    ) {
       return;
     }
   } catch (_) {
@@ -16,7 +24,8 @@
     }
   }
 
-  // Clean Stereo Guard for subframes (blocks 5.1/AC-3/EC-3/DTS/xHE-AAC software downmix volume pumping on Android TV)
+  // Clean Stereo Guard for both top-level StreamOS playback and non-YouTube video subframes
+  // (blocks 5.1/AC-3/EC-3/DTS/xHE-AAC software downmix volume pumping on Android TV)
   try {
     const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
     const MULTI_CH_RE = /;\s*channels\s*=\s*"?([3-9]|\d{2,})/i;
@@ -52,6 +61,9 @@
       };
     }
   } catch (_) {}
+
+  // Only activate embed UI hiding, popup blocking, autoplay & telemetry hooks inside subframes
+  if (window === window.top) return;
 
   // Block popunder / popup ad windows & target="_blank" redirects inside third-party video embeds
   const AD_POPUP_HOST_RE =

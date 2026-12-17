@@ -2409,6 +2409,7 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 			`, id)
 		} else {
 			s.reactivateDiscoveredCineHDItem(r.Context(), id)
+			s.clearCineHDUnavailable(r.Context(), id)
 			if body.Episode > 0 {
 				s.recordEpisodeOnline(r.Context(), id, body.Season, body.Episode)
 			}
@@ -2509,6 +2510,7 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	}
 
 	// kind == "media"
+	cineHDFailCount, cineHDHidden := s.recordCineHDUnavailable(r.Context(), id, reason)
 	if body.StreamURL != "" && !isTransientPlaybackReason(reason) {
 		_, _ = s.Pool.Exec(r.Context(), `
 			UPDATE media_sources
@@ -2525,6 +2527,19 @@ func (s *Server) HandleReportPlaybackHealth(w http.ResponseWriter, r *http.Reque
 	var adminDisabled bool
 	err := s.Pool.QueryRow(r.Context(), `SELECT title, detail_url, format, episodes_count, admin_disabled FROM media_items WHERE id = $1`, id).Scan(&title, &detailURL, &format, &epCount, &adminDisabled)
 	if err != nil {
+		if _, _, isCineHD := parseCineHDTMDBID(id); isCineHD && cineHDFailCount > 0 {
+			statusLabel := "demoted"
+			if cineHDHidden {
+				statusLabel = "unavailable"
+			}
+			auth.WriteJSON(w, http.StatusOK, map[string]any{
+				"ok":           true,
+				"deactivated":  cineHDHidden,
+				"deleted":      false,
+				"healthStatus": statusLabel,
+			})
+			return
+		}
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "deactivated": false, "deleted": false, "healthStatus": "not_found"})
 		return
 	}
