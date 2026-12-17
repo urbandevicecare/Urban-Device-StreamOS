@@ -1439,6 +1439,22 @@ export default function DetailApp({
                           }
                         : undefined,
                     })
+                    if (typeof window !== 'undefined' && window.AndroidHub?.updateWatchNext && info.duration > 0) {
+                      const epSub =
+                        item.format === 'movie'
+                          ? `${item.year || ''} Movie`.trim()
+                          : `S${targetSeason} E${targetEp}${activePlayEpMeta?.title ? ` • ${activePlayEpMeta.title}` : ''}`
+                      window.AndroidHub.updateWatchNext(
+                        item.id,
+                        item.title,
+                        epSub,
+                        sanitizeImageUrl(item.backdrop || item.poster),
+                        `/title/${encodeURIComponent(item.id)}?autoplay=1`,
+                        item.format === 'movie' ? 'movie' : 'series',
+                        Math.max(0, Math.round(info.currentTime * 1000)),
+                        Math.max(0, Math.round(info.duration * 1000)),
+                      )
+                    }
                     setShowProgressMap((prev) => {
                       const k = `${targetSeason}-${targetEp}`
                       const existing = prev[k]

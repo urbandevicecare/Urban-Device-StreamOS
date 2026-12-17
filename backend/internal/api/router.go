@@ -94,6 +94,7 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/sports/highlights", s.HandleSportsHighlights)
 	mux.HandleFunc("GET /api/v1/sports/highlights/stream", s.HandleSportsHighlightStream)
 	mux.HandleFunc("GET /api/v1/sports/proxy", s.HandleSportsProxy)
+	mux.HandleFunc("GET /api/v1/tv-launcher/trending", s.HandleTvLauncherTrending)
 	mux.HandleFunc("POST /api/v1/health/playback", s.HandleReportPlaybackHealth)
 
 	// Master Admin Only & Signed Email Quick-Approve

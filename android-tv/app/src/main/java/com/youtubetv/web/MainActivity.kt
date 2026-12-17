@@ -190,19 +190,52 @@ class MainActivity : Activity() {
         setupOfflineOverlay()
         configureWebView()
 
-        // Load YouTube TV Leanback by default
+        // Load deep-linked StreamOS title/sports route when launched from Android TV Home, else YouTube TV
+        val deepLinkUrl = resolveDeepLinkTargetUrl(intent)
         if (savedInstanceState == null) {
-            updateScrollLock(YOUTUBE_TV_URL)
-            webView.loadUrl(YOUTUBE_TV_URL)
+            if (deepLinkUrl != null) {
+                webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+                updateScrollLock(deepLinkUrl)
+                webView.loadUrl(deepLinkUrl)
+            } else {
+                updateScrollLock(YOUTUBE_TV_URL)
+                webView.loadUrl(YOUTUBE_TV_URL)
+            }
         } else {
             webView.restoreState(savedInstanceState)
-            if (isAnimeHubUrl(webView.url)) {
+            if (deepLinkUrl != null) {
                 webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+                updateScrollLock(deepLinkUrl)
+                webView.loadUrl(deepLinkUrl)
+            } else {
+                if (isAnimeHubUrl(webView.url)) {
+                    webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+                }
+                updateScrollLock(webView.url)
             }
-            updateScrollLock(webView.url)
         }
 
         mainHandler.postDelayed({ checkAppUpdates(manual = false) }, 4000L)
+        TvLauncherManager.schedulePeriodicSync(applicationContext)
+        mainHandler.postDelayed({ TvLauncherManager.triggerImmediateSync(applicationContext) }, 6000L)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val deepLinkUrl = resolveDeepLinkTargetUrl(intent) ?: return
+        keyHandler.cancelPending()
+        hideOfflineOverlay()
+        webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+        updateScrollLock(deepLinkUrl)
+        webView.loadUrl(deepLinkUrl)
+    }
+
+    private fun resolveDeepLinkTargetUrl(intent: Intent?): String? {
+        val path = TvLauncherManager.extractDeepLinkPath(intent?.dataString) ?: return null
+        val saved = prefs.getString(KEY_STREAMOS_URL, null)?.trim()
+        val baseUrl = if (!saved.isNullOrEmpty()) saved else TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+        return baseUrl.trimEnd('/') + path
     }
 
     private fun preventInsetOffset(root: View) {
@@ -723,6 +756,32 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun resolveSportsReplayStream(rawUrl: String): String {
             return SportsStreamResolver.resolve(rawUrl)
+        }
+
+        @JavascriptInterface
+        fun updateWatchNext(
+            id: String,
+            title: String,
+            subtitle: String,
+            imageUrl: String,
+            deepLinkPath: String,
+            kind: String,
+            positionMs: Long,
+            durationMs: Long
+        ) {
+            catalogExecutor.execute {
+                TvLauncherManager.updateWatchNext(
+                    applicationContext,
+                    id,
+                    title,
+                    subtitle,
+                    imageUrl,
+                    deepLinkPath,
+                    kind,
+                    positionMs,
+                    durationMs
+                )
+            }
         }
     }
 

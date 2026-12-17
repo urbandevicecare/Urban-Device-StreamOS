@@ -17,6 +17,16 @@ export interface AndroidHubBridge {
   configureStreamOsUrl?: () => void
   resolveSportsReplayStream?: (rawUrl: string) => string
   resolveEpisodeStream?: (callbackId: string, provider: string, episodeTarget: string, refererUrl: string) => void
+  updateWatchNext?: (
+    id: string,
+    title: string,
+    subtitle: string,
+    imageUrl: string,
+    deepLinkPath: string,
+    kind: string,
+    positionMs: number,
+    durationMs: number,
+  ) => void
 }
 
 declare global {
