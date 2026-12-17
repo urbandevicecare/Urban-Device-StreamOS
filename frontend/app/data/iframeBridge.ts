@@ -25,14 +25,15 @@ export type IframeCommandType =
 export interface ParsedIframeMessage {
   telemetry?: Partial<IframeTelemetry>
   needTap?: boolean
+  errorReason?: string
 }
 
 const SANDBOX_INCOMPATIBLE_HOST_RE =
-  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\.|megaplay\.buzz|vidlink\.pro|cinemaos\.tech/i
+  /youtube\.com|youtube-nocookie\.com|dailymotion\.com|rumble\.com|ok\.ru|vk\.com|vimeo\.com|lulustream|luluvdo|lulu\.st|lplaygo\.|yurn\.online|misterdonghua\.|streamruby\.|megaplay\.buzz|vidlink\.pro|cinemaos\.tech|vidcore\.(?:net|io)|play\.xpass\.top/i
 
 const DOOD_CLONE_HOST_RE = /my3cloud\.com|playmogo\.com|dood|ds2play|d000d|dooodster|doply/i
 
-const CINEHD_EMBED_HOST_RE = /vidcore\.net|cinemaos\.tech|vidlink\.pro|cinesrc\.st/i
+const CINEHD_EMBED_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|cinesrc\.st|play\.xpass\.top/i
 
 export function isCineHdEmbedHost(rawUrl: string): boolean {
   return CINEHD_EMBED_HOST_RE.test(rawUrl)
@@ -88,7 +89,7 @@ export function inferMediaSourceType(url: string, fallback: MediaSourceKind = 'i
  * Enhances known embed URLs so embedded videos autostart with sound when selected,
  * and hides native embed chrome on TV while enabling cross-origin postMessage APIs.
  */
-export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean): string {
+export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean, resumeSeconds = 0): string {
   if (!rawUrl) return rawUrl
   try {
     const parsed = new URL(rawUrl)
@@ -132,7 +133,19 @@ export function enhanceIframeEmbedUrl(rawUrl: string, tvMode: boolean): string {
       }
       return parsed.toString()
     }
-    if (host.includes('cinemaos.tech') || host.includes('cinesrc.st')) {
+    if (host.includes('cinesrc.')) {
+      parsed.searchParams.set('autoplay', 'true')
+      parsed.searchParams.set('controls', 'false')
+      parsed.searchParams.set('autonext', 'false')
+      parsed.searchParams.set('back', 'close')
+      parsed.searchParams.set('color', '#e50914')
+      if (Number.isFinite(resumeSeconds) && resumeSeconds > 5) {
+        parsed.searchParams.set('t', String(Math.floor(resumeSeconds)))
+        parsed.searchParams.set('continueprompt', 'false')
+      }
+      return parsed.toString()
+    }
+    if (host.includes('cinemaos.tech')) {
       parsed.searchParams.set('autoplay', 'true')
       return parsed.toString()
     }
@@ -198,6 +211,67 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
         source: 'webview-bridge',
       },
     }
+  }
+
+  // CineSrc official postMessage telemetry (https://cinesrc.st/docs)
+  if (typeof data.type === 'string' && data.type.startsWith('cinesrc:')) {
+    const evType = data.type.slice('cinesrc:'.length).toLowerCase()
+    const curTime = asNum(data.currentTime)
+    const durTime = asNum(data.duration)
+    const patch: Partial<IframeTelemetry> = {
+      ready: true,
+      ts: Date.now(),
+      source: 'embed-api',
+    }
+    if (curTime !== undefined) patch.currentTime = Math.max(0, curTime)
+    if (durTime !== undefined && durTime > 0) patch.duration = durTime
+
+    if (evType === 'ready') {
+      return { telemetry: { ...patch, paused: false, ended: false } }
+    }
+    if (evType === 'play' || evType === 'playing') {
+      return { telemetry: { ...patch, paused: false, ended: false } }
+    }
+    if (evType === 'pause') {
+      return { telemetry: { ...patch, paused: true } }
+    }
+    if (evType === 'timeupdate' || evType === 'seeking' || evType === 'seeked' || evType === 'loadedmetadata') {
+      if (evType === 'timeupdate' && patch.paused === undefined) {
+        patch.paused = false
+      }
+      return { telemetry: patch }
+    }
+    if (evType === 'volumechange') {
+      const vol = asNum(data.volume)
+      const mutedFlag = typeof data.muted === 'boolean' ? data.muted : (vol !== undefined ? vol === 0 : undefined)
+      if (vol !== undefined) patch.volume = vol
+      if (mutedFlag !== undefined) patch.muted = mutedFlag
+      return { telemetry: patch }
+    }
+    if (evType === 'ended') {
+      return { telemetry: { ...patch, paused: true, ended: true } }
+    }
+    if (evType === 'response') {
+      const respCmd = typeof data.command === 'string' ? data.command : ''
+      if (respCmd === 'getCurrentTime') {
+        const resNum = asNum(data.result)
+        if (resNum !== undefined) return { telemetry: { ...patch, currentTime: Math.max(0, resNum) } }
+      } else if (respCmd === 'getDuration') {
+        const resNum = asNum(data.result)
+        if (resNum !== undefined && resNum > 0) return { telemetry: { ...patch, duration: resNum } }
+      } else if (respCmd === 'getPaused' && typeof data.result === 'boolean') {
+        return { telemetry: { ...patch, paused: data.result } }
+      } else if (respCmd === 'getMuted' && typeof data.result === 'boolean') {
+        return { telemetry: { ...patch, muted: data.result } }
+      }
+      return null
+    }
+    if (evType === 'error') {
+      return {
+        errorReason: typeof data.error === 'string' && data.error.trim() ? data.error.trim() : 'cinesrc_error',
+      }
+    }
+    return null
   }
 
   // CineHD (VidLink Pro / CinemaOS) standard PLAYER_EVENT telemetry envelope
@@ -381,6 +455,8 @@ export function buildIframeCommandMessages(
   hideNativeUi: boolean,
   currentTime: number,
   includeEmbedApiFallbacks: boolean,
+  targetUrl = '',
+  currentState?: { paused?: boolean; muted?: boolean },
 ): unknown[] {
   const reqId = `${cmd}_${Date.now()}`
   const out: unknown[] = [
@@ -394,6 +470,40 @@ export function buildIframeCommandMessages(
       },
     },
   ]
+
+  const isCineSrc = /cinesrc\./i.test(targetUrl)
+  if (isCineSrc) {
+    if (cmd === 'play') {
+      out.push({ type: 'cinesrc:command', command: 'play', args: [] })
+    } else if (cmd === 'pause') {
+      out.push({ type: 'cinesrc:command', command: 'pause', args: [] })
+    } else if (cmd === 'toggle') {
+      out.push({
+        type: 'cinesrc:command',
+        command: currentState?.paused ? 'play' : 'pause',
+        args: [],
+      })
+    } else if (cmd === 'muteToggle') {
+      out.push({
+        type: 'cinesrc:command',
+        command: 'setMuted',
+        args: [!(currentState?.muted ?? false)],
+      })
+    } else if (cmd === 'unmute') {
+      out.push({ type: 'cinesrc:command', command: 'setMuted', args: [false] })
+      out.push({ type: 'cinesrc:command', command: 'setVolume', args: [1] })
+    } else if (cmd === 'seekTo' && typeof value === 'number') {
+      out.push({ type: 'cinesrc:command', command: 'seek', args: [Math.max(0, value)] })
+    } else if (cmd === 'seekRelative' && typeof value === 'number') {
+      out.push({ type: 'cinesrc:command', command: 'seek', args: [Math.max(0, currentTime + value)] })
+    } else if (cmd === 'ping') {
+      out.push({ type: 'cinesrc:command', command: 'getCurrentTime', args: [] })
+      out.push({ type: 'cinesrc:command', command: 'getDuration', args: [] })
+      out.push({ type: 'cinesrc:command', command: 'getPaused', args: [] })
+      out.push({ type: 'cinesrc:command', command: 'getMuted', args: [] })
+    }
+    return out
+  }
 
   if (!includeEmbedApiFallbacks || cmd === 'ping') {
     return out

@@ -21,9 +21,15 @@ test('buildHlsPlayerConfig configures 20-25s live-delay buffer, TV headroom, and
   assert.equal(desktopLive.manifestLoadPolicy?.default.errorRetry?.maxNumRetry, 3)
 
   const tvVod = buildHlsPlayerConfig({ isLive: false, isTV: true })
-  assert.equal(tvVod.maxBufferLength, 45)
-  assert.equal(tvVod.maxMaxBufferLength, 90)
-  assert.equal(tvVod.backBufferLength, 20)
+  assert.equal(tvVod.capLevelToPlayerSize, true)
+  assert.equal(tvVod.maxBufferLength, 24)
+  assert.equal(tvVod.maxMaxBufferLength, 40)
+  assert.equal(tvVod.backBufferLength, 10)
+
+  const tvLive = buildHlsPlayerConfig({ isLive: true, isTV: true })
+  assert.equal(tvLive.maxBufferLength, 18)
+  assert.equal(tvLive.maxMaxBufferLength, 30)
+  assert.equal(tvLive.backBufferLength, 10)
 })
 
 test('decideHlsFatalRecovery bounds network retries, aborts on HTTP 403/404, and swaps audio codec on 2nd media recovery', () => {

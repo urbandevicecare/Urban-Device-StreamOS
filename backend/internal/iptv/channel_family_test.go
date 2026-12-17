@@ -1,0 +1,101 @@
+package iptv
+
+import "testing"
+
+func TestQualityGroupingAndCountryVsUSStateAffiliates(t *testing.T) {
+	// 1. Quality tiers extracted cleanly
+	cases := []struct {
+		name string
+		wantQ string
+		wantH int
+	}{
+		{"SuperSport Premier League 340p", "360p", 360},
+		{"SuperSport Premier League 720p", "720p", 720},
+		{"SuperSport Premier League [FHD]", "1080p", 1080},
+		{"SuperSport Premier League 4K UHD", "4K", 2160},
+	}
+	var keys []string
+	for _, tc := range cases {
+		q, h := ExtractChannelQualityTier(tc.name, "")
+		if q != tc.wantQ || h != tc.wantH {
+			t.Fatalf("%q quality=(%q,%d), want (%q,%d)", tc.name, q, h, tc.wantQ, tc.wantH)
+		}
+		k, clean := CanonicalChannelGroupingKey(tc.name)
+		if clean != "SuperSport Premier League" {
+			t.Fatalf("%q clean=%q, want 'SuperSport Premier League'", tc.name, clean)
+		}
+		keys = append(keys, k)
+	}
+	for i := 1; i < len(keys); i++ {
+		if keys[i] != keys[0] {
+			t.Fatalf("expected all SuperSport Premier League qualities to share key %q, got %v", keys[0], keys)
+		}
+	}
+
+	// Numbered channels stay distinct
+	k1, _ := CanonicalChannelGroupingKey("TNT Sports 1 FHD")
+	k2, _ := CanonicalChannelGroupingKey("TNT Sports 2 FHD")
+	if k1 == k2 {
+		t.Fatalf("expected TNT Sports 1 and 2 to stay separate (%q)", k1)
+	}
+
+	// 2. US vs UK country editions stay separate channels
+	usKey, _ := CanonicalChannelGroupingKey("Cartoon Network US")
+	ukKey, _ := CanonicalChannelGroupingKey("UK: Cartoon Network HD")
+	if usKey == ukKey {
+		t.Fatalf("expected Cartoon Network US (%q) != UK (%q)", usKey, ukKey)
+	}
+	bbcUS, _, _ := ClassifyChannelFamily("BBC News US")
+	bbcUK, _, _ := ClassifyChannelFamily("UK: BBC News HD")
+	if bbcUS == bbcUK {
+		t.Fatalf("expected BBC News US (%q) and BBC News UK (%q) separate", bbcUS, bbcUK)
+	}
+
+	// 3. US state/city/callsign affiliates collapse into single mainstream national flagship
+	for _, aff := range []string{"CBS Florida", "CBS Alaska", "CBS Washington", "CBS (WCBS)", "CBS Miami"} {
+		ak, al, reg := DetectUSNetworkAffiliate(aff)
+		if ak != "net:cbs:us" || al != "CBS" {
+			t.Fatalf("%q -> (%q, %q), want (net:cbs:us, CBS)", aff, ak, al)
+		}
+		_ = reg
+	}
+	// Distinct CBS sub-brands do NOT collapse into CBS local affiliate
+	if ak, _, _ := DetectUSNetworkAffiliate("CBS Sports Network"); ak != "" {
+		t.Fatalf("CBS Sports Network must not collapse as CBS affiliate, got %q", ak)
+	}
+	if ak, _, _ := DetectUSNetworkAffiliate("CBS News"); ak != "" {
+		t.Fatalf("CBS News must not collapse as CBS affiliate, got %q", ak)
+	}
+
+	// 4. GroupLiveChannelDTOs merges qualities and US state affiliates into clean single entries
+	grouped := GroupLiveChannelDTOs([]LiveChannelDTO{
+		{ID: "ss340", Name: "SuperSport Premier League 340p", StreamURL: "http://cdn/ss340.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "ss1080", Name: "SuperSport Premier League 1080p", StreamURL: "http://cdn/ss1080.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "ss4k", Name: "SuperSport Premier League 4K", StreamURL: "http://cdn/ss4k.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "cbs_fl", Name: "CBS Florida", StreamURL: "http://cdn/cbsfl.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "cbs_ak", Name: "CBS Alaska", StreamURL: "http://cdn/cbsak.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "cbs_wa", Name: "CBS Washington", StreamURL: "http://cdn/cbswa.m3u8", SourceType: "hls", Category: "Entertainment"},
+	})
+	if len(grouped) != 2 {
+		t.Fatalf("expected 2 grouped channels (SuperSport PL + CBS), got %d: %+v", len(grouped), grouped)
+	}
+	var ssOut, cbsOut *LiveChannelDTO
+	for i := range grouped {
+		if grouped[i].Name == "SuperSport Premier League" {
+			ssOut = &grouped[i]
+		} else if grouped[i].Name == "CBS" {
+			cbsOut = &grouped[i]
+		}
+	}
+	if ssOut == nil || len(ssOut.Mirrors) != 3 || ssOut.Mirrors[0].Quality != "1080p" {
+		t.Fatalf("expected SuperSport Premier League with 3 quality mirrors starting 1080p, got %+v", ssOut)
+	}
+	if cbsOut == nil || len(cbsOut.Mirrors) != 3 {
+		t.Fatalf("expected single CBS entry with 3 state backup mirrors, got %+v", cbsOut)
+	}
+
+	// 5. English priority ranks English networks ahead of foreign-tagged streams
+	if ChannelEnglishPriorityScore("BBC One", "Entertainment", "UK") <= ChannelEnglishPriorityScore("TF1 FR", "Entertainment", "") {
+		t.Fatalf("expected English UK channel to score above FR foreign channel")
+	}
+}

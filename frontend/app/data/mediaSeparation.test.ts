@@ -404,23 +404,30 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(noMatch, undefined)
   })
 
-  it('groups similar station variants (BBC News US/UK/1/2) into one highlight slot using flagship popularity', () => {
-    for (const name of ['BBC News US', 'UK: BBC News HD', 'BBC News 1', 'BBC News 2', 'BBC World News']) {
-      assert.equal(classifyLiveChannelFamily(name), 'news:bbcnews')
+  it('keeps US and UK editions separate while collapsing US state affiliates and within-region clones', () => {
+    assert.equal(classifyLiveChannelFamily('BBC News US'), 'news:bbcnews:us')
+    assert.equal(classifyLiveChannelFamily('UK: BBC News HD'), 'news:bbcnews:uk')
+    assert.notEqual(classifyLiveChannelFamily('Cartoon Network US'), classifyLiveChannelFamily('Cartoon Network UK'))
+
+    for (const aff of ['CBS Florida', 'CBS Alaska', 'CBS Washington', 'CBS Miami']) {
+      assert.equal(classifyLiveChannelFamily(aff), 'net:cbs:us')
+    }
+    assert.notEqual(classifyLiveChannelFamily('CBS Sports Network'), 'net:cbs:us')
+
+    for (const name of ['UK: BBC News 1', 'UK: BBC News 2', 'UK: BBC News HD']) {
+      assert.equal(classifyLiveChannelFamily(name), 'news:bbcnews:uk')
     }
     assert.notEqual(classifyLiveChannelFamily('BBC One London'), classifyLiveChannelFamily('BBC Two HD'))
 
     const channels = [
-      { id: 'bbc_2', name: 'BBC News 2', popularityScore: 60, popular: false, hasLiveEpg: true },
-      { id: 'bbc_us', name: 'BBC News US', popularityScore: 72, popular: true, hasLiveEpg: true },
+      { id: 'bbc_2', name: 'UK: BBC News 2', popularityScore: 60, popular: false, hasLiveEpg: true },
       { id: 'bbc_uk', name: 'UK: BBC News HD', popularityScore: 95, popular: true, tracked: true, hasLiveEpg: true },
       { id: 'cnn_intl', name: 'CNN International', popularityScore: 88, popular: true, hasLiveEpg: true },
     ]
     const chMap = new Map(channels.map((c) => [c.id, c]))
 
     const highlights = [
-      { channelId: 'bbc_2', channelName: 'BBC News 2', title: 'World News', isLiveNow: true, popularity: 80 },
-      { channelId: 'bbc_us', channelName: 'BBC News US', title: 'World News', isLiveNow: true, popularity: 80 },
+      { channelId: 'bbc_2', channelName: 'UK: BBC News 2', title: 'World News', isLiveNow: true, popularity: 80 },
       { channelId: 'bbc_uk', channelName: 'UK: BBC News HD', title: 'World News', isLiveNow: true, popularity: 80 },
       { channelId: 'cnn_intl', channelName: 'CNN International', title: 'Global Desk', isLiveNow: true, popularity: 79 },
     ]
@@ -470,5 +477,15 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     const recent = selectRecentChannels(pool, ['kid1'], ['news2'])
     assert.equal(recent[0].id, 'kid1')
     assert.equal(recent[1].id, 'news2')
+  })
+
+  it('findBestPlayableSearchMatch requires exact title match and rejects sequels', () => {
+    const cands = [
+      { id: 'viu_1', name: 'Avatar: The Way of Water (2022)', format: 'movie' },
+      { id: 'viu_2', name: 'Avatar (2009)', format: 'series' },
+    ]
+    assert.equal(findBestPlayableSearchMatch('Avatar', 'movie', cands), undefined)
+    cands.push({ id: 'viu_3', name: 'Avatar (2009)', format: 'movie' })
+    assert.equal(findBestPlayableSearchMatch('Avatar', 'movie', cands)?.id, 'viu_3')
   })
 })

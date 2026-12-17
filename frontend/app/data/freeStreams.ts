@@ -1,18 +1,19 @@
 import type { ApiMediaItem } from './apiClient'
 
 export interface CineHdServerSpec {
-  id: 'vidcore' | 'cinemaos' | 'vidlink' | 'cinesrc'
+  id: 'cinesrc' | 'vidcore' | 'cinemaos' | 'vidlink' | 'vidify'
   label: string
 }
 
 export const CINEHD_SERVERS: readonly CineHdServerSpec[] = [
-  { id: 'vidcore', label: 'Server 1 · Vidcore' },
-  { id: 'cinesrc', label: 'Server 2 · CineSrc' },
+  { id: 'cinesrc', label: 'Server 1 · CineSrc' },
+  { id: 'vidcore', label: 'Server 2 · Vidcore' },
   { id: 'cinemaos', label: 'Server 3 · CinemaOS' },
   { id: 'vidlink', label: 'Server 4 · VidLink Pro' },
+  { id: 'vidify', label: 'Server 5 · Vidify' },
 ]
 
-const DESKTOP_UNSAFE_CINEHD_HOST_RE = /cinemaos\.tech|vidlink\.pro/i
+const DESKTOP_UNSAFE_CINEHD_HOST_RE = /vidcore\.(?:net|io)|cinemaos\.tech|vidlink\.pro|play\.xpass\.top/i
 
 /**
  * Returns true when running inside the Android TV APK WebView, which blocks popups natively
@@ -91,14 +92,16 @@ export function buildCineHdEmbedUrl(
   const s = Number.isFinite(season) && season > 0 ? Math.floor(season) : 1
   const e = Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
   switch (serverId) {
+    case 'cinesrc':
+      return isMovie ? `https://cinesrc.st/embed/movie/${id}` : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}`
     case 'vidcore':
-      return isMovie ? `https://vidcore.net/movie/${id}` : `https://vidcore.net/tv/${id}/${s}/${e}`
+      return isMovie ? `https://vidcore.io/movie/${id}` : `https://vidcore.io/tv/${id}/${s}/${e}`
     case 'cinemaos':
       return isMovie ? `https://cinemaos.tech/player/${id}` : `https://cinemaos.tech/player/${id}/${s}/${e}`
     case 'vidlink':
       return isMovie ? `https://vidlink.pro/movie/${id}` : `https://vidlink.pro/tv/${id}/${s}/${e}`
-    case 'cinesrc':
-      return isMovie ? `https://cinesrc.st/embed/movie/${id}` : `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}`
+    case 'vidify':
+      return isMovie ? `https://play.xpass.top/e/movie/${id}` : `https://play.xpass.top/e/tv/${id}/${s}/${e}`
   }
 }
 
@@ -123,7 +126,7 @@ export function buildCineHdSources(
   const e = isMovie ? 1 : Number.isFinite(episode) && episode > 0 ? Math.floor(episode) : 1
   const servers = allowUnsandboxed
     ? CINEHD_SERVERS
-    : CINEHD_SERVERS.filter((srv) => srv.id !== 'cinemaos' && srv.id !== 'vidlink')
+    : CINEHD_SERVERS.filter((srv) => srv.id === 'cinesrc')
   return servers.map((srv) => ({
     id: `cinehd:${srv.id}:${Math.floor(tmdbId)}:${s}:${e}`,
     label: srv.label,

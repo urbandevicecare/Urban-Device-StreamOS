@@ -355,6 +355,33 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
     ),
     '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false,"enableDrc":false,"stableVolumeEnabled":false}}}',
   )
+
+  // 6. When AAC-LC 140 ONLY exists as DRC alongside clean non-DRC stereo Opus 251,
+  // select clean non-DRC Opus 251 instead of forcing DRC pumping
+  const allAacIsDrcResponse = {
+    streamingData: {
+      adaptiveFormats: [
+        {
+          itag: 140,
+          mimeType: 'audio/mp4; codecs="mp4a.40.2"',
+          bitrate: 128000,
+          url: 'https://rr1.googlevideo.com/videoplayback?itag=140&xtags=CgwKBWFjb250EgNkcmM',
+          audioTrack: { id: 'en.3.drc', displayName: 'English', audioIsDefault: true },
+        },
+        {
+          itag: 251,
+          mimeType: 'audio/webm; codecs="opus"',
+          bitrate: 140000,
+          url: 'https://rr1.googlevideo.com/videoplayback?itag=251',
+          audioTrack: { id: 'en.3', displayName: 'English', audioIsDefault: false },
+        },
+      ],
+    },
+  }
+  hooks.sanitizeStreamingAudio(allAacIsDrcResponse)
+  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats.length, 1)
+  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].itag, 251)
+  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].audioTrack.audioIsDefault, true)
 })
 
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {

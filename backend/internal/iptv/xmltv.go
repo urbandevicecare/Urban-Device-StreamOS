@@ -260,6 +260,49 @@ func BuildEPGSlotFromProgram(
 	}
 }
 
+func isIncompatibleEPGBrandPair(normA, normB string) bool {
+	if normA == normB {
+		return false
+	}
+	// Never mix short acronyms ("cn" Cartoon Network vs "cnn") or "+" sports services vs linear doc channels
+	if (normA == "cn" && normB == "cnn") || (normA == "cnn" && normB == "cn") {
+		return true
+	}
+	for _, base := range []string{"fox", "cbs", "nbc", "abc", "espn", "discovery", "paramount", "rtl"} {
+		if normA == base && strings.HasPrefix(normB, base) && normB != base {
+			return true
+		}
+		if normB == base && strings.HasPrefix(normA, base) && normA != base {
+			return true
+		}
+	}
+	return false
+}
+
+func extractXMLTVCountrySuffix(xmlID string) string {
+	low := strings.ToLower(strings.TrimSpace(strings.Split(xmlID, "@")[0]))
+	if dot := strings.LastIndex(low, "."); dot > 0 && dot+1 < len(low) {
+		sfx := low[dot+1:]
+		if len(sfx) >= 2 && len(sfx) <= 3 {
+			switch strings.TrimRight(sfx, "0123456789") {
+			case "us":
+				return "US"
+			case "uk", "gb":
+				return "UK"
+			case "ca":
+				return "CA"
+			case "au":
+				return "AU"
+			case "ke":
+				return "KE"
+			case "za":
+				return "ZA"
+			}
+		}
+	}
+	return ExtractChannelCountryEdition(low)
+}
+
 // LookupPopularOnlineEPG returns upcoming 6-hour EPG slots for popular networks synced from XMLTV feeds.
 func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo string, now time.Time) []EPGSlotDTO {
 	popularEPGMu.RLock()
@@ -277,12 +320,26 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 
 	norm := normalizeChannelKey(chName)
 	wantDigits := trailingChannelDigits(norm)
+	country := ExtractChannelCountryEdition(chName)
 	popularEPGMu.RLock()
-	progs := popularEPGByNormKey[norm]
-	if len(progs) == 0 && norm != "" {
+	var progs []cachedEPGProgram
+	if country != "" && norm != "" {
+		progs = popularEPGByNormKey[norm+":"+strings.ToLower(country)]
+	}
+	if len(progs) == 0 {
+		progs = popularEPGByNormKey[norm]
+	}
+	if len(progs) == 0 && len(norm) >= 4 {
 		bestLen := 0
 		for k, list := range popularEPGByNormKey {
-			if k == "" || len(k) < 3 {
+			if strings.Contains(k, ":") {
+				parts := strings.SplitN(k, ":", 2)
+				if country != "" && parts[1] != strings.ToLower(country) {
+					continue
+				}
+				k = parts[0]
+			}
+			if k == "" || len(k) < 4 || isIncompatibleEPGBrandPair(norm, k) {
 				continue
 			}
 			// Guard against collapsing numbered variants (ESPN != ESPN2, BBC1 != BBC2, ITV != ITV1+1)
@@ -298,7 +355,7 @@ func LookupPopularOnlineEPG(ctx context.Context, chID, chName, chCat, chLogo str
 			if strings.HasPrefix(norm, k) && len(k) > bestLen {
 				progs = list
 				bestLen = len(k)
-			} else if strings.HasPrefix(k, norm) && len(norm) >= 4 && len(k) <= len(norm)+6 && bestLen == 0 {
+			} else if strings.HasPrefix(k, norm) && len(k) <= len(norm)+5 && bestLen == 0 {
 				progs = list
 			}
 		}
@@ -346,6 +403,7 @@ func StorePopularOnlineEPGForTest(channelName string, items []struct {
 	StartTime, EndTime                    time.Time
 }) {
 	norm := normalizeChannelKey(channelName)
+	country := ExtractChannelCountryEdition(channelName)
 	popularEPGMu.Lock()
 	defer popularEPGMu.Unlock()
 	list := make([]cachedEPGProgram, 0, len(items))
@@ -359,7 +417,11 @@ func StorePopularOnlineEPGForTest(channelName string, items []struct {
 			EndTime:     it.EndTime,
 		})
 	}
-	popularEPGByNormKey[norm] = list
+	if country != "" {
+		popularEPGByNormKey[norm+":"+strings.ToLower(country)] = list
+	} else {
+		popularEPGByNormKey[norm] = list
+	}
 	popularEPGUpdatedAt = time.Now().UTC()
 }
 
@@ -590,6 +652,7 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 
 	matchChannel := func(xmlID string, displayNames []string) []string {
 		base := strings.ToLower(strings.TrimSpace(strings.Split(xmlID, "@")[0]))
+		xmlCountry := extractXMLTVCountrySuffix(xmlID)
 		var hits []string
 		if h := byExactBaseID[base]; len(h) > 0 {
 			hits = append(hits, h...)
@@ -610,22 +673,32 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 				hits = append(hits, id)
 			}
 		}
+		addPopKey := func(pk string) {
+			if pk == "" {
+				return
+			}
+			if xmlCountry != "" {
+				addHit("pop:" + pk + ":" + strings.ToLower(xmlCountry))
+			} else {
+				addHit("pop:" + pk)
+			}
+		}
 		if pk := resolvePopularEPGKeyCandidate(base); pk != "" {
-			addHit("pop:" + pk)
+			addPopKey(pk)
 		}
 		for _, dn := range displayNames {
 			if pk := resolvePopularEPGKeyCandidate(dn); pk != "" {
-				addHit("pop:" + pk)
+				addPopKey(pk)
 			}
 			if sp, ok := MatchTrackedChannel(dn, base); ok && sp.CanonicalKey != "" {
-				addHit("pop:" + sp.CanonicalKey)
+				addPopKey(sp.CanonicalKey)
 				if sp.HintBase != "" && sp.HintBase != sp.CanonicalKey {
-					addHit("pop:" + sp.HintBase)
+					addPopKey(sp.HintBase)
 				}
 			}
 		}
 		if sp, ok := MatchTrackedChannel(base, base); ok && sp.CanonicalKey != "" {
-			addHit("pop:" + sp.CanonicalKey)
+			addPopKey(sp.CanonicalKey)
 		}
 		return hits
 	}
@@ -820,7 +893,11 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 	for chID, cleanList := range resolvedByChannel {
 		if strings.HasPrefix(chID, "pop:") {
 			popKey := strings.TrimPrefix(chID, "pop:")
-			if sp, ok := MatchTrackedChannel(popKey, popKey); ok && sp.Name != "" {
+			basePopKey := popKey
+			if idx := strings.IndexByte(basePopKey, ':'); idx > 0 {
+				basePopKey = basePopKey[:idx]
+			}
+			if sp, ok := MatchTrackedChannel(basePopKey, basePopKey); ok && sp.Name != "" {
 				sample := make([]EPGSlotDTO, 0, min(len(cleanList), 16))
 				for idx, rec := range cleanList {
 					if idx >= 16 {
@@ -834,14 +911,18 @@ func SyncXMLTVEPG(ctx context.Context, pool *pgxpool.Pool) (*EPGSyncReport, erro
 				}
 			}
 			for _, rec := range cleanList {
-				popularNext[popKey] = append(popularNext[popKey], cachedEPGProgram{
+				entry := cachedEPGProgram{
 					Title:       rec.Title,
 					Description: rec.Description,
 					Category:    rec.Category,
 					IconURL:     rec.IconURL,
 					StartTime:   rec.StartTime,
 					EndTime:     rec.EndTime,
-				})
+				}
+				popularNext[popKey] = append(popularNext[popKey], entry)
+			}
+			if basePopKey != popKey && len(popularNext[basePopKey]) == 0 {
+				popularNext[basePopKey] = popularNext[popKey]
 			}
 			continue
 		}

@@ -572,7 +572,11 @@ export function installTvSpatialNav(): void {
   document.addEventListener('focusout', () => {
     window.requestAnimationFrame(() => {
       const active = document.activeElement
-      if (!active || active === document.body || active === document.documentElement) {
+      const isTrappedIframe =
+        active?.tagName === 'IFRAME' &&
+        (active.hasAttribute('inert') || active.classList.contains('player-iframe-tv-locked'))
+      if (!active || active === document.body || active === document.documentElement || isTrappedIframe) {
+        if (isTrappedIframe) window.focus()
         recoverLostFocus()
       }
     })
@@ -584,10 +588,12 @@ export function installTvSpatialNav(): void {
     if (tag === 'SELECT' || tag === 'TEXTAREA') return true
     if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return true
     if (active.closest('.player-tv-scrubber, .player-tv-shield')) return true
+    if (active.closest('.cinema-topbar') && dir === 'down') return true
+    if (active.closest('.player-tv-controls-row, .yt-controls-right') && dir === 'up') return true
     if (
       document.querySelector('.watch-tv-fullscreen, .player-stage') &&
       !active.closest(
-        '.cinema-topbar, .player-tv-controls-row, .skip-oped-bar, .yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row',
+        '.cinema-topbar, .player-tv-controls-row, .yt-controls-right, .skip-oped-bar, .yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover, .cinema-episodes-panel, .cinema-sidebar, .detail-hero-actions-row',
       )
     ) {
       return true

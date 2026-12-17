@@ -810,6 +810,9 @@ func MatchChartsAndSportsToChannels(
 
 	// 1. Scan all available channels' EPG slots directly against BARB, Nielsen, TVMaze, and Major Sports keywords
 	for _, ch := range rankedCandidates {
+		if ok, _ := AssessEPGSlotsAccuracy(ch.Name, ch.Category, ch.TrackGroup, ch.Slots); !ok {
+			continue
+		}
 		for _, sl := range ch.Slots {
 			tNorm := normalizeChartTitle(sl.Title)
 			matchedChart := false
@@ -911,7 +914,14 @@ func MatchChartsAndSportsToChannels(
 			}
 		}
 		if !found && len(ev.PreferredKeys) > 0 {
-			matchedCh, found = findChannelByKeys(ev.PreferredKeys...)
+			candCh, ok := findChannelByKeys(ev.PreferredKeys...)
+			if ok {
+				candGenre := ChannelExpectedGenre(candCh.Name, candCh.Category, candCh.TrackGroup)
+				if candGenre == "sports" || candGenre == "general" {
+					matchedCh = candCh
+					found = true
+				}
+			}
 		}
 		if !found {
 			continue

@@ -11,10 +11,11 @@ interface FilterSelectProps {
   value: string
   options: ReadonlyArray<FilterOption>
   onChange: (nextValue: string) => void
+  showOnTv?: boolean
 }
 
-export default function FilterSelect({ label, value, options, onChange }: FilterSelectProps) {
-  const [isTv, setIsTv] = useState<boolean>(false)
+export default function FilterSelect({ label, value, options, onChange, showOnTv = false }: FilterSelectProps) {
+  const [isTv, setIsTv] = useState<boolean>(() => isTvEnvironment())
 
   useEffect(() => {
     if (isTvEnvironment()) {
@@ -22,7 +23,28 @@ export default function FilterSelect({ label, value, options, onChange }: Filter
     }
   }, [])
 
-  if (isTv) return null
+  if (isTv) {
+    if (!showOnTv) return null
+    return (
+      <div class="tv-scroll-pill-strip" role="radiogroup" aria-label={label}>
+        {options.map((opt) => {
+          const active = value === opt.value
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              class={`filter-btn${active ? ' active' : ''}`}
+              onClick={() => onChange(opt.value)}
+            >
+              {opt.label}
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
 
   return (
     <select

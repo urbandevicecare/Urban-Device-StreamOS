@@ -93,7 +93,15 @@
             String(window.location.pathname || '').startsWith('/tv');
     }
 
-    // Prevent YouTube TV's per-segment loudness normalizer from ducking HTML5 <video>.volume below 1.0
+    function isYouTubeAudioGuardPage() {
+        if (typeof window === 'undefined' || !window.location) return false;
+        const h = String(window.location.hostname || '');
+        const p = String(window.location.pathname || '');
+        if (!h.includes('youtube.com') && !h.includes('youtube-nocookie.com')) return false;
+        return p.startsWith('/tv') || p.startsWith('/embed/') || h.includes('youtube.com');
+    }
+
+    // Prevent YouTube TV & embeds from per-segment loudness ducking HTML5 <video>.volume below 1.0
     if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
         try {
             const volDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
@@ -104,7 +112,7 @@
                     },
                     set: function (val) {
                         const num = Number(val);
-                        if (isYouTubeTvPage() && Number.isFinite(num) && num > 0 && num < 1) {
+                        if (isYouTubeAudioGuardPage() && Number.isFinite(num) && num > 0 && num < 1) {
                             if (volDesc.get.call(this) === 1) {
                                 return 1;
                             }
@@ -120,10 +128,10 @@
         }
     }
 
-    // Align Web Audio with Cobalt 22 on YouTube TV: prevent <video> capture into Web Audio
-    // GainNode / DynamicsCompressorNode software DSP so audio stays at hardware unity gain,
+    // Align Web Audio with Cobalt 22 on YouTube TV & YouTube Live embeds: prevent <video> capture
+    // into Web Audio GainNode / DynamicsCompressorNode software DSP so audio stays at hardware unity gain,
     // while keeping createBufferSource UI navigation sounds intact.
-    if (isYouTubeTvPage()) {
+    if (isYouTubeAudioGuardPage()) {
         try {
             const audioProtos = [
                 typeof BaseAudioContext !== 'undefined' ? BaseAudioContext.prototype : null,
@@ -873,7 +881,7 @@
                 let b64 = s.replace(/-/g, '+').replace(/_/g, '/');
                 while (b64.length % 4 !== 0) b64 += '=';
                 const bin = atob(b64);
-                if (/acont[\x00-\x20]{1,8}drc/i.test(bin) || /[\x02-\x06]drc(?:\x12|\x00|$)/i.test(bin)) {
+                if (/acont[\s\S]{1,14}drc/i.test(bin) || /[\x02-\x06]drc(?:\x12|\x00|$)/i.test(bin)) {
                     return true;
                 }
             } catch (e) {
@@ -1084,18 +1092,33 @@
             return;
         }
         const formats = sd.adaptiveFormats;
+        let nonDrcCleanAacCount = 0;
         let cleanAacCount = 0;
+        let nonDrcStereoFallbackCount = 0;
         let stereoFallbackCount = 0;
 
         for (let i = 0; i < formats.length; i++) {
             const f = formats[i];
             if (!f || typeof f.mimeType !== 'string') continue;
             if (!f.mimeType.toLowerCase().startsWith('audio/')) continue;
-            if (isCleanStereoAacFormat(f)) cleanAacCount++;
-            if (isStereoNonDolbyFormat(f)) stereoFallbackCount++;
+            const drc = isDrcAudioFormat(f);
+            if (isCleanStereoAacFormat(f)) {
+                cleanAacCount++;
+                if (!drc) nonDrcCleanAacCount++;
+            }
+            if (isStereoNonDolbyFormat(f)) {
+                stereoFallbackCount++;
+                if (!drc) nonDrcStereoFallbackCount++;
+            }
         }
 
-        if (cleanAacCount > 0) {
+        if (nonDrcCleanAacCount > 0) {
+            fallbackAllowedAudioCodecs.clear();
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isCleanStereoAacFormat, null);
+        } else if (nonDrcStereoFallbackCount > 0) {
+            fallbackAllowedAudioCodecs.clear();
+            sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isStereoNonDolbyFormat, registerFallbackAudioMime);
+        } else if (cleanAacCount > 0) {
             fallbackAllowedAudioCodecs.clear();
             sd.adaptiveFormats = selectStabilizedAudioFormats(formats, isCleanStereoAacFormat, null);
         } else if (stereoFallbackCount > 0) {

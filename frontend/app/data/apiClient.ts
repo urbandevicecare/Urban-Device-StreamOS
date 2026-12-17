@@ -37,6 +37,9 @@ export interface PrivateIPTVMirrorDTO {
   label: string
   streamUrl: string
   sourceType: 'hls' | 'direct_url' | 'video' | 'iframe'
+  quality?: string
+  height?: number
+  provider?: string
 }
 
 export interface PrivateIPTVItemDTO {
@@ -265,7 +268,7 @@ export interface LiveChannelDTO extends ChannelItem {
   nowDescription?: string
   nowIcon?: string
   nextStart?: string
-  mirrors?: Array<{ label: string; streamUrl: string; sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe' }>
+  mirrors?: Array<{ label: string; streamUrl: string; sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe'; quality?: string; height?: number; provider?: string }>
 }
 
 export interface LivePopularUpcomingItemDTO {

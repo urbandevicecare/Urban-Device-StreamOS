@@ -244,38 +244,91 @@ func IsStrongSportsBroadcast(title, cat string) bool {
 	return false
 }
 
+// IsStrongKidsBroadcast reports whether a schedule slot clearly belongs to children's cartoons.
+func IsStrongKidsBroadcast(title, cat string) bool {
+	lowTitle := strings.ToLower(strings.TrimSpace(title))
+	lowCat := strings.ToLower(strings.TrimSpace(cat))
+	if strings.Contains(lowCat, "cartoon") || strings.Contains(lowCat, "children") || strings.Contains(lowCat, "kids") {
+		return true
+	}
+	for _, tok := range []string{
+		"paw patrol", "peppa pig", "spongebob", "bluey", "gumball", "teen titans",
+		"cocomelon", "dora the explorer", "scooby-doo", "tom and jerry", "looney tunes",
+		"ben 10", "powerpuff", "pj masks", "mickey mouse",
+	} {
+		if strings.Contains(lowTitle, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsStrongNewsBroadcast reports whether a schedule slot is clearly a dedicated rolling news bulletin.
+func IsStrongNewsBroadcast(title, cat string) bool {
+	lowTitle := strings.ToLower(strings.TrimSpace(title))
+	lowCat := strings.ToLower(strings.TrimSpace(cat))
+	if lowCat == "news" || strings.Contains(lowCat, "current affairs") {
+		return true
+	}
+	for _, tok := range []string{
+		"cnn newsroom", "bbc news at", "world news tonight", "breaking news",
+		"squawk box", "bloomberg surveillance", "fox & friends", "anderson cooper 360",
+		"sky news tonight", "al jazeera newshour",
+	} {
+		if strings.Contains(lowTitle, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // AssessEPGSlotsAccuracy checks whether a candidate EPG timeline contradicts the channel's expected genre.
 func AssessEPGSlotsAccuracy(chName, uiCat, trackGroup string, slots []EPGSlotDTO) (bool, string) {
 	if len(slots) == 0 {
 		return true, ""
 	}
 	genre := ChannelExpectedGenre(chName, uiCat, trackGroup)
-	if genre == "general" || genre == "sports" {
+	if genre == "general" {
 		return true, ""
 	}
 
 	sportsCount := 0
+	kidsCount := 0
+	newsCount := 0
 	for _, sl := range slots {
 		if IsStrongSportsBroadcast(sl.Title, sl.Category) {
 			sportsCount++
 		}
-	}
-	if sportsCount == 0 {
-		return true, ""
+		if IsStrongKidsBroadcast(sl.Title, sl.Category) {
+			kidsCount++
+		}
+		if IsStrongNewsBroadcast(sl.Title, sl.Category) {
+			newsCount++
+		}
 	}
 
-	// News networks sometimes air a short "World Sport" bulletin, so only reject when sports fixtures dominate
-	// or unambiguous match broadcasts appear.
-	if genre == "news" {
-		if sportsCount*100 >= len(slots)*50 || sportsCount >= 3 {
+	if genre != "sports" && sportsCount > 0 {
+		// News networks sometimes air a short "World Sport" bulletin, so only reject when sports fixtures dominate
+		// or unambiguous match broadcasts appear.
+		if genre == "news" {
+			if sportsCount*100 >= len(slots)*50 || sportsCount >= 3 {
+				return false, fmt.Sprintf("genre_mismatch:sports_schedule_on_%s_channel", genre)
+			}
+		} else if sportsCount >= 2 || (len(slots) <= 2 && sportsCount >= 1) || sportsCount*100 >= len(slots)*40 {
 			return false, fmt.Sprintf("genre_mismatch:sports_schedule_on_%s_channel", genre)
 		}
-		return true, ""
 	}
 
-	if sportsCount >= 2 || (len(slots) <= 2 && sportsCount >= 1) || sportsCount*100 >= len(slots)*40 {
-		return false, fmt.Sprintf("genre_mismatch:sports_schedule_on_%s_channel", genre)
+	if (genre == "news" || genre == "sports" || genre == "documentary") &&
+		kidsCount > 0 && (kidsCount >= 2 || (len(slots) <= 2 && kidsCount >= 1) || kidsCount*100 >= len(slots)*40) {
+		return false, fmt.Sprintf("genre_mismatch:kids_schedule_on_%s_channel", genre)
 	}
+
+	if (genre == "kids" || genre == "movies" || genre == "music") &&
+		newsCount > 0 && (newsCount >= 2 || (len(slots) <= 2 && newsCount >= 1) || newsCount*100 >= len(slots)*40) {
+		return false, fmt.Sprintf("genre_mismatch:news_schedule_on_%s_channel", genre)
+	}
+
 	return true, ""
 }
 

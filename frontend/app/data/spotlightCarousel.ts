@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'hono/jsx'
 import { normalizeCatalogTitle } from './mediaSeparation.ts'
+import { isTvEnvironment } from './tvEnv.ts'
 
 export interface SpotlightCandidateLike {
   id: string
@@ -158,7 +159,7 @@ export function useRotatingSpotlight<T>(
   }, [])
 
   useEffect(() => {
-    if (total <= 1 || paused || docHidden || intervalMs <= 0 || typeof window === 'undefined') return
+    if (total <= 1 || paused || docHidden || intervalMs <= 0 || typeof window === 'undefined' || isTvEnvironment()) return
     let cancelled = false
     let timerId = 0
 

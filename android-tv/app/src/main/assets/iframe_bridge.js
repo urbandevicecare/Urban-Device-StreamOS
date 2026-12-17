@@ -16,6 +16,43 @@
     }
   }
 
+  // Clean Stereo Guard for subframes (blocks 5.1/AC-3/EC-3/DTS/xHE-AAC software downmix volume pumping on Android TV)
+  try {
+    const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
+    const MULTI_CH_RE = /;\s*channels\s*=\s*"?([3-9]|\d{2,})/i;
+    const isSurroundOrUnsupported = function (mime) {
+      if (typeof mime !== 'string') return false;
+      return SURROUND_RE.test(mime) || MULTI_CH_RE.test(mime);
+    };
+    if (typeof window.MediaSource === 'function' && typeof window.MediaSource.isTypeSupported === 'function') {
+      const origMse = window.MediaSource.isTypeSupported.bind(window.MediaSource);
+      window.MediaSource.isTypeSupported = function (mime) {
+        if (isSurroundOrUnsupported(mime)) return false;
+        return origMse(mime);
+      };
+    }
+    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.canPlayType === 'function') {
+      const origCpt = HTMLMediaElement.prototype.canPlayType;
+      HTMLMediaElement.prototype.canPlayType = function (mime) {
+        if (isSurroundOrUnsupported(mime)) return '';
+        return origCpt.call(this, mime);
+      };
+    }
+    if (navigator && navigator.mediaCapabilities && typeof navigator.mediaCapabilities.decodingInfo === 'function') {
+      const origDec = navigator.mediaCapabilities.decodingInfo.bind(navigator.mediaCapabilities);
+      navigator.mediaCapabilities.decodingInfo = async function (cfg) {
+        const audio = cfg && cfg.audio;
+        if (audio) {
+          const ch = parseInt(String(audio.channels || '2'), 10);
+          if (audio.spatialRendering === true || (Number.isFinite(ch) && ch > 2) || isSurroundOrUnsupported(audio.contentType)) {
+            return { supported: false, smooth: false, powerEfficient: false };
+          }
+        }
+        return origDec(cfg);
+      };
+    }
+  } catch (_) {}
+
   // Block popunder / popup ad windows & target="_blank" redirects inside third-party video embeds
   const AD_POPUP_HOST_RE =
     /(?:popads|popcash|propellerads|adsterra|highperformanceformat|topcreativeformat|effectivegatecpm|exoclick|realsrv|juicyads|trafficjunky|hilltopads|onclkds|clickadu|monetag|adtng|doubleclick|googlesyndication|tsyndicate|acscdn|rokavitynagejy|xadsmart)/i;
@@ -516,8 +553,13 @@
     }
   });
 
+  let idleSweepCount = 0;
   const scanTimer = setInterval(function () {
-    stripSubframeAdsAndOverlays();
+    const playingSteadily = !!(activeVideo && !activeVideo.paused && !activeVideo.ended && (activeVideo.currentTime || 0) > 1.5);
+    if (!playingSteadily || idleSweepCount < 3) {
+      stripSubframeAdsAndOverlays();
+      idleSweepCount++;
+    }
     const v = pickBestVideo();
     if (autoStartActive) {
       if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {
@@ -529,7 +571,7 @@
     if (v) {
       emitTelemetry(v, '', false);
     }
-  }, 600);
+  }, 1500);
 
   window.addEventListener(
     'unload',

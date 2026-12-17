@@ -20,12 +20,13 @@ type CineHDProviderSpec struct {
 	Label string
 }
 
-// CineHDProviders enumerates verified clean HTTP-200 embed servers in fallback order (sandbox-safe servers first; ad-heavy xpass excluded).
+// CineHDProviders enumerates verified HTTP-200 embed servers in fallback order (sandbox-safe CineSrc first, followed by unsandboxed TV servers).
 var CineHDProviders = []CineHDProviderSpec{
-	{ID: "vidcore", Label: "Server 1 · Vidcore"},
-	{ID: "cinesrc", Label: "Server 2 · CineSrc"},
+	{ID: "cinesrc", Label: "Server 1 · CineSrc"},
+	{ID: "vidcore", Label: "Server 2 · Vidcore"},
 	{ID: "cinemaos", Label: "Server 3 · CinemaOS"},
 	{ID: "vidlink", Label: "Server 4 · VidLink Pro"},
+	{ID: "vidify", Label: "Server 5 · Vidify"},
 }
 
 func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int) string {
@@ -42,11 +43,16 @@ func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int)
 		}
 	}
 	switch providerID {
+	case "cinesrc":
+		if isMovie {
+			return fmt.Sprintf("https://cinesrc.st/embed/movie/%d", tmdbID)
+		}
+		return fmt.Sprintf("https://cinesrc.st/embed/tv/%d?s=%d&e=%d", tmdbID, season, episode)
 	case "vidcore":
 		if isMovie {
-			return fmt.Sprintf("https://vidcore.net/movie/%d", tmdbID)
+			return fmt.Sprintf("https://vidcore.io/movie/%d", tmdbID)
 		}
-		return fmt.Sprintf("https://vidcore.net/tv/%d/%d/%d", tmdbID, season, episode)
+		return fmt.Sprintf("https://vidcore.io/tv/%d/%d/%d", tmdbID, season, episode)
 	case "cinemaos":
 		if isMovie {
 			return fmt.Sprintf("https://cinemaos.tech/player/%d", tmdbID)
@@ -57,11 +63,11 @@ func buildCineHDEmbedURL(providerID, format string, tmdbID, season, episode int)
 			return fmt.Sprintf("https://vidlink.pro/movie/%d", tmdbID)
 		}
 		return fmt.Sprintf("https://vidlink.pro/tv/%d/%d/%d", tmdbID, season, episode)
-	case "cinesrc":
+	case "vidify":
 		if isMovie {
-			return fmt.Sprintf("https://cinesrc.st/embed/movie/%d", tmdbID)
+			return fmt.Sprintf("https://play.xpass.top/e/movie/%d", tmdbID)
 		}
-		return fmt.Sprintf("https://cinesrc.st/embed/tv/%d?s=%d&e=%d", tmdbID, season, episode)
+		return fmt.Sprintf("https://play.xpass.top/e/tv/%d/%d/%d", tmdbID, season, episode)
 	default:
 		return ""
 	}

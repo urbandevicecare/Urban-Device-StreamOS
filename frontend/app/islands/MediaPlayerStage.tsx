@@ -25,6 +25,14 @@ import {
   resolvePlaybackWatchdogTimeouts,
   shouldDeferStallSwitch,
 } from '../data/serverSwitch'
+import {
+  inferMirrorQualityHeight,
+  loadPreferredStreamQuality,
+  normalizeStreamQualityPref,
+  pickHlsLevelForPreference,
+  savePreferredStreamQuality,
+  type StreamQualityPreference,
+} from '../data/qualityPreference'
 
 export interface ActivePlayerPayload {
   title: string
@@ -190,6 +198,7 @@ export default function MediaPlayerStage({
   const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
   const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
+  const [preferredQuality, setPreferredQuality] = useState<StreamQualityPreference>(() => loadPreferredStreamQuality())
   const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; label: string }>>([])
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
   const [skipShieldActive, setSkipShieldActive] = useState<boolean>(false)
@@ -250,6 +259,45 @@ export default function MediaPlayerStage({
   }
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
+
+  // Keep any embedded VOD iframe non-focusable on TV unless Passthrough Mode is explicitly toggled
+  useEffect(() => {
+    const iframe = iframeRef.current
+    if (!iframe) return
+    if (tvMode && !passthroughMode) {
+      iframe.setAttribute('inert', '')
+      iframe.tabIndex = -1
+    } else {
+      iframe.removeAttribute('inert')
+      iframe.tabIndex = 0
+    }
+  }, [tvMode, passthroughMode, playerData?.streamUrl, playerData?.sourceType])
+
+  // Close settings overlay or passthrough mode first when TV Back button is pressed
+  useEffect(() => {
+    if (typeof window === 'undefined' || !tvMode) return
+    if (!settingsOpen && !passthroughMode) return
+    const prevHandleBack = window.handleBack
+    window.handleBack = () => {
+      if (settingsOpenRef.current) {
+        setSettingsOpen(false)
+        window.requestAnimationFrame(() => settingsBtnRef.current?.focus({ preventScroll: true }))
+        return true
+      }
+      if (passthroughMode) {
+        setPassthroughMode(false)
+        window.requestAnimationFrame(() => {
+          const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
+          target?.focus({ preventScroll: true })
+        })
+        return true
+      }
+      return prevHandleBack ? prevHandleBack() : false
+    }
+    return () => {
+      window.handleBack = prevHandleBack
+    }
+  }, [tvMode, settingsOpen, passthroughMode])
 
   const clearStallWatchdog = () => {
     if (stallWatchdogRef.current !== null) {
@@ -424,9 +472,24 @@ export default function MediaPlayerStage({
     }, 220)
   }
 
-  const syncVideoState = () => {
+  const lastVideoStateSyncRef = useRef<number>(0)
+  const syncVideoState = (throttleProgress = false) => {
     const v = videoRef.current
     if (!v) return
+    const now = Date.now()
+    const pausedNow = Boolean(v.paused)
+    const endedNow = Boolean(v.ended)
+    const mutedNow = Boolean(v.muted)
+    if (
+      throttleProgress &&
+      pausedNow === videoState.paused &&
+      endedNow === videoState.ended &&
+      mutedNow === videoState.muted &&
+      now - lastVideoStateSyncRef.current < (tvMode && !hudVisible ? 1000 : 250)
+    ) {
+      return
+    }
+    lastVideoStateSyncRef.current = now
     const dur = Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0
     const cur = Number.isFinite(v.currentTime) && v.currentTime >= 0 ? v.currentTime : 0
     let bufferedEnd = 0
@@ -439,12 +502,12 @@ export default function MediaPlayerStage({
     }
     setVideoState({
       ready: v.readyState >= 1 || dur > 0 || cur > 0,
-      paused: Boolean(v.paused),
-      ended: Boolean(v.ended),
+      paused: pausedNow,
+      ended: endedNow,
       currentTime: cur,
       duration: dur,
       bufferedEnd,
-      muted: Boolean(v.muted),
+      muted: mutedNow,
     })
   }
 
@@ -482,9 +545,13 @@ export default function MediaPlayerStage({
   const sendIframeCommand = (cmd: IframeCommandType, value?: number) => {
     const win = iframeRef.current?.contentWindow
     if (!win) return
+    const targetUrl = playerData?.streamUrl ?? ''
     const cur = telemetryRef.current?.currentTime ?? 0
     const useFallbacks = telemetryRef.current?.source !== 'webview-bridge'
-    const messages = buildIframeCommandMessages(cmd, value, tvMode && !passthroughMode, cur, useFallbacks)
+    const messages = buildIframeCommandMessages(cmd, value, tvMode && !passthroughMode, cur, useFallbacks, targetUrl, {
+      paused: telemetryRef.current?.paused ?? true,
+      muted: telemetryRef.current?.muted ?? false,
+    })
     for (const msg of messages) {
       try {
         win.postMessage(msg, '*')
@@ -516,7 +583,9 @@ export default function MediaPlayerStage({
       triggerNativeIframeTap()
     }
     sendIframeCommand(wasPaused ? 'play' : 'pause')
-    sendIframeCommand('toggle')
+    if (!/cinesrc\./i.test(playerData?.streamUrl ?? '')) {
+      sendIframeCommand('toggle')
+    }
   }
 
   const seekIframeRelative = (seconds: number) => {
@@ -644,6 +713,11 @@ export default function MediaPlayerStage({
     const onMessage = (ev: MessageEvent) => {
       const parsed = parseIframeMessage(ev.data)
       if (!parsed) return
+
+      if (parsed.errorReason) {
+        reportFailedOnce(parsed.errorReason, url)
+        return
+      }
 
       if (parsed.needTap && tvMode && !tapSentRef.current) {
         tapSentRef.current = true
@@ -830,17 +904,67 @@ export default function MediaPlayerStage({
     }, 120)
 
     const st = playerData.sourceType
+    const focusFirstTopbarAction = () => {
+      const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
+      const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+      const topbarTarget =
+        stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
+        null
+      focusHudControl(skipBtn ?? topbarTarget)
+    }
+
+    const rescueTrappedIframeFocus = () => {
+      if (!tvMode || passthroughMode) return
+      const activeEl = document.activeElement as HTMLElement | null
+      if (!activeEl || activeEl.tagName === 'IFRAME') {
+        const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
+        target?.focus({ preventScroll: true })
+      }
+    }
+
     const onWindowKeyDown = (e: KeyboardEvent) => {
       const active = document.activeElement as HTMLElement | null
+      if (active?.tagName === 'IFRAME') {
+        rescueTrappedIframeFocus()
+      }
       if (active) {
         if (inlineFocusScope && !isFullscreen && !active.closest('.player-stage')) {
           return
         }
+        if (active.tagName === 'INPUT' || active.tagName === 'SELECT' || active.tagName === 'TEXTAREA') {
+          return
+        }
+        if (active.closest('.yt-settings-glass-menu')) {
+          bumpTvHud(true)
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            setSettingsOpen(false)
+            focusHudControl(settingsBtnRef.current)
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            const menuItems = Array.from(
+              settingsDropupRef.current?.querySelectorAll<HTMLElement>('.yt-settings-glass-menu button:not(:disabled)') ?? [],
+            )
+            if (menuItems.length > 0) {
+              const curIdx = menuItems.indexOf(active)
+              const delta = e.key === 'ArrowDown' ? 1 : -1
+              const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + menuItems.length) % menuItems.length
+              e.preventDefault()
+              e.stopPropagation()
+              menuItems[nextIdx]?.focus({ preventScroll: true })
+            }
+          }
+          return
+        }
+        if (active.closest('.cinema-topbar')) {
+          bumpTvHud(true)
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            focusHudControl(tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current)
+          }
+          return
+        }
         if (
-          active.tagName === 'INPUT' ||
-          active.tagName === 'SELECT' ||
-          active.tagName === 'TEXTAREA' ||
-          active.closest('.cinema-topbar') ||
           active.closest('.player-tv-controls-row') ||
           active.closest('.cinema-episodes-panel') ||
           active.closest('.cinema-sidebar') ||
@@ -859,12 +983,12 @@ export default function MediaPlayerStage({
         e.preventDefault()
         if (st === 'iframe') seekIframeRelative(-10)
         else seekVideoRelative(-10)
-        tvScrubberRef.current?.focus()
+        tvScrubberRef.current?.focus({ preventScroll: true })
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         if (st === 'iframe') seekIframeRelative(10)
         else seekVideoRelative(10)
-        tvScrubberRef.current?.focus()
+        tvScrubberRef.current?.focus({ preventScroll: true })
       } else if (e.key === ' ' || e.key === 'MediaPlayPause' || e.key === 'Enter') {
         e.preventDefault()
         if (st === 'iframe') toggleIframePlayPause()
@@ -879,25 +1003,41 @@ export default function MediaPlayerStage({
         onNext()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
-        focusHudControl(tvPlayBtnRef.current)
+        focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current)
       } else if (e.key === 'ArrowUp') {
-        bumpTvHud(true)
+        e.preventDefault()
+        focusFirstTopbarAction()
       }
     }
 
     const onHudFocusIn = (e: FocusEvent) => {
       const target = e.target as HTMLElement | null
+      if (target?.tagName === 'IFRAME') {
+        rescueTrappedIframeFocus()
+        return
+      }
       if (target && target.closest('.player-tv-hud, .skip-oped-bar, .cinema-topbar')) {
         bumpTvHud(true)
       }
     }
 
+    const onWindowBlurRescue = () => {
+      if (inlineFocusScope && !isFullscreen) return
+      window.setTimeout(() => {
+        if (document.hasFocus()) {
+          rescueTrappedIframeFocus()
+        }
+      }, 60)
+    }
+
     document.addEventListener('focusin', onHudFocusIn)
     window.addEventListener('keydown', onWindowKeyDown)
+    window.addEventListener('blur', onWindowBlurRescue)
     return () => {
       window.clearTimeout(focusTimer)
       document.removeEventListener('focusin', onHudFocusIn)
       window.removeEventListener('keydown', onWindowKeyDown)
+      window.removeEventListener('blur', onWindowBlurRescue)
     }
   }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext, inlineFocusScope, isFullscreen])
 
@@ -1017,6 +1157,15 @@ export default function MediaPlayerStage({
               })
               parsedLevels.sort((a, b) => b.sortKey - a.sortKey)
               setHlsLevels(parsedLevels.length > 1 ? parsedLevels.map(({ index, label }) => ({ index, label })) : [])
+              const stickyPref = loadPreferredStreamQuality()
+              setPreferredQuality(stickyPref)
+              if (stickyPref !== 'auto' && rawLevels.length > 1) {
+                const targetIdx = pickHlsLevelForPreference(rawLevels, stickyPref)
+                if (targetIdx >= 0) {
+                  hls.currentLevel = targetIdx
+                  setSelectedHlsLevel(targetIdx)
+                }
+              }
               tryApplyResumeSeek()
               void video.play().catch(() => {})
             })
@@ -1451,9 +1600,18 @@ export default function MediaPlayerStage({
               const hasServers = mirrors.length > 1 && Boolean(onSelectMirror)
               const hasHlsQuality = hlsLevels.length > 1 && hlsInstanceRef.current !== null
               const showFullscreenIcon = Boolean(onToggleFullscreen && !inTvApp)
+              const qualityMirrorOptions = mirrors
+                .map((url, idx) => {
+                  const lbl = mirrorLabels?.[idx]?.trim() || ''
+                  const h = inferMirrorQualityHeight(lbl, url)
+                  return { idx, label: lbl, height: h }
+                })
+                .filter((x) => x.height > 0)
+              const hasMirrorQualities = qualityMirrorOptions.length > 1
               const hasSettingsOptions = Boolean(
                 hasServers ||
                 hasHlsQuality ||
+                hasMirrorQualities ||
                 onToggleLock ||
                 onReloadCurrent ||
                 onToggleAutoSkip ||
@@ -1462,7 +1620,9 @@ export default function MediaPlayerStage({
               if (!hasSettingsOptions && !showFullscreenIcon) return null
               const activeQualityLabel =
                 selectedHlsLevel === -1
-                  ? 'Auto'
+                  ? preferredQuality === 'auto'
+                    ? 'Auto'
+                    : `${preferredQuality} (Sticky)`
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
               return (
                 <div class="yt-controls-right">
@@ -1559,16 +1719,18 @@ export default function MediaPlayerStage({
                             </div>
                           )}
 
-                          {hasHlsQuality && (
+                          {(hasHlsQuality || hasMirrorQualities) && (
                             <div class="yt-settings-section">
-                              <div class="yt-settings-section-label">Quality · {activeQualityLabel}</div>
+                              <div class="yt-settings-section-label">Quality · {preferredQuality === 'auto' ? activeQualityLabel : `${preferredQuality} (Sticky)`}</div>
                               <div class="yt-settings-list">
                                 <button
                                   type="button"
                                   role="menuitemradio"
-                                  aria-checked={selectedHlsLevel === -1}
-                                  class={`yt-settings-item${selectedHlsLevel === -1 ? ' active' : ''}`}
+                                  aria-checked={preferredQuality === 'auto' && selectedHlsLevel === -1}
+                                  class={`yt-settings-item${preferredQuality === 'auto' && selectedHlsLevel === -1 ? ' active' : ''}`}
                                   onClick={() => {
+                                    savePreferredStreamQuality('auto')
+                                    setPreferredQuality('auto')
                                     if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
                                     setSelectedHlsLevel(-1)
                                     setSettingsOpen(false)
@@ -1578,32 +1740,67 @@ export default function MediaPlayerStage({
                                 >
                                   <span class="yt-settings-item-left">
                                     <span class="yt-settings-dot" aria-hidden="true" />
-                                    <span class="yt-settings-item-label">Auto</span>
+                                    <span class="yt-settings-item-label">Auto (Network Speed)</span>
                                   </span>
-                                  {selectedHlsLevel === -1 && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                  {preferredQuality === 'auto' && selectedHlsLevel === -1 && <span class="yt-settings-check" aria-hidden="true">✓</span>}
                                 </button>
-                                {hlsLevels.map((lvl) => (
-                                  <button
-                                    key={`q-${lvl.index}`}
-                                    type="button"
-                                    role="menuitemradio"
-                                    aria-checked={selectedHlsLevel === lvl.index}
-                                    class={`yt-settings-item${selectedHlsLevel === lvl.index ? ' active' : ''}`}
-                                    onClick={() => {
-                                      if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
-                                      setSelectedHlsLevel(lvl.index)
-                                      setSettingsOpen(false)
-                                      flashCustomToast(`Quality: ${lvl.label}`)
-                                      focusHudControl(settingsBtnRef.current)
-                                    }}
-                                  >
-                                    <span class="yt-settings-item-left">
-                                      <span class="yt-settings-dot" aria-hidden="true" />
-                                      <span class="yt-settings-item-label">{lvl.label}</span>
-                                    </span>
-                                    {selectedHlsLevel === lvl.index && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                  </button>
-                                ))}
+                                {hasMirrorQualities && onSelectMirror
+                                  ? qualityMirrorOptions.map((qm) => {
+                                      const prefKey = normalizeStreamQualityPref(`${qm.height}`)
+                                      const isSelected = qm.idx === activeMirrorIdx || preferredQuality === prefKey
+                                      const tierName = qm.height >= 2160 ? '4K UHD' : `${qm.height}p`
+                                      return (
+                                        <button
+                                          key={`mq-${qm.idx}`}
+                                          type="button"
+                                          role="menuitemradio"
+                                          aria-checked={isSelected}
+                                          class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                          onClick={() => {
+                                            savePreferredStreamQuality(prefKey)
+                                            setPreferredQuality(prefKey)
+                                            setSettingsOpen(false)
+                                            flashCustomToast(`Quality locked: ${tierName}`)
+                                            focusHudControl(settingsBtnRef.current)
+                                            onSelectMirror(qm.idx)
+                                          }}
+                                        >
+                                          <span class="yt-settings-item-left">
+                                            <span class="yt-settings-dot" aria-hidden="true" />
+                                            <span class="yt-settings-item-label">{tierName}{qm.label ? ` · ${qm.label}` : ''}</span>
+                                          </span>
+                                          {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                        </button>
+                                      )
+                                    })
+                                  : hlsLevels.map((lvl) => {
+                                      const prefKey = normalizeStreamQualityPref(lvl.label)
+                                      const isSelected = selectedHlsLevel === lvl.index || (preferredQuality !== 'auto' && preferredQuality === prefKey)
+                                      return (
+                                        <button
+                                          key={`q-${lvl.index}`}
+                                          type="button"
+                                          role="menuitemradio"
+                                          aria-checked={isSelected}
+                                          class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                          onClick={() => {
+                                            savePreferredStreamQuality(prefKey)
+                                            setPreferredQuality(prefKey)
+                                            if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
+                                            setSelectedHlsLevel(lvl.index)
+                                            setSettingsOpen(false)
+                                            flashCustomToast(`Quality: ${lvl.label}`)
+                                            focusHudControl(settingsBtnRef.current)
+                                          }}
+                                        >
+                                          <span class="yt-settings-item-left">
+                                            <span class="yt-settings-dot" aria-hidden="true" />
+                                            <span class="yt-settings-item-label">{lvl.label}</span>
+                                          </span>
+                                          {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                        </button>
+                                      )
+                                    })}
                               </div>
                             </div>
                           )}
@@ -1725,7 +1922,7 @@ export default function MediaPlayerStage({
 
   if (playerData.streamUrl && playerData.sourceType === 'iframe') {
     const rawIframeUrl = playerData.streamUrl
-    const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode)
+    const effectiveIframeUrl = enhanceIframeEmbedUrl(rawIframeUrl, tvMode, playerData.resumeSeconds ?? 0)
     const isSportsContext = Boolean(
       playerData.sportsReplayMirrors?.length ||
       playerData.sportsHighlightVideoId ||
@@ -1904,25 +2101,25 @@ export default function MediaPlayerStage({
           autoPlay
           playsInline
           poster={playerData.backdrop || undefined}
-          onLoadedMetadata={syncVideoState}
-          onDurationChange={syncVideoState}
+          onLoadedMetadata={() => syncVideoState(false)}
+          onDurationChange={() => syncVideoState(false)}
           onLoadedData={() => {
             clearWatchdog()
-            syncVideoState()
+            syncVideoState(false)
           }}
           onCanPlay={() => {
             clearWatchdog()
-            syncVideoState()
+            syncVideoState(false)
           }}
           onPlay={() => {
-            syncVideoState()
+            syncVideoState(false)
             bumpTvHud(true)
           }}
           onPlaying={() => {
             clearStallWatchdog()
             setStreamErr('')
             reportOkOnce(activeUrl)
-            syncVideoState()
+            syncVideoState(false)
             bumpTvHud(true)
             emitProgress('start')
           }}
@@ -1956,11 +2153,11 @@ export default function MediaPlayerStage({
             if (videoRef.current && videoRef.current.currentTime > 0) {
               clearWatchdog()
             }
-            syncVideoState()
+            syncVideoState(true)
             emitProgress('start', true)
           }}
-          onProgress={syncVideoState}
-          onVolumeChange={syncVideoState}
+          onProgress={() => syncVideoState(true)}
+          onVolumeChange={() => syncVideoState(false)}
           onError={() => {
             const vEl = videoRef.current
             const errCode = vEl?.error?.code

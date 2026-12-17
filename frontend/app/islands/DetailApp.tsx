@@ -119,6 +119,8 @@ export default function DetailApp({
   const [inMyList, setInMyList] = useState<boolean>(false)
   const [isFavorite, setIsFavorite] = useState<boolean>(false)
   const [userRating, setUserRating] = useState<number>(0)
+  const [tvRatingOpen, setTvRatingOpen] = useState<boolean>(false)
+  const isTvMode = isTvEnvironment()
   const [showProgressMap, setShowProgressMap] = useState<Record<string, ShowProgressEntry>>({})
   const [nextUnwatched, setNextUnwatched] = useState<{ season: number; episode: number; title?: string } | null>(null)
   const [selectedComingSoonEp, setSelectedComingSoonEp] = useState<SeasonEpisode | null>(null)
@@ -1179,23 +1181,69 @@ export default function DetailApp({
                         <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
                       </svg>
                     </button>
-                    <select
-                      class="tv-filter-select"
-                      aria-label="Rate this title"
-                      value={String(userRating)}
-                      onChange={(e) => {
-                        const val = Number((e.target as HTMLSelectElement).value)
-                        setUserRating(val)
-                        void ApiClient.setRating(item.id, val).catch(() => {})
-                      }}
-                    >
-                      <option value="0">{userRating > 0 ? 'Clear Rating' : '★ Rate'}</option>
-                      {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
-                        <option key={n} value={String(n)}>
-                          ★ {n}/10
-                        </option>
-                      ))}
-                    </select>
+                    {isTvMode ? (
+                      <>
+                        <button
+                          type="button"
+                          class={`btn-secondary compact-btn${userRating > 0 ? ' active' : ''}`}
+                          aria-expanded={tvRatingOpen}
+                          onClick={() => setTvRatingOpen((o) => !o)}
+                        >
+                          {userRating > 0 ? `★ ${userRating}/10` : '★ Rate'}
+                        </button>
+                        {tvRatingOpen && (
+                          <div class="tv-scroll-pill-strip" role="radiogroup" aria-label="Rate this title">
+                            {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+                              <button
+                                key={`rate-${n}`}
+                                type="button"
+                                role="radio"
+                                aria-checked={userRating === n}
+                                class={`filter-btn${userRating === n ? ' active' : ''}`}
+                                onClick={() => {
+                                  setUserRating(n)
+                                  setTvRatingOpen(false)
+                                  void ApiClient.setRating(item.id, n).catch(() => {})
+                                }}
+                              >
+                                ★ {n}
+                              </button>
+                            ))}
+                            {userRating > 0 && (
+                              <button
+                                type="button"
+                                class="filter-btn"
+                                onClick={() => {
+                                  setUserRating(0)
+                                  setTvRatingOpen(false)
+                                  void ApiClient.setRating(item.id, 0).catch(() => {})
+                                }}
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <select
+                        class="tv-filter-select"
+                        aria-label="Rate this title"
+                        value={String(userRating)}
+                        onChange={(e) => {
+                          const val = Number((e.target as HTMLSelectElement).value)
+                          setUserRating(val)
+                          void ApiClient.setRating(item.id, val).catch(() => {})
+                        }}
+                      >
+                        <option value="0">{userRating > 0 ? 'Clear Rating' : '★ Rate'}</option>
+                        {[10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n) => (
+                          <option key={n} value={String(n)}>
+                            ★ {n}/10
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </>
                 )}
               </div>

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"regexp"
 	"sort"
 	"strconv"
@@ -79,6 +80,9 @@ type PrivateIPTVMirrorDTO struct {
 	Label      string `json:"label"`
 	StreamURL  string `json:"streamUrl"`
 	SourceType string `json:"sourceType"`
+	Quality    string `json:"quality,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Provider   string `json:"provider,omitempty"`
 }
 
 type PrivateIPTVItemDTO struct {
@@ -1829,6 +1833,40 @@ func ConsolidateAndPrioritizePrivateItems(rawLive, rawVod []PrivateIPTVItemDTO, 
 }
 
 // ConsolidatePrivateItemsWithLimit merges duplicate VOD titles and Live channels with configurable output caps (<= 0 means unlimited).
+func mirrorQualityOrderRank(height int) int {
+	switch height {
+	case 1080:
+		return 0
+	case 720:
+		return 1
+	case 2160:
+		return 2
+	case 480:
+		return 3
+	case 360:
+		return 4
+	default:
+		return 5
+	}
+}
+
+func makePrivateChannelMirror(ch PrivateIPTVItemDTO, secret string, allowNativeDirect bool) (PrivateIPTVMirrorDTO, string) {
+	resolvedURL := formatPrivateStreamURL(ch, secret, allowNativeDirect)
+	qLabel, qHeight := iptv.ExtractChannelQualityTier(ch.Name, resolvedURL)
+	baseLabel := privateMirrorLabel(ch)
+	if qLabel != "" && qLabel != "Auto" && !strings.Contains(strings.ToLower(baseLabel), strings.ToLower(qLabel)) {
+		baseLabel = baseLabel + " " + qLabel
+	}
+	return PrivateIPTVMirrorDTO{
+		Label:      baseLabel,
+		StreamURL:  resolvedURL,
+		SourceType: ch.SourceType,
+		Quality:    qLabel,
+		Height:     qHeight,
+		Provider:   ch.Provider,
+	}, resolvedURL
+}
+
 func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secret string, allowNativeDirect bool, maxLive, maxVod int) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO) {
 	providerRank := func(p string) int {
 		switch strings.ToLower(strings.TrimSpace(p)) {
@@ -1910,6 +1948,10 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	sortedLive := append([]PrivateIPTVItemDTO(nil), rawLive...)
 	for i := range sortedLive {
 		enrichItemWithTrackedSpec(&sortedLive[i])
+		sortedLive[i].PopularityScore += iptv.ChannelEnglishPriorityScore(sortedLive[i].Name, sortedLive[i].GroupTitle, sortedLive[i].Region)
+		if _, _, isRegAff := iptv.DetectUSNetworkAffiliate(sortedLive[i].Name); isRegAff {
+			sortedLive[i].PopularityScore -= 60
+		}
 	}
 	sort.SliceStable(sortedLive, func(i, j int) bool {
 		if sortedLive[i].Tracked != sortedLive[j].Tracked {
@@ -1925,16 +1967,17 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	liveMap := make(map[string]int)
 	allLive := make([]PrivateIPTVItemDTO, 0, len(sortedLive))
 	for _, ch := range sortedLive {
-		ckey := CanonicalChannelKey(ch.Name)
+		ckey, cleanDisplay := iptv.CanonicalChannelGroupingKey(ch.Name)
+		if ckey == "" {
+			ckey = CanonicalChannelKey(ch.Name)
+		}
 		if ckey == "" {
 			ckey = ch.ID
 		}
-		resolvedURL := formatPrivateStreamURL(ch, secret, allowNativeDirect)
-		mirror := PrivateIPTVMirrorDTO{
-			Label:      privateMirrorLabel(ch),
-			StreamURL:  resolvedURL,
-			SourceType: ch.SourceType,
+		if cleanDisplay != "" {
+			ch.Name = cleanDisplay
 		}
+		mirror, resolvedURL := makePrivateChannelMirror(ch, secret, allowNativeDirect)
 		if idx, exists := liveMap[ckey]; exists {
 			existing := &allLive[idx]
 			if existing.LogoURL == "" && ch.LogoURL != "" {
@@ -1956,6 +1999,10 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 			}
 			if !dupMirror {
 				existing.Mirrors = append(existing.Mirrors, mirror)
+				sort.SliceStable(existing.Mirrors, func(i, j int) bool {
+					return mirrorQualityOrderRank(existing.Mirrors[i].Height) < mirrorQualityOrderRank(existing.Mirrors[j].Height)
+				})
+				existing.StreamURL = existing.Mirrors[0].StreamURL
 			}
 			continue
 		}
@@ -1981,8 +2028,8 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	return allLive, allVod
 }
 
-// prepareSearchLiveChannels formats and ranks private live channels for search without collapsing
-// regional variants (e.g., US vs UK feeds of the same network) into a single result.
+// prepareSearchLiveChannels formats and ranks private live channels for search, grouping exact same-channel
+// quality variants (360p/720p/1080p/4K) and US state affiliates while keeping US vs UK editions separate.
 func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allowNativeDirect bool) []PrivateIPTVItemDTO {
 	providerRank := func(p string) int {
 		switch strings.ToLower(strings.TrimSpace(p)) {
@@ -1997,6 +2044,7 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 	sortedLive := append([]PrivateIPTVItemDTO(nil), rawLive...)
 	for i := range sortedLive {
 		enrichItemWithTrackedSpec(&sortedLive[i])
+		sortedLive[i].PopularityScore += iptv.ChannelEnglishPriorityScore(sortedLive[i].Name, sortedLive[i].GroupTitle, sortedLive[i].Region)
 	}
 	sort.SliceStable(sortedLive, func(i, j int) bool {
 		if sortedLive[i].Tracked != sortedLive[j].Tracked {
@@ -2012,17 +2060,17 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 	seenKey := make(map[string]int, len(sortedLive))
 	out := make([]PrivateIPTVItemDTO, 0, len(sortedLive))
 	for _, ch := range sortedLive {
-		exactName := strings.ToLower(strings.Join(strings.Fields(ch.Name), " "))
-		dedupKey := exactName
+		dedupKey, cleanDisplay := iptv.CanonicalChannelGroupingKey(ch.Name)
+		if dedupKey == "" {
+			dedupKey = strings.ToLower(strings.Join(strings.Fields(ch.Name), " "))
+		}
 		if dedupKey == "" {
 			dedupKey = ch.ID
 		}
-		resolvedURL := formatPrivateStreamURL(ch, secret, allowNativeDirect)
-		mirror := PrivateIPTVMirrorDTO{
-			Label:      privateMirrorLabel(ch),
-			StreamURL:  resolvedURL,
-			SourceType: ch.SourceType,
+		if cleanDisplay != "" {
+			ch.Name = cleanDisplay
 		}
+		mirror, resolvedURL := makePrivateChannelMirror(ch, secret, allowNativeDirect)
 		if idx, exists := seenKey[dedupKey]; exists {
 			dupMirror := false
 			for _, m := range out[idx].Mirrors {
@@ -2033,6 +2081,10 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 			}
 			if !dupMirror {
 				out[idx].Mirrors = append(out[idx].Mirrors, mirror)
+				sort.SliceStable(out[idx].Mirrors, func(i, j int) bool {
+					return mirrorQualityOrderRank(out[idx].Mirrors[i].Height) < mirrorQualityOrderRank(out[idx].Mirrors[j].Height)
+				})
+				out[idx].StreamURL = out[idx].Mirrors[0].StreamURL
 			}
 			continue
 		}
@@ -2910,19 +2962,12 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 	lowQ := strings.ToLower(q)
 	normQ := CanonicalIPTVTitleKey(q)
 	normChQ := CanonicalChannelKey(q)
+	queryTokens := strings.Fields(metadata.NormalizeTitle(q))
 	matchesQuery := func(name, group, extra string) bool {
-		if strings.Contains(strings.ToLower(name), lowQ) ||
-			strings.Contains(strings.ToLower(group), lowQ) ||
-			(extra != "" && strings.Contains(strings.ToLower(extra), lowQ)) {
-			return true
-		}
-		if normQ != "" && strings.Contains(CanonicalIPTVTitleKey(name), normQ) {
-			return true
-		}
-		return normChQ != "" && strings.Contains(CanonicalChannelKey(name), normChQ)
+		return matchesSearchQueryStrict(name, group, extra, lowQ, normQ, normChQ, queryTokens)
 	}
 
-	rawMatchedVod := make([]PrivateIPTVItemDTO, 0, 64)
+	rawMatchedVod := make([]PrivateIPTVItemDTO, 0, 128)
 	matchedLive := make([]PrivateIPTVItemDTO, 0, 64)
 
 	if scope != "live" {
@@ -2932,26 +2977,16 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 			}
 			if matchesQuery(it.Name, it.GroupTitle, "") {
 				rawMatchedVod = append(rawMatchedVod, it)
-				if len(rawMatchedVod) >= 500 {
-					break
-				}
 			}
 		}
 	}
 
 	seenLiveIDs := make(map[string]bool)
 	if scope != "vod" {
-		liveCap := 80
-		if scope == "live" {
-			liveCap = 150
-		}
 		for _, ch := range allLive {
 			if matchesQuery(ch.Name, ch.GroupTitle, ch.NowPlaying) {
 				matchedLive = append(matchedLive, ch)
 				seenLiveIDs[ch.ID] = true
-				if len(matchedLive) >= liveCap {
-					break
-				}
 			}
 		}
 	}
@@ -2967,6 +3002,9 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			for _, vh := range viuHits {
+				if !matchesQuery(vh.Name, vh.GroupTitle, vh.NowPlaying) {
+					continue
+				}
 				if vh.Kind == "live" {
 					if scope != "vod" && !seenLiveIDs[vh.ID] {
 						seenLiveIDs[vh.ID] = true
@@ -2984,7 +3022,7 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 	matchedVod := []PrivateIPTVItemDTO{}
 	if scope != "live" && len(rawMatchedVod) > 0 {
 		s.cacheUserIPTVItems(r.Context(), claims.UserID, rawMatchedVod)
-		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 250)
+		_, matchedVod = ConsolidatePrivateItemsWithLimit(nil, rawMatchedVod, s.sportsProxySecret(), allowNativeDirect, 0, 2000)
 		if len(matchedVod) > 0 {
 			s.cacheUserIPTVItems(r.Context(), claims.UserID, matchedVod)
 		}
@@ -3033,6 +3071,71 @@ func (s *Server) loadCachedUserIPTVItem(ctx context.Context, userID, id string) 
 	return &it
 }
 
+func matchesSearchQueryStrict(name, group, extra, lowQ, normQ, normChQ string, queryTokens []string) bool {
+	if lowQ == "" {
+		return false
+	}
+	lowName := strings.ToLower(name)
+	if strings.Contains(lowName, lowQ) ||
+		strings.Contains(strings.ToLower(group), lowQ) ||
+		(extra != "" && strings.Contains(strings.ToLower(extra), lowQ)) {
+		return true
+	}
+	if normQ != "" && strings.Contains(CanonicalIPTVTitleKey(name), normQ) {
+		return true
+	}
+	if normChQ != "" && strings.Contains(CanonicalChannelKey(name), normChQ) {
+		return true
+	}
+	if len(queryTokens) >= 2 {
+		normName := " " + metadata.NormalizeTitle(name) + " "
+		if normName != "  " {
+			matchedAll := true
+			for _, tok := range queryTokens {
+				if len(tok) < 2 {
+					continue
+				}
+				if !strings.Contains(normName, " "+tok+" ") {
+					matchedAll = false
+					break
+				}
+			}
+			if matchedAll {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func streamURLMatchesEntityID(streamURL, id string) bool {
+	raw := strings.TrimSpace(streamURL)
+	if raw == "" || id == "" {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(id, "viu_movie_"):
+		return parsed.Query().Get("code") == strings.TrimPrefix(id, "viu_movie_")
+	case strings.HasPrefix(id, "viu_series_"):
+		return parsed.Query().Get("code") == strings.TrimPrefix(id, "viu_series_")
+	case strings.HasPrefix(id, "iptv_series_xt_"):
+		return parsed.Query().Get("seriesId") == strings.TrimPrefix(id, "iptv_series_xt_")
+	case strings.HasPrefix(id, "iptv_vod_xt_"):
+		want := strings.TrimPrefix(id, "iptv_vod_xt_")
+		base := strings.TrimPrefix(path.Base(parsed.Path), "/")
+		if dot := strings.IndexByte(base, '.'); dot > 0 {
+			base = base[:dot]
+		}
+		return base == want
+	default:
+		return false
+	}
+}
+
 func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItemDTO {
 	for i := range items {
 		it := &items[i]
@@ -3040,11 +3143,7 @@ func findPrivateItemByID(items []PrivateIPTVItemDTO, id string) *PrivateIPTVItem
 			return it
 		}
 		for _, m := range it.Mirrors {
-			if strings.Contains(m.StreamURL, id) ||
-				(strings.HasPrefix(id, "viu_movie_") && strings.Contains(m.StreamURL, "code="+strings.TrimPrefix(id, "viu_movie_"))) ||
-				(strings.HasPrefix(id, "viu_series_") && strings.Contains(m.StreamURL, "code="+strings.TrimPrefix(id, "viu_series_"))) ||
-				(strings.HasPrefix(id, "iptv_series_xt_") && strings.Contains(m.StreamURL, "seriesId="+strings.TrimPrefix(id, "iptv_series_xt_"))) ||
-				(strings.HasPrefix(id, "iptv_vod_xt_") && strings.Contains(m.StreamURL, "/"+strings.TrimPrefix(id, "iptv_vod_xt_")+".")) {
+			if streamURLMatchesEntityID(m.StreamURL, id) {
 				return it
 			}
 		}
@@ -3760,7 +3859,7 @@ func searchViuCatalogFlexible(ctx context.Context, token, rawQuery string) []Pri
 }
 
 func bestPrivateVODMatchForTitle(targetTitle, wantFormat string, pool []PrivateIPTVItemDTO) *PrivateIPTVItemDTO {
-	cleanTarget, _ := metadata.CleanSearchTitleAndYear(targetTitle)
+	cleanTarget, targetYear := metadata.CleanSearchTitleAndYear(targetTitle)
 	if cleanTarget == "" {
 		cleanTarget = strings.TrimSpace(targetTitle)
 	}
@@ -3777,7 +3876,7 @@ func bestPrivateVODMatchForTitle(targetTitle, wantFormat string, pool []PrivateI
 		if strings.EqualFold(cand.Kind, "live") {
 			continue
 		}
-		cleanCand, _ := metadata.CleanSearchTitleAndYear(cand.Name)
+		cleanCand, candYear := metadata.CleanSearchTitleAndYear(cand.Name)
 		if cleanCand == "" {
 			cleanCand = strings.TrimSpace(cand.Name)
 		}
@@ -3786,16 +3885,23 @@ func bestPrivateVODMatchForTitle(targetTitle, wantFormat string, pool []PrivateI
 		score := -1
 		if candCanon == targetCanon || (len(targetCanonNoThe) >= 4 && candCanonNoThe == targetCanonNoThe) {
 			score = 100
-		} else if metadata.TitlesCloselyMatch(cleanTarget, cleanCand) {
-			score = 60
 		}
 		if score < 0 {
 			continue
 		}
+		if targetYear > 0 && candYear > 0 {
+			diff := targetYear - candYear
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff > 1 {
+				continue
+			}
+		}
 		if wantFmt != "" && strings.EqualFold(cand.Format, wantFmt) {
 			score += 15
 		} else if wantFmt != "" && cand.Format != "" && !strings.EqualFold(cand.Format, wantFmt) {
-			score -= 10
+			continue
 		}
 		if strings.EqualFold(cand.Provider, "viu") {
 			score += 5

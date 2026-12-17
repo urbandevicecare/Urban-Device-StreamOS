@@ -201,3 +201,32 @@ test('computeHorizontalCenterScrollLeft keeps active genre pill scrolled cleanly
   // Trailing item clamps at maxScroll (960 - 320 = 640)
   assert.equal(computeHorizontalCenterScrollLeft(320, 120, 960, 200, 900, 140), 640)
 })
+
+test('findNextSpatialTarget navigates player controls row to right-aligned gear/fullscreen and down to inline episodes', () => {
+  const nodes: Array<SpatialNode<string>> = [
+    makeNode('prev-btn', 520, 560, 40, 40),
+    makeNode('play-btn', 572, 560, 44, 44),
+    makeNode('next-btn', 628, 560, 40, 40),
+    makeNode('mute-btn', 680, 560, 40, 40),
+    makeNode('fullscreen-btn', 1120, 560, 40, 40),
+    makeNode('gear-btn', 1172, 560, 40, 40),
+    makeNode('ep-1', 120, 660, 260, 72, { rowTrackId: 'episodes' }),
+    makeNode('ep-2', 400, 660, 260, 72, { rowTrackId: 'episodes' }),
+    makeNode('ep-3', 680, 660, 260, 72, { rowTrackId: 'episodes' }),
+  ]
+
+  // Horizontal walk across controls row reaches right-side fullscreen & gear buttons without dropping out
+  const fromMuteRight = findNextSpatialTarget(nodes[3], nodes, 'right', 1280)
+  assert.equal(fromMuteRight?.el, 'fullscreen-btn')
+
+  const fromFullscreenRight = findNextSpatialTarget(nodes[4], nodes, 'right', 1280)
+  assert.equal(fromFullscreenRight?.el, 'gear-btn')
+
+  // Pressing Down from player controls row drops cleanly into inline episodes below the stage
+  const fromPlayDown = findNextSpatialTarget(nodes[1], nodes, 'down', 1280)
+  assert.equal(fromPlayDown?.el, 'ep-2')
+
+  // Pressing Up from an inline episode returns cleanly to player controls instead of trapping focus
+  const fromEp2Up = findNextSpatialTarget(nodes[7], nodes, 'up', 1280)
+  assert.equal(fromEp2Up?.el, 'prev-btn')
+})

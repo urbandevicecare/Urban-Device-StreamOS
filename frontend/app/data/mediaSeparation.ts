@@ -59,18 +59,11 @@ export function findBestPlayableSearchMatch<T extends SearchablePrivateVodCandid
   const ranked = candidates
     .map((cand) => {
       const candNorm = normalizeCatalogTitle(cand.name)
-      if (!candNorm) return null
-      const exactMatch = candNorm === targetNorm
-      const looseMatch =
-        !exactMatch &&
-        targetNorm.length >= 4 &&
-        (candNorm.startsWith(targetNorm) || targetNorm.startsWith(candNorm)) &&
-        Math.min(candNorm.length, targetNorm.length) / Math.max(candNorm.length, targetNorm.length) >= 0.72
-      if (!exactMatch && !looseMatch) return null
+      if (!candNorm || candNorm !== targetNorm) return null
       const candFmt = (cand.format ?? '').toLowerCase().trim()
+      if (wantFmt && candFmt && candFmt !== wantFmt) return null
       const fmtScore = wantFmt && candFmt === wantFmt ? 10 : 0
-      const matchScore = exactMatch ? 100 : 50
-      return { cand, score: matchScore + fmtScore }
+      return { cand, score: 100 + fmtScore }
     })
     .filter((x): x is { cand: T; score: number } => x !== null)
     .sort((a, b) => b.score - a.score)
@@ -587,38 +580,74 @@ const CHANNEL_FAMILY_CALLSIGN_RE = /\b[wk][a-z]{3}\b/g
 const CHANNEL_FAMILY_REGION_RE = /\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b/g
 const CHANNEL_FAMILY_STRIP_RE = /\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|midlands|hd|fhd|uhd|sd|4k|8k|live)\b/g
 const CHANNEL_PREFIX_RE = /^(?:us|uk|ca|ke|za|ea|af|int|vip|raw|hd)\s*[:|\-]\s*/i
+const CHANNEL_COUNTRY_PRE_RE = /^(us|usa|uk|gb|ca|au|nz|ke|za)\s*[:|\-]\s*/i
+const CHANNEL_COUNTRY_TOK_RE = /(?:^|[\s\[\(\|:/-])(uk|gb|us|usa|ca|au|nz|ke|kenya|za)(?:$|[\s\]\)\|:/-])/gi
+const CHANNEL_ENGLISH_TOK_RE = /(?:^|[\s\[\(\|:/-])(en|eng|english|uk|gb|us|usa|ca|au|nz|ie|ke|kenya|za|ng|gh)(?:$|[\s\]\)\|:/-])/i
+const CHANNEL_NON_ENGLISH_TOK_RE = /(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|latino|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|gr|ru|hu|cz|bg|rs|hr|al|ir|farsi|pk|urdu|hindi|tamil|telugu|bangla)(?:$|[\s\]\)\|:/-])/i
 
-/**
- * Normalizes a Live TV station name into a canonical channel-family key so regional,
- * quality, and numbered variants (e.g. BBC News US, BBC News UK, BBC News 1, BBC News 2)
- * collapse into a single representative highlights slot.
- */
+const US_STATE_OR_CITY_RE = /\b(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new\s*hampshire|new\s*jersey|new\s*mexico|new\s*york|north\s*carolina|north\s*dakota|ohio|oklahoma|oregon|pennsylvania|rhode\s*island|south\s*carolina|south\s*dakota|tennessee|texas|utah|vermont|virginia|washington|west\s*virginia|wisconsin|wyoming|miami|tampa|orlando|jacksonville|dallas|houston|austin|los\s*angeles|san\s*francisco|san\s*diego|chicago|boston|philadelphia|atlanta|seattle|phoenix|denver|detroit|minneapolis|cleveland|charlotte|portland|baltimore|nashville|las\s*vegas|new\s*orleans|anchorage|honolulu|wcbs|kcbs|wbbm|kyw|wbz|wfor|ktvt|kiro|wnbc|knbc|wmaq|wcau|wtvj|wxia|king|wabc|kabc|wls|wpvi|wcvb|wplg|wfaa|wsb|komo|wnyw|kttv|wfld|wtxf|wfxt|wsvn|kdfw|waga|kcpq|wttg)\b/i
+
+function extractChannelCountryEdition(name: string): string {
+  const s = name.trim()
+  if (!s) return ''
+  const pre = s.match(CHANNEL_COUNTRY_PRE_RE)
+  const tok = pre ? pre[1] : Array.from(s.matchAll(CHANNEL_COUNTRY_TOK_RE)).pop()?.[1]
+  if (!tok) return ''
+  const up = tok.toUpperCase()
+  if (up === 'US' || up === 'USA') return 'us'
+  if (up === 'UK' || up === 'GB') return 'uk'
+  if (up === 'KENYA') return 'ke'
+  return up.toLowerCase()
+}
+
+function detectUsStateAffiliateFamily(cleaned: string): string {
+  if (/\b(?:news|sport|business|reality|weather|soul|fs1|fs2|cnbc|msnbc)\b/i.test(cleaned)) {
+    return ''
+  }
+  const hasGeo = US_STATE_OR_CITY_RE.test(cleaned)
+  if (!hasGeo && !/^(?:cbs|nbc|abc|fox|the cw|cw|pbs)(?:\s+(?:us|usa|east|national|network|hd|fhd|4k|sd))?$/i.test(cleaned)) {
+    return ''
+  }
+  if (/^(?:cbs|wcbs|kcbs|wbbm|wfor|ktvt|kiro)\b/i.test(cleaned)) return 'net:cbs:us'
+  if (/^(?:nbc|wnbc|knbc|wmaq|wcau|wtvj|wxia|king)\b/i.test(cleaned)) return 'net:nbc:us'
+  if (/^(?:abc|wabc|kabc|wls|wpvi|wcvb|wplg|wfaa|wsb|komo)\b/i.test(cleaned)) return 'net:abc:us'
+  if (/^(?:fox|wnyw|kttv|wfld|wtxf|wfxt|wsvn|kdfw|waga|kcpq|wttg)\b/i.test(cleaned)) return 'net:fox:us'
+  if (/^(?:the\s+cw|cw)\b/i.test(cleaned)) return 'net:cw:us'
+  if (/^pbs\b/i.test(cleaned)) return 'net:pbs:us'
+  return ''
+}
+
 export function classifyLiveChannelFamily(name: string): string {
   const withoutPrefix = name.trim().replace(CHANNEL_PREFIX_RE, '')
+  const country = extractChannelCountryEdition(name)
+  const countrySuffix = country === 'us' || country === 'uk' || country === 'ca' || country === 'au' ? `:${country}` : ''
   const cleaned = withoutPrefix
     .toLowerCase()
     .replace(CHANNEL_FAMILY_CLEAN_RE, ' ')
-    .replace(CHANNEL_FAMILY_CALLSIGN_RE, ' ')
     .replace(/[-_|:/.]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
   if (!cleaned) return ''
 
+  const usAff = detectUsStateAffiliateFamily(cleaned)
+  if (usAff) return usAff
+
   const stripped = cleaned
+    .replace(CHANNEL_FAMILY_CALLSIGN_RE, ' ')
     .replace(CHANNEL_FAMILY_REGION_RE, ' ')
     .replace(/\+1/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
-  if (cleaned.includes('bbc world news') || cleaned === 'bbc news' || cleaned.startsWith('bbc news ')) return 'news:bbcnews'
-  if (cleaned === 'sky news' || cleaned.startsWith('sky news ')) return 'news:skynews'
-  if ((cleaned === 'cnn' || cleaned.startsWith('cnn ')) && !cleaned.includes('news18') && !cleaned.includes('news 18')) return 'news:cnn'
+  if (cleaned.includes('bbc world news') || cleaned === 'bbc news' || cleaned.startsWith('bbc news ')) return `news:bbcnews${countrySuffix}`
+  if (cleaned === 'sky news' || cleaned.startsWith('sky news ')) return `news:skynews${countrySuffix}`
+  if ((cleaned === 'cnn' || cleaned.startsWith('cnn ')) && !cleaned.includes('news18') && !cleaned.includes('news 18')) return `news:cnn${countrySuffix}`
   if (cleaned.startsWith('fox news')) return 'news:foxnews'
   if (cleaned.startsWith('fox business')) return 'news:foxbusiness'
   if (cleaned === 'msnbc' || cleaned.startsWith('msnbc ')) return 'news:msnbc'
-  if (cleaned === 'cnbc' || cleaned.startsWith('cnbc ')) return 'news:cnbc'
+  if (cleaned === 'cnbc' || cleaned.startsWith('cnbc ')) return `news:cnbc${countrySuffix}`
   if (cleaned.startsWith('al jazeera')) return 'news:aljazeera'
-  if (cleaned === 'bloomberg' || cleaned.startsWith('bloomberg ')) return 'news:bloomberg'
+  if (cleaned === 'bloomberg' || cleaned.startsWith('bloomberg ')) return `news:bloomberg${countrySuffix}`
   if (cleaned.startsWith('france 24')) return 'news:france24'
   if (cleaned.startsWith('euronews')) return 'news:euronews'
   if (cleaned === 'dw' || cleaned.startsWith('dw ') || cleaned.startsWith('deutsche welle')) return 'news:dw'
@@ -637,10 +666,10 @@ export function classifyLiveChannelFamily(name: string): string {
   if (stripped === 'channel 4' || stripped.startsWith('channel 4 ')) return 'uk:channel4'
   if (stripped === 'channel 5' || stripped.startsWith('channel 5 ')) return 'uk:channel5'
 
-  if ((cleaned === 'abc' || cleaned.startsWith('abc ')) && !cleaned.includes('news')) return 'net:abc'
-  if ((cleaned === 'nbc' || cleaned.startsWith('nbc ')) && !cleaned.includes('sport')) return 'net:nbc'
-  if ((cleaned === 'cbs' || cleaned.startsWith('cbs ')) && !cleaned.includes('sport')) return 'net:cbs'
-  if ((cleaned === 'fox' || cleaned.startsWith('fox ')) && !cleaned.includes('news') && !cleaned.includes('sport') && !cleaned.includes('business')) return 'net:fox'
+  if ((cleaned === 'abc' || cleaned.startsWith('abc ')) && !cleaned.includes('news')) return 'net:abc:us'
+  if ((cleaned === 'nbc' || cleaned.startsWith('nbc ')) && !cleaned.includes('sport')) return 'net:nbc:us'
+  if ((cleaned === 'cbs' || cleaned.startsWith('cbs ')) && !cleaned.includes('sport')) return 'net:cbs:us'
+  if ((cleaned === 'fox' || cleaned.startsWith('fox ')) && !cleaned.includes('news') && !cleaned.includes('sport') && !cleaned.includes('business')) return 'net:fox:us'
 
   if (stripped === 'citizen' || stripped.startsWith('citizen ')) return 'af:citizentv'
   if (stripped.startsWith('ktn news')) return 'af:ktnnews'
@@ -665,17 +694,19 @@ export function classifyLiveChannelFamily(name: string): string {
     ['disney', 'disney channel'],
     ['cartoonnetwork', 'cartoon network'],
     ['nickelodeon', 'nickelodeon'],
+    ['comedycentral', 'comedy central'],
   ] as const) {
     if (stripped === match || (match === 'espn' && stripped === 'espn2')) {
-      return stripped === 'espn2' ? 'flag:espn2' : `flag:${key}`
+      return stripped === 'espn2' ? `flag:espn2${countrySuffix}` : `flag:${key}${countrySuffix}`
     }
     if (match !== 'espn' && match !== 'hbo' && stripped.startsWith(`${match} `)) {
-      return `flag:${key}`
+      return `flag:${key}${countrySuffix}`
     }
   }
 
   const baseStripped = stripped.replace(CHANNEL_FAMILY_STRIP_RE, ' ').replace(/[^a-z0-9]/g, '')
-  return baseStripped || cleaned.replace(/[^a-z0-9]/g, '')
+  const root = baseStripped || cleaned.replace(/[^a-z0-9]/g, '')
+  return root ? `${root}${countrySuffix}` : ''
 }
 
 /**
@@ -801,12 +832,28 @@ export function isLocalLiveChannel(ch: Pick<LiveChannelLike, 'name' | 'category'
   return LOCAL_CHANNEL_RE.test(combined)
 }
 
+const CHANNEL_ENGLISH_BRAND_RE =
+  /\b(?:supersport|sky\s*sports|sky\s*news|sky\s*cinema|tnt\s*sports|espn|bbc|itv|channel\s*4|channel\s*5|cnn|cnbc|msnbc|bloomberg|fox|nbc|cbs|abc|cartoon\s*network|nickelodeon|disney|boomerang|cbeebies|cbbc|discovery|nat\s*geo|national\s*geographic|history|animal\s*planet|hbo|showtime|starz|amc|fx|usa\s*network|comedy\s*central|mtv|vh1|citizen|ntv|ktn|k24|tv47|m-?net|africa\s*magic|maisha\s*magic|sabc|mzansi)\b/i
+
+export function scoreEnglishChannelPriority(ch: Pick<LiveChannelLike, 'name' | 'category'>): number {
+  const combined = `${ch.name ?? ''} ${ch.category ?? ''}`.trim()
+  if (!combined) return 0
+  if (CHANNEL_NON_ENGLISH_TOK_RE.test(combined) && !CHANNEL_ENGLISH_TOK_RE.test(combined)) {
+    return -95
+  }
+  if (CHANNEL_ENGLISH_TOK_RE.test(combined) || CHANNEL_ENGLISH_BRAND_RE.test(combined)) {
+    return 60
+  }
+  return 0
+}
+
 /**
- * Computes popularity ranking score for Live TV channels, prioritizing local channels first.
+ * Computes popularity ranking score for Live TV channels, prioritizing English & local channels first.
  */
 export function scorePopularLiveChannel(ch: LiveChannelLike, topChannels: readonly string[] = []): number {
   const watchedIdx = topChannels.indexOf(ch.id)
   const localBonus = isLocalLiveChannel(ch) ? 200 : 0
+  const englishBonus = scoreEnglishChannelPriority(ch)
   const watchedBonus = watchedIdx !== -1 ? 120 - watchedIdx : 0
   const popScore = typeof ch.popularityScore === 'number' && ch.popularityScore > 0
     ? ch.popularityScore
@@ -815,7 +862,7 @@ export function scorePopularLiveChannel(ch: LiveChannelLike, topChannels: readon
       : 40
   const liveBonus = ch.hasLiveEpg || (ch.nowPlaying ?? '').trim() ? 25 : 0
   const activeBonus = ch.active !== false ? 5 : 0
-  return localBonus + watchedBonus + popScore + liveBonus + activeBonus
+  return localBonus + englishBonus + watchedBonus + popScore + liveBonus + activeBonus
 }
 
 /**

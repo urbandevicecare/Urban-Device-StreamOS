@@ -143,6 +143,23 @@ func TestBuildEPGAuditReportDetectsMismatches(t *testing.T) {
 	if len(rep.Mismatches) != 1 || rep.Mismatches[0].ChannelID != "disc1" {
 		t.Fatalf("expected Discovery Channel flagged in audit mismatches, got %+v", rep.Mismatches)
 	}
+
+	// Reject kids cartoons on News/Documentary channels and news bulletins on Kids channels
+	if ok, reason := AssessEPGSlotsAccuracy("CNN", "News", "Global_News", []EPGSlotDTO{
+		{Title: "SpongeBob SquarePants", Category: "Kids"},
+		{Title: "Paw Patrol", Category: "Cartoons"},
+	}); ok {
+		t.Fatalf("expected kids schedule on CNN to fail accuracy check")
+	} else if reason == "" {
+		t.Fatalf("expected non-empty mismatch reason")
+	}
+
+	if ok, _ := AssessEPGSlotsAccuracy("Cartoon Network", "Kids", "Cartoons_And_Kids", []EPGSlotDTO{
+		{Title: "CNN Newsroom", Category: "News"},
+		{Title: "BBC News at Six", Category: "News"},
+	}); ok {
+		t.Fatalf("expected rolling news schedule on Cartoon Network to fail accuracy check")
+	}
 }
 
 func TestLiveUpcomingBalancedMixPrioritizesEntertainmentAndTopMensFootball(t *testing.T) {

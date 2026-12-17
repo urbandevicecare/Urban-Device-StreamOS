@@ -15,6 +15,12 @@ import {
   type UserInviteDTO,
 } from '../../data/apiClient'
 import { formatLinkedViuAccount, upsertUserIPTVSource } from '../../data/viuShared'
+import {
+  loadPreferredStreamQuality,
+  savePreferredStreamQuality,
+  STREAM_QUALITY_OPTIONS,
+  type StreamQualityPreference,
+} from '../../data/qualityPreference'
 
 interface AccountViewProps {
   user: AuthUser | null
@@ -104,6 +110,8 @@ export default function AccountView({
   const [activeSection, setActiveSection] = useState<'profile' | 'connections' | 'invites' | 'admin'>('profile')
   const [adminTab, setAdminTab] = useState<'users' | 'catalog' | 'health'>('users')
   const [healthTab, setHealthTab] = useState<'channels' | 'videos' | 'episodes'>('channels')
+  const [preferredQuality, setPreferredQuality] = useState<StreamQualityPreference>(() => loadPreferredStreamQuality())
+  const [adminCatalogSearch, setAdminCatalogSearch] = useState('')
 
   // Private email-tied invite system (7-day expiry)
   const [inviteToken, setInviteToken] = useState('')
@@ -969,9 +977,9 @@ export default function AccountView({
   }
 
   return (
-    <div class="page-stack">
-      {/* Minimal Account Header + Category Switcher */}
-      <section class="account-panel">
+    <div class="page-stack settings-shell">
+      {/* Minimal Account Header + Underline Tab Switcher */}
+      <section class="account-panel settings-header-panel">
         <div class="account-profile-header">
           <div class="account-identity">
             <div class="account-avatar" aria-hidden="true">
@@ -992,20 +1000,51 @@ export default function AccountView({
           </button>
         </div>
 
-        <nav class="settings-tabs" aria-label="Account and Settings Sections">
+        <nav
+          class="settings-tabs"
+          role="tablist"
+          aria-label="Settings Sections"
+          onKeyDown={(e) => {
+            const order: Array<'profile' | 'connections' | 'invites' | 'admin'> = isAdmin
+              ? ['profile', 'connections', 'invites', 'admin']
+              : ['profile', 'connections', 'invites']
+            const idx = order.indexOf(activeSection)
+            if (e.key === 'ArrowRight' && idx !== -1) {
+              e.preventDefault()
+              const next = order[(idx + 1) % order.length]
+              setActiveSection(next)
+              document.getElementById(`settings-tab-${next}`)?.focus()
+            } else if (e.key === 'ArrowLeft' && idx !== -1) {
+              e.preventDefault()
+              const prev = order[(idx - 1 + order.length) % order.length]
+              setActiveSection(prev)
+              document.getElementById(`settings-tab-${prev}`)?.focus()
+            }
+          }}
+        >
           <button
+            id="settings-tab-profile"
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'profile'}
+            aria-controls="settings-panel-profile"
+            tabIndex={activeSection === 'profile' ? 0 : -1}
             class={`settings-tab${activeSection === 'profile' ? ' active' : ''}`}
             onClick={() => setActiveSection('profile')}
           >
-            Profile &amp; Preferences
+            Account
           </button>
           <button
+            id="settings-tab-connections"
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'connections'}
+            aria-controls="settings-panel-connections"
+            tabIndex={activeSection === 'connections' ? 0 : -1}
             class={`settings-tab${activeSection === 'connections' ? ' active' : ''}`}
             onClick={() => setActiveSection('connections')}
           >
-            Connections &amp; IPTV
+            Sources
             {unavailableSources.length > 0 ? (
               <span class="settings-tab-badge alert" title="Unavailable provider connection">
                 ! {unavailableSources.length}
@@ -1015,7 +1054,12 @@ export default function AccountView({
             )}
           </button>
           <button
+            id="settings-tab-invites"
             type="button"
+            role="tab"
+            aria-selected={activeSection === 'invites'}
+            aria-controls="settings-panel-invites"
+            tabIndex={activeSection === 'invites' ? 0 : -1}
             class={`settings-tab${activeSection === 'invites' ? ' active' : ''}`}
             onClick={() => setActiveSection('invites')}
           >
@@ -1026,11 +1070,16 @@ export default function AccountView({
           </button>
           {isAdmin && (
             <button
+              id="settings-tab-admin"
               type="button"
+              role="tab"
+              aria-selected={activeSection === 'admin'}
+              aria-controls="settings-panel-admin"
+              tabIndex={activeSection === 'admin' ? 0 : -1}
               class={`settings-tab${activeSection === 'admin' ? ' active' : ''}`}
               onClick={() => setActiveSection('admin')}
             >
-              Admin Console
+              Admin
               {unreadNotifCount > 0 && <span class="settings-tab-badge alert">{unreadNotifCount}</span>}
             </button>
           )}
@@ -1039,9 +1088,9 @@ export default function AccountView({
         {authMsg && <div class="account-feedback">{authMsg}</div>}
       </section>
 
-      {/* Section 1: Profile & Taste Preferences */}
+      {/* Section 1: Account & Playback Preferences */}
       {activeSection === 'profile' && (
-        <section class="account-panel">
+        <section id="settings-panel-profile" role="tabpanel" aria-labelledby="settings-tab-profile" class="account-panel">
           <div class="settings-section-head">
             <div class="eyebrow-tag">PROFILE &amp; IDENTITY</div>
             <h2 class="section-title">Personal Details</h2>
@@ -1082,6 +1131,32 @@ export default function AccountView({
             </form>
           )}
 
+          <div class="settings-quality-block">
+            <div class="settings-section-head">
+              <div class="eyebrow-tag">STREAMING QUALITY</div>
+              <div class="admin-user-sub">
+                Choose automatic network-speed switching or lock a preferred stream resolution across Live TV and VOD.
+              </div>
+            </div>
+            <div class="settings-quality-options" role="radiogroup" aria-label="Preferred Stream Quality">
+              {STREAM_QUALITY_OPTIONS.map((opt) => (
+                <button
+                  key={`sq-${opt.key}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={preferredQuality === opt.key}
+                  class={`settings-square-opt${preferredQuality === opt.key ? ' active' : ''}`}
+                  onClick={() => {
+                    savePreferredStreamQuality(opt.key)
+                    setPreferredQuality(opt.key)
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {topGenres.length > 0 && (
             <div class="taste-dna-row">
               <span class="taste-dna-label">Your Taste Profile:</span>
@@ -1104,7 +1179,7 @@ export default function AccountView({
 
       {/* Section 2: External Connections (SkyCast / Xtream / M3U / Viu & Trakt.tv) */}
       {activeSection === 'connections' && (
-        <div class="settings-section-grid">
+        <div id="settings-panel-connections" role="tabpanel" aria-labelledby="settings-tab-connections" class="settings-section-grid">
           <section class="account-panel">
             <div class="trakt-connect-head">
               <div>
@@ -1453,7 +1528,7 @@ export default function AccountView({
 
       {/* Section 2b: Private Email-Tied Invites (7-day expiry) */}
       {activeSection === 'invites' && (
-        <section class="account-panel">
+        <section id="settings-panel-invites" role="tabpanel" aria-labelledby="settings-tab-invites" class="account-panel">
           <div class="settings-section-head">
             <div class="eyebrow-tag">PRIVATE INVITATIONS • 7-DAY EXPIRY</div>
             <h2 class="section-title">Invite a Trusted Contact</h2>
@@ -1544,7 +1619,7 @@ export default function AccountView({
 
       {/* Section 3: Master Admin Console — strictly gated & categorized */}
       {isAdmin && activeSection === 'admin' && (
-        <section class="account-panel admin-panel">
+        <section id="settings-panel-admin" role="tabpanel" aria-labelledby="settings-tab-admin" class="account-panel admin-panel">
           <div class="section-header">
             <div>
               <div class="eyebrow-tag">MASTER ADMIN CONSOLE</div>
@@ -1702,15 +1777,20 @@ export default function AccountView({
                       value={newMediaTitle}
                       onInput={(e) => setNewMediaTitle((e.target as HTMLInputElement).value)}
                     />
-                    <select
-                      class="search-input admin-select"
-                      value={newMediaCategory}
-                      onChange={(e) => setNewMediaCategory((e.target as HTMLSelectElement).value as 'movies' | 'series' | 'anime')}
-                    >
-                      <option value="movies">Movies</option>
-                      <option value="series">Series</option>
-                      <option value="anime">Anime</option>
-                    </select>
+                    <div class="settings-inline-strip" role="radiogroup" aria-label="New Title Category">
+                      {(['movies', 'series', 'anime'] as const).map((cat) => (
+                        <button
+                          key={`new-cat-${cat}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={newMediaCategory === cat}
+                          class={`settings-square-opt${newMediaCategory === cat ? ' active' : ''}`}
+                          onClick={() => setNewMediaCategory(cat)}
+                        >
+                          {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                        </button>
+                      ))}
+                    </div>
                     <button type="submit" class="btn-secondary compact-btn" disabled={busy}>
                       Create Title
                     </button>
@@ -1718,27 +1798,55 @@ export default function AccountView({
                 </form>
 
                 <form class="admin-stack-form" onSubmit={handleAddSource}>
-                  <select
+                  <input
+                    type="search"
                     class="search-input"
-                    value={selectedMediaId}
-                    onChange={(e) => setSelectedMediaId((e.target as HTMLSelectElement).value)}
-                  >
-                    {catalog.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.title} ({item.category})
-                      </option>
-                    ))}
-                  </select>
+                    placeholder="Filter titles to attach link…"
+                    aria-label="Filter catalog titles"
+                    value={adminCatalogSearch}
+                    onInput={(e) => setAdminCatalogSearch((e.target as HTMLInputElement).value)}
+                  />
+                  <div class="settings-title-picker" role="listbox" aria-label="Select catalog title">
+                    {catalog
+                      .filter((item) => {
+                        const qLow = adminCatalogSearch.trim().toLowerCase()
+                        if (!qLow) return true
+                        return (item.title ?? '').toLowerCase().includes(qLow) || (item.category ?? '').toLowerCase().includes(qLow)
+                      })
+                      .slice(0, 30)
+                      .map((item) => (
+                        <button
+                          key={`pick-${item.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={selectedMediaId === item.id}
+                          class={`settings-title-pick-item${selectedMediaId === item.id ? ' active' : ''}`}
+                          onClick={() => setSelectedMediaId(item.id)}
+                        >
+                          <span>{item.title}</span>
+                          <span class="admin-user-sub">{item.category}</span>
+                        </button>
+                      ))}
+                  </div>
                   <div class="admin-inline-row">
-                    <select
-                      class="search-input admin-select"
-                      value={sourceType}
-                      onChange={(e) => setSourceType((e.target as HTMLSelectElement).value as 'iframe' | 'hls' | 'direct_url')}
-                    >
-                      <option value="iframe">Iframe Embed</option>
-                      <option value="hls">HLS (.m3u8)</option>
-                      <option value="direct_url">Direct Video URL</option>
-                    </select>
+                    <div class="settings-inline-strip" role="radiogroup" aria-label="Stream Source Type">
+                      {([
+                        { id: 'iframe', label: 'Iframe Embed' },
+                        { id: 'hls', label: 'HLS (.m3u8)' },
+                        { id: 'direct_url', label: 'Direct URL' },
+                      ] as const).map((stOpt) => (
+                        <button
+                          key={`st-${stOpt.id}`}
+                          type="button"
+                          role="radio"
+                          aria-checked={sourceType === stOpt.id}
+                          class={`settings-square-opt${sourceType === stOpt.id ? ' active' : ''}`}
+                          onClick={() => setSourceType(stOpt.id)}
+                        >
+                          {stOpt.label}
+                        </button>
+                      ))}
+                    </div>
                     <input
                       type="text"
                       class="search-input"

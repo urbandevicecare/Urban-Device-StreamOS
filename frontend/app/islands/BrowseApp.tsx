@@ -36,6 +36,11 @@ import {
 } from '../data/providerAlerts'
 import { buildTitleDetailUrl } from '../data/freeStreams'
 import {
+  getNavigatorDownlinkMbps,
+  loadPreferredStreamQuality,
+  orderMirrorsForQualityPreference,
+} from '../data/qualityPreference'
+import {
   cleanDisplayTitle,
   dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
@@ -201,6 +206,9 @@ export default function BrowseApp({
   const [remoteLiveChannels, setRemoteLiveChannels] = useState<LiveChannelDTO[]>([])
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(initialContinueWatching)
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
+  const [pinSearchQuery, setPinSearchQuery] = useState<string>('')
+  const [pinCategoryFilter, setPinCategoryFilter] = useState<string>('All')
+  const [pinVisibleLimit, setPinVisibleLimit] = useState<number>(80)
   const [myList, setMyList] = useState<string[]>(initialMyList)
   const [favorites, setFavorites] = useState<string[]>(initialFavorites)
   const [postLoginPath, setPostLoginPath] = useState<string | null>(null)
@@ -229,6 +237,7 @@ export default function BrowseApp({
   const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const genreFilterListRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchSentinelRef = useRef<HTMLDivElement | null>(null)
   const searchMorphRef = useRef<HTMLDivElement | null>(null)
   const searchQueryRef = useRef<string>(searchQuery)
   const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
@@ -1094,7 +1103,7 @@ export default function BrowseApp({
         setRemoteFreeItems([])
       }
 
-      if (searchScope !== 'live' && privateIptvVod.length === 0) {
+      if (searchScope !== 'live') {
         tasks.push(
           ApiClient.searchFreeStreams(trimmed, searchFormat, 1)
             .then((freeRes) => {
@@ -1148,11 +1157,11 @@ export default function BrowseApp({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [searchQuery, isLoggedIn, privateIptvVod.length, nav, searchScope, searchFormat])
+  }, [searchQuery, isLoggedIn, nav, searchScope, searchFormat])
 
   const loadMoreFreeSearch = async () => {
     const trimmed = searchQuery.trim()
-    if (!trimmed || freeSearchLoadingMore || !freeSearchHasMore || privateIptvVod.length > 0) return
+    if (!trimmed || freeSearchLoadingMore || !freeSearchHasMore) return
     const nextPage = freeSearchPage + 1
     setFreeSearchLoadingMore(true)
     try {
@@ -1188,6 +1197,14 @@ export default function BrowseApp({
   // When Viu/SkyCast Live TV is connected, replace the custom free M3U list everywhere (Home, EPG, Channel Directory).
   const hasPrivateLiveAccount = privateIptvLive.length > 0
   const mergedLiveChannels = hasPrivateLiveAccount ? privateIptvLive : liveChannels
+  const liveSourceModeLabel = (() => {
+    const hasViu = hasPrivateLiveAccount && privateIptvLive.some((ch) => ch.id.startsWith('viu_'))
+    const hasIptv = hasPrivateLiveAccount && privateIptvLive.some((ch) => ch.id.startsWith('iptv_'))
+    if (hasViu && hasIptv) return 'Viu & IPTV'
+    if (hasViu) return 'Viu'
+    if (hasIptv) return 'IPTV'
+    return 'Free Channels'
+  })()
 
   const effectiveEpgRows: EpgRowDTO[] = (() => {
     if (!hasPrivateLiveAccount) return liveEpgRows
@@ -1342,9 +1359,9 @@ export default function BrowseApp({
   const searchResults =
     q && searchScope !== 'live'
       ? deduplicateCatalogItems([
+          ...(remoteIptvVod as ApiMediaItem[]),
           ...localSearchResults,
           ...remoteCatalogItems,
-          ...(remoteIptvVod as ApiMediaItem[]),
           ...remoteSearchItems,
           ...remoteFreeItems,
         ]).filter((item) => {
@@ -1354,6 +1371,25 @@ export default function BrowseApp({
           return true
         })
       : []
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !searchQuery.trim() || searchScope === 'live') return
+    const node = searchSentinelRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        if (searchResults.length > searchLimit) {
+          setSearchLimit((c) => c + 36)
+        } else if (freeSearchHasMore && !freeSearchLoadingMore) {
+          void loadMoreFreeSearch()
+        }
+      },
+      { rootMargin: '320px 0px' },
+    )
+    obs.observe(node)
+    return () => obs.disconnect()
+  }, [searchQuery, searchScope, searchResults.length, searchLimit, freeSearchHasMore, freeSearchLoadingMore])
 
   const liveSearchChannels =
     q && searchScope !== 'vod'
@@ -1606,8 +1642,8 @@ export default function BrowseApp({
         launchId(matched.id)
         return
       }
-      setPreviewResolveNotice(`"${item.title}" is not currently available on your connected Viu/SkyCast account.`)
-      setTimeout(() => setPreviewResolveNotice((prev) => (prev?.includes(item.title) ? null : prev)), 5000)
+      // Always fall back to opening the title via Free CineHD instead of blocking playback
+      launchId(item.id, true)
     } finally {
       resolvingPreviewRef.current.delete(opKey)
     }
@@ -1646,6 +1682,21 @@ export default function BrowseApp({
       !data.channelId && targetId
         ? getSavedEpisodeResumeSeconds(targetId, localRec?.lastSeason ?? 1, resumeEpNum)
         : 0
+    let finalStreamUrl = data.streamUrl ?? primarySource?.url
+    let finalMirrors = data.mirrors ?? (itemMirrors.length > 0 ? itemMirrors : undefined)
+    let finalMirrorLabels = data.mirrorLabels ?? (itemMirrorLabels.length > 0 ? itemMirrorLabels : undefined)
+    if (data.channelId && finalMirrors && finalMirrors.length > 1) {
+      const ordered = orderMirrorsForQualityPreference(
+        finalMirrors.map((u, idx) => ({ url: u, label: finalMirrorLabels?.[idx] ?? '' })),
+        loadPreferredStreamQuality(),
+        getNavigatorDownlinkMbps(),
+      )
+      if (ordered.length > 0) {
+        finalMirrors = ordered.map((m) => m.url)
+        finalMirrorLabels = ordered.map((m) => m.label)
+        finalStreamUrl = ordered[0].url
+      }
+    }
     const enriched: ActivePlayerPayload = {
       ...data,
       mediaItemId: targetId,
@@ -1653,10 +1704,10 @@ export default function BrowseApp({
       activeSeasonNum: localRec?.lastSeason ?? 1,
       activeEpNum: resumeEpNum,
       resumeSeconds,
-      streamUrl: data.streamUrl ?? primarySource?.url,
+      streamUrl: finalStreamUrl,
       sourceType: data.sourceType ?? primarySource?.sourceType,
-      mirrors: data.mirrors ?? (itemMirrors.length > 0 ? itemMirrors : undefined),
-      mirrorLabels: data.mirrorLabels ?? (itemMirrorLabels.length > 0 ? itemMirrorLabels : undefined),
+      mirrors: finalMirrors,
+      mirrorLabels: finalMirrorLabels,
     }
     setWatchPrefs((prev) => {
       let next = prev
@@ -2545,8 +2596,8 @@ export default function BrowseApp({
                   </h2>
                   <span class="section-count">
                     {searchLoading
-                      ? 'Searching full Viu, IPTV & catalog VOD…'
-                      : freeSearchTotalResults > searchResults.length && privateIptvVod.length === 0
+                      ? 'Searching full Viu, IPTV & Free CineHD VOD…'
+                      : freeSearchTotalResults > searchResults.length
                         ? `${searchResults.length} loaded (${freeSearchTotalResults.toLocaleString()} total matches)`
                         : `${searchResults.length} result${searchResults.length === 1 ? '' : 's'}`}
                   </span>
@@ -2566,10 +2617,11 @@ export default function BrowseApp({
                 No matching live channels found across Viu, IPTV, or public feeds for “{searchQuery.trim()}”.
               </p>
             )}
-            {(searchResults.length > searchLimit || (freeSearchHasMore && searchScope !== 'live' && privateIptvVod.length === 0)) && (
+            <div ref={searchSentinelRef} style="height: 1px; width: 100%" aria-hidden="true" />
+            {(searchResults.length > searchLimit || (freeSearchHasMore && searchScope !== 'live')) && (
               <div class="grid-load-more-wrap">
                 {searchResults.length > searchLimit ? (
-                  <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 30)}>
+                  <button type="button" class="btn-secondary" onClick={() => setSearchLimit((c) => c + 36)}>
                     Load More ({searchResults.length - searchLimit} remaining)
                   </button>
                 ) : (
@@ -3042,7 +3094,11 @@ export default function BrowseApp({
             profile={tasteProfile}
             onPlay={(payload) => openPlayer(payload)}
             onTogglePinChannel={togglePinChannel}
-            onManageChannels={() => channelDialogRef.current?.showModal()}
+            onManageChannels={() => {
+              setPinVisibleLimit(80)
+              channelDialogRef.current?.showModal()
+            }}
+            sourceModeLabel={liveSourceModeLabel}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
           />
         )}
@@ -3192,9 +3248,15 @@ export default function BrowseApp({
       <dialog ref={channelDialogRef} class="modal-dialog channel-dialog" closedby="any" aria-labelledby="channelDialogTitle">
         <div class="channel-modal-shell">
           <div class="player-top">
-            <h2 class="player-title" id="channelDialogTitle">
-              Manage Live Channels
-            </h2>
+            <div>
+              <h2 class="player-title" id="channelDialogTitle">
+                Manage Live Channels
+              </h2>
+              <div class="channel-modal-sub">
+                <span class="settings-source-badge">{liveSourceModeLabel}</span>
+                <span>{mergedLiveChannels.length} channels available · {pinnedChannelIds.length} pinned</span>
+              </div>
+            </div>
             <button type="button" class="icon-btn" aria-label="Close channel manager" onClick={() => channelDialogRef.current?.close()}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -3202,24 +3264,101 @@ export default function BrowseApp({
               </svg>
             </button>
           </div>
+          <div class="channel-modal-toolbar">
+            <input
+              type="search"
+              class="settings-input"
+              placeholder={`Search ${liveSourceModeLabel} stations…`}
+              aria-label="Search live channels to pin"
+              value={pinSearchQuery}
+              onInput={(e) => {
+                setPinSearchQuery((e.currentTarget as HTMLInputElement).value)
+                setPinVisibleLimit(80)
+              }}
+            />
+            <div class="channel-modal-cats" role="tablist" aria-label="Filter pin channels by group">
+              {(['All', 'Favourites', 'Entertainment', 'Sports', 'Kids', 'News', 'Movies', 'Documentary', 'Music'] as const).map((cat) => (
+                <button
+                  key={`pin-cat-${cat}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={pinCategoryFilter === cat}
+                  class={`channel-cat-tab${pinCategoryFilter === cat ? ' active' : ''}`}
+                  onClick={() => {
+                    setPinCategoryFilter(cat)
+                    setPinVisibleLimit(80)
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
           <div class="channel-picker-list">
-            {rankDirectoryChannels(mergedLiveChannels, pinnedChannelIds, tasteProfile.topChannels)
-              .slice(0, 120)
-              .map((ch) => {
+            {(() => {
+              const qLow = pinSearchQuery.trim().toLowerCase()
+              const filtered = rankDirectoryChannels(mergedLiveChannels, pinnedChannelIds, tasteProfile.topChannels).filter((ch) => {
                 const pinned = pinnedChannelIds.includes(ch.id)
-                return (
-                  <div key={ch.id} class="channel-picker-item">
-                    <span>{ch.name}</span>
-                    <button
-                      type="button"
-                      class={`channel-toggle-btn${pinned ? ' active' : ''}`}
-                      onClick={() => togglePinChannel(ch.id)}
-                    >
-                      {pinned ? 'Pinned' : 'Pin'}
-                    </button>
-                  </div>
-                )
-              })}
+                if (pinCategoryFilter === 'Favourites' && !pinned) return false
+                if (pinCategoryFilter !== 'All' && pinCategoryFilter !== 'Favourites') {
+                  if (classifyLiveChannelTabCategory(ch) !== pinCategoryFilter) return false
+                }
+                if (qLow) {
+                  return (
+                    (ch.name ?? '').toLowerCase().includes(qLow) ||
+                    (ch.category ?? '').toLowerCase().includes(qLow) ||
+                    (ch.nowPlaying ?? '').toLowerCase().includes(qLow)
+                  )
+                }
+                return true
+              })
+              const shown = filtered.slice(0, pinVisibleLimit)
+              return (
+                <>
+                  {shown.length === 0 ? (
+                    <div class="cinema-epg-empty" style="padding: 18px 0">
+                      No stations match “{pinSearchQuery.trim() || pinCategoryFilter}”.
+                    </div>
+                  ) : (
+                    shown.map((ch) => {
+                      const pinned = pinnedChannelIds.includes(ch.id)
+                      const tabCat = classifyLiveChannelTabCategory(ch)
+                      const qCount = ch.mirrors?.length ?? 0
+                      return (
+                        <div key={ch.id} class="channel-picker-item">
+                          <div class="channel-picker-info">
+                            <span class="channel-picker-name">{ch.name}</span>
+                            <span class="channel-picker-meta">
+                              {tabCat}
+                              {qCount > 1 ? ` · ${qCount} qualities` : ''}
+                              {ch.nowPlaying ? ` · ${ch.nowPlaying}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            class={`channel-toggle-btn${pinned ? ' active' : ''}`}
+                            onClick={() => togglePinChannel(ch.id)}
+                          >
+                            {pinned ? 'Pinned ✓' : '+ Pin'}
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                  {filtered.length > pinVisibleLimit && (
+                    <div class="channel-picker-more">
+                      <button
+                        type="button"
+                        class="btn-secondary compact-btn"
+                        onClick={() => setPinVisibleLimit((c) => c + 80)}
+                      >
+                        Show More ({filtered.length - pinVisibleLimit} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
           </div>
         </div>
       </dialog>

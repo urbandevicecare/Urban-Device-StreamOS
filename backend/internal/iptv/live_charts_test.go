@@ -160,7 +160,13 @@ func TestChartsAndSportsStrictAvailableChannelMatching(t *testing.T) {
 func TestChannelFamilyGroupingAndMostPopularRepresentativeInHighlights(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
 
-	for _, name := range []string{"BBC News US", "UK: BBC News HD", "BBC News 1", "BBC News 2", "BBC World News"} {
+	// US and UK country editions stay separate channels, while numbered/quality clones in the same region group cleanly
+	usFam, _, usDrop := ClassifyChannelFamily("BBC News US")
+	ukFam, _, ukDrop := ClassifyChannelFamily("UK: BBC News HD")
+	if usFam != "news:bbcnews:us" || ukFam != "news:bbcnews:uk" || usDrop || ukDrop {
+		t.Fatalf("expected separate BBC News US (%q) and UK (%q) without dropping", usFam, ukFam)
+	}
+	for _, name := range []string{"BBC News 1", "BBC News 2", "BBC World News"} {
 		fam, _, drop := ClassifyChannelFamily(name)
 		if fam != "news:bbcnews" || drop {
 			t.Fatalf("expected %q to classify as news:bbcnews without dropping, got fam=%q drop=%v", name, fam, drop)
@@ -196,29 +202,15 @@ func TestChannelFamilyGroupingAndMostPopularRepresentativeInHighlights(t *testin
 		},
 	}
 
-	// Put secondary clones FIRST in input order to verify national/international flagship wins!
+	// Put secondary clones FIRST in input order to verify national/international flagship wins within US/UK families!
 	candidates := []ChannelMatchCandidate{
 		{
 			ID:              "bbc_news_2",
-			Name:            "BBC News 2",
+			Name:            "UK: BBC News 2",
 			Category:        "News",
 			PopularityScore: 60,
 			Slots: []EPGSlotDTO{{
 				ID:        "sl_b2",
-				Title:     "World Business Report",
-				Category:  "News",
-				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
-				EndTime:   now.Add(50 * time.Minute).Format(time.RFC3339),
-				IsLiveNow: true,
-			}},
-		},
-		{
-			ID:              "bbc_news_us",
-			Name:            "BBC News US",
-			Category:        "News",
-			PopularityScore: 70,
-			Slots: []EPGSlotDTO{{
-				ID:        "sl_bus",
 				Title:     "World Business Report",
 				Category:  "News",
 				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
@@ -242,8 +234,8 @@ func TestChannelFamilyGroupingAndMostPopularRepresentativeInHighlights(t *testin
 			}},
 		},
 		{
-			ID:              "cnn_uk",
-			Name:            "CNN UK",
+			ID:              "cnn_us_alt",
+			Name:            "CNN US Backup",
 			Category:        "News",
 			PopularityScore: 72,
 			Slots: []EPGSlotDTO{{

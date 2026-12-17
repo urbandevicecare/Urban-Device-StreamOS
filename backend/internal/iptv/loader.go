@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -42,34 +43,44 @@ type ReverifySummary struct {
 	Deleted int `json:"deleted"`
 }
 
+type ChannelMirrorDTO struct {
+	Label      string `json:"label"`
+	StreamURL  string `json:"streamUrl"`
+	SourceType string `json:"sourceType"`
+	Quality    string `json:"quality,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+}
+
 type LiveChannelDTO struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	LogoText        string `json:"logoText"`
-	LogoURL         string `json:"logoUrl"`
-	LogoClass       string `json:"logoClass"`
-	Dot             string `json:"dot"`
-	Active          bool   `json:"active"`
-	Category        string `json:"category"`
-	Popular         bool   `json:"popular"`
-	HasLiveEpg      bool   `json:"hasLiveEpg"`
-	NowPlaying      string `json:"nowPlaying"`
-	NowStart        string `json:"nowStart,omitempty"`
-	NowEnd          string `json:"nowEnd,omitempty"`
-	NowProgressPct  int    `json:"nowProgressPct"`
-	NowDescription  string `json:"nowDescription,omitempty"`
-	NowIcon         string `json:"nowIcon,omitempty"`
-	NextUp          string `json:"nextUp"`
-	NextStart       string `json:"nextStart,omitempty"`
-	Number          int    `json:"number"`
-	StreamURL       string `json:"streamUrl"`
-	SourceType      string `json:"sourceType"`
-	PopularityScore int    `json:"popularityScore"`
-	Tracked         bool   `json:"tracked,omitempty"`
-	TrackGroup      string `json:"trackGroup,omitempty"`
-	SportCategory   string `json:"sportCategory,omitempty"`
-	Region          string `json:"region,omitempty"`
-	Description     string `json:"description,omitempty"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name"`
+	LogoText        string             `json:"logoText"`
+	LogoURL         string             `json:"logoUrl"`
+	LogoClass       string             `json:"logoClass"`
+	Dot             string             `json:"dot"`
+	Active          bool               `json:"active"`
+	Category        string             `json:"category"`
+	Popular         bool               `json:"popular"`
+	HasLiveEpg      bool               `json:"hasLiveEpg"`
+	NowPlaying      string             `json:"nowPlaying"`
+	NowStart        string             `json:"nowStart,omitempty"`
+	NowEnd          string             `json:"nowEnd,omitempty"`
+	NowProgressPct  int                `json:"nowProgressPct"`
+	NowDescription  string             `json:"nowDescription,omitempty"`
+	NowIcon         string             `json:"nowIcon,omitempty"`
+	NextUp          string             `json:"nextUp"`
+	NextStart       string             `json:"nextStart,omitempty"`
+	Number          int                `json:"number"`
+	StreamURL       string             `json:"streamUrl"`
+	SourceType      string             `json:"sourceType"`
+	PopularityScore int                `json:"popularityScore"`
+	Tracked         bool               `json:"tracked,omitempty"`
+	TrackGroup      string             `json:"trackGroup,omitempty"`
+	SportCategory   string             `json:"sportCategory,omitempty"`
+	Region          string             `json:"region,omitempty"`
+	Description     string             `json:"description,omitempty"`
+	Mirrors         []ChannelMirrorDTO `json:"mirrors,omitempty"`
 }
 
 type EPGSlotDTO struct {
@@ -196,6 +207,11 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 	}
 	q := strings.TrimSpace(query)
 
+	fetchLimit := max(limit*3, 250)
+	if fetchLimit > 1500 {
+		fetchLimit = 1500
+	}
+
 	rows, err := pool.Query(ctx, `
 		SELECT c.id, c.name, c.logo_url, c.group_title, c.stream_url, c.popularity_score,
 		       COALESCE(cw.watch_count, 0) AS user_watches,
@@ -227,8 +243,8 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 		  AND ($2 = '' OR LOWER(c.group_title) = LOWER($2))
 		  AND ($3 = '' OR c.name ILIKE '%' || $3 || '%' OR c.group_title ILIKE '%' || $3 || '%' OR COALESCE(nowp.title, '') ILIKE '%' || $3 || '%' OR COALESCE(nextp.title, '') ILIKE '%' || $3 || '%')
 		ORDER BY (nowp.title IS NOT NULL) DESC, user_watches DESC, c.popularity_score DESC, c.name ASC
-		LIMIT $4 OFFSET $5
-	`, userID, category, q, limit, offset)
+		LIMIT $4
+	`, userID, category, q, fetchLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +252,7 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 
 	now := time.Now().UTC()
 	logoClasses := []string{"ch-ps1", "ch-bbc", "ch-animax", "ch-disc", "ch-cn", "ch-espn"}
-	var out []LiveChannelDTO
+	var rawOut []LiveChannelDTO
 	idx := 0
 	for rows.Next() {
 		var id, name, logoURL, grp, streamURL string
@@ -249,7 +265,12 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 		); err != nil {
 			continue
 		}
-		shortText := name
+		qLabel, qHeight := ExtractChannelQualityTier(name, streamURL)
+		displayName := StripChannelQualityTokens(name)
+		if displayName == "" {
+			displayName = name
+		}
+		shortText := displayName
 		if len(shortText) > 12 {
 			shortText = strings.TrimSpace(shortText[:12])
 		}
@@ -257,25 +278,45 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 		if strings.EqualFold(grp, "News") {
 			dot = "red"
 		}
+		mirrorLabel := "Free"
+		if qLabel != "" && qLabel != "Auto" {
+			mirrorLabel = "Free " + qLabel
+		}
+		engScore := ChannelEnglishPriorityScore(name, grp, "")
+		effPop := popScore + engScore
+		if userWatches > 0 {
+			effPop += userWatches * 5
+		}
 		dto := LiveChannelDTO{
 			ID:              id,
-			Name:            name,
+			Name:            displayName,
 			LogoText:        strings.ToUpper(shortText),
 			LogoURL:         logoURL,
 			LogoClass:       logoClasses[idx%len(logoClasses)],
 			Dot:             dot,
 			Active:          true,
 			Category:        grp,
-			Popular:         popScore >= 70 || userWatches > 0,
+			Popular:         effPop >= 70 || userWatches > 0,
 			HasLiveEpg:      nowTitle != "",
 			NowPlaying:      nowTitle,
 			NowDescription:  nowDesc,
 			NowIcon:         nowIcon,
 			NextUp:          nextTitle,
-			Number:          101 + offset + idx,
+			Number:          101 + idx,
 			StreamURL:       streamURL,
 			SourceType:      "hls",
-			PopularityScore: popScore,
+			PopularityScore: effPop,
+			Region:          ExtractChannelCountryEdition(name),
+			Mirrors: []ChannelMirrorDTO{
+				{
+					Label:      mirrorLabel,
+					StreamURL:  streamURL,
+					SourceType: "hls",
+					Quality:    qLabel,
+					Height:     qHeight,
+					Provider:   "free",
+				},
+			},
 		}
 		if nowStart != nil && nowEnd != nil {
 			dto.NowStart = nowStart.UTC().Format(time.RFC3339)
@@ -285,10 +326,118 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 		if nextStart != nil {
 			dto.NextStart = nextStart.UTC().Format(time.RFC3339)
 		}
-		out = append(out, dto)
+		rawOut = append(rawOut, dto)
 		idx++
 	}
-	return out, nil
+
+	grouped := GroupLiveChannelDTOs(rawOut)
+	if offset >= len(grouped) {
+		return []LiveChannelDTO{}, nil
+	}
+	end := min(len(grouped), offset+limit)
+	res := grouped[offset:end]
+	for i := range res {
+		res[i].Number = 101 + offset + i
+	}
+	return res, nil
+}
+
+func mirrorDefaultOrderRank(height int) int {
+	switch height {
+	case 1080:
+		return 0
+	case 720:
+		return 1
+	case 2160:
+		return 2
+	case 480:
+		return 3
+	case 360:
+		return 4
+	default:
+		return 5
+	}
+}
+
+// GroupLiveChannelDTOs merges exact same-channel quality variants (360p/720p/1080p/4K) and US state affiliates
+// into single clean channel entries with quality-tagged failover mirrors, prioritizing English-speaking channels.
+func GroupLiveChannelDTOs(raw []LiveChannelDTO) []LiveChannelDTO {
+	out := make([]LiveChannelDTO, 0, len(raw))
+	idxByKey := make(map[string]int, len(raw))
+	for _, ch := range raw {
+		if ch.StreamURL == "" {
+			continue
+		}
+		rawName := ch.Name
+		gKey, cleanLabel := CanonicalChannelGroupingKey(rawName)
+		if gKey == "" {
+			gKey = ch.ID
+		}
+		if len(ch.Mirrors) == 0 {
+			ql, qh := ExtractChannelQualityTier(rawName, ch.StreamURL)
+			lbl := "Free"
+			if ql != "" && ql != "Auto" {
+				lbl = "Free " + ql
+			}
+			ch.Mirrors = []ChannelMirrorDTO{{
+				Label:      lbl,
+				StreamURL:  ch.StreamURL,
+				SourceType: ch.SourceType,
+				Quality:    ql,
+				Height:     qh,
+				Provider:   "free",
+			}}
+		}
+		if cleanLabel != "" {
+			ch.Name = cleanLabel
+		}
+		if existingIdx, ok := idxByKey[gKey]; ok {
+			ex := &out[existingIdx]
+			if ex.LogoURL == "" && ch.LogoURL != "" {
+				ex.LogoURL = ch.LogoURL
+			}
+			if !ex.HasLiveEpg && ch.HasLiveEpg {
+				ex.HasLiveEpg = true
+				ex.NowPlaying = ch.NowPlaying
+				ex.NowDescription = ch.NowDescription
+				ex.NowIcon = ch.NowIcon
+				ex.NowStart = ch.NowStart
+				ex.NowEnd = ch.NowEnd
+				ex.NowProgressPct = ch.NowProgressPct
+				ex.NextUp = ch.NextUp
+			}
+			if ch.PopularityScore > ex.PopularityScore {
+				ex.PopularityScore = ch.PopularityScore
+				ex.Popular = ch.Popular || ex.Popular
+			}
+			for _, m := range ch.Mirrors {
+				dup := false
+				for _, em := range ex.Mirrors {
+					if em.StreamURL == m.StreamURL {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					ex.Mirrors = append(ex.Mirrors, m)
+				}
+			}
+			sort.SliceStable(ex.Mirrors, func(i, j int) bool {
+				return mirrorDefaultOrderRank(ex.Mirrors[i].Height) < mirrorDefaultOrderRank(ex.Mirrors[j].Height)
+			})
+			ex.StreamURL = ex.Mirrors[0].StreamURL
+			continue
+		}
+		idxByKey[gKey] = len(out)
+		out = append(out, ch)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].HasLiveEpg != out[j].HasLiveEpg {
+			return out[i].HasLiveEpg
+		}
+		return out[i].PopularityScore > out[j].PopularityScore
+	})
+	return out
 }
 
 func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDTO, now time.Time) []EPGSlotDTO {

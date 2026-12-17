@@ -20,6 +20,11 @@ import { rankProgramsByTaste } from '../../data/personalization'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
+import {
+  getNavigatorDownlinkMbps,
+  loadPreferredStreamQuality,
+  orderMirrorsForQualityPreference,
+} from '../../data/qualityPreference'
 import MatchPosterCard from './MatchPosterCard'
 
 export interface PlayerLaunchPayload {
@@ -54,10 +59,11 @@ interface LiveTvViewProps {
   onPlay: (payload: PlayerLaunchPayload) => void
   onTogglePinChannel?: (channelId: string) => void
   onManageChannels: () => void
+  sourceModeLabel?: string
   onHoverAmbient: (color: string) => void
 }
 
-type HuluLiveTab = 'all' | 'recent' | 'News' | 'Sports' | 'Kids' | 'Movies' | 'Entertainment' | 'Documentary' | 'Music'
+type HuluLiveTab = 'all' | 'favourites' | 'recent' | 'News' | 'Sports' | 'Kids' | 'Movies' | 'Entertainment' | 'Documentary' | 'Music'
 
 interface LiveSpotlightSlide {
   id: string
@@ -99,6 +105,7 @@ const DEFAULT_EPG_CHANNEL_COUNT = 10
 
 const HULU_LIVE_TABS: ReadonlyArray<{ key: HuluLiveTab; label: string }> = [
   { key: 'all', label: 'ALL CHANNELS' },
+  { key: 'favourites', label: 'FAVOURITES' },
   { key: 'recent', label: 'RECENT' },
   { key: 'News', label: 'NEWS' },
   { key: 'Sports', label: 'SPORTS' },
@@ -119,6 +126,7 @@ export default function LiveTvView({
   onPlay,
   onTogglePinChannel,
   onManageChannels,
+  sourceModeLabel = 'Free Channels',
   onHoverAmbient,
 }: LiveTvViewProps) {
   const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
@@ -195,9 +203,20 @@ export default function LiveTvView({
     },
   ) => {
     const matched = effectiveChannels.find((c) => c.id === channelId)
-    const chMirrors = matched?.mirrors?.map((m) => m.streamUrl).filter(Boolean)
-    const chLabels = matched?.mirrors?.map((m) => m.label).filter(Boolean)
-    const streamUrl = matched?.streamUrl || fallback?.streamUrl
+    const rawMirrors =
+      matched?.mirrors && matched.mirrors.length > 0
+        ? matched.mirrors.map((m) => ({ url: m.streamUrl, label: m.label, height: m.height })).filter((m) => Boolean(m.url))
+        : (matched?.streamUrl || fallback?.streamUrl)
+          ? [{ url: (matched?.streamUrl || fallback?.streamUrl)!, label: 'Live' }]
+          : []
+    const orderedMirrors = orderMirrorsForQualityPreference(
+      rawMirrors,
+      loadPreferredStreamQuality(),
+      getNavigatorDownlinkMbps(),
+    )
+    const chMirrors = orderedMirrors.map((m) => m.url)
+    const chLabels = orderedMirrors.map((m) => m.label)
+    const streamUrl = chMirrors[0] || matched?.streamUrl || fallback?.streamUrl
     const fbSourceType =
       fallback?.sourceType === 'iframe' ||
       fallback?.sourceType === 'hls' ||
@@ -250,8 +269,11 @@ export default function LiveTvView({
       return new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id))
     }, [activeTab, effectiveChannels, profile.topChannels, pinnedChannelIds])
 
+    const pinnedSet = useMemo(() => new Set(pinnedChannelIds), [pinnedChannelIds])
+
     const filteredCandidates = effectiveChannels.filter((ch) => {
       if (activeTab === 'all') return true
+      if (activeTab === 'favourites') return pinnedSet.has(ch.id)
       if (activeTab === 'recent') return Boolean(recentSet?.has(ch.id))
       return classifyLiveChannelTabCategory(ch) === activeTab
     })
@@ -481,8 +503,10 @@ export default function LiveTvView({
   const filteredPopularUpcoming = useMemo(() => {
     const valid = popularUpcomingItems.filter((item) => item.channelId && matchedChannelIdSet.has(item.channelId))
     const recentIds = activeTab === 'recent' ? new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id)) : null
+    const favIds = activeTab === 'favourites' ? new Set(pinnedChannelIds) : null
     const tabFiltered = valid.filter((item) => {
       if (activeTab === 'all') return true
+      if (activeTab === 'favourites') return Boolean(favIds?.has(item.channelId))
       if (activeTab === 'recent') return Boolean(item.isLiveNow || recentIds?.has(item.channelId))
       const ch = channelById.get(item.channelId)
       const itemCat = classifyLiveChannelTabCategory({
@@ -525,8 +549,10 @@ export default function LiveTvView({
       if (fam) usedFamilies.add(fam)
     }
     const recentIds = activeTab === 'recent' ? new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id)) : null
+    const favIds = activeTab === 'favourites' ? new Set(pinnedChannelIds) : null
     const tabFiltered = rankProgramsByTaste(liveGuideFromEpg, profile).filter((p) => {
       if (activeTab === 'all') return true
+      if (activeTab === 'favourites') return Boolean(favIds?.has(p.channelId))
       if (activeTab === 'recent') return Boolean(p.isLiveNow || recentIds?.has(p.channelId))
       const ch = channelById.get(p.channelId)
       const tabCat = classifyLiveChannelTabCategory({
@@ -540,6 +566,14 @@ export default function LiveTvView({
   }, [popularHighlightFamilies, primarySportsCards, liveGuideFromEpg, profile, activeTab, isTvEnv, channelById, effectiveChannels, pinnedChannelIds])
 
   const directoryPool = useMemo(() => {
+    if (activeTab === 'favourites') {
+      const favSet = new Set(pinnedChannelIds)
+      return rankDirectoryChannels(
+        effectiveChannels.filter((c) => favSet.has(c.id)),
+        pinnedChannelIds,
+        profile.topChannels,
+      ).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+    }
     if (activeTab === 'recent') {
       return selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
     }
@@ -804,8 +838,8 @@ export default function LiveTvView({
                 </svg>
               </button>
             </div>
-            <button type="button" class="btn-secondary compact-btn" onClick={onManageChannels}>
-              + Pin Stations
+            <button type="button" class="btn-secondary compact-btn pin-channels-action-btn" onClick={onManageChannels}>
+              + Pin Channels ({sourceModeLabel}{pinnedChannelIds.length > 0 ? ` · ${pinnedChannelIds.length}` : ''})
             </button>
           </div>
         </div>

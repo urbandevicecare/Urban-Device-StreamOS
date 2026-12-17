@@ -11,16 +11,329 @@ var (
 	chFamBracketRe    = regexp.MustCompile(`\[[^\]]*\]|\([^\)]*\)`)
 	chFamCallsignRe   = regexp.MustCompile(`\b[wk][a-z]{3}\b`)
 	chFamRegionTokRe  = regexp.MustCompile(`\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b`)
+	chFamQualityTokRe = regexp.MustCompile(`(?i)\b(?:340p?|360p?|240p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|hevc|h\.?265|x265|50fps|60fps|raw|vip|full\s*hd)\b`)
 	chFamFeedNumRe    = regexp.MustCompile(`\b(?:(\d{1,2})|(ppv|event|extra|plus|live|alternate|alt))\b`)
 	chFamMultiSpaceRe = regexp.MustCompile(`\s+`)
 	chFamStripRe      = regexp.MustCompile(`\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|central|midlands|hd|fhd|uhd|sd|4k|8k|live)\b`)
 	chFamCopyDigitRe  = regexp.MustCompile(`\s+\d{1,2}$`)
+	chFamParenQualRe  = regexp.MustCompile(`(?i)[\[(]\s*(?:340p?|360p?|480p?|540p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|hevc|50fps|60fps|raw|vip|full\s*hd|bak|backup)\s*[\])]`)
+	chFamCountryPreRe = regexp.MustCompile(`(?i)^(us|usa|uk|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|in|tr|ar|pl|nl)\s*(?::|\||-|/|┃|—|–)\s*`)
+	chFamCountryTokRe = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(uk|gb|us|usa|ca|au|nz|ke|kenya|za|ng)(?:$|[\s\]\)\|:/-])`)
+	chFamNonEngTokRe  = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|latino|lat|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|romanian|gr|greek|ru|russian|hu|hungarian|cz|czech|bg|bulgarian|rs|hr|al|albanian|ir|farsi|persian|pk|urdu|hi|hindi|tamil|telugu|malayalam|bangla|bengali)(?:$|[\s\]\)\|:/-])`)
+	chFamEnglishTokRe = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(en|eng|english|uk|gb|us|usa|ca|au|nz|ie|ke|kenya|za|ng|gh)(?:$|[\s\]\)\|:/-])`)
 )
+
+// ExtractChannelQualityTier detects explicit resolution labels (4K, 1080p, 720p, 480p, 360p)
+// from a channel name or stream URL, returning a clean display label and nominal height.
+func ExtractChannelQualityTier(rawName, streamURL string) (string, int) {
+	check := func(s string) (string, int) {
+		low := strings.ToLower(s)
+		switch {
+		case regexp.MustCompile(`\b(?:4k|uhd|2160p?|8k)\b`).MatchString(low):
+			return "4K", 2160
+		case regexp.MustCompile(`\b(?:1080p?|fhd|full\s*hd)\b`).MatchString(low):
+			return "1080p", 1080
+		case regexp.MustCompile(`\b720p?\b`).MatchString(low) || regexp.MustCompile(`\bhd\b`).MatchString(low):
+			return "720p", 720
+		case regexp.MustCompile(`\b(?:480p?|540p?|576p?)\b`).MatchString(low):
+			return "480p", 480
+		case regexp.MustCompile(`\b(?:340p?|360p?|240p?|sd|lq)\b`).MatchString(low):
+			return "360p", 360
+		default:
+			return "", 0
+		}
+	}
+	if q, h := check(rawName); h > 0 {
+		return q, h
+	}
+	if q, h := check(streamURL); h > 0 {
+		return q, h
+	}
+	return "Auto", 0
+}
+
+// ExtractChannelCountryEdition extracts an explicit country edition code (US, UK, CA, AU, KE, ZA, etc.)
+// from a channel name so distinct country versions stay separate channels while US state affiliates collapse.
+func ExtractChannelCountryEdition(rawName string) string {
+	s := strings.TrimSpace(rawName)
+	if s == "" {
+		return ""
+	}
+	if m := chFamCountryPreRe.FindStringSubmatch(s); len(m) > 1 {
+		return canonicalCountryCode(m[1])
+	}
+	all := chFamCountryTokRe.FindAllStringSubmatch(s, -1)
+	if len(all) > 0 {
+		return canonicalCountryCode(all[len(all)-1][1])
+	}
+	return ""
+}
+
+func canonicalCountryCode(tok string) string {
+	switch strings.ToUpper(strings.TrimSpace(tok)) {
+	case "US", "USA":
+		return "US"
+	case "UK", "GB":
+		return "UK"
+	case "CA":
+		return "CA"
+	case "AU":
+		return "AU"
+	case "NZ":
+		return "NZ"
+	case "KE", "KENYA":
+		return "KE"
+	case "ZA", "SA":
+		return "ZA"
+	case "NG":
+		return "NG"
+	case "FR":
+		return "FR"
+	case "DE":
+		return "DE"
+	case "ES":
+		return "ES"
+	case "IT":
+		return "IT"
+	case "PT":
+		return "PT"
+	case "IN":
+		return "IN"
+	default:
+		return strings.ToUpper(strings.TrimSpace(tok))
+	}
+}
+
+// StripChannelQualityTokens cleans noisy resolution/codec tags (340p/720p/1080p/4K/FHD/SD/HEVC/RAW/VIP)
+// while keeping meaningful channel names and optional country edition labels intact.
+func StripChannelQualityTokens(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = cleanChannelDisplayName(s)
+	s = chFamParenQualRe.ReplaceAllString(s, " ")
+	s = chFamQualityTokRe.ReplaceAllString(s, " ")
+	s = strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(s, " "))
+	s = strings.Trim(s, "-:|/• ")
+	s = strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(s, " "))
+	if s == "" {
+		return strings.TrimSpace(raw)
+	}
+	return s
+}
+
+var usStateAndCityTokens = map[string]bool{
+	"alabama": true, "alaska": true, "arizona": true, "arkansas": true, "california": true,
+	"colorado": true, "connecticut": true, "delaware": true, "florida": true, "georgia": true,
+	"hawaii": true, "idaho": true, "illinois": true, "indiana": true, "iowa": true,
+	"kansas": true, "kentucky": true, "louisiana": true, "maine": true, "maryland": true,
+	"massachusetts": true, "michigan": true, "minnesota": true, "mississippi": true, "missouri": true,
+	"montana": true, "nebraska": true, "nevada": true, "newhampshire": true, "newjersey": true,
+	"newmexico": true, "newyork": true, "northcarolina": true, "northdakota": true, "ohio": true,
+	"oklahoma": true, "oregon": true, "pennsylvania": true, "rhodeisland": true, "southcarolina": true,
+	"southdakota": true, "tennessee": true, "texas": true, "utah": true, "vermont": true,
+	"virginia": true, "washington": true, "westvirginia": true, "wisconsin": true, "wyoming": true,
+	"dc": true, "miami": true, "tampa": true, "orlando": true, "jacksonville": true,
+	"dallas": true, "houston": true, "austin": true, "sanantonio": true, "losangeles": true,
+	"sanfrancisco": true, "sandiego": true, "sacramento": true, "chicago": true, "boston": true,
+	"philadelphia": true, "pittsburgh": true, "atlanta": true, "seattle": true, "phoenix": true,
+	"denver": true, "detroit": true, "minneapolis": true, "cleveland": true, "charlotte": true,
+	"portland": true, "stlouis": true, "indianapolis": true, "baltimore": true, "nashville": true,
+	"saltlake": true, "kansascity": true, "columbus": true, "cincinnati": true, "milwaukee": true,
+	"lasvegas": true, "memphis": true, "louisville": true, "hartford": true, "buffalo": true,
+	"neworleans": true, "anchorage": true, "honolulu": true, "fresno": true, "raleigh": true,
+	"east": true, "west": true, "central": true, "mountain": true, "pacific": true,
+	"fl": true, "ak": true, "wa": true, "ca": true, "tx": true, "ny": true, "il": true,
+	"ga": true, "oh": true, "mi": true, "pa": true, "az": true, "co": true, "ma": true,
+	"va": true, "nc": true, "tn": true, "mo": true, "md": true, "wi": true, "mn": true,
+	"in": true, "or": true, "nv": true, "nj": true,
+}
+
+var usCallsignNetworkMap = map[string]struct {
+	net   string
+	label string
+}{
+	"wcbs": {"cbs", "CBS"}, "kcbs": {"cbs", "CBS"}, "wbbm": {"cbs", "CBS"}, "kyw": {"cbs", "CBS"}, "wbz": {"cbs", "CBS"},
+	"wfor": {"cbs", "CBS"}, "ktvt": {"cbs", "CBS"}, "wgcl": {"cbs", "CBS"}, "wanf": {"cbs", "CBS"}, "kiro": {"cbs", "CBS"},
+	"kpho": {"cbs", "CBS"}, "kcnc": {"cbs", "CBS"}, "wwj": {"cbs", "CBS"}, "wcco": {"cbs", "CBS"}, "wusa": {"cbs", "CBS"},
+	"wnbc": {"nbc", "NBC"}, "knbc": {"nbc", "NBC"}, "wmaq": {"nbc", "NBC"}, "wcau": {"nbc", "NBC"}, "wbts": {"nbc", "NBC"},
+	"wtvj": {"nbc", "NBC"}, "kxas": {"nbc", "NBC"}, "wxia": {"nbc", "NBC"}, "king": {"nbc", "NBC"}, "kpnx": {"nbc", "NBC"},
+	"kusa": {"nbc", "NBC"}, "wdiv": {"nbc", "NBC"}, "kare": {"nbc", "NBC"}, "wrc": {"nbc", "NBC"}, "kprc": {"nbc", "NBC"},
+	"wabc": {"abc", "ABC"}, "kabc": {"abc", "ABC"}, "wls": {"abc", "ABC"}, "wpvi": {"abc", "ABC"}, "wcvb": {"abc", "ABC"},
+	"wplg": {"abc", "ABC"}, "wfaa": {"abc", "ABC"}, "wsb": {"abc", "ABC"}, "komo": {"abc", "ABC"}, "knxv": {"abc", "ABC"},
+	"kmgh": {"abc", "ABC"}, "wxyz": {"abc", "ABC"}, "kstp": {"abc", "ABC"}, "wjla": {"abc", "ABC"}, "ktrk": {"abc", "ABC"},
+	"wnyw": {"fox", "FOX"}, "kttv": {"fox", "FOX"}, "wfld": {"fox", "FOX"}, "wtxf": {"fox", "FOX"}, "wfxt": {"fox", "FOX"},
+	"wsvn": {"fox", "FOX"}, "kdfw": {"fox", "FOX"}, "waga": {"fox", "FOX"}, "kcpq": {"fox", "FOX"}, "ksaz": {"fox", "FOX"},
+	"kdvr": {"fox", "FOX"}, "wjbk": {"fox", "FOX"}, "kmsp": {"fox", "FOX"}, "wttg": {"fox", "FOX"}, "kriv": {"fox", "FOX"},
+}
+
+// DetectUSNetworkAffiliate detects US broadcast local state/city/callsign affiliates (e.g. "CBS Florida",
+// "CBS Alaska", "CBS Washington", "WCBS", "WNBC Miami") so they collapse into one mainstream national flagship.
+func DetectUSNetworkAffiliate(rawName string) (famKey string, cleanLabel string, isRegionalAffiliate bool) {
+	noPrefix := cleanChannelDisplayName(rawName)
+	low := strings.ToLower(strings.TrimSpace(noPrefix))
+	low = chFamQualityTokRe.ReplaceAllString(low, " ")
+	low = chFamBracketRe.ReplaceAllString(low, " ")
+	low = strings.NewReplacer("-", " ", "_", " ", "|", " ", ":", " ", "/", " ", ".", " ", "(", " ", ")", " ").Replace(low)
+	low = strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(low, " "))
+	if low == "" {
+		return "", "", false
+	}
+
+	// Never collapse distinct sub-networks like CBS Sports, CBS News, Fox News, FS1, CNBC, NBC Sports.
+	if strings.Contains(low, "news") || strings.Contains(low, "sport") || strings.Contains(low, "business") ||
+		strings.Contains(low, "reality") || strings.Contains(low, "weather") || strings.Contains(low, "soul") ||
+		strings.Contains(low, "fs1") || strings.Contains(low, "fs2") || strings.Contains(low, "cnbc") ||
+		strings.Contains(low, "msnbc") || strings.Contains(low, "deportes") || strings.Contains(low, "universo") {
+		return "", "", false
+	}
+
+	words := strings.Fields(low)
+	for _, w := range words {
+		if info, ok := usCallsignNetworkMap[w]; ok {
+			isNY := w == "wcbs" || w == "wnbc" || w == "wabc" || w == "wnyw"
+			return "net:" + info.net + ":us", info.label, !isNY
+		}
+	}
+
+	// Normalize pairs like "new york", "los angeles" into joined keys to inspect geo tokens
+	joinedPairs := make([]string, 0, len(words))
+	for i := 0; i < len(words); i++ {
+		if i+1 < len(words) {
+			joinedPairs = append(joinedPairs, words[i]+words[i+1])
+		}
+		joinedPairs = append(joinedPairs, words[i])
+	}
+
+	checkNet := func(prefix, key, label string) (string, string, bool, bool) {
+		if words[0] == prefix || (prefix == "cw" && len(words) >= 2 && words[0] == "the" && words[1] == "cw") {
+			restTokens := words[1:]
+			if words[0] == "the" {
+				restTokens = words[2:]
+			}
+			// Also scan rest tokens joined in pairs
+			hasRegionalGeo := false
+			hasPlainOrNational := len(restTokens) == 0
+			for idx, tok := range restTokens {
+				if tok == "us" || tok == "usa" || tok == "national" || tok == "network" || tok == "east" {
+					hasPlainOrNational = true
+					if tok != "east" && !hasRegionalGeo {
+						continue
+					}
+				}
+				if usStateAndCityTokens[tok] || (idx+1 < len(restTokens) && usStateAndCityTokens[tok+restTokens[idx+1]]) {
+					hasRegionalGeo = true
+					break
+				}
+				if len(tok) >= 4 && (strings.HasPrefix(tok, "w") || strings.HasPrefix(tok, "k")) && !hasPlainOrNational {
+					// FCC 4-letter callsign attached e.g. "CBS WCBS" / "FOX WTTG"
+					hasRegionalGeo = true
+				}
+			}
+			if hasPlainOrNational && !hasRegionalGeo {
+				return key, label, false, true
+			}
+			if hasRegionalGeo {
+				return key, label, true, true
+			}
+			// Generic "CBS 1" / "CBS Network" still maps to national flagship with slight regional penalty
+			if len(restTokens) == 1 && (restTokens[0] == "tv" || restTokens[0] == "1") {
+				return key, label, false, true
+			}
+		}
+		return "", "", false, false
+	}
+
+	for _, pair := range []struct{ p, k, l string }{
+		{"cbs", "net:cbs:us", "CBS"},
+		{"nbc", "net:nbc:us", "NBC"},
+		{"abc", "net:abc:us", "ABC"},
+		{"fox", "net:fox:us", "FOX"},
+		{"cw", "net:cw:us", "The CW"},
+		{"pbs", "net:pbs:us", "PBS"},
+	} {
+		if k, l, reg, ok := checkNet(pair.p, pair.k, pair.l); ok {
+			_ = joinedPairs
+			return k, l, reg
+		}
+	}
+	return "", "", false
+}
+
+// ChannelEnglishPriorityScore prioritizes English-speaking channels & local Kenyan/African English flagships
+// ahead of foreign-language regional channels across Viu, IPTV, and Free iptv.org lists.
+func ChannelEnglishPriorityScore(name, group, country string) int {
+	combined := strings.TrimSpace(name + " " + group + " " + country)
+	if combined == "" {
+		return 0
+	}
+	low := strings.ToLower(combined)
+	if chFamNonEngTokRe.MatchString(low) && !chFamEnglishTokRe.MatchString(low) {
+		return -95
+	}
+	c := strings.ToUpper(strings.TrimSpace(country))
+	if c == "" {
+		c = ExtractChannelCountryEdition(name)
+	}
+	switch c {
+	case "US", "UK", "CA", "AU", "NZ", "IE", "KE", "ZA", "NG", "GH":
+		return 65
+	}
+	if chFamEnglishTokRe.MatchString(low) {
+		return 65
+	}
+	for _, brand := range []string{
+		"citizen", "ntv", "ktn", "k24", "tv47", "supersport", "sky sports", "tnt sports", "espn",
+		"nbc", "cbs", "abc", "fox", "bbc", "itv", "channel 4", "cnn", "cnbc", "msnbc", "bloomberg",
+		"cartoon network", "nickelodeon", "disney", "boomerang", "cbeebies", "discovery", "nat geo",
+		"national geographic", "history", "animal planet", "hbo", "showtime", "starz", "amc", "fx",
+		"tnt", "tbs", "usa network", "comedy central", "mtv", "vh1", "africa magic", "m-net",
+	} {
+		if strings.Contains(low, brand) {
+			return 55
+		}
+	}
+	return 0
+}
+
+// CanonicalChannelGroupingKey computes a strict grouping key for exact same-channel quality consolidation
+// (merging 340p/360p/720p/1080p/4K streams of the same channel + US state affiliates into one entry,
+// while preserving distinct country editions like US vs UK and numbered channels like Sports 1 vs 2).
+func CanonicalChannelGroupingKey(rawName string) (groupKey string, displayLabel string) {
+	if fk, lbl, _ := DetectUSNetworkAffiliate(rawName); fk != "" {
+		return fk, lbl
+	}
+	edition := ExtractChannelCountryEdition(rawName)
+	cleaned := StripChannelQualityTokens(rawName)
+	norm := normalizeChannelKey(cleaned)
+	if norm == "" {
+		norm = normalizeChannelKey(rawName)
+	}
+	if edition == "US" || edition == "UK" || edition == "CA" || edition == "AU" || edition == "KE" || edition == "ZA" || edition == "FR" || edition == "DE" || edition == "ES" || edition == "IT" {
+		if norm != "" && !strings.HasSuffix(cleaned, edition) && !strings.Contains(strings.ToUpper(cleaned), " "+edition) {
+			return norm + ":" + strings.ToLower(edition), cleaned
+		}
+		if norm != "" {
+			return norm + ":" + strings.ToLower(edition), cleaned
+		}
+	}
+	return norm, cleaned
+}
 
 // ClassifyChannelFamily normalizes noisy IPTV/Viu station names into a canonical family key so
 // regional, quality, and numbered variants (e.g. BBC News US, BBC News UK, BBC News 1, BBC News 2)
 // collapse into one representative flagship station per highlights or directory slot.
 func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dropOverflow bool) {
+	if fk, lbl, _ := DetectUSNetworkAffiliate(name); fk != "" {
+		return fk, lbl, false
+	}
+	country := ExtractChannelCountryEdition(name)
+	countrySuffix := ""
+	if country == "US" || country == "UK" || country == "CA" || country == "AU" {
+		countrySuffix = ":" + strings.ToLower(country)
+	}
+
 	cleaned := strings.ToLower(strings.TrimSpace(cleanChannelDisplayName(name)))
 	cleaned = chFamBracketRe.ReplaceAllString(cleaned, " ")
 	cleaned = chFamCallsignRe.ReplaceAllString(cleaned, " ")
@@ -34,14 +347,21 @@ func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dr
 	stripped = strings.TrimSpace(strings.ReplaceAll(stripped, "+1", ""))
 	stripped = strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(stripped, " "))
 
-	// Major news flagships (global, UK, US) whose regional/numbered branches belong in one highlight slot
+	labelWithCountry := func(base string) string {
+		if country == "US" || country == "UK" || country == "CA" || country == "AU" {
+			return base + " " + country
+		}
+		return base
+	}
+
+	// Major news flagships: keep distinct US vs UK country editions separate while collapsing copies within the same country
 	switch {
 	case strings.Contains(cleaned, "bbc world news") || cleaned == "bbc news" || strings.HasPrefix(cleaned, "bbc news "):
-		return "news:bbcnews", "BBC News", false
+		return "news:bbcnews" + countrySuffix, labelWithCountry("BBC News"), false
 	case cleaned == "sky news" || strings.HasPrefix(cleaned, "sky news "):
-		return "news:skynews", "Sky News", false
+		return "news:skynews" + countrySuffix, labelWithCountry("Sky News"), false
 	case (cleaned == "cnn" || strings.HasPrefix(cleaned, "cnn ")) && !strings.Contains(cleaned, "news18") && !strings.Contains(cleaned, "news 18"):
-		return "news:cnn", "CNN", false
+		return "news:cnn" + countrySuffix, labelWithCountry("CNN"), false
 	case strings.HasPrefix(cleaned, "fox news"):
 		return "news:foxnews", "Fox News", false
 	case strings.HasPrefix(cleaned, "fox business"):
@@ -49,11 +369,11 @@ func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dr
 	case cleaned == "msnbc" || strings.HasPrefix(cleaned, "msnbc "):
 		return "news:msnbc", "MSNBC", false
 	case cleaned == "cnbc" || strings.HasPrefix(cleaned, "cnbc "):
-		return "news:cnbc", "CNBC", false
+		return "news:cnbc" + countrySuffix, labelWithCountry("CNBC"), false
 	case strings.HasPrefix(cleaned, "al jazeera"):
 		return "news:aljazeera", "Al Jazeera", false
 	case cleaned == "bloomberg" || strings.HasPrefix(cleaned, "bloomberg "):
-		return "news:bloomberg", "Bloomberg", false
+		return "news:bloomberg" + countrySuffix, labelWithCountry("Bloomberg"), false
 	case strings.HasPrefix(cleaned, "france 24"):
 		return "news:france24", "France 24", false
 	case strings.HasPrefix(cleaned, "euronews"):
@@ -173,7 +493,7 @@ func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dr
 		}
 	}
 
-	// Popular flagship networks whose East/West/UK/US/HD/SD regional clones collapse into one primary station
+	// Popular flagship networks: preserve explicit country editions (e.g. Cartoon Network US vs UK, Discovery US vs UK)
 	flagships := []struct {
 		key   string
 		match string
@@ -189,30 +509,34 @@ func ClassifyChannelFamily(name string) (familyKey string, cleanLabel string, dr
 		{"disney", "disney channel", "Disney Channel"},
 		{"cartoonnetwork", "cartoon network", "Cartoon Network"},
 		{"nickelodeon", "nickelodeon", "Nickelodeon"},
+		{"comedycentral", "comedy central", "Comedy Central"},
 	}
 	for _, fl := range flagships {
 		if stripped == fl.match || (fl.match == "espn" && stripped == "espn2") {
 			if stripped == "espn2" {
-				return "flag:espn2", "ESPN 2", false
+				return "flag:espn2" + countrySuffix, labelWithCountry("ESPN 2"), false
 			}
-			return "flag:" + fl.key, fl.label, false
+			return "flag:" + fl.key + countrySuffix, labelWithCountry(fl.label), false
 		}
 		if fl.match != "espn" && fl.match != "hbo" && strings.HasPrefix(stripped, fl.match+" ") {
-			return "flag:" + fl.key, fl.label, false
+			return "flag:" + fl.key + countrySuffix, labelWithCountry(fl.label), false
 		}
 	}
 
 	baseStripped := strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(chFamStripRe.ReplaceAllString(stripped, " "), " "))
 	if k := normalizeChannelKey(baseStripped); k != "" {
-		return k, "", false
+		return k + countrySuffix, "", false
 	}
-	return normalizeChannelKey(name), "", false
+	return normalizeChannelKey(name) + countrySuffix, "", false
 }
 
 // ScoreChannelVariantPopularity ranks candidates sharing a channel family by combining tracked
 // prominence, active live broadcast metadata, and national-origin / international flagship priority.
 func ScoreChannelVariantPopularity(familyKey string, rawName string, popularityScore int, tracked bool, hasLive bool) int {
-	score := popularityScore
+	score := popularityScore + ChannelEnglishPriorityScore(rawName, "", ExtractChannelCountryEdition(rawName))
+	if _, _, isRegAff := DetectUSNetworkAffiliate(rawName); isRegAff {
+		score -= 60
+	}
 	if tracked {
 		score += 40
 	}

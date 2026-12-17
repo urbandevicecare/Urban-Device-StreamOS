@@ -226,21 +226,21 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(shouldSandboxIframeEmbed('https://www.youtube-nocookie.com/embed/abc', true, false), false)
     assert.equal(shouldSandboxIframeEmbed('https://vidara.to/f/WorFND5', true, false), true)
 
-    // Sandbox-compatible CineHD servers (vidcore, cinesrc) stay sandboxed (omitting allow-popups),
-    // while sandbox-detecting CineHD servers (vidlink.pro, cinemaos.tech) stay unsandboxed so they don't block playback.
-    for (const cineUrl of [
-      'https://vidcore.net/movie/550',
-      'https://cinesrc.st/embed/tv/1396?s=2&e=4',
-    ]) {
+    // Sandbox-compatible CineHD servers (cinesrc) stay sandboxed (omitting allow-popups),
+    // while sandbox-detecting CineHD servers (vidcore.io, vidlink.pro, cinemaos.tech, play.xpass.top) stay unsandboxed.
+    for (const cineUrl of ['https://cinesrc.st/embed/tv/1396?s=2&e=4', 'https://cinesrc.st/embed/movie/550']) {
       assert.equal(isCineHdEmbedHost(cineUrl), true)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, false), true, `Expected sandboxed CineHD desktop embed: ${cineUrl}`)
       assert.equal(shouldSandboxIframeEmbed(cineUrl, false, true), true, `Expected sandboxed CineHD TV embed: ${cineUrl}`)
     }
 
     for (const unsandboxedCineUrl of [
+      'https://vidcore.io/movie/550',
+      'https://vidcore.net/movie/550',
       'https://cinemaos.tech/player/550',
       'https://vidlink.pro/movie/550',
       'https://vidlink.pro/tv/1396/2/4',
+      'https://play.xpass.top/e/movie/550',
     ]) {
       assert.equal(isCineHdEmbedHost(unsandboxedCineUrl), true)
       assert.equal(shouldSandboxIframeEmbed(unsandboxedCineUrl, false, false), false, `Expected unsandboxed CineHD desktop embed: ${unsandboxedCineUrl}`)
@@ -253,10 +253,26 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
       'https://vidlink.pro/movie/550?autoplay=true&primaryColor=e50914',
     )
     assert.equal(
-      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4', false),
-      'https://cinesrc.st/embed/tv/1396?s=2&e=4&autoplay=true',
+      enhanceIframeEmbedUrl('https://cinesrc.st/embed/tv/1396?s=2&e=4', false, 125),
+      'https://cinesrc.st/embed/tv/1396?s=2&e=4&autoplay=true&controls=false&autonext=false&back=close&color=%23e50914&t=125&continueprompt=false',
     )
-    assert.equal(enhanceIframeEmbedUrl('https://vidcore.net/movie/550', false), 'https://vidcore.net/movie/550')
+    assert.equal(enhanceIframeEmbedUrl('https://vidcore.io/movie/550', false), 'https://vidcore.io/movie/550')
+
+    // CineSrc official telemetry + command generation
+    assert.equal(parseIframeMessage({ type: 'cinesrc:play' })?.telemetry?.paused, false)
+    assert.equal(parseIframeMessage({ type: 'cinesrc:pause' })?.telemetry?.paused, true)
+    const cineTime = parseIframeMessage({ type: 'cinesrc:timeupdate', currentTime: 88, duration: 1800 })
+    assert.equal(cineTime?.telemetry?.currentTime, 88)
+    assert.equal(cineTime?.telemetry?.duration, 1800)
+    assert.equal(parseIframeMessage({ type: 'cinesrc:error', error: 'Source unavailable' })?.errorReason, 'Source unavailable')
+    assert.equal(parseIframeMessage({ type: 'cinesrc:response', command: 'getDuration', result: 2400 })?.telemetry?.duration, 2400)
+
+    const cineCmds = buildIframeCommandMessages('toggle', undefined, true, 90, true, 'https://cinesrc.st/embed/movie/550', { paused: true })
+    assert.deepEqual(cineCmds[1], { type: 'cinesrc:command', command: 'play', args: [] })
+    const cineSeek = buildIframeCommandMessages('seekRelative', 10, true, 90, true, 'https://cinesrc.st/embed/movie/550')
+    assert.deepEqual(cineSeek[1], { type: 'cinesrc:command', command: 'seek', args: [100] })
+    const cinePing = buildIframeCommandMessages('ping', undefined, true, 0, true, 'https://cinesrc.st/embed/movie/550')
+    assert.equal(cinePing.length, 5)
 
     const parsedPlay = parseIframeMessage({
       type: 'PLAYER_EVENT',
