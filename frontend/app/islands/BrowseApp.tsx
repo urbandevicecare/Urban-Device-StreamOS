@@ -101,6 +101,7 @@ import {
   saveLocalEpisodeProgress,
 } from '../data/watchHistory'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
+import { stopAllActivePlayback } from '../data/activePlayback'
 import WatchPlayerView from './WatchPlayerView'
 import { ScrollableRow } from './views/ScrollableRow'
 import AccountView from './views/AccountView'
@@ -830,6 +831,7 @@ export default function BrowseApp({
       // Ignore invalid localStorage
     }
     const onPopState = () => {
+      stopAllActivePlayback()
       const next = navFromPath(window.location.pathname)
       setActiveWatch(null)
       setSearchOpen(false)
@@ -1930,7 +1932,11 @@ export default function BrowseApp({
     if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
       lastFocusedBeforeWatchRef.current = document.activeElement
     }
-    setActiveWatch(enriched)
+    setActiveWatch((prev) => {
+      stopAllActivePlayback()
+      void prev
+      return enriched
+    })
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
       if (isTvEnvironment()) {
@@ -1945,6 +1951,7 @@ export default function BrowseApp({
   }
 
   const switchNav = (nextNav: NavTab) => {
+    stopAllActivePlayback()
     setActiveWatch(null)
     setSearchOpen(false)
     setSearchQuery('')
@@ -2502,6 +2509,7 @@ export default function BrowseApp({
         )}
         {activeWatch ? (
           <WatchPlayerView
+            key={activeWatch.channelId || activeWatch.mediaItemId || activeWatch.streamUrl || activeWatch.title}
             initial={activeWatch}
             liveChannels={mergedLiveChannels}
             liveEpgRows={effectiveEpgRows}
@@ -2544,6 +2552,7 @@ export default function BrowseApp({
               }
             }}
             onClose={() => {
+              stopAllActivePlayback()
               setActiveWatch(null)
               setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
               if (typeof window !== 'undefined') {

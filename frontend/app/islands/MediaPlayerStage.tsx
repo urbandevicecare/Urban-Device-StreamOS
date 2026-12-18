@@ -22,6 +22,16 @@ import {
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
 import { isTvEnvironment } from '../data/tvEnv'
+import {
+  getPlaybackGeneration,
+  isSafeToStartMedia,
+  registerActivePlayback,
+  stopAllActivePlayback,
+  teardownHlsInstance,
+  teardownIframeElement,
+  teardownMediaElement,
+  type StoppableHlsLike,
+} from '../data/activePlayback'
 import { sanitizeImageUrl } from '../data/imageUrl'
 import {
   resolvePlaybackWatchdogTimeouts,
@@ -1186,6 +1196,19 @@ export default function MediaPlayerStage({
   }, [playerData?.streamUrl, playerData?.reloadKey])
 
   useEffect(() => {
+    const url = playerData?.streamUrl
+    const st = playerData?.sourceType
+    if (!url || st !== 'iframe') return
+    const unregisterIframe = registerActivePlayback(() => {
+      teardownIframeElement(iframeRef.current)
+    })
+    return () => {
+      unregisterIframe()
+      teardownIframeElement(iframeRef.current)
+    }
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey])
+
+  useEffect(() => {
     setStreamErr('')
     setVideoState(INITIAL_VIDEO_STATE)
     setSeekBadge('')
@@ -1199,7 +1222,10 @@ export default function MediaPlayerStage({
     const video = videoRef.current
     const url = abrFallbackUrl || playerData?.streamUrl
     const st = abrFallbackUrl ? 'hls' : playerData?.sourceType
-    if (!video || !url || st === 'iframe') return
+    if (!video || !video.isConnected || !url || st === 'iframe') return
+
+    stopAllActivePlayback()
+    const myGen = getPlaybackGeneration()
 
     const session = {
       season: playerData?.activeSeasonNum ?? 1,
@@ -1211,6 +1237,28 @@ export default function MediaPlayerStage({
     const targetResume = Math.max(0, Math.floor(playerData?.resumeSeconds ?? 0))
     pendingResumeRef.current = targetResume
     resumeSeekAppliedRef.current = targetResume <= 0
+
+    let hlsInstance: StoppableHlsLike | null = null
+    let retryTimer: number | null = null
+    let cancelled = false
+    const isLiveChannel = Boolean(playerData?.channelId)
+
+    const stopThisPlayback = () => {
+      cancelled = true
+      tearingDownRef.current = true
+      hlsManagedRef.current = false
+      clearWatchdog()
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer)
+        retryTimer = null
+      }
+      teardownHlsInstance(hlsInstance)
+      hlsInstance = null
+      teardownHlsInstance(hlsInstanceRef.current as StoppableHlsLike | null)
+      hlsInstanceRef.current = null
+      teardownMediaElement(video)
+    }
+    const unregisterPlayback = registerActivePlayback(stopThisPlayback)
 
     const tryApplyResumeSeek = () => {
       if (cancelled || resumeSeekAppliedRef.current || targetResume <= 0) return
@@ -1245,17 +1293,13 @@ export default function MediaPlayerStage({
     setHlsLevels([])
     setSelectedHlsLevel(-1)
     hlsInstanceRef.current = null
-    let hlsInstance: { destroy: () => void } | null = null
-    let retryTimer: number | null = null
-    let cancelled = false
-    const isLiveChannel = Boolean(playerData?.channelId)
 
     const loadTimeouts = resolvePlaybackWatchdogTimeouts({
       isLive: isLiveChannel,
       serverLocked: serverLockedRef.current,
     })
     watchdogRef.current = window.setTimeout(() => {
-      if (cancelled) return
+      if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
       const v = videoRef.current
       if (v && (v.readyState >= 2 || v.buffered.length > 0 || (!v.paused && v.currentTime > 0))) {
         return
@@ -1265,18 +1309,22 @@ export default function MediaPlayerStage({
     }, loadTimeouts.initialLoadMs)
 
     const setup = async () => {
+      if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
       const playbackUrl = resolvePlayableVideoUrl(url)
       if (st === 'hls' || playbackUrl.toLowerCase().includes('.m3u8')) {
         try {
           const mod = await import('hls.js')
+          if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
           const Hls = mod.default
-          if (!cancelled && Hls.isSupported()) {
+          if (Hls.isSupported()) {
             const hls = new Hls(buildHlsPlayerConfig({ isLive: isLiveChannel, isTV: tvMode }))
+            hlsInstance = hls
+            hlsInstanceRef.current = hls
             let networkRecoveries = 0
             let mediaRecoveries = 0
             hlsManagedRef.current = true
-            hlsInstanceRef.current = hls
             const applyPreferredAudioTrack = () => {
+              if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
               const tracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : []
               const bestAudioIdx = pickCleanStereoAudioTrack(tracks)
               if (bestAudioIdx >= 0 && bestAudioIdx !== hls.audioTrack) {
@@ -1289,6 +1337,7 @@ export default function MediaPlayerStage({
               applyPreferredAudioTrack()
             })
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
               applyPreferredAudioTrack()
               const rawLevels = Array.isArray(hls.levels) ? hls.levels : []
               const seenHeights = new Set<number>()
@@ -1316,6 +1365,8 @@ export default function MediaPlayerStage({
                 }
               }
               tryApplyResumeSeek()
+              if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
+              video.muted = userMutedRef.current
               void video.play().catch(() => {})
             })
             hls.on(Hls.Events.FRAG_BUFFERED, () => {
@@ -1330,7 +1381,7 @@ export default function MediaPlayerStage({
                 _ev: unknown,
                 data: { fatal?: boolean; type?: string; details?: string; response?: { code?: number } },
               ) => {
-                if (cancelled) return
+                if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
                 const httpCode = data?.response?.code
                 if (!data?.fatal && httpCode === 511 && data?.details === 'manifestLoadError') {
                   hls.stopLoad()
@@ -1358,7 +1409,9 @@ export default function MediaPlayerStage({
                   if (retryTimer !== null) window.clearTimeout(retryTimer)
                   retryTimer = window.setTimeout(() => {
                     retryTimer = null
-                    if (!cancelled) hls.startLoad()
+                    if (isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) {
+                      hls.startLoad()
+                    }
                   }, decision.delayMs)
                   return
                 }
@@ -1388,10 +1441,10 @@ export default function MediaPlayerStage({
                   clearWatchdog()
                   setStreamErr('')
                   setAbrSwitching(true)
-                  hls.destroy()
+                  teardownHlsInstance(hls)
                   void ApiClient.startABRStream(url, undefined, 'compat')
                     .then((res) => {
-                      if (cancelled) return
+                      if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
                       if (res.ok && res.masterUrl) {
                         setAbrFallbackUrl(res.masterUrl)
                         setAbrSwitching(false)
@@ -1407,7 +1460,7 @@ export default function MediaPlayerStage({
                       reportFailedOnce(detail, url)
                     })
                     .catch(() => {
-                      if (cancelled) return
+                      if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
                       setAbrSwitching(false)
                       if (canAutoSwitchRef.current && !serverLockedRef.current) {
                         setStreamErr('')
@@ -1435,18 +1488,21 @@ export default function MediaPlayerStage({
                 reportFailedOnce(httpCode === 511 ? 'http_511' : detail, url)
               },
             )
-            hlsInstance = hls
             return
           }
         } catch {
           // Fall through to native HLS / direct video
         }
+        if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
         if (video.canPlayType('application/vnd.apple.mpegurl')) {
+          video.muted = userMutedRef.current
           video.src = playbackUrl
           void video.play().catch(() => {})
           return
         }
       }
+      if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
+      video.muted = userMutedRef.current
       video.src = playbackUrl
       void video.play().catch(() => {})
     }
@@ -1458,29 +1514,16 @@ export default function MediaPlayerStage({
       if (activeMediaSessionRef.current === session) {
         activeMediaSessionRef.current = null
       }
-      cancelled = true
-      tearingDownRef.current = true
-      hlsManagedRef.current = false
-      clearWatchdog()
-      if (retryTimer !== null) {
-        window.clearTimeout(retryTimer)
-        retryTimer = null
-      }
+      unregisterPlayback()
+      stopThisPlayback()
       video.removeEventListener('loadedmetadata', tryApplyResumeSeek)
       video.removeEventListener('canplay', tryApplyResumeSeek)
       window.removeEventListener('pagehide', flushVideoOnLeave)
       document.removeEventListener('visibilitychange', onVisibility)
-      hlsInstance?.destroy()
-      hlsInstanceRef.current = null
       setHlsLevels([])
       if (skipShieldTimerRef.current !== null) {
         window.clearTimeout(skipShieldTimerRef.current)
         skipShieldTimerRef.current = null
-      }
-      if (video) {
-        video.pause()
-        video.removeAttribute('src')
-        video.load()
       }
     }
   }, [playerData?.streamUrl, playerData?.sourceType, playerData?.reloadKey, playerData?.activeSeasonNum, playerData?.activeEpNum, abrFallbackUrl])

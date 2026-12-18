@@ -14,6 +14,7 @@ import {
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
+import { stopAllActivePlayback } from '../data/activePlayback'
 import {
   buildLiveChannelMirrors,
   resolveManualServerSelection,
@@ -648,6 +649,11 @@ export default function WatchPlayerView({
   }
 
   // Auto-enter fullscreen on TV devices + keyboard Escape handler
+  const closePlayer = () => {
+    stopAllActivePlayback()
+    onClose()
+  }
+
   useEffect(() => {
     const tv = isTVDevice() || Boolean(initial.autoFullscreen)
     setTvFullscreen(tv)
@@ -657,7 +663,7 @@ export default function WatchPlayerView({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !document.fullscreenElement) {
-        onClose()
+        closePlayer()
       }
     }
     const onFsChange = () => {
@@ -672,13 +678,14 @@ export default function WatchPlayerView({
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {})
       }
-      onClose()
+      closePlayer()
       return true
     }
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       document.removeEventListener('fullscreenchange', onFsChange)
       window.handleBack = prevHandleBack
+      stopAllActivePlayback()
     }
   }, [])
 
@@ -1000,7 +1007,7 @@ export default function WatchPlayerView({
       if (nextWorkingChannel) {
         onSelectChannel(nextWorkingChannel)
       } else {
-        onClose()
+        closePlayer()
       }
     } catch (err) {
       setAdminNotice(err instanceof Error ? err.message : 'Failed to hide channel')
@@ -1024,7 +1031,7 @@ export default function WatchPlayerView({
       if (nextWorkingChannel) {
         onSelectChannel(nextWorkingChannel)
       } else {
-        onClose()
+        closePlayer()
       }
     } catch (err) {
       setAdminNotice(err instanceof Error ? err.message : 'Failed to remove channel')
@@ -1166,7 +1173,7 @@ export default function WatchPlayerView({
                 if (document.fullscreenElement) {
                   void document.exitFullscreen().catch(() => {})
                 }
-                onClose()
+                closePlayer()
               }}
             >
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
