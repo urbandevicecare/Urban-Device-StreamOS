@@ -54,7 +54,9 @@ type LivePopularUpcomingDTO struct {
 	Subtitle       string `json:"subtitle"`
 	Category       string `json:"category"`
 	SourceBadge    string `json:"sourceBadge"`
-	SourceKind     string `json:"sourceKind"` // "barb" | "nielsen" | "tvmaze" | "sports"
+	SourceKind     string `json:"sourceKind"` // "barb" | "nielsen" | "tvmaze" | "sports" | "viu_epg" | "epg"
+	Provider       string `json:"provider,omitempty"`
+	FixtureID      string `json:"fixtureId,omitempty"`
 	ChannelID      string `json:"channelId"`
 	ChannelName    string `json:"channelName"`
 	ChannelLogoURL string `json:"channelLogoUrl,omitempty"`
@@ -695,12 +697,13 @@ func minInt(a, b int) int {
 
 // ChannelMatchCandidate abstracts either a public LiveChannelDTO or private Viu/IPTV channel for matcher parity.
 type ChannelMatchCandidate struct {
-	ID         string
-	Name       string
-	Category   string
-	LogoURL    string
-	StreamURL  string
-	SourceType string
+	ID              string
+	Name            string
+	Category        string
+	Provider        string
+	LogoURL         string
+	StreamURL       string
+	SourceType      string
 	NowPlaying      string
 	Tracked         bool
 	PopularityScore int
@@ -742,8 +745,8 @@ func MatchChartsAndSportsToChannels(
 	sort.SliceStable(rankedCandidates, func(i, j int) bool {
 		fi, _, _ := ClassifyChannelFamily(rankedCandidates[i].Name)
 		fj, _, _ := ClassifyChannelFamily(rankedCandidates[j].Name)
-		si := ScoreChannelVariantPopularity(fi, rankedCandidates[i].Name, rankedCandidates[i].PopularityScore, rankedCandidates[i].Tracked, rankedCandidates[i].NowPlaying != "" || len(rankedCandidates[i].Slots) > 0)
-		sj := ScoreChannelVariantPopularity(fj, rankedCandidates[j].Name, rankedCandidates[j].PopularityScore, rankedCandidates[j].Tracked, rankedCandidates[j].NowPlaying != "" || len(rankedCandidates[j].Slots) > 0)
+		si := ScoreChannelVariantPopularity(fi, rankedCandidates[i].Name, rankedCandidates[i].PopularityScore, rankedCandidates[i].Tracked, rankedCandidates[i].NowPlaying != "" || len(rankedCandidates[i].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[i].Provider, "viu"), 45)
+		sj := ScoreChannelVariantPopularity(fj, rankedCandidates[j].Name, rankedCandidates[j].PopularityScore, rankedCandidates[j].Tracked, rankedCandidates[j].NowPlaying != "" || len(rankedCandidates[j].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[j].Provider, "viu"), 45)
 		return si > sj
 	})
 
@@ -830,6 +833,7 @@ func MatchChartsAndSportsToChannels(
 							Category:       firstNonEmptyGuide(sl.Category, cs.Category),
 							SourceBadge:    cs.Badge,
 							SourceKind:     cs.Source,
+							Provider:       ch.Provider,
 							ChannelID:      ch.ID,
 							ChannelName:    ch.Name,
 							ChannelLogoURL: ch.LogoURL,
@@ -843,7 +847,7 @@ func MatchChartsAndSportsToChannels(
 							PosterURL:      firstNonEmptyGuide(cs.ImageURL, sl.Backdrop),
 							Backdrop:       firstNonEmptyGuide(sl.Backdrop, cs.ImageURL, ch.LogoURL),
 							Ambient:        amb,
-							Popularity:     cs.Score + boolBoost(sl.IsLiveNow, 40),
+							Popularity:     cs.Score + boolBoost(sl.IsLiveNow, 40) + boolBoost(strings.EqualFold(ch.Provider, "viu"), 20),
 						})
 						matchedChart = true
 						break
@@ -870,6 +874,7 @@ func MatchChartsAndSportsToChannels(
 					Category:       "Sports",
 					SourceBadge:    badge,
 					SourceKind:     "sports",
+					Provider:       ch.Provider,
 					ChannelID:      ch.ID,
 					ChannelName:    ch.Name,
 					ChannelLogoURL: ch.LogoURL,
@@ -882,7 +887,7 @@ func MatchChartsAndSportsToChannels(
 					Description:    firstNonEmptyGuide(sl.Description, fmt.Sprintf("%s live on %s", kind, ch.Name)),
 					Backdrop:       firstNonEmptyGuide(sl.Backdrop, ch.LogoURL),
 					Ambient:        "rgba(28, 231, 131, 0.25)",
-					Popularity:     spScore + boolBoost(sl.IsLiveNow, 45) + boolBoost(ch.Tracked, 20),
+					Popularity:     spScore + boolBoost(sl.IsLiveNow, 45) + boolBoost(ch.Tracked, 20) + boolBoost(strings.EqualFold(ch.Provider, "viu"), 25),
 				})
 			}
 		}
@@ -932,7 +937,7 @@ func MatchChartsAndSportsToChannels(
 			st = matchedSlot.StartTime
 			endT = matchedSlot.EndTime
 		}
-		evScore := ev.Score + boolBoost(matchedCh.Tracked, 25)
+		evScore := ev.Score + boolBoost(matchedCh.Tracked, 25) + boolBoost(strings.EqualFold(matchedCh.Provider, "viu"), 25)
 		if isFoot, isTopEuroMens := classifyFootballPriority(ev.Title, ev.Competition, ev.Badge); isFoot {
 			if isTopEuroMens {
 				evScore += 45
@@ -947,6 +952,8 @@ func MatchChartsAndSportsToChannels(
 			Category:       "Sports",
 			SourceBadge:    ev.Badge,
 			SourceKind:     "sports",
+			Provider:       matchedCh.Provider,
+			FixtureID:      ev.ID,
 			ChannelID:      matchedCh.ID,
 			ChannelName:    matchedCh.Name,
 			ChannelLogoURL: matchedCh.LogoURL,
@@ -1010,6 +1017,7 @@ func MatchChartsAndSportsToChannels(
 				Category:       firstNonEmptyGuide(cs.Category, ch.Category),
 				SourceBadge:    cs.Badge,
 				SourceKind:     cs.Source,
+				Provider:       ch.Provider,
 				ChannelID:      ch.ID,
 				ChannelName:    ch.Name,
 				ChannelLogoURL: ch.LogoURL,
@@ -1023,9 +1031,104 @@ func MatchChartsAndSportsToChannels(
 				PosterURL:      firstNonEmptyGuide(cs.ImageURL, backdrop),
 				Backdrop:       backdrop,
 				Ambient:        "rgba(56, 102, 184, 0.28)",
-				Popularity:     cs.Score - 15 + boolBoost(isLive, 40) + boolBoost(chosenSlot != nil, 25),
+				Popularity:     cs.Score - 15 + boolBoost(isLive, 40) + boolBoost(chosenSlot != nil, 25) + boolBoost(strings.EqualFold(ch.Provider, "viu"), 20),
 			})
 		}
+	}
+
+	// 3b. Prioritize Viu native EPG (Entertainment shows, Sports, PPV events, Movies) when Viu channels are connected.
+	for _, ch := range rankedCandidates {
+		if !strings.EqualFold(ch.Provider, "viu") {
+			continue
+		}
+		var chosen *EPGSlotDTO
+		for idx := range ch.Slots {
+			sl := &ch.Slots[idx]
+			if strings.TrimSpace(sl.Title) == "" || strings.EqualFold(strings.TrimSpace(sl.Title), ch.Name+" Live") {
+				continue
+			}
+			if sl.IsLiveNow {
+				chosen = sl
+				break
+			}
+			if chosen == nil {
+				chosen = sl
+			}
+		}
+		progTitle := strings.TrimSpace(ch.NowPlaying)
+		stStr, endStr, timeLbl, isLive := "", "", "VIU LIVE • "+ch.Name, progTitle != ""
+		progCat := ch.Category
+		progDesc := fmt.Sprintf("Streaming live on %s via Viu.", ch.Name)
+		backdrop := ch.LogoURL
+		if chosen != nil {
+			progTitle = strings.TrimSpace(chosen.Title)
+			stStr = chosen.StartTime
+			endStr = chosen.EndTime
+			timeLbl = slotTimeLabel(*chosen)
+			isLive = chosen.IsLiveNow
+			if chosen.Category != "" {
+				progCat = chosen.Category
+			}
+			if chosen.Description != "" {
+				progDesc = chosen.Description
+			}
+			if chosen.Backdrop != "" {
+				backdrop = chosen.Backdrop
+			}
+		}
+		if progTitle == "" || strings.EqualFold(progTitle, ch.Name+" Live") {
+			continue
+		}
+		lowMix := strings.ToLower(ch.Name + " " + progTitle + " " + ch.Category)
+		isPPV := strings.Contains(lowMix, "ppv") || strings.Contains(lowMix, "live event") ||
+			strings.Contains(lowMix, "epl pass") || strings.Contains(lowMix, "match day")
+		badge := "VIU LIVE"
+		sourceKind := "viu_epg"
+		amb := "rgba(56, 102, 184, 0.28)"
+		score := 118 + boolBoost(isLive, 25) + boolBoost(ch.Tracked, 12)
+		if isPPV {
+			badge = "PPV EVENT"
+			sourceKind = "sports"
+			amb = "rgba(28, 231, 131, 0.28)"
+			score += 18
+		} else if genre := ChannelExpectedGenre(ch.Name, firstNonEmptyGuide(ch.Category, progCat), ch.TrackGroup); genre == "sports" {
+			badge = "SPORTS"
+			sourceKind = "sports"
+			amb = "rgba(28, 231, 131, 0.25)"
+			score += 10
+		} else if genre == "kids" {
+			badge = "KIDS & CARTOONS"
+			amb = "rgba(250, 204, 21, 0.24)"
+		} else if genre == "news" {
+			badge = "LIVE NEWS"
+			amb = "rgba(239, 68, 68, 0.24)"
+		} else if strings.EqualFold(progCat, "Movies") || genre == "movies" {
+			badge = "MOVIES"
+		} else {
+			badge = "ENTERTAINMENT"
+		}
+		addResult(LivePopularUpcomingDTO{
+			ID:             fmt.Sprintf("viu-epg-%s", ch.ID),
+			Title:          progTitle,
+			Subtitle:       fmt.Sprintf("%s • %s", ch.Name, firstNonEmptyGuide(progCat, ch.Category, "Viu")),
+			Category:       firstNonEmptyGuide(progCat, ch.Category, "Entertainment"),
+			SourceBadge:    badge,
+			SourceKind:     sourceKind,
+			Provider:       ch.Provider,
+			ChannelID:      ch.ID,
+			ChannelName:    ch.Name,
+			ChannelLogoURL: ch.LogoURL,
+			StreamURL:      ch.StreamURL,
+			SourceType:     ch.SourceType,
+			StartTime:      stStr,
+			EndTime:        endStr,
+			TimeLabel:      timeLbl,
+			IsLiveNow:      isLive,
+			Description:    progDesc,
+			Backdrop:       backdrop,
+			Ambient:        amb,
+			Popularity:     score,
+		})
 	}
 
 	// 4. Fill Entertainment, Cartoons/Kids, and News highlights from live/upcoming EPG slots on remaining channels
@@ -1105,6 +1208,7 @@ func MatchChartsAndSportsToChannels(
 			Category:       catLabel,
 			SourceBadge:    badge,
 			SourceKind:     "epg",
+			Provider:       ch.Provider,
 			ChannelID:      ch.ID,
 			ChannelName:    ch.Name,
 			ChannelLogoURL: ch.LogoURL,
@@ -1131,7 +1235,7 @@ func MatchChartsAndSportsToChannels(
 		}
 		candFamByID[c.ID] = fk
 		candMetaByID[c.ID] = c
-		candWeightByID[c.ID] = ScoreChannelVariantPopularity(fk, c.Name, c.PopularityScore, c.Tracked, c.NowPlaying != "" || len(c.Slots) > 0)
+		candWeightByID[c.ID] = ScoreChannelVariantPopularity(fk, c.Name, c.PopularityScore, c.Tracked, c.NowPlaying != "" || len(c.Slots) > 0) + boolBoost(strings.EqualFold(c.Provider, "viu"), 45)
 	}
 
 	sort.SliceStable(results, func(i, j int) bool {

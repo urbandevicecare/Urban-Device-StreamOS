@@ -94,6 +94,9 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/sports/highlights", s.HandleSportsHighlights)
 	mux.HandleFunc("GET /api/v1/sports/highlights/stream", s.HandleSportsHighlightStream)
 	mux.HandleFunc("GET /api/v1/sports/proxy", s.HandleSportsProxy)
+	mux.Handle("GET /api/v1/sports/preferences", auth.RequireAuth(http.HandlerFunc(s.HandleGetSportsPreferences)))
+	mux.Handle("POST /api/v1/sports/favorite-teams/toggle", auth.RequireAuth(http.HandlerFunc(s.HandleToggleFavoriteTeam)))
+	mux.Handle("POST /api/v1/sports/reminders/toggle", auth.RequireAuth(http.HandlerFunc(s.HandleToggleMatchReminder)))
 	mux.HandleFunc("GET /api/v1/tv-launcher/trending", s.HandleTvLauncherTrending)
 	mux.HandleFunc("POST /api/v1/health/playback", s.HandleReportPlaybackHealth)
 

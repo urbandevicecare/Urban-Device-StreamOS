@@ -275,3 +275,68 @@ func TestChannelFamilyGroupingAndMostPopularRepresentativeInHighlights(t *testin
 		t.Fatalf("expected US flagship cnn_us selected for CNN group, got %+v", matched)
 	}
 }
+
+func TestMatchChartsAndSportsPrioritizesViuChannelsAndEPG(t *testing.T) {
+	now := time.Now().UTC()
+	candidates := []ChannelMatchCandidate{
+		{
+			ID:              "iptv_sky_pl",
+			Name:            "Sky Sports Premier League",
+			Category:        "Sports",
+			Provider:        "xtream",
+			StreamURL:       "http://iptv.example/skypl.m3u8",
+			PopularityScore: 120,
+		},
+		{
+			ID:              "viu_sky_pl",
+			Name:            "Sky Sports Premier League",
+			Category:        "Sports",
+			Provider:        "viu",
+			StreamURL:       "/api/v1/user/viu/play?kind=live&code=10",
+			NowPlaying:      "Arsenal vs Chelsea",
+			PopularityScore: 110,
+			Slots: []EPGSlotDTO{{
+				ID:        "viu-slot-pl",
+				Title:     "Premier League: Arsenal vs Chelsea",
+				Category:  "Sports",
+				StartTime: now.Add(-10 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(80 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+		{
+			ID:              "viu_ent_1",
+			Name:            "HBO",
+			Category:        "Entertainment",
+			Provider:        "viu",
+			StreamURL:       "/api/v1/user/viu/play?kind=live&code=25",
+			NowPlaying:      "The Last of Us Finale",
+			PopularityScore: 100,
+			Slots: []EPGSlotDTO{{
+				ID:        "viu-slot-hbo",
+				Title:     "The Last of Us Finale",
+				Category:  "Entertainment",
+				StartTime: now.Add(-5 * time.Minute).Format(time.RFC3339),
+				EndTime:   now.Add(55 * time.Minute).Format(time.RFC3339),
+				IsLiveNow: true,
+			}},
+		},
+	}
+
+	out := MatchChartsAndSportsToChannels(candidates, nil, nil, now)
+	var gotViuSky, gotViuHBO bool
+	for _, it := range out {
+		if it.ChannelID == "iptv_sky_pl" {
+			t.Fatalf("expected Viu channel to win family deduplication over xtream duplicate, got %+v", it)
+		}
+		if it.ChannelID == "viu_sky_pl" && it.Provider == "viu" {
+			gotViuSky = true
+		}
+		if it.ChannelID == "viu_ent_1" && it.Title == "The Last of Us Finale" {
+			gotViuHBO = true
+		}
+	}
+	if !gotViuSky || !gotViuHBO {
+		t.Fatalf("expected Viu sports & entertainment EPG items surfaced, got %+v", out)
+	}
+}

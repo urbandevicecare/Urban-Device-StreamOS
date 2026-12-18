@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"streamflix-api/internal/auth"
+	"streamflix-api/internal/iptv"
 )
 
 var (
@@ -104,12 +105,178 @@ type viuHomeRow struct {
 	Items  []viuHomeVideo `json:"items"`
 }
 
+type viuEPGScheduleItem struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	TimeStart   string `json:"timestart"`
+	TimeEnd     string `json:"timeend"`
+	Timezone    string `json:"timezone"`
+}
+
 type viuEPGItem struct {
-	StreamID    json.RawMessage `json:"stream_id"`
-	Name        string          `json:"name"`
-	StreamIcon  string          `json:"stream_icon"`
-	Tags        string          `json:"tags"`
-	CurrentShow string          `json:"current_show"`
+	StreamID     json.RawMessage      `json:"stream_id"`
+	Name         string               `json:"name"`
+	StreamIcon   string               `json:"stream_icon"`
+	EPGChannelID string               `json:"epg_channel_id"`
+	CategoryID   json.RawMessage      `json:"category_id"`
+	Tags         string               `json:"tags"`
+	CurrentShow  string               `json:"current_show"`
+	Schedule     []viuEPGScheduleItem `json:"schedule"`
+}
+
+// ParseViuScheduleTime parses timestamps from Viu's epgjson / epgjsonV2 schedule array across
+// `2006-01-02 15:04:05Z0700`, `2006-01-02 15:04:05`, and RFC3339 formats with optional timezone string.
+func ParseViuScheduleTime(raw, tz string) (time.Time, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{
+		time.RFC3339,
+		"2006-01-02 15:04:05-0700",
+		"2006-01-02 15:04:05-07:00",
+		"2006-01-02 15:04:05 -0700",
+		"2006-01-02 15:04:05 -07:00",
+		"2006-01-02 15:04:05Z0700",
+		"2006-01-02T15:04:05-0700",
+		"2006-01-02T15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t.UTC(), true
+		}
+	}
+	loc := time.UTC
+	tzClean := strings.TrimSpace(tz)
+	if tzClean != "" && !strings.EqualFold(tzClean, "UTC") && !strings.EqualFold(tzClean, "GMT") {
+		if loaded, err := time.LoadLocation(tzClean); err == nil {
+			loc = loaded
+		} else if offHrs, ok := parseTimezoneOffsetSeconds(tzClean); ok {
+			loc = time.FixedZone(tzClean, offHrs)
+		}
+	}
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "02-01-2006 15:04:05"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t.UTC(), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func parseTimezoneOffsetSeconds(tz string) (int, bool) {
+	s := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(strings.ToUpper(tz), "UTC"), "GMT"))
+	if s == "" {
+		return 0, false
+	}
+	sign := 1
+	if strings.HasPrefix(s, "-") {
+		sign = -1
+		s = s[1:]
+	} else if strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	parts := strings.Split(s, ":")
+	hrs, err := strconv.Atoi(strings.TrimSpace(parts[0]))
+	if err != nil {
+		return 0, false
+	}
+	mins := 0
+	if len(parts) > 1 {
+		mins, _ = strconv.Atoi(strings.TrimSpace(parts[1]))
+	}
+	return sign * (hrs*3600 + mins*60), true
+}
+
+func isViuPPVOrEventChannel(name, tags, nowShow string) bool {
+	combined := strings.ToLower(strings.TrimSpace(name + " " + tags + " " + nowShow))
+	for _, kw := range []string{
+		"ppv", "live event", "epl pass", "match day", "matchday",
+		"champions league pass", "europa pass", "ufc fight", "boxing live",
+	} {
+		if strings.Contains(combined, kw) {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(tags), "event") && (strings.Contains(combined, " vs ") || strings.Contains(combined, "fc"))
+}
+
+// ConvertViuScheduleToEPGSlots converts Viu native schedule rows into StreamOS EPG slots covering now..+36h.
+func ConvertViuScheduleToEPGSlots(channelID, channelName, category, logoURL string, raw []viuEPGScheduleItem, now time.Time) []iptv.EPGSlotDTO {
+	if len(raw) == 0 {
+		return nil
+	}
+	cutoffPast := now.Add(-10 * time.Minute)
+	cutoffFuture := now.Add(36 * time.Hour)
+	amb := "rgba(56, 102, 184, 0.28)"
+	if strings.EqualFold(category, "Sports") {
+		amb = "rgba(28, 231, 131, 0.25)"
+	}
+	slots := make([]iptv.EPGSlotDTO, 0, min(len(raw), 24))
+	for idx, item := range raw {
+		title := strings.TrimSpace(item.Name)
+		if title == "" {
+			continue
+		}
+		startT, okS := ParseViuScheduleTime(item.TimeStart, item.Timezone)
+		endT, okE := ParseViuScheduleTime(item.TimeEnd, item.Timezone)
+		if !okS {
+			continue
+		}
+		if !okE || !endT.After(startT) {
+			endT = startT.Add(1 * time.Hour)
+		}
+		if !endT.After(cutoffPast) || startT.After(cutoffFuture) {
+			continue
+		}
+		slots = append(slots, iptv.BuildEPGSlotFromProgram(
+			fmt.Sprintf("viu-%s-%d-%d", channelID, startT.Unix(), idx),
+			title,
+			strings.TrimSpace(item.Description),
+			category,
+			"",
+			category,
+			logoURL,
+			amb,
+			startT,
+			endT,
+			now,
+		))
+		if len(slots) >= 24 {
+			break
+		}
+	}
+	return iptv.NormalizeNonOverlappingSlots(slots)
+}
+
+func decodeViuEPGList(raw []byte) ([]viuEPGItem, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("empty viu epg response")
+	}
+	var items []viuEPGItem
+	if err := json.Unmarshal(trimmed, &items); err == nil {
+		return items, nil
+	}
+	var wrapped struct {
+		Items    []viuEPGItem `json:"items"`
+		Channels []viuEPGItem `json:"channels"`
+		Data     []viuEPGItem `json:"data"`
+		EPG      []viuEPGItem `json:"epg"`
+	}
+	if err := json.Unmarshal(trimmed, &wrapped); err != nil {
+		return nil, err
+	}
+	switch {
+	case len(wrapped.Items) > 0:
+		return wrapped.Items, nil
+	case len(wrapped.Channels) > 0:
+		return wrapped.Channels, nil
+	case len(wrapped.Data) > 0:
+		return wrapped.Data, nil
+	case len(wrapped.EPG) > 0:
+		return wrapped.EPG, nil
+	default:
+		return nil, nil
+	}
 }
 
 func doViuRequest(ctx context.Context, method, targetURL string, bodyPayload any) ([]byte, error) {
@@ -186,6 +353,10 @@ func BuildViuEndpoint(kind string, code, season, episode int, token string) stri
 		return fmt.Sprintf("%s/api/4/home/%s", viuAPIBase, tok)
 	case "epg":
 		return fmt.Sprintf("%s/epgjson.php?token=%s&tag=", viuAPIBase, url.QueryEscape(strings.TrimSpace(token)))
+	case "epg_v2":
+		return fmt.Sprintf("%s/epgjsonV2.php", viuAPIBase)
+	case "epg_tags":
+		return fmt.Sprintf("%s/epg_tags.php?token=%s", viuAPIBase, url.QueryEscape(strings.TrimSpace(token)))
 	default:
 		return ""
 	}
@@ -246,9 +417,9 @@ func AuthenticateViu(ctx context.Context, username, password string) (string, er
 	return parseViuAuthResponse(raw)
 }
 
-// FetchViuCatalog loads curated live TV channels and VOD/series from api.viu.rs for the home/browse playlist.
+// FetchViuCatalog loads all Viu live TV channels (uncapped so Sports/PPV/linear EPG stays complete) and curated VOD/series from api.viu.rs.
 func FetchViuCatalog(ctx context.Context, token string) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO, error) {
-	return fetchViuCatalogWithLimits(ctx, token, 350, 500)
+	return fetchViuCatalogWithLimits(ctx, token, 0, 500)
 }
 
 // FetchViuFullCatalog loads the entirety of live TV channels and VOD/series from api.viu.rs without truncation.
@@ -282,12 +453,30 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 
 	go func() {
 		defer wg.Done()
-		raw, err := doViuRequest(ctx, http.MethodGet, BuildViuEndpoint("epg", 0, 0, 0, tok), nil)
-		if err != nil {
+		raw, err := doViuRequestWithLimits(ctx, http.MethodGet, BuildViuEndpoint("epg", 0, 0, 0, tok), nil, 64*1024*1024, 30*time.Second)
+		if err == nil {
+			epgItems, epgErr = decodeViuEPGList(raw)
+		} else {
 			epgErr = err
-			return
 		}
-		epgErr = json.Unmarshal(raw, &epgItems)
+		hasSchedule := false
+		for _, it := range epgItems {
+			if len(it.Schedule) > 0 {
+				hasSchedule = true
+				break
+			}
+		}
+		if epgErr != nil || len(epgItems) == 0 || !hasSchedule {
+			form := url.Values{}
+			form.Set("token", tok)
+			form.Set("tag", "")
+			if v2Raw, v2Err := doViuRequestWithLimits(ctx, http.MethodPost, BuildViuEndpoint("epg_v2", 0, 0, 0, tok), form, 64*1024*1024, 30*time.Second); v2Err == nil {
+				if v2Items, dErr := decodeViuEPGList(v2Raw); dErr == nil && len(v2Items) > 0 {
+					epgItems = v2Items
+					epgErr = nil
+				}
+			}
+		}
 	}()
 
 	go func() {
@@ -315,6 +504,7 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 	vod := make([]PrivateIPTVItemDTO, 0, 256)
 	seen := make(map[string]bool)
 
+	nowUTC := time.Now().UTC()
 	for _, ch := range epgItems {
 		sid := parseFlexInt(ch.StreamID)
 		name := strings.TrimSpace(ch.Name)
@@ -329,19 +519,63 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 		rawTags := strings.TrimSpace(ch.Tags)
 		nowShow := strings.TrimSpace(ch.CurrentShow)
 		cat := ClassifyPrivateChannelCategory(name, rawTags)
-		popScore := ScorePrivateChannel(name, cat, nowShow)
+		isPPV := isViuPPVOrEventChannel(name, rawTags, nowShow)
+		sportCat := ""
+		if isPPV {
+			cat = "Sports"
+			sportCat = "PPV / Live Events"
+		}
+		logoURL := strings.TrimSpace(ch.StreamIcon)
+		viuSlots := ConvertViuScheduleToEPGSlots(id, name, cat, logoURL, ch.Schedule, nowUTC)
+
+		nowDesc := ""
+		nowEnd := ""
+		nowProg := 0
+		nextUp := ""
+		for sIdx, sl := range viuSlots {
+			if sl.IsLiveNow || sIdx == 0 {
+				if sl.IsLiveNow || nowShow == "" {
+					nowShow = sl.Title
+				}
+				nowDesc = sl.Description
+				nowEnd = sl.EndTime
+				nowProg = sl.ProgressPct
+				if sIdx+1 < len(viuSlots) {
+					nextUp = viuSlots[sIdx+1].Title
+				}
+				if sl.IsLiveNow {
+					break
+				}
+			}
+		}
+
+		popScore := ScorePrivateChannel(name, cat, nowShow) + 25 // Viu channels take top priority when connected
+		if len(viuSlots) > 0 || nowShow != "" {
+			popScore += 20
+		}
+		if isPPV {
+			popScore += 25
+		}
 		live = append(live, PrivateIPTVItemDTO{
 			ID:              id,
 			Name:            name,
 			GroupTitle:      cat,
-			LogoURL:         strings.TrimSpace(ch.StreamIcon),
+			LogoURL:         logoURL,
 			StreamURL:       fmt.Sprintf("/api/v1/user/viu/play?kind=live&code=%d", sid),
 			SourceType:      "hls",
 			Kind:            "live",
 			Provider:        "viu",
+			Tags:            rawTags,
+			EPGChannelID:    strings.TrimSpace(ch.EPGChannelID),
+			EPGSlots:        viuSlots,
+			SportCategory:   sportCat,
 			Popular:         popScore >= 70,
 			PopularityScore: popScore,
 			NowPlaying:      nowShow,
+			NowDescription:  nowDesc,
+			NowEnd:          nowEnd,
+			NowProgressPct:  nowProg,
+			NextUp:          nextUp,
 		})
 		if maxLive > 0 && len(live) >= maxLive {
 			break
@@ -371,7 +605,16 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 			if !seen[id] && (maxLive <= 0 || len(live) < maxLive) {
 				seen[id] = true
 				cat := ClassifyPrivateChannelCategory(title, header)
-				popScore := ScorePrivateChannel(title, cat, "")
+				isPPV := isViuPPVOrEventChannel(title, header, "")
+				sportCat := ""
+				if isPPV {
+					cat = "Sports"
+					sportCat = "PPV / Live Events"
+				}
+				popScore := ScorePrivateChannel(title, cat, "") + 25
+				if isPPV {
+					popScore += 25
+				}
 				live = append(live, PrivateIPTVItemDTO{
 					ID:              id,
 					Name:            title,
@@ -381,6 +624,8 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 					SourceType:      "hls",
 					Kind:            "live",
 					Provider:        "viu",
+					Tags:            header,
+					SportCategory:   sportCat,
 					Popular:         popScore >= 70,
 					PopularityScore: popScore,
 				})

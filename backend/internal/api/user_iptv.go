@@ -110,6 +110,8 @@ type PrivateIPTVItemDTO struct {
 	NowEnd          string                 `json:"nowEnd,omitempty"`
 	NowProgressPct  int                    `json:"nowProgressPct,omitempty"`
 	NextUp          string                 `json:"nextUp,omitempty"`
+	Tags            string                 `json:"tags,omitempty"`
+	EPGSlots        []iptv.EPGSlotDTO      `json:"epgSlots,omitempty"`
 	Mirrors         []PrivateIPTVMirrorDTO `json:"mirrors,omitempty"`
 }
 
@@ -1829,7 +1831,7 @@ func formatPrivateStreamURL(item PrivateIPTVItemDTO, secret string, allowNativeD
 
 // ConsolidateAndPrioritizePrivateItems merges duplicate VOD titles (including 4K vs HD) and duplicate Live channels, prioritizing Viu > SkyCast.
 func ConsolidateAndPrioritizePrivateItems(rawLive, rawVod []PrivateIPTVItemDTO, secret string, allowNativeDirect bool) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO) {
-	return ConsolidatePrivateItemsWithLimit(rawLive, rawVod, secret, allowNativeDirect, 500, 500)
+	return ConsolidatePrivateItemsWithLimit(rawLive, rawVod, secret, allowNativeDirect, 0, 500)
 }
 
 // ConsolidatePrivateItemsWithLimit merges duplicate VOD titles and Live channels with configurable output caps (<= 0 means unlimited).
@@ -1983,8 +1985,26 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 			if existing.LogoURL == "" && ch.LogoURL != "" {
 				existing.LogoURL = ch.LogoURL
 			}
-			if existing.NowPlaying == "" && ch.NowPlaying != "" {
+			if (existing.NowPlaying == "" || strings.EqualFold(ch.Provider, "viu")) && ch.NowPlaying != "" {
 				existing.NowPlaying = ch.NowPlaying
+			}
+			if (existing.NowDescription == "" || strings.EqualFold(ch.Provider, "viu")) && ch.NowDescription != "" {
+				existing.NowDescription = ch.NowDescription
+			}
+			if existing.NextUp == "" && ch.NextUp != "" {
+				existing.NextUp = ch.NextUp
+			}
+			if existing.EPGChannelID == "" && ch.EPGChannelID != "" {
+				existing.EPGChannelID = ch.EPGChannelID
+			}
+			if existing.Tags == "" && ch.Tags != "" {
+				existing.Tags = ch.Tags
+			}
+			if existing.SportCategory == "" && ch.SportCategory != "" {
+				existing.SportCategory = ch.SportCategory
+			}
+			if (len(existing.EPGSlots) == 0 || (strings.EqualFold(ch.Provider, "viu") && !strings.EqualFold(existing.Provider, "viu"))) && len(ch.EPGSlots) > 0 {
+				existing.EPGSlots = ch.EPGSlots
 			}
 			if ch.PopularityScore > existing.PopularityScore {
 				existing.PopularityScore = ch.PopularityScore
@@ -2155,6 +2175,15 @@ func mergeChannelMirrors(dst *PrivateIPTVItemDTO, src PrivateIPTVItemDTO) {
 	if dst.NowPlaying == "" && src.NowPlaying != "" {
 		dst.NowPlaying = src.NowPlaying
 	}
+	if len(dst.EPGSlots) == 0 && len(src.EPGSlots) > 0 {
+		dst.EPGSlots = src.EPGSlots
+	}
+	if dst.NextUp == "" && src.NextUp != "" {
+		dst.NextUp = src.NextUp
+	}
+	if dst.SportCategory == "" && src.SportCategory != "" {
+		dst.SportCategory = src.SportCategory
+	}
 	if src.PopularityScore > dst.PopularityScore {
 		dst.PopularityScore = src.PopularityScore
 		dst.Popular = dst.PopularityScore >= 70
@@ -2242,7 +2271,7 @@ func FilterPopularChannelVariants(channels []PrivateIPTVItemDTO) []PrivateIPTVIt
 	if hasTracked {
 		curated := make([]PrivateIPTVItemDTO, 0, len(out))
 		for _, ch := range out {
-			if ch.Tracked {
+			if ch.Tracked || ch.SportCategory == "PPV / Live Events" || (strings.EqualFold(ch.Provider, "viu") && len(ch.EPGSlots) > 0) {
 				curated = append(curated, ch)
 			}
 		}
@@ -2315,26 +2344,35 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 		ch := &channels[i]
 		sp, isTracked := enrichItemWithTrackedSpec(ch)
 		ckey := CanonicalChannelKey(ch.Name)
-		slots := slotsByChannelKey[ckey]
-		if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, slots); !ok {
-			slots = nil
+		var slots []iptv.EPGSlotDTO
+		hasNativeViuEPG := strings.EqualFold(ch.Provider, "viu") && len(ch.EPGSlots) > 0
+		if hasNativeViuEPG {
+			slots = refreshViuEPGSlotsAt(ch.EPGSlots, now)
 		}
-		if len(slots) == 0 && strings.TrimSpace(ch.EPGChannelID) != "" {
-			if epgKey := CanonicalChannelKey(ch.EPGChannelID); epgKey != "" {
-				cand := slotsByChannelKey[epgKey]
+		if len(slots) == 0 {
+			slots = slotsByChannelKey[ckey]
+			if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, slots); !ok {
+				slots = nil
+			}
+			if len(slots) == 0 && strings.TrimSpace(ch.EPGChannelID) != "" {
+				if epgKey := CanonicalChannelKey(ch.EPGChannelID); epgKey != "" {
+					cand := slotsByChannelKey[epgKey]
+					if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
+						slots = cand
+					}
+				}
+			}
+			if len(slots) == 0 && isTracked && sp.HintBase != "" {
+				cand := slotsByChannelKey[sp.HintBase]
 				if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
 					slots = cand
 				}
 			}
 		}
-		if len(slots) == 0 && isTracked && sp.HintBase != "" {
-			cand := slotsByChannelKey[sp.HintBase]
-			if ok, _ := iptv.AssessEPGSlotsAccuracy(ch.Name, ch.GroupTitle, ch.TrackGroup, cand); ok {
-				slots = cand
-			}
-		}
-		needsMoreHorizon := len(slots) == 0
-		if !needsMoreHorizon {
+		// Keep Viu's authoritative current_show intact when Viu has no schedule array yet rather than letting stale XMLTV overwrite it.
+		preserveViuCurrentShow := strings.EqualFold(ch.Provider, "viu") && strings.TrimSpace(ch.NowPlaying) != "" && len(ch.EPGSlots) == 0
+		needsMoreHorizon := !preserveViuCurrentShow && len(slots) == 0
+		if !preserveViuCurrentShow && !needsMoreHorizon {
 			lastEnd, err := time.Parse(time.RFC3339, slots[len(slots)-1].EndTime)
 			if err == nil && lastEnd.Before(winEnd.Add(-30*time.Minute)) {
 				needsMoreHorizon = true
@@ -2424,10 +2462,13 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 			ch.NowDescription = ch.Description
 		}
 		ch.Popular = ch.PopularityScore >= 70
+		if strings.EqualFold(ch.Provider, "viu") {
+			ch.EPGSlots = slots
+		}
 		if slots == nil {
 			slots = []iptv.EPGSlotDTO{}
 		}
-		if len(epgRows) < 120 && (ch.Tracked || len(slots) > 0 || ch.Popular || i < 18) {
+		if len(epgRows) < 200 && (strings.EqualFold(ch.Provider, "viu") && len(slots) > 0 || ch.Tracked || len(slots) > 0 || ch.Popular || i < 18) {
 			dot := "green"
 			if strings.EqualFold(ch.GroupTitle, "News") {
 				dot = "red"
@@ -2466,6 +2507,10 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 	}
 
 	sort.SliceStable(epgRows, func(i, j int) bool {
+		viuI, viuJ := strings.HasPrefix(epgRows[i].Channel.ID, "viu_"), strings.HasPrefix(epgRows[j].Channel.ID, "viu_")
+		if viuI != viuJ {
+			return viuI
+		}
 		if epgRows[i].Channel.Tracked != epgRows[j].Channel.Tracked {
 			return epgRows[i].Channel.Tracked
 		}
@@ -2476,6 +2521,10 @@ func (s *Server) enrichPrivateChannelsWithEPGAt(ctx context.Context, channels []
 		return epgRows[i].Channel.PopularityScore > epgRows[j].Channel.PopularityScore
 	})
 	sort.SliceStable(channels, func(i, j int) bool {
+		viuI, viuJ := strings.EqualFold(channels[i].Provider, "viu"), strings.EqualFold(channels[j].Provider, "viu")
+		if viuI != viuJ {
+			return viuI
+		}
 		if channels[i].PopularityScore != channels[j].PopularityScore {
 			return channels[i].PopularityScore > channels[j].PopularityScore
 		}
@@ -2749,7 +2798,7 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:full:v3:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:full:v4:" + userID + ":" + modeSuffix
 	if s.Cache != nil {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached struct {
@@ -2839,7 +2888,7 @@ func (s *Server) getConsolidatedUserIPTVCached(ctx context.Context, userID strin
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:playlist:v4:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:playlist:v5:" + userID + ":" + modeSuffix
 	if s.Cache != nil && !forceRefresh {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached userIPTVPlaylistPayload
@@ -2983,10 +3032,39 @@ func (s *Server) HandleUserIPTVSearch(w http.ResponseWriter, r *http.Request) {
 
 	seenLiveIDs := make(map[string]bool)
 	if scope != "vod" {
-		for _, ch := range allLive {
-			if matchesQuery(ch.Name, ch.GroupTitle, ch.NowPlaying) {
+		enrichedLive, _ := s.enrichPrivateChannelsWithEPG(r.Context(), allLive, false)
+		for _, ch := range enrichedLive {
+			if matchReason := matchLiveChannelAgainstQuery(ch, lowQ, normQ, normChQ, queryTokens); matchReason != "" {
+				if ch.NowPlaying == "" {
+					ch.NowPlaying = matchReason
+				}
 				matchedLive = append(matchedLive, ch)
 				seenLiveIDs[ch.ID] = true
+			}
+		}
+		// Match live & upcoming European Football fixtures against the user's active channels (e.g. searching "Arsenal")
+		var fxMatches []sportsengine.MatchFixture
+		if s.SportsEngine != nil {
+			rep := s.SportsEngine.LoadReplays(r.Context(), false)
+			allFx := append([]sportsengine.MatchFixture(nil), rep.Fixtures...)
+			allFx = append(allFx, rep.UpcomingFixtures...)
+			for _, fx := range allFx {
+				fxHay := strings.ToLower(fx.Title + " " + fx.HomeTeam + " " + fx.AwayTeam + " " + fx.Competition + " " + strings.Join(fx.Broadcasters, " "))
+				if strings.Contains(fxHay, lowQ) {
+					fxMatches = append(fxMatches, fx)
+				}
+			}
+			for _, fx := range fxMatches {
+				for _, ch := range MatchFixtureToPrivateChannels(fx, enrichedLive) {
+					if !seenLiveIDs[ch.ID] {
+						seenLiveIDs[ch.ID] = true
+						label := fmt.Sprintf("%s • %s (%s)", fx.Title, fx.Competition, fx.StatusText)
+						if ch.NowPlaying == "" || !strings.Contains(strings.ToLower(ch.NowPlaying), lowQ) {
+							ch.NowPlaying = label
+						}
+						matchedLive = append(matchedLive, ch)
+					}
+				}
 			}
 		}
 	}
@@ -4073,4 +4151,194 @@ func (s *Server) HandleUserIPTVResolveTitles(w http.ResponseWriter, r *http.Requ
 		"resolved":     resolved,
 		"unmatchedIds": unmatchedIDs,
 	})
+}
+
+func refreshViuEPGSlotsAt(slots []iptv.EPGSlotDTO, now time.Time) []iptv.EPGSlotDTO {
+	if len(slots) == 0 {
+		return nil
+	}
+	cutoffPast := now.Add(-10 * time.Minute)
+	refreshed := make([]iptv.EPGSlotDTO, 0, len(slots))
+	for _, sl := range slots {
+		st, errS := time.Parse(time.RFC3339, sl.StartTime)
+		et, errE := time.Parse(time.RFC3339, sl.EndTime)
+		if errS != nil {
+			refreshed = append(refreshed, sl)
+			continue
+		}
+		if errE != nil || !et.After(st) {
+			et = st.Add(1 * time.Hour)
+		}
+		if !et.After(cutoffPast) {
+			continue
+		}
+		refreshed = append(refreshed, iptv.BuildEPGSlotFromProgram(
+			sl.ID,
+			sl.Title,
+			sl.Description,
+			sl.Category,
+			sl.Backdrop,
+			sl.Category,
+			sl.Backdrop,
+			firstNonEmptyString(sl.Ambient, "rgba(56, 102, 184, 0.28)"),
+			st,
+			et,
+			now,
+		))
+	}
+	return iptv.NormalizeNonOverlappingSlots(refreshed)
+}
+
+func matchLiveChannelAgainstQuery(ch PrivateIPTVItemDTO, lowQ, normQ, normChQ string, queryTokens []string) string {
+	extra := strings.TrimSpace(ch.NowPlaying + " " + ch.NowDescription + " " + ch.Tags)
+	if matchesSearchQueryStrict(ch.Name, ch.GroupTitle, extra, lowQ, normQ, normChQ, queryTokens) {
+		return firstNonEmptyString(ch.NowPlaying, ch.Name)
+	}
+	for _, sl := range ch.EPGSlots {
+		if matchesSearchQueryStrict(sl.Title, sl.Category, sl.Description, lowQ, normQ, normChQ, queryTokens) {
+			if sl.IsLiveNow {
+				return sl.Title
+			}
+			if st, err := time.Parse(time.RFC3339, sl.StartTime); err == nil {
+				return fmt.Sprintf("%s (%s UTC)", sl.Title, st.UTC().Format("15:04"))
+			}
+			return sl.Title
+		}
+	}
+	return ""
+}
+
+// MatchFixtureToPrivateChannels returns active live channels carrying the fixture (Viu channels first),
+// matching EPG text (current_show/schedule) -> per-match BroadcasterKeys -> competition fallback keys.
+func MatchFixtureToPrivateChannels(fx sportsengine.MatchFixture, channels []PrivateIPTVItemDTO) []PrivateIPTVItemDTO {
+	if len(channels) == 0 {
+		return nil
+	}
+	broadcasterKeys := fx.BroadcasterKeys
+	if len(broadcasterKeys) == 0 {
+		broadcasterKeys = sportsengine.PreferredBroadcasterKeysForCompetition(fx.Competition)
+	}
+	keySet := make(map[string]bool, len(broadcasterKeys))
+	for _, k := range broadcasterKeys {
+		if nk := CanonicalChannelKey(k); nk != "" {
+			keySet[nk] = true
+		}
+	}
+	homeLow := strings.ToLower(strings.TrimSpace(fx.HomeTeam))
+	awayLow := strings.ToLower(strings.TrimSpace(fx.AwayTeam))
+	titleLow := strings.ToLower(strings.TrimSpace(fx.Title))
+
+	type scoredMatch struct {
+		ch    PrivateIPTVItemDTO
+		score int
+	}
+	matches := make([]scoredMatch, 0, 8)
+	seenFamily := make(map[string]bool)
+
+	for _, ch := range channels {
+		score := 0
+		if strings.EqualFold(ch.Provider, "viu") {
+			score += 60
+		}
+		if ch.Tracked {
+			score += 20
+		}
+		// 1. Direct team/match mention in channel name, current_show, or EPG slots
+		hay := strings.ToLower(ch.Name + " " + ch.NowPlaying + " " + ch.NowDescription)
+		for _, sl := range ch.EPGSlots {
+			hay += " " + strings.ToLower(sl.Title)
+		}
+		if (homeLow != "" && strings.Contains(hay, homeLow)) || (awayLow != "" && strings.Contains(hay, awayLow)) || (titleLow != "" && strings.Contains(hay, titleLow)) {
+			score += 120
+		}
+
+		// 2. Broadcaster key match against canonical channel key / family / tracked hint
+		ckey := CanonicalChannelKey(ch.Name)
+		famKey, _, _ := ClassifyChannelFamily(ch.Name)
+		matchedKey := keySet[ckey]
+		if !matchedKey && famKey != "" {
+			famClean := strings.TrimPrefix(famKey, "news:")
+			if idx := strings.LastIndex(famClean, ":"); idx >= 0 {
+				famClean = famClean[idx+1:]
+			}
+			matchedKey = keySet[CanonicalChannelKey(famClean)]
+		}
+		if !matchedKey {
+			for k := range keySet {
+				if len(k) >= 4 && (strings.HasPrefix(ckey, k) || strings.HasPrefix(k, ckey)) {
+					matchedKey = true
+					break
+				}
+			}
+		}
+		if matchedKey {
+			genre := iptv.ChannelExpectedGenre(ch.Name, ch.GroupTitle, ch.TrackGroup)
+			if genre == "sports" || genre == "general" {
+				score += 80
+			}
+		}
+
+		if score < 120 && !(matchedKey && score >= 80) {
+			continue
+		}
+		dedupKey := famKey
+		if dedupKey == "" {
+			dedupKey = ckey
+		}
+		if dedupKey == "" {
+			dedupKey = ch.ID
+		}
+		if seenFamily[dedupKey] {
+			continue
+		}
+		seenFamily[dedupKey] = true
+		matches = append(matches, scoredMatch{ch: ch, score: score})
+	}
+
+	sort.SliceStable(matches, func(i, j int) bool {
+		if matches[i].score != matches[j].score {
+			return matches[i].score > matches[j].score
+		}
+		return matches[i].ch.PopularityScore > matches[j].ch.PopularityScore
+	})
+	limit := len(matches)
+	if limit > 5 {
+		limit = 5
+	}
+	out := make([]PrivateIPTVItemDTO, 0, limit)
+	for i := 0; i < limit; i++ {
+		out = append(out, matches[i].ch)
+	}
+	return out
+}
+
+// MatchFixtureToBroadcastChannels converts matched private/public channels into compact MatchedBroadcastChannel cards for MatchFixture responses.
+func MatchFixtureToBroadcastChannels(fx sportsengine.MatchFixture, channels []PrivateIPTVItemDTO) []sportsengine.MatchedBroadcastChannel {
+	matched := MatchFixtureToPrivateChannels(fx, channels)
+	if len(matched) == 0 {
+		return nil
+	}
+	out := make([]sportsengine.MatchedBroadcastChannel, 0, len(matched))
+	for _, ch := range matched {
+		mirrors := make([]sportsengine.BroadcastMirror, 0, len(ch.Mirrors))
+		for _, m := range ch.Mirrors {
+			mirrors = append(mirrors, sportsengine.BroadcastMirror{
+				Label:      m.Label,
+				StreamURL:  m.StreamURL,
+				SourceType: m.SourceType,
+				Quality:    m.Quality,
+				Provider:   m.Provider,
+			})
+		}
+		out = append(out, sportsengine.MatchedBroadcastChannel{
+			ChannelID:   ch.ID,
+			ChannelName: ch.Name,
+			Provider:    ch.Provider,
+			LogoURL:     ch.LogoURL,
+			StreamURL:   ch.StreamURL,
+			SourceType:  ch.SourceType,
+			Mirrors:     mirrors,
+		})
+	}
+	return out
 }

@@ -139,11 +139,13 @@ func main() {
 		animeTicker := time.NewTicker(1 * time.Hour)
 		epgTicker := time.NewTicker(2 * time.Hour)
 		availabilityTicker := time.NewTicker(24 * time.Hour)
+		reminderTicker := time.NewTicker(2 * time.Minute)
 		defer chTicker.Stop()
 		defer sportsTicker.Stop()
 		defer animeTicker.Stop()
 		defer epgTicker.Stop()
 		defer availabilityTicker.Stop()
+		defer reminderTicker.Stop()
 		for {
 			select {
 			case <-monitorCtx.Done():
@@ -208,6 +210,13 @@ func main() {
 				cancel()
 				log.Printf("[upcoming-monitor] daily synced=%d checked=%d promoted=%d awaiting=%d removed=%d errors=%d",
 					rep.SyncedUpcoming, rep.Checked, rep.PromotedAvailable, rep.AwaitingVOD, rep.RemovedExpired, rep.Errors)
+			case <-reminderTicker.C:
+				remCtx, cancel := context.WithTimeout(monitorCtx, 30*time.Second)
+				sent := srv.DispatchDueMatchReminderEmails(remCtx)
+				cancel()
+				if sent > 0 {
+					log.Printf("[sports-reminders] dispatched %d kickoff reminder emails", sent)
+				}
 			}
 		}
 	}()

@@ -66,6 +66,8 @@ export interface PrivateIPTVItemDTO {
   nowEnd?: string
   nowProgressPct?: number
   nextUp?: string
+  tags?: string
+  epgSlots?: EpgSlotDTO[]
   mirrors?: PrivateIPTVMirrorDTO[]
 }
 
@@ -252,6 +254,8 @@ export interface ApiMediaItem extends TitleItem {
 }
 
 export interface LiveChannelDTO extends ChannelItem {
+  provider?: string
+  tags?: string
   logoUrl?: string
   streamUrl?: string
   sourceType?: 'hls' | 'iframe' | 'direct_url'
@@ -268,6 +272,7 @@ export interface LiveChannelDTO extends ChannelItem {
   nowDescription?: string
   nowIcon?: string
   nextStart?: string
+  epgSlots?: EpgSlotDTO[]
   mirrors?: Array<{ label: string; streamUrl: string; sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe'; quality?: string; height?: number; provider?: string }>
 }
 
@@ -277,7 +282,9 @@ export interface LivePopularUpcomingItemDTO {
   subtitle: string
   category: string
   sourceBadge: string
-  sourceKind: 'barb' | 'nielsen' | 'tvmaze' | 'sports'
+  sourceKind: 'barb' | 'nielsen' | 'tvmaze' | 'sports' | 'viu_epg' | 'epg'
+  provider?: string
+  fixtureId?: string
   channelId: string
   channelName: string
   channelLogoUrl?: string
@@ -371,6 +378,24 @@ export interface MatchHighlightDTO {
   provider: string
 }
 
+export interface BroadcastMirrorDTO {
+  label: string
+  streamUrl: string
+  sourceType?: 'hls' | 'direct_url' | 'video' | 'iframe' | string
+  quality?: string
+  provider?: string
+}
+
+export interface MatchedBroadcastChannelDTO {
+  channelId: string
+  channelName: string
+  provider?: string
+  logoUrl?: string
+  streamUrl: string
+  sourceType?: string
+  mirrors?: BroadcastMirrorDTO[]
+}
+
 export interface MatchFixtureDTO {
   id: string
   title: string
@@ -393,6 +418,9 @@ export interface MatchFixtureDTO {
   scoreText?: string
   priorityScore: number
   mirrors?: ReplayMirrorDTO[]
+  broadcasters?: string[]
+  broadcasterKeys?: string[]
+  matchedChannels?: MatchedBroadcastChannelDTO[]
   provider: string
 }
 
@@ -401,10 +429,55 @@ export interface SportsReplaysResponseDTO {
   replays: MatchReplayDTO[]
   highlights: MatchHighlightDTO[]
   fixtures?: MatchFixtureDTO[]
+  upcomingFixtures?: MatchFixtureDTO[]
   leagues: string[]
   source: string
   updatedAt?: string
   error?: string
+}
+
+export interface FavoriteTeamDTO {
+  teamKey: string
+  teamName: string
+  teamLogo?: string
+  createdAt?: string
+}
+
+export interface MatchReminderDTO {
+  fixtureId: string
+  matchTitle: string
+  competition?: string
+  homeTeam?: string
+  awayTeam?: string
+  channelId?: string
+  channelName?: string
+  kickoffIso: string
+  emailEnabled: boolean
+  createdAt?: string
+}
+
+export interface DueMatchAlertDTO {
+  id: string
+  fixtureId: string
+  matchTitle: string
+  competition: string
+  kickoffIso: string
+  minutesToKick: number
+  isLive: boolean
+  reason: 'favorite_team' | 'reminder' | string
+  channelId?: string
+  channelName?: string
+  provider?: string
+  streamUrl?: string
+  sourceType?: string
+  matchedChannels?: MatchedBroadcastChannelDTO[]
+}
+
+export interface SportsPreferencesResponseDTO {
+  ok: boolean
+  favoriteTeams: FavoriteTeamDTO[]
+  reminders: MatchReminderDTO[]
+  dueAlerts: DueMatchAlertDTO[]
 }
 
 const MAJOR_EUROPEAN_COMP_IDS = new Set([
@@ -875,6 +948,37 @@ export const ApiClient = {
     const qs = params.toString()
     return apiFetch<SportsReplaysResponseDTO>(`/api/v1/sports/replays${qs ? `?${qs}` : ''}`)
   },
+
+  getSportsPreferences: () =>
+    apiFetch<SportsPreferencesResponseDTO>('/api/v1/sports/preferences'),
+
+  toggleFavoriteTeam: (teamName: string, teamLogo?: string) =>
+    apiFetch<{ ok: boolean; added: boolean; teamKey: string; favoriteTeams: FavoriteTeamDTO[] }>(
+      '/api/v1/sports/favorite-teams/toggle',
+      {
+        method: 'POST',
+        body: JSON.stringify({ teamName, teamLogo }),
+      },
+    ),
+
+  toggleMatchReminder: (payload: {
+    fixtureId: string
+    matchTitle: string
+    competition?: string
+    homeTeam?: string
+    awayTeam?: string
+    channelId?: string
+    channelName?: string
+    kickoffIso: string
+    emailEnabled?: boolean
+  }) =>
+    apiFetch<{ ok: boolean; added: boolean; reminders: MatchReminderDTO[] }>(
+      '/api/v1/sports/reminders/toggle',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 
   resolveSportsReplayStream: (url: string) =>
     apiFetch<SportsStreamResolveResponseDTO>(`/api/v1/sports/replays/stream?url=${encodeURIComponent(url)}`),

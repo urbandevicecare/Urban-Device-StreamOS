@@ -360,3 +360,32 @@ CREATE TABLE IF NOT EXISTS cinehd_unavailable (
 
 CREATE INDEX IF NOT EXISTS idx_cinehd_unavailable_expires
   ON cinehd_unavailable (format, expires_at);
+
+CREATE TABLE IF NOT EXISTS user_favorite_teams (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  team_key TEXT NOT NULL,
+  team_name TEXT NOT NULL,
+  team_logo TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, team_key)
+);
+
+CREATE TABLE IF NOT EXISTS user_match_reminders (
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  fixture_id TEXT NOT NULL,
+  match_title TEXT NOT NULL,
+  competition TEXT NOT NULL DEFAULT '',
+  home_team TEXT NOT NULL DEFAULT '',
+  away_team TEXT NOT NULL DEFAULT '',
+  channel_id TEXT NOT NULL DEFAULT '',
+  channel_name TEXT NOT NULL DEFAULT '',
+  kickoff_at TIMESTAMPTZ NOT NULL,
+  email_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  notified_15m_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, fixture_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_match_reminders_due
+  ON user_match_reminders (kickoff_at ASC)
+  WHERE notified_15m_at IS NULL;

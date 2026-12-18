@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
-import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type LiveProgramMetaDTO, type MatchFixtureDTO } from '../../data/apiClient'
+import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type LiveProgramMetaDTO, type MatchFixtureDTO, type MatchReminderDTO } from '../../data/apiClient'
+import { findMatchingChannelsForQuery, isViuChannel, prioritizeViuChannels } from '../../data/sportsSearch'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
@@ -52,6 +53,18 @@ interface LiveTvViewProps {
   popularUpcomingItems?: LivePopularUpcomingItemDTO[]
   pinnedChannelIds?: string[]
   matchFixtures?: MatchFixtureDTO[]
+  upcomingFixtures?: MatchFixtureDTO[]
+  matchReminders?: MatchReminderDTO[]
+  onToggleMatchReminder?: (payload: {
+    fixtureId: string
+    matchTitle: string
+    competition?: string
+    homeTeam?: string
+    awayTeam?: string
+    channelId?: string
+    channelName?: string
+    kickoffIso: string
+  }) => void
   guidePrograms: TvGuideProgram[]
   liveAndUpcomingSports: SportGame[]
   recentReplays: SportGame[]
@@ -122,6 +135,9 @@ export default function LiveTvView({
   popularUpcomingItems = [],
   pinnedChannelIds = [],
   matchFixtures = [],
+  upcomingFixtures = [],
+  matchReminders = [],
+  onToggleMatchReminder,
   profile,
   onPlay,
   onTogglePinChannel,
@@ -132,6 +148,7 @@ export default function LiveTvView({
   const activeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
   const isTvEnv = isTvEnvironment()
   const [activeTab, setActiveTab] = useState<HuluLiveTab>('all')
+  const [liveSearchQuery, setLiveSearchQuery] = useState<string>('')
   const [visibleCount, setVisibleCount] = useState<number>(DIRECTORY_INITIAL_VISIBLE)
   const [flipLeftKey, setFlipLeftKey] = useState<string | null>(null)
   const [highlightedSlide, setHighlightedSlide] = useState<LiveSpotlightSlide | null>(null)
@@ -278,11 +295,14 @@ export default function LiveTvView({
       return classifyLiveChannelTabCategory(ch) === activeTab
     })
 
-    const selected = selectEpgChannelsWithPinnedPriority(
-      filteredCandidates,
+    const selected = prioritizeViuChannels(
+      selectEpgChannelsWithPinnedPriority(
+        filteredCandidates,
+        pinnedChannelIds,
+        profile.topChannels,
+        DEFAULT_EPG_CHANNEL_COUNT,
+      ),
       pinnedChannelIds,
-      profile.topChannels,
-      DEFAULT_EPG_CHANNEL_COUNT,
     )
     return selected.map((ch) => {
       const existing = rowByChId.get(ch.id)
@@ -500,6 +520,33 @@ export default function LiveTvView({
   const channelById = useMemo(() => new Map(effectiveChannels.map((c) => [c.id, c])), [effectiveChannels])
   const matchedChannelIdSet = useMemo(() => new Set(effectiveChannels.map((c) => c.id)), [effectiveChannels])
 
+  const hasViuLive = useMemo(() => effectiveChannels.some((ch) => isViuChannel(ch)), [effectiveChannels])
+
+  const allCombinedFixtures = useMemo(() => {
+    const seen = new Set<string>()
+    const out: MatchFixtureDTO[] = []
+    for (const fx of [...matchFixtures, ...upcomingFixtures]) {
+      if (fx?.id && !seen.has(fx.id)) {
+        seen.add(fx.id)
+        out.push(fx)
+      }
+    }
+    return out
+  }, [matchFixtures, upcomingFixtures])
+
+  const reminderIdSet = useMemo(() => new Set(matchReminders.map((r) => r.fixtureId)), [matchReminders])
+
+  const matchedSearchChannels = useMemo(
+    () =>
+      findMatchingChannelsForQuery(
+        liveSearchQuery,
+        prioritizeViuChannels(effectiveChannels, pinnedChannelIds),
+        mergedEpgInput,
+        allCombinedFixtures,
+      ),
+    [liveSearchQuery, effectiveChannels, pinnedChannelIds, mergedEpgInput, allCombinedFixtures],
+  )
+
   const filteredPopularUpcoming = useMemo(() => {
     const valid = popularUpcomingItems.filter((item) => item.channelId && matchedChannelIdSet.has(item.channelId))
     const recentIds = activeTab === 'recent' ? new Set(selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).map((c) => c.id)) : null
@@ -516,7 +563,13 @@ export default function LiveTvView({
       })
       return itemCat === activeTab
     })
-    return dedupeLiveHighlightsByFamily(tabFiltered, channelById)
+    const sortedViuFirst = [...tabFiltered].sort((a, b) => {
+      const viuA = a.provider === 'viu' || a.channelId.startsWith('viu_') ? 1 : 0
+      const viuB = b.provider === 'viu' || b.channelId.startsWith('viu_') ? 1 : 0
+      if (viuA !== viuB) return viuB - viuA
+      return 0
+    })
+    return dedupeLiveHighlightsByFamily(sortedViuFirst, channelById)
   }, [popularUpcomingItems, matchedChannelIdSet, activeTab, channelById, effectiveChannels, profile.topChannels, pinnedChannelIds])
 
   const popularHighlightFamilies = useMemo(() => {
@@ -578,11 +631,13 @@ export default function LiveTvView({
       return selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
     }
     if (activeTab === 'all') {
-      return rankAllChannelsWithPriority(effectiveChannels, pinnedChannelIds, profile.topChannels).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+      const ranked = rankAllChannelsWithPriority(effectiveChannels, pinnedChannelIds, profile.topChannels)
+      return (hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
     }
     const filtered = effectiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === activeTab)
-    return rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
-  }, [effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels])
+    const ranked = rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels)
+    return (hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+  }, [effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels, hasViuLive])
 
   const visibleEpgRows = epgRows
   const visibleChannels = directoryPool.slice(0, Math.min(visibleCount, DIRECTORY_MAX_CHANNELS))
@@ -826,6 +881,14 @@ export default function LiveTvView({
             ))}
           </div>
           <div class="hulu-tabs-actions">
+            <input
+              type="search"
+              class="livetv-search-input"
+              aria-label="Search channels, shows, or teams"
+              placeholder="Search team, show, or channel (e.g. Arsenal)…"
+              value={liveSearchQuery}
+              onInput={(e) => setLiveSearchQuery((e.target as HTMLInputElement).value)}
+            />
             <div class="epg-scroll-controls">
               <button type="button" class="genre-cycle-btn" aria-label="Scroll timeline earlier" onClick={() => scrollTimeline(-1)}>
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -843,6 +906,67 @@ export default function LiveTvView({
             </button>
           </div>
         </div>
+
+        {/* Inline Live TV Channel / Team / Match Search Matches */}
+        {liveSearchQuery.trim() !== '' && (
+          <div class="livetv-search-results-box">
+            <div class="section-header" style="margin-bottom: 10px">
+              <div>
+                <div class="eyebrow-tag">MATCHING VIU, IPTV &amp; LIVE SCHEDULES</div>
+                <h3 class="section-title" style="font-size: 1.05rem">
+                  Channels Showing “{liveSearchQuery.trim()}” ({matchedSearchChannels.length})
+                </h3>
+              </div>
+              <button
+                type="button"
+                class="btn-secondary compact-btn"
+                onClick={() => setLiveSearchQuery('')}
+              >
+                Clear ✕
+              </button>
+            </div>
+            {matchedSearchChannels.length === 0 ? (
+              <div class="admin-user-sub">No active Viu, IPTV, or EPG channels matched “{liveSearchQuery.trim()}”.</div>
+            ) : (
+              <div class="channels-row">
+                {matchedSearchChannels.slice(0, 24).map(({ channel, matchReason, isFixtureMatch }) => (
+                  <button
+                    key={`ltv-srch-${channel.id}`}
+                    type="button"
+                    tabIndex={0}
+                    class="channel-tile"
+                    onClick={() =>
+                      openStation(channel.id, channel.name, matchReason || channel.nowPlaying, channel.nowIcon || channel.logoUrl)
+                    }
+                  >
+                    <div class="channel-box">
+                      <span class={`live-dot ${isViuChannel(channel) || isFixtureMatch ? '' : channel.dot === 'red' ? 'red' : ''}`} />
+                      {channel.logoUrl ? (
+                        <img
+                          src={sanitizeImageUrl(channel.logoUrl)}
+                          alt={channel.name}
+                          class="ch-logo-img"
+                          loading="lazy"
+                          decoding="async"
+                          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      ) : (
+                        <div class={`ch-logo ${channel.logoClass}`}>{channel.logoText}</div>
+                      )}
+                    </div>
+                    <div class="ch-name">
+                      {channel.name}
+                      {matchReason ? ` • ${matchReason}` : ''}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 3. Hulu EPG Timeline Grid */}
         <div class="epg-shell hulu-epg-shell">
@@ -1087,16 +1211,18 @@ export default function LiveTvView({
                   </button>
                 )
               })}
-              {(activeTab === 'all' || activeTab === 'Sports') && activeFixtures.map((fx, idx) => (
+              {(activeTab === 'all' || activeTab === 'Sports') && activeFixtures.map((fx, idx) => {
+                const matchedCh = fx.matchedChannels?.[0]
+                return (
                 <MatchPosterCard
                   key={`fx-livetv-${fx.id}`}
                   wide={false}
                   title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${fx.dateLabel}`}
+                  subtitle={`${fx.competition} • ${matchedCh ? matchedCh.channelName : fx.dateLabel}`}
                   statusText={fx.statusText}
                   statusTone={fx.isLive ? 'live' : 'upcoming'}
-                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                  footerText={fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
+                  rightBadge={matchedCh ? matchedCh.channelName : fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                  footerText={matchedCh ? `Watch on ${matchedCh.channelName}` : fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
                   coverUrl={fx.coverUrl}
                   homeLogo={fx.homeLogo}
                   awayLogo={fx.awayLogo}
@@ -1107,7 +1233,15 @@ export default function LiveTvView({
                     onHoverAmbient('')
                     heroSpotlight.resume()
                   }}
-                  onClick={() =>
+                  onClick={() => {
+                    if (matchedCh?.streamUrl) {
+                      openStation(matchedCh.channelId, matchedCh.channelName, fx.title, fx.coverUrl || matchedCh.logoUrl, {
+                        streamUrl: matchedCh.streamUrl,
+                        sourceType: matchedCh.sourceType,
+                        logoUrl: matchedCh.logoUrl,
+                      })
+                      return
+                    }
                     onPlay({
                       title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
                       subtitle: `${fx.competition} • ${fx.statusText}`,
@@ -1121,9 +1255,109 @@ export default function LiveTvView({
                         embedUrl: m.embedUrl,
                       })),
                     })
-                  }
+                  }}
                 />
-              ))}
+                )
+              })}
+              {(activeTab === 'all' || activeTab === 'Sports') && upcomingFixtures.filter((fx) => !fx.isLive && !isFixtureLiveOrStartingSoon(fx)).slice(0, 6).map((fx) => {
+                const matchedCh = fx.matchedChannels?.[0]
+                const isReminded = reminderIdSet.has(fx.id)
+                return (
+                  <div key={`upfx-livetv-${fx.id}`} class="guide-card live-merged-guide interactive-card upcoming-livetv-card">
+                    <div class={`guide-card-bg${fx.coverUrl || fx.homeLogo ? '' : ' no-art'}`}>
+                      {(fx.coverUrl || fx.homeLogo) && (
+                        <img
+                          src={sanitizeImageUrl(fx.coverUrl || fx.homeLogo)}
+                          alt={fx.title}
+                          loading="lazy"
+                          decoding="async"
+                          onError={(e: Event) => {
+                            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                          }}
+                        />
+                      )}
+                      <div class="guide-card-scrim" />
+                    </div>
+                    <div class="guide-card-body">
+                      <div class="guide-card-top">
+                        <span class="guide-time-pill">{fx.statusText}</span>
+                        {onToggleMatchReminder && (
+                          <button
+                            type="button"
+                            class={`remind-bell-btn${isReminded ? ' active' : ''}`}
+                            aria-label={isReminded ? `Cancel reminder for ${fx.title}` : `Remind me for ${fx.title}`}
+                            title={isReminded ? 'Reminder set' : 'Remind me 15m before kickoff'}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onToggleMatchReminder({
+                                fixtureId: fx.id,
+                                matchTitle: fx.title,
+                                competition: fx.competition,
+                                homeTeam: fx.homeTeam,
+                                awayTeam: fx.awayTeam,
+                                channelId: matchedCh?.channelId,
+                                channelName: matchedCh?.channelName || fx.broadcasters?.[0],
+                                kickoffIso: fx.kickoffIso,
+                              })
+                            }}
+                          >
+                            {isReminded ? '🔔 Set' : '🔔 Remind'}
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        class="guide-card-bottom upcoming-livetv-open"
+                        onClick={() => {
+                          if (matchedCh?.streamUrl) {
+                            openStation(matchedCh.channelId, matchedCh.channelName, fx.title, matchedCh.logoUrl, {
+                              streamUrl: matchedCh.streamUrl,
+                              sourceType: matchedCh.sourceType,
+                              logoUrl: matchedCh.logoUrl,
+                            })
+                            return
+                          }
+                          if (fx.mirrors && fx.mirrors.length > 0) {
+                            onPlay({
+                              title: fx.title,
+                              subtitle: `${fx.competition} • ${fx.statusText}`,
+                              backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+                              progress: 0,
+                              timeText: fx.timeLabel,
+                              league: fx.competition,
+                              sportsReplayMirrors: fx.mirrors.map((m) => ({
+                                label: m.label,
+                                url: m.url,
+                                embedUrl: m.embedUrl,
+                              })),
+                            })
+                            return
+                          }
+                          if (onToggleMatchReminder) {
+                            onToggleMatchReminder({
+                              fixtureId: fx.id,
+                              matchTitle: fx.title,
+                              competition: fx.competition,
+                              homeTeam: fx.homeTeam,
+                              awayTeam: fx.awayTeam,
+                              channelName: fx.broadcasters?.[0],
+                              kickoffIso: fx.kickoffIso,
+                            })
+                          }
+                        }}
+                      >
+                        <div class="guide-station-row">
+                          <span class="guide-station-name">
+                            {matchedCh?.channelName || fx.broadcasters?.[0] || fx.competition}
+                          </span>
+                        </div>
+                        <div class="guide-program-title">{fx.title}</div>
+                        <div class="guide-program-desc">{fx.competition}</div>
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
               {Array.from({ length: FIXED_CYCLES }, (_, cycleIdx) => cycleIdx).flatMap((cycleIdx) => [
                 ...primarySportsCards.map((ch, idx) => (
                   <button

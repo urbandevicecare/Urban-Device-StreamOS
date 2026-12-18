@@ -73,29 +73,50 @@ type MatchHighlight struct {
 	PublishedTs     int64          `json:"-"`
 }
 
+type BroadcastMirror struct {
+	Label      string `json:"label"`
+	StreamURL  string `json:"streamUrl"`
+	SourceType string `json:"sourceType"`
+	Quality    string `json:"quality,omitempty"`
+	Provider   string `json:"provider,omitempty"`
+}
+
+type MatchedBroadcastChannel struct {
+	ChannelID   string            `json:"channelId"`
+	ChannelName string            `json:"channelName"`
+	Provider    string            `json:"provider,omitempty"`
+	LogoURL     string            `json:"logoUrl,omitempty"`
+	StreamURL   string            `json:"streamUrl"`
+	SourceType  string            `json:"sourceType,omitempty"`
+	Mirrors     []BroadcastMirror `json:"mirrors,omitempty"`
+}
+
 type MatchFixture struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title"`
-	HomeTeam        string         `json:"homeTeam"`
-	AwayTeam        string         `json:"awayTeam"`
-	HomeLogo        string         `json:"homeLogo,omitempty"`
-	AwayLogo        string         `json:"awayLogo,omitempty"`
-	Competition     string         `json:"competition"`
-	CompetitionID   string         `json:"competitionId,omitempty"`
-	CompetitionLogo string         `json:"competitionLogo,omitempty"`
-	CoverURL        string         `json:"coverUrl,omitempty"`
-	MatchTimeUnix   int64          `json:"matchTime"`
-	KickoffISO      string         `json:"kickoffIso"`
-	DateLabel       string         `json:"dateLabel"`
-	TimeLabel       string         `json:"timeLabel"`
-	IsLive          bool           `json:"isLive"`
-	IsEPL           bool           `json:"isEpl,omitempty"`
-	IsUCL           bool           `json:"isUcl,omitempty"`
-	StatusText      string         `json:"statusText"`
-	ScoreText       string         `json:"scoreText,omitempty"`
-	PriorityScore   int            `json:"priorityScore"`
-	Mirrors         []ReplayMirror `json:"mirrors,omitempty"`
-	Provider        string         `json:"provider"`
+	ID              string                    `json:"id"`
+	Title           string                    `json:"title"`
+	HomeTeam        string                    `json:"homeTeam"`
+	AwayTeam        string                    `json:"awayTeam"`
+	HomeLogo        string                    `json:"homeLogo,omitempty"`
+	AwayLogo        string                    `json:"awayLogo,omitempty"`
+	Competition     string                    `json:"competition"`
+	CompetitionID   string                    `json:"competitionId,omitempty"`
+	CompetitionLogo string                    `json:"competitionLogo,omitempty"`
+	CoverURL        string                    `json:"coverUrl,omitempty"`
+	MatchTimeUnix   int64                     `json:"matchTime"`
+	KickoffISO      string                    `json:"kickoffIso"`
+	DateLabel       string                    `json:"dateLabel"`
+	TimeLabel       string                    `json:"timeLabel"`
+	IsLive          bool                      `json:"isLive"`
+	IsEPL           bool                      `json:"isEpl,omitempty"`
+	IsUCL           bool                      `json:"isUcl,omitempty"`
+	StatusText      string                    `json:"statusText"`
+	ScoreText       string                    `json:"scoreText,omitempty"`
+	PriorityScore   int                       `json:"priorityScore"`
+	Mirrors         []ReplayMirror            `json:"mirrors,omitempty"`
+	Broadcasters    []string                  `json:"broadcasters,omitempty"`
+	BroadcasterKeys []string                  `json:"broadcasterKeys,omitempty"`
+	MatchedChannels []MatchedBroadcastChannel `json:"matchedChannels,omitempty"`
+	Provider        string                    `json:"provider"`
 }
 
 type HighlightFeedSource struct {

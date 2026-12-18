@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	replaysCacheKey = "sports:replays:v7"
+	replaysCacheKey = "sports:replays:v8"
 	replaysTTL      = 3 * time.Minute
 	httpTimeout     = 10 * time.Second
 	browserUA       = "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -106,17 +106,19 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 
 	now := time.Now().UTC()
 	var (
-		primaryItems []MatchReplay
-		backupItems  []MatchReplay
+		primaryItems     []MatchReplay
+		backupItems      []MatchReplay
 		fixtures         []MatchFixture
 		upcomingFixtures []MatchFixture
+		externalFixtures []MatchFixture
+		tvByPair         map[string][]string
 		crests           = make(map[string]TeamCrests, 128)
-		highlights   []MatchHighlight
-		primaryErr   error
-		backupErr    error
-		fxMu         sync.Mutex
-		hlMu         sync.Mutex
-		wg           sync.WaitGroup
+		highlights       []MatchHighlight
+		primaryErr       error
+		backupErr        error
+		fxMu             sync.Mutex
+		hlMu             sync.Mutex
+		wg               sync.WaitGroup
 	)
 
 	mergeCrests := func(src map[string]TeamCrests) {
@@ -137,7 +139,7 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 		fxMu.Unlock()
 	}
 
-	wg.Add(4)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
 		pCtx, cancel := context.WithTimeout(ctx, httpTimeout)
@@ -289,11 +291,38 @@ func (e *Engine) LoadReplays(ctx context.Context, forceRefresh bool) ReplaysResp
 		}
 		hlWg.Wait()
 	}()
+	go func() {
+		defer wg.Done()
+		eCtx, cancel := context.WithTimeout(ctx, 9*time.Second)
+		defer cancel()
+		externalFixtures, tvByPair = e.fetchExternalFixturesAndBroadcasters(eCtx, now)
+	}()
 	wg.Wait()
 
 	merged := MergeAndRankReplays(primaryItems, backupItems)
+	fixtures = MergeFixturesWithBroadcasters(fixtures, nil, nil, tvByPair)
+	upcomingFixtures = MergeFixturesWithBroadcasters(fixtures, upcomingFixtures, externalFixtures, tvByPair)
+	// Also propagate exact broadcasters/broadcasterKeys onto live/starting-soon fixtures from merged pool
+	extByPair := make(map[string]MatchFixture, len(upcomingFixtures))
+	for _, ufx := range upcomingFixtures {
+		pk := canonicalTeamPairKey(ufx.HomeTeam, ufx.AwayTeam)
+		if pk != "" {
+			extByPair[pk] = ufx
+		}
+		if ufx.IsLive || (ufx.MatchTimeUnix > 0 && ufx.MatchTimeUnix-now.Unix() <= 900 && ufx.MatchTimeUnix-now.Unix() >= -900) {
+			fixtures = append(fixtures, ufx)
+		}
+	}
 	fixtures = dedupeAndRankFixtures(fixtures)
-	upcomingFixtures = dedupeAndRankFixtures(upcomingFixtures)
+	for i := range fixtures {
+		pk := canonicalTeamPairKey(fixtures[i].HomeTeam, fixtures[i].AwayTeam)
+		if mfx, ok := extByPair[pk]; ok {
+			mergeBroadcasterFields(&fixtures[i], mfx.Broadcasters, mfx.BroadcasterKeys)
+		}
+		if len(fixtures[i].BroadcasterKeys) == 0 {
+			fixtures[i].BroadcasterKeys = PreferredBroadcasterKeysForCompetition(fixtures[i].Competition)
+		}
+	}
 	enrichReplaysAndHighlights(merged, highlights, crests)
 	highlights = dedupeAndRankHighlights(highlights)
 
@@ -651,14 +680,31 @@ func FilterReplays(res ReplaysResponse, league string, query string, limit int) 
 		}
 	}
 
+	filteredUpFx := make([]MatchFixture, 0, len(res.UpcomingFixtures))
+	for _, fx := range res.UpcomingFixtures {
+		if targetLeague != "" && targetLeague != "all" && !strings.EqualFold(fx.Competition, targetLeague) {
+			if !strings.Contains(strings.ToLower(fx.Competition), targetLeague) {
+				continue
+			}
+		}
+		if q != "" {
+			haystack := strings.ToLower(fx.Title + " " + fx.Competition + " " + fx.StatusText + " " + strings.Join(fx.Broadcasters, " "))
+			if !strings.Contains(haystack, q) {
+				continue
+			}
+		}
+		filteredUpFx = append(filteredUpFx, fx)
+	}
+
 	return ReplaysResponse{
-		Ok:         res.Ok,
-		Replays:    filtered,
-		Highlights: filteredHL,
-		Fixtures:   filteredFx,
-		Leagues:    res.Leagues,
-		Source:     res.Source,
-		UpdatedAt:  res.UpdatedAt,
-		Error:      res.Error,
+		Ok:               res.Ok,
+		Replays:          filtered,
+		Highlights:       filteredHL,
+		Fixtures:         filteredFx,
+		UpcomingFixtures: filteredUpFx,
+		Leagues:          res.Leagues,
+		Source:           res.Source,
+		UpdatedAt:        res.UpdatedAt,
+		Error:            res.Error,
 	}
 }

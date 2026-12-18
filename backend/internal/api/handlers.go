@@ -1077,6 +1077,18 @@ func (s *Server) HandleSportsReplays(w http.ResponseWriter, r *http.Request) {
 
 	res := s.ensureSportsEngine().LoadReplays(r.Context(), force)
 	filtered := sportsengine.FilterReplays(res, league, q, limit)
+	if len(filtered.Fixtures) > 0 || len(filtered.UpcomingFixtures) > 0 {
+		allowNativeDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+		availChannels := s.loadUserOrPublicLiveChannels(r.Context(), allowNativeDirect)
+		if len(availChannels) > 0 {
+			for i := range filtered.Fixtures {
+				filtered.Fixtures[i].MatchedChannels = MatchFixtureToBroadcastChannels(filtered.Fixtures[i], availChannels)
+			}
+			for i := range filtered.UpcomingFixtures {
+				filtered.UpcomingFixtures[i].MatchedChannels = MatchFixtureToBroadcastChannels(filtered.UpcomingFixtures[i], availChannels)
+			}
+		}
+	}
 	status := http.StatusOK
 	if !filtered.Ok {
 		status = http.StatusBadGateway
@@ -3200,6 +3212,7 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 					ID:              ch.ID,
 					Name:            ch.Name,
 					Category:        ch.GroupTitle,
+					Provider:        ch.Provider,
 					LogoURL:         ch.LogoURL,
 					StreamURL:       ch.StreamURL,
 					SourceType:      ch.SourceType,
@@ -3232,6 +3245,7 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 					ID:              ch.ID,
 					Name:            ch.Name,
 					Category:        ch.Category,
+					Provider:        ch.SourceType,
 					LogoURL:         ch.LogoURL,
 					StreamURL:       ch.StreamURL,
 					SourceType:      ch.SourceType,
@@ -3261,7 +3275,10 @@ func (s *Server) HandleLiveTVPopularUpcoming(w http.ResponseWriter, r *http.Requ
 			}
 		}
 		for _, fx := range allFx {
-			prefKeys := preferredBroadcasterKeysForCompetition(fx.Competition)
+			prefKeys := fx.BroadcasterKeys
+			if len(prefKeys) == 0 {
+				prefKeys = preferredBroadcasterKeysForCompetition(fx.Competition)
+			}
 			badge := "FOOTBALL"
 			if fx.IsEPL {
 				badge = "EPL"

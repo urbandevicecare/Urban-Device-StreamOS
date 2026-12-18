@@ -6,16 +6,20 @@ import {
   isFixtureLiveOrStartingSoon,
   type ApiMediaItem,
   type AuthUser,
+  type DueMatchAlertDTO,
   type EpgRowDTO,
+  type FavoriteTeamDTO,
   type LiveChannelDTO,
   type LivePopularUpcomingItemDTO,
   type MatchFixtureDTO,
   type MatchHighlightDTO,
+  type MatchReminderDTO,
   type MatchReplayDTO,
   type PrivateIPTVItemDTO,
   type TraktCustomListDTO,
   type UserIPTVSourceHealthDTO,
 } from '../data/apiClient'
+import { findMatchingChannelsForQuery, prioritizeViuChannels } from '../data/sportsSearch'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
 import { formatIsoTime } from '../data/epg'
 import {
@@ -178,6 +182,12 @@ export default function BrowseApp({
   const [matchReplays, setMatchReplays] = useState<MatchReplayDTO[]>(initialMatchReplays)
   const [matchHighlights, setMatchHighlights] = useState<MatchHighlightDTO[]>(initialMatchHighlights)
   const [matchFixtures, setMatchFixtures] = useState<MatchFixtureDTO[]>(initialMatchFixtures)
+  const [upcomingFixtures, setUpcomingFixtures] = useState<MatchFixtureDTO[]>([])
+  const [favoriteTeams, setFavoriteTeams] = useState<FavoriteTeamDTO[]>([])
+  const [matchReminders, setMatchReminders] = useState<MatchReminderDTO[]>([])
+  const [dueMatchAlerts, setDueMatchAlerts] = useState<DueMatchAlertDTO[]>([])
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([])
+  const notifiedMatchIdsRef = useRef<Set<string>>(new Set())
   const [replayLeagues, setReplayLeagues] = useState<string[]>(initialReplayLeagues)
   const [replaysRefreshing, setReplaysRefreshing] = useState<boolean>(false)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(initialUser)
@@ -328,6 +338,103 @@ export default function BrowseApp({
     }
   }
 
+  const refreshSportsPreferences = async () => {
+    const u = currentUserRef.current
+    if (!u || u.status === 'rejected') return
+    try {
+      const res = await ApiClient.getSportsPreferences()
+      if (!res?.ok) return
+      if (Array.isArray(res.favoriteTeams)) setFavoriteTeams(res.favoriteTeams)
+      if (Array.isArray(res.reminders)) setMatchReminders(res.reminders)
+      if (Array.isArray(res.dueAlerts)) {
+        setDueMatchAlerts(res.dueAlerts)
+        for (const alert of res.dueAlerts) {
+          if (notifiedMatchIdsRef.current.has(alert.id)) continue
+          notifiedMatchIdsRef.current.add(alert.id)
+          if (
+            typeof window !== 'undefined' &&
+            'Notification' in window &&
+            Notification.permission === 'granted' &&
+            alert.minutesToKick <= 20
+          ) {
+            try {
+              const chText = alert.channelName ? ` on ${alert.channelName}` : ''
+              new Notification(`Kickoff Soon: ${alert.matchTitle}`, {
+                body: alert.isLive
+                  ? `Live now (${alert.competition})${chText}`
+                  : `Starts in ${Math.max(1, alert.minutesToKick)}m (${alert.competition})${chText}`,
+                tag: alert.id,
+              })
+            } catch {
+              // Ignore browser notification failure
+            }
+          }
+          if (typeof window !== 'undefined' && window.AndroidHub?.updateWatchNext && alert.minutesToKick <= 15) {
+            try {
+              window.AndroidHub.updateWatchNext(
+                alert.fixtureId,
+                alert.matchTitle,
+                alert.channelName ? `${alert.competition} • On ${alert.channelName}` : alert.competition,
+                '',
+                '/?nav=sports',
+                'sports',
+                0,
+                90 * 60 * 1000,
+              )
+            } catch {
+              // Ignore launcher sync failure
+            }
+          }
+        }
+      }
+    } catch {
+      // Ignore offline/transient preference fetch failure
+    }
+  }
+
+  const handleToggleFavoriteTeam = async (teamName: string, teamLogo?: string) => {
+    if (!currentUser || currentUser.status === 'rejected') {
+      setLoginPrompt('Sign in to follow teams and receive kickoff reminders.')
+      switchNav('account')
+      return
+    }
+    try {
+      const res = await ApiClient.toggleFavoriteTeam(teamName, teamLogo)
+      if (res?.ok && Array.isArray(res.favoriteTeams)) {
+        setFavoriteTeams(res.favoriteTeams)
+        void refreshSportsPreferences()
+      }
+    } catch {
+      // Ignore toggle error
+    }
+  }
+
+  const handleToggleMatchReminder = async (payload: {
+    fixtureId: string
+    matchTitle: string
+    competition?: string
+    homeTeam?: string
+    awayTeam?: string
+    channelId?: string
+    channelName?: string
+    kickoffIso: string
+  }) => {
+    if (!currentUser || currentUser.status === 'rejected') {
+      setLoginPrompt('Sign in to set kickoff reminders for upcoming matches.')
+      switchNav('account')
+      return
+    }
+    try {
+      const res = await ApiClient.toggleMatchReminder({ ...payload, emailEnabled: true })
+      if (res?.ok && Array.isArray(res.reminders)) {
+        setMatchReminders(res.reminders)
+        void refreshSportsPreferences()
+      }
+    } catch {
+      // Ignore toggle error
+    }
+  }
+
   const syncUserState = async (user: AuthUser | null) => {
     setCurrentUser(user)
     if (user && user.status !== 'rejected') {
@@ -353,6 +460,7 @@ export default function BrowseApp({
         setRecTopGenres(recRes.value.topGenres)
       }
       void refreshPrivateIPTV()
+      void refreshSportsPreferences()
       if (user.status === 'approved' && user.traktConnected) {
         void ApiClient.traktGetCustomLists()
           .then((res) => {
@@ -381,6 +489,9 @@ export default function BrowseApp({
       setPrivateIptvEpgRows([])
       setProviderAlerts([])
       setProviderAlertDismissed(false)
+      setFavoriteTeams([])
+      setMatchReminders([])
+      setDueMatchAlerts([])
       clearDismissedProviderAlerts()
     }
   }
@@ -451,6 +562,8 @@ export default function BrowseApp({
     return {
       id: ch.id,
       name: chName,
+      provider: ch.provider,
+      tags: ch.tags,
       logoText: chName.slice(0, 3).toUpperCase(),
       logoClass: 'c-blue',
       category: resolvedCategory,
@@ -476,6 +589,7 @@ export default function BrowseApp({
       nowEnd: ch.nowEnd,
       nowProgressPct: ch.nowProgressPct,
       nextUp: ch.nextUp,
+      epgSlots: ch.epgSlots,
       mirrors: ch.mirrors,
     }
   }
@@ -592,6 +706,7 @@ export default function BrowseApp({
         if (Array.isArray(res.replays)) setMatchReplays(res.replays)
         if (Array.isArray(res.highlights)) setMatchHighlights(res.highlights)
         if (Array.isArray(res.fixtures)) setMatchFixtures(res.fixtures)
+        if (Array.isArray(res.upcomingFixtures)) setUpcomingFixtures(res.upcomingFixtures)
         if (Array.isArray(res.leagues)) setReplayLeagues(res.leagues)
       }
     } catch {
@@ -640,6 +755,7 @@ export default function BrowseApp({
         if (Array.isArray(replaysRes.replays)) setMatchReplays(replaysRes.replays)
         if (Array.isArray(replaysRes.highlights)) setMatchHighlights(replaysRes.highlights)
         if (Array.isArray(replaysRes.fixtures)) setMatchFixtures(replaysRes.fixtures)
+        if (Array.isArray(replaysRes.upcomingFixtures)) setUpcomingFixtures(replaysRes.upcomingFixtures)
         if (Array.isArray(replaysRes.leagues)) setReplayLeagues(replaysRes.leagues)
       }
       if (hasApprovedUser || (currentUserRef.current && currentUserRef.current.status !== 'rejected')) {
@@ -755,6 +871,7 @@ export default function BrowseApp({
     void init()
     const liveFixturePoll = window.setInterval(() => {
       void refreshSportsReplays(false)
+      void refreshSportsPreferences()
     }, 60000)
 
     // Auto-refresh public Live TV, connected IPTV/Viu stations, and "ON NOW" EPG every 90s for program rollovers
@@ -1278,11 +1395,16 @@ export default function BrowseApp({
     ? selectPopularConnectedForHome(realReferenceCatalog, resolvedPrivateVod, tasteProfile)
     : null
 
-  const homeChannels = selectPinnedHomeChannels(mergedLiveChannels, pinnedChannelIds)
+  const homeChannels = prioritizeViuChannels(selectPinnedHomeChannels(mergedLiveChannels, pinnedChannelIds), pinnedChannelIds)
 
   const homeOnNowItems = (() => {
     const channelById = new Map(mergedLiveChannels.map((c) => [c.id, c]))
-    const withRealSlots = effectiveEpgRows
+    const orderedEpgRows = [...effectiveEpgRows].sort((a, b) => {
+      const viuA = a.channel?.id?.startsWith('viu_') || a.channel?.provider === 'viu' ? 1 : 0
+      const viuB = b.channel?.id?.startsWith('viu_') || b.channel?.provider === 'viu' ? 1 : 0
+      return viuB - viuA
+    })
+    const withRealSlots = orderedEpgRows
       .filter((row) => row.slots && row.slots.length > 0)
       .map((row) => {
         const slot = row.slots.find((s) => s.isLiveNow) ?? row.slots[0]
@@ -1305,11 +1427,11 @@ export default function BrowseApp({
         }
       })
     if (withRealSlots.length > 0) {
-      return dedupeLiveHighlightsByFamily(withRealSlots, channelById).slice(0, 4)
+      return dedupeLiveHighlightsByFamily(withRealSlots, channelById).slice(0, 6)
     }
 
-    const withNow = mergedLiveChannels.filter((ch) => Boolean(ch.nowPlaying))
-    const pool = withNow.length > 0 ? withNow : mergedLiveChannels
+    const withNow = prioritizeViuChannels(mergedLiveChannels.filter((ch) => Boolean(ch.nowPlaying)), pinnedChannelIds)
+    const pool = withNow.length > 0 ? withNow : prioritizeViuChannels(mergedLiveChannels, pinnedChannelIds)
     const fallbackItems = pool.slice(0, 16).map((ch) => ({
       id: ch.id,
       channelId: ch.id,
@@ -1326,7 +1448,7 @@ export default function BrowseApp({
       mirrors: ch.mirrors?.map((m) => m.streamUrl),
       mirrorLabels: ch.mirrors?.map((m) => m.label),
     }))
-    return dedupeLiveHighlightsByFamily(fallbackItems, channelById).slice(0, 4)
+    return dedupeLiveHighlightsByFamily(fallbackItems, channelById).slice(0, 6)
   })()
 
   const byId = (id: string) => effectiveCatalog.find((item) => item.id === id)
@@ -1391,18 +1513,47 @@ export default function BrowseApp({
     return () => obs.disconnect()
   }, [searchQuery, searchScope, searchResults.length, searchLimit, freeSearchHasMore, freeSearchLoadingMore])
 
-  const liveSearchChannels =
+  const launchFixtureOrChannel = (fx: MatchFixtureDTO) => {
+    const primaryMatched = fx.matchedChannels?.[0]
+    if (primaryMatched?.streamUrl) {
+      openPlayer({
+        title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+        subtitle: `${fx.competition} • ${primaryMatched.channelName} • ${fx.statusText}`,
+        backdrop: fx.coverUrl || fx.homeLogo || primaryMatched.logoUrl || fx.competitionLogo || '',
+        progress: 0,
+        timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+        channelId: primaryMatched.channelId,
+        league: fx.competition,
+        streamUrl: primaryMatched.streamUrl,
+        sourceType: (primaryMatched.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
+        mirrors: primaryMatched.mirrors?.map((m) => m.streamUrl),
+        mirrorLabels: primaryMatched.mirrors?.map((m) => m.label),
+        sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+          label: m.label,
+          url: m.url,
+          embedUrl: m.embedUrl,
+        })),
+      })
+      return
+    }
+    openPlayer({
+      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+      subtitle: `${fx.competition} • ${fx.statusText}`,
+      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+      progress: 0,
+      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+      league: fx.competition,
+      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+        label: m.label,
+        url: m.url,
+        embedUrl: m.embedUrl,
+      })),
+    })
+  }
+
+  const liveSearchChannelMatches =
     q && searchScope !== 'vod'
       ? (() => {
-          const fixtureLiveMatch = activeHomeFixtures.some(
-            (fx) => (fx.title ?? '').toLowerCase().includes(q) || (fx.competition ?? '').toLowerCase().includes(q),
-          )
-          const epgTextByChannelId = new Map<string, string>()
-          for (const row of effectiveEpgRows) {
-            if (!row?.channel?.id) continue
-            const text = (row.slots ?? []).map((s) => `${s?.title ?? ''} ${s?.description ?? ''}`).join(' ').toLowerCase()
-            epgTextByChannelId.set(row.channel.id, text)
-          }
           const combinedChannels = [...mergedLiveChannels]
           const seenCh = new Set(combinedChannels.map((c) => c.id))
           for (const ch of [...remoteIptvLive, ...liveChannels, ...remoteLiveChannels]) {
@@ -1411,18 +1562,19 @@ export default function BrowseApp({
               combinedChannels.push(ch)
             }
           }
-          return combinedChannels
-            .filter((ch) => {
-              const nameMatch = (ch.name ?? '').toLowerCase().includes(q) || (ch.category ?? '').toLowerCase().includes(q)
-              const nowMatch = (ch.nowPlaying ?? '').toLowerCase().includes(q)
-              const epgMatch = (epgTextByChannelId.get(ch.id) ?? '').includes(q)
-              const sportsBroadcastFallback =
-                fixtureLiveMatch && (ch.category ?? '').toLowerCase() === 'sports' && Boolean(ch.popular || (ch.popularityScore ?? 0) >= 70)
-              return nameMatch || nowMatch || epgMatch || sportsBroadcastFallback
-            })
-            .slice(0, searchScope === 'live' ? 60 : 30)
+          const combinedFixtures = [...matchFixtures, ...upcomingFixtures]
+          return findMatchingChannelsForQuery(
+            q,
+            prioritizeViuChannels(combinedChannels, pinnedChannelIds),
+            effectiveEpgRows,
+            combinedFixtures,
+          ).slice(0, searchScope === 'live' ? 60 : 30)
         })()
       : []
+  const liveSearchChannels = liveSearchChannelMatches.map((m) => ({
+    ...m.channel,
+    nowPlaying: m.matchReason || m.channel.nowPlaying,
+  }))
 
   const adaptivePinFirst = (tasteProfile.signalStrength ?? 0) >= 6 ? 5 : 2
   const hasTasteHistory = (tasteProfile.signalStrength ?? 0) >= 3
@@ -2416,6 +2568,54 @@ export default function BrowseApp({
             </div>
           </div>
         )}
+        {dueMatchAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).slice(0, 1).map((alert) => (
+          <div key={alert.id} class="kickoff-alert-banner" role="status">
+            <div class="provider-notif-copy">
+              <span class="kickoff-alert-pill">
+                {alert.isLive ? '● KICKOFF NOW' : `⚽ IN ${Math.max(1, alert.minutesToKick)}M`}
+              </span>
+              <span>
+                <strong>{alert.matchTitle}</strong> ({alert.competition})
+                {alert.channelName ? ` • Watch on ${alert.channelName}` : ''}
+              </span>
+            </div>
+            <div class="provider-notif-actions">
+              {alert.channelId && alert.streamUrl ? (
+                <button
+                  type="button"
+                  class="btn-primary compact-btn"
+                  onClick={() =>
+                    openPlayer({
+                      title: alert.channelName || alert.matchTitle,
+                      subtitle: `${alert.matchTitle} • ${alert.competition}`,
+                      backdrop: '',
+                      progress: 100,
+                      timeText: alert.isLive ? 'LIVE' : `IN ${Math.max(1, alert.minutesToKick)}M`,
+                      channelId: alert.channelId,
+                      league: alert.competition,
+                      streamUrl: alert.streamUrl,
+                      sourceType: (alert.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
+                    })
+                  }
+                >
+                  Watch Now
+                </button>
+              ) : (
+                <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
+                  Open Sports
+                </button>
+              )}
+              <button
+                type="button"
+                class="btn-secondary compact-btn"
+                aria-label="Dismiss kickoff reminder"
+                onClick={() => setDismissedAlertIds((prev) => [...prev, alert.id])}
+              >
+                Dismiss ✕
+              </button>
+            </div>
+          </div>
+        ))}
         {nav !== 'all' && nav !== 'channels' && !q && pageBackdrop && (
           <div class="hero-art page-hero-art" aria-hidden="true">
             <img
@@ -2716,21 +2916,7 @@ export default function BrowseApp({
                     class="home-guide-pill interactive-card"
                     onMouseEnter={() => setAmbient('rgba(65, 22, 130, 0.34)')}
                     onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                    onClick={() =>
-                      openPlayer({
-                        title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-                        subtitle: `${fx.competition} • ${fx.statusText}`,
-                        backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
-                        progress: 0,
-                        timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
-                        league: fx.competition,
-                        sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
-                          label: m.label,
-                          url: m.url,
-                          embedUrl: m.embedUrl,
-                        })),
-                      })
-                    }
+                    onClick={() => launchFixtureOrChannel(fx)}
                   >
                     <span class={`guide-time-pill${fx.isLive ? ' live' : ''}`}>
                       {fx.isLive ? '● LIVE' : fx.statusText}
@@ -2827,21 +3013,7 @@ export default function BrowseApp({
                   variantClass={fx.isEpl ? 'sport-pl' : fx.isUcl ? 'sport-cl' : ['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
                   onHover={() => setAmbient(fx.isEpl ? 'rgba(65, 22, 130, 0.36)' : 'rgba(16, 135, 92, 0.32)')}
                   onLeave={() => setAmbient(DEFAULT_AMBIENT)}
-                  onClick={() =>
-                    openPlayer({
-                      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-                      subtitle: `${fx.competition} • ${fx.statusText}`,
-                      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '/static/football-poster.jpg',
-                      progress: 0,
-                      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
-                      league: fx.competition,
-                      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
-                        label: m.label,
-                        url: m.url,
-                        embedUrl: m.embedUrl,
-                      })),
-                    })
-                  }
+                  onClick={() => launchFixtureOrChannel(fx)}
                 />
               ))}
               {homeFootballFeed.map((entry, idx) => {
@@ -3088,6 +3260,9 @@ export default function BrowseApp({
             popularUpcomingItems={livePopularUpcoming}
             pinnedChannelIds={pinnedChannelIds}
             matchFixtures={matchFixtures}
+            upcomingFixtures={upcomingFixtures}
+            matchReminders={matchReminders}
+            onToggleMatchReminder={(payload) => void handleToggleMatchReminder(payload)}
             guidePrograms={[]}
             liveAndUpcomingSports={[]}
             recentReplays={[]}
@@ -3106,9 +3281,15 @@ export default function BrowseApp({
         {nav === 'sports' && !q && (
           <SportsView
             liveChannels={mergedLiveChannels}
+            liveEpgRows={effectiveEpgRows}
             liveAndUpcoming={[]}
             replays={[]}
             matchFixtures={matchFixtures}
+            upcomingFixtures={upcomingFixtures}
+            favoriteTeams={favoriteTeams}
+            matchReminders={matchReminders}
+            onToggleFavoriteTeam={(name, logo) => void handleToggleFavoriteTeam(name, logo)}
+            onToggleMatchReminder={(payload) => void handleToggleMatchReminder(payload)}
             matchReplays={matchReplays}
             matchHighlights={matchHighlights}
             replayLeagues={replayLeagues}
