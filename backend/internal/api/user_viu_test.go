@@ -208,3 +208,24 @@ func TestViuEPGPriorityOverXMLTVAndFixtureChannelMatching(t *testing.T) {
 		t.Fatalf("expected Viu Sky Sports Premier League prioritized first for fixture, got %+v", matched)
 	}
 }
+
+func TestConsolidatePrivateItemsMergesPipeUKAnd50FPSVariants(t *testing.T) {
+	rawLive := []PrivateIPTVItemDTO{
+		{ID: "viu_sky_uk", Name: "Sky Sports Premier League | UK", GroupTitle: "Sports", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=101"},
+		{ID: "viu_sky_50", Name: "Sky Sports Premier League | 50 FPS", GroupTitle: "Sports", Provider: "viu", StreamURL: "/api/v1/user/viu/play?kind=live&code=102"},
+		{ID: "iptv_sky_sd", Name: "Sky Sports Premier League | SD", GroupTitle: "Sports", Provider: "xtream", StreamURL: "http://cdn.example/sd.m3u8"},
+	}
+	live, _ := ConsolidateAndPrioritizePrivateItems(rawLive, nil, "secret", false)
+	if len(live) != 1 || live[0].Name != "Sky Sports Premier League" || len(live[0].Mirrors) != 3 {
+		t.Fatalf("expected 1 consolidated Sky Sports Premier League channel with 3 selectable mirrors, got %+v", live)
+	}
+	var has50Fps bool
+	for _, m := range live[0].Mirrors {
+		if m.Quality == "50 FPS" {
+			has50Fps = true
+		}
+	}
+	if !has50Fps {
+		t.Fatalf("expected 50 FPS mirror label in consolidated channel, got %+v", live[0].Mirrors)
+	}
+}

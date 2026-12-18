@@ -1854,7 +1854,7 @@ func mirrorQualityOrderRank(height int) int {
 
 func makePrivateChannelMirror(ch PrivateIPTVItemDTO, secret string, allowNativeDirect bool) (PrivateIPTVMirrorDTO, string) {
 	resolvedURL := formatPrivateStreamURL(ch, secret, allowNativeDirect)
-	qLabel, qHeight := iptv.ExtractChannelQualityTier(ch.Name, resolvedURL)
+	qLabel, qHeight := iptv.ExtractChannelStreamVariantLabel(ch.Name, resolvedURL)
 	baseLabel := privateMirrorLabel(ch)
 	if qLabel != "" && qLabel != "Auto" && !strings.Contains(strings.ToLower(baseLabel), strings.ToLower(qLabel)) {
 		baseLabel = baseLabel + " " + qLabel
@@ -1867,6 +1867,72 @@ func makePrivateChannelMirror(ch PrivateIPTVItemDTO, secret string, allowNativeD
 		Height:     qHeight,
 		Provider:   ch.Provider,
 	}, resolvedURL
+}
+
+func disambiguatePrivateMirrorLabels(mirrors []PrivateIPTVMirrorDTO) []PrivateIPTVMirrorDTO {
+	if len(mirrors) <= 1 {
+		return mirrors
+	}
+	counts := make(map[string]int, len(mirrors))
+	for _, m := range mirrors {
+		counts[m.Label]++
+	}
+	seenIdx := make(map[string]int, len(mirrors))
+	out := make([]PrivateIPTVMirrorDTO, len(mirrors))
+	copy(out, mirrors)
+	for i := range out {
+		lbl := out[i].Label
+		if counts[lbl] > 1 {
+			seenIdx[lbl]++
+			out[i].Label = fmt.Sprintf("%s S%d", lbl, seenIdx[lbl])
+		}
+	}
+	return out
+}
+
+func collapseEditionlessPrivateChannels(list []PrivateIPTVItemDTO) []PrivateIPTVItemDTO {
+	if len(list) == 0 {
+		return list
+	}
+	baseEditions := make(map[string]map[string]bool, len(list))
+	if len(list) > 1 {
+		for _, ch := range list {
+			gk, _ := iptv.CanonicalChannelGroupingKey(ch.Name)
+			if idx := strings.LastIndex(gk, ":"); idx > 0 {
+				base, ed := gk[:idx], gk[idx+1:]
+				if baseEditions[base] == nil {
+					baseEditions[base] = make(map[string]bool)
+				}
+				baseEditions[base][ed] = true
+			}
+		}
+	}
+	idxByResolvedKey := make(map[string]int, len(list))
+	out := make([]PrivateIPTVItemDTO, 0, len(list))
+	for _, ch := range list {
+		gk, cleanDisplay := iptv.CanonicalChannelGroupingKey(ch.Name)
+		resolved := gk
+		if len(list) > 1 && !strings.Contains(gk, ":") && len(baseEditions[gk]) == 1 {
+			for ed := range baseEditions[gk] {
+				resolved = gk + ":" + ed
+			}
+		}
+		if cleanDisplay != "" {
+			ch.Name = cleanDisplay
+		}
+		if idx, exists := idxByResolvedKey[resolved]; exists {
+			mergeChannelMirrors(&out[idx], ch)
+			out[idx].Mirrors = disambiguatePrivateMirrorLabels(out[idx].Mirrors)
+			if len(out[idx].Mirrors) > 0 {
+				out[idx].StreamURL = out[idx].Mirrors[0].StreamURL
+			}
+			continue
+		}
+		ch.Mirrors = disambiguatePrivateMirrorLabels(ch.Mirrors)
+		idxByResolvedKey[resolved] = len(out)
+		out = append(out, ch)
+	}
+	return out
 }
 
 func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secret string, allowNativeDirect bool, maxLive, maxVod int) ([]PrivateIPTVItemDTO, []PrivateIPTVItemDTO) {
@@ -1969,15 +2035,12 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 	liveMap := make(map[string]int)
 	allLive := make([]PrivateIPTVItemDTO, 0, len(sortedLive))
 	for _, ch := range sortedLive {
-		ckey, cleanDisplay := iptv.CanonicalChannelGroupingKey(ch.Name)
+		ckey, _ := iptv.CanonicalChannelGroupingKey(ch.Name)
 		if ckey == "" {
 			ckey = CanonicalChannelKey(ch.Name)
 		}
 		if ckey == "" {
 			ckey = ch.ID
-		}
-		if cleanDisplay != "" {
-			ch.Name = cleanDisplay
 		}
 		mirror, resolvedURL := makePrivateChannelMirror(ch, secret, allowNativeDirect)
 		if idx, exists := liveMap[ckey]; exists {
@@ -2022,6 +2085,7 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 				sort.SliceStable(existing.Mirrors, func(i, j int) bool {
 					return mirrorQualityOrderRank(existing.Mirrors[i].Height) < mirrorQualityOrderRank(existing.Mirrors[j].Height)
 				})
+				existing.Mirrors = disambiguatePrivateMirrorLabels(existing.Mirrors)
 				existing.StreamURL = existing.Mirrors[0].StreamURL
 			}
 			continue
@@ -2035,6 +2099,7 @@ func ConsolidatePrivateItemsWithLimit(rawLive, rawVod []PrivateIPTVItemDTO, secr
 		allLive = append(allLive, ch)
 	}
 
+	allLive = collapseEditionlessPrivateChannels(allLive)
 	sort.SliceStable(allLive, func(i, j int) bool {
 		if allLive[i].Tracked != allLive[j].Tracked {
 			return allLive[i].Tracked
@@ -2080,15 +2145,12 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 	seenKey := make(map[string]int, len(sortedLive))
 	out := make([]PrivateIPTVItemDTO, 0, len(sortedLive))
 	for _, ch := range sortedLive {
-		dedupKey, cleanDisplay := iptv.CanonicalChannelGroupingKey(ch.Name)
+		dedupKey, _ := iptv.CanonicalChannelGroupingKey(ch.Name)
 		if dedupKey == "" {
 			dedupKey = strings.ToLower(strings.Join(strings.Fields(ch.Name), " "))
 		}
 		if dedupKey == "" {
 			dedupKey = ch.ID
-		}
-		if cleanDisplay != "" {
-			ch.Name = cleanDisplay
 		}
 		mirror, resolvedURL := makePrivateChannelMirror(ch, secret, allowNativeDirect)
 		if idx, exists := seenKey[dedupKey]; exists {
@@ -2104,6 +2166,7 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 				sort.SliceStable(out[idx].Mirrors, func(i, j int) bool {
 					return mirrorQualityOrderRank(out[idx].Mirrors[i].Height) < mirrorQualityOrderRank(out[idx].Mirrors[j].Height)
 				})
+				out[idx].Mirrors = disambiguatePrivateMirrorLabels(out[idx].Mirrors)
 				out[idx].StreamURL = out[idx].Mirrors[0].StreamURL
 			}
 			continue
@@ -2113,7 +2176,7 @@ func prepareSearchLiveChannels(rawLive []PrivateIPTVItemDTO, secret string, allo
 		seenKey[dedupKey] = len(out)
 		out = append(out, ch)
 	}
-	return out
+	return collapseEditionlessPrivateChannels(out)
 }
 
 func enrichItemWithTrackedSpec(ch *PrivateIPTVItemDTO) (iptv.TrackedChannelSpec, bool) {
@@ -2798,7 +2861,7 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:full:v4:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:full:v5:" + userID + ":" + modeSuffix
 	if s.Cache != nil {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached struct {
@@ -2888,7 +2951,7 @@ func (s *Server) getConsolidatedUserIPTVCached(ctx context.Context, userID strin
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:playlist:v5:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:playlist:v6:" + userID + ":" + modeSuffix
 	if s.Cache != nil && !forceRefresh {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached userIPTVPlaylistPayload

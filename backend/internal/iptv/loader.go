@@ -374,7 +374,7 @@ func GroupLiveChannelDTOs(raw []LiveChannelDTO) []LiveChannelDTO {
 			gKey = ch.ID
 		}
 		if len(ch.Mirrors) == 0 {
-			ql, qh := ExtractChannelQualityTier(rawName, ch.StreamURL)
+			ql, qh := ExtractChannelStreamVariantLabel(rawName, ch.StreamURL)
 			lbl := "Free"
 			if ql != "" && ql != "Auto" {
 				lbl = "Free " + ql
@@ -431,6 +431,7 @@ func GroupLiveChannelDTOs(raw []LiveChannelDTO) []LiveChannelDTO {
 		idxByKey[gKey] = len(out)
 		out = append(out, ch)
 	}
+	out = mergeEditionlessPublicChannels(out)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].HasLiveEpg != out[j].HasLiveEpg {
 			return out[i].HasLiveEpg
@@ -438,6 +439,59 @@ func GroupLiveChannelDTOs(raw []LiveChannelDTO) []LiveChannelDTO {
 		return out[i].PopularityScore > out[j].PopularityScore
 	})
 	return out
+}
+
+func mergeEditionlessPublicChannels(list []LiveChannelDTO) []LiveChannelDTO {
+	if len(list) <= 1 {
+		return list
+	}
+	baseEditions := make(map[string]map[string]int, len(list))
+	for _, ch := range list {
+		gk, _ := CanonicalChannelGroupingKey(ch.Name)
+		if idx := strings.LastIndex(gk, ":"); idx > 0 {
+			base, ed := gk[:idx], gk[idx+1:]
+			if baseEditions[base] == nil {
+				baseEditions[base] = make(map[string]int)
+			}
+			baseEditions[base][ed]++
+		}
+	}
+	idxByResolvedKey := make(map[string]int, len(list))
+	merged := make([]LiveChannelDTO, 0, len(list))
+	for _, ch := range list {
+		gk, _ := CanonicalChannelGroupingKey(ch.Name)
+		resolved := gk
+		if !strings.Contains(gk, ":") && len(baseEditions[gk]) == 1 {
+			for ed := range baseEditions[gk] {
+				resolved = gk + ":" + ed
+			}
+		}
+		if existingIdx, ok := idxByResolvedKey[resolved]; ok {
+			ex := &merged[existingIdx]
+			for _, m := range ch.Mirrors {
+				dup := false
+				for _, em := range ex.Mirrors {
+					if em.StreamURL == m.StreamURL {
+						dup = true
+						break
+					}
+				}
+				if !dup {
+					ex.Mirrors = append(ex.Mirrors, m)
+				}
+			}
+			sort.SliceStable(ex.Mirrors, func(i, j int) bool {
+				return mirrorDefaultOrderRank(ex.Mirrors[i].Height) < mirrorDefaultOrderRank(ex.Mirrors[j].Height)
+			})
+			if len(ex.Mirrors) > 0 {
+				ex.StreamURL = ex.Mirrors[0].StreamURL
+			}
+			continue
+		}
+		idxByResolvedKey[resolved] = len(merged)
+		merged = append(merged, ch)
+	}
+	return merged
 }
 
 func queryRealEPGSlots(ctx context.Context, pool *pgxpool.Pool, ch LiveChannelDTO, now time.Time) []EPGSlotDTO {

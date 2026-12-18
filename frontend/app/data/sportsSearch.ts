@@ -59,6 +59,116 @@ export function isViuChannel(ch: { id?: string; provider?: string }): boolean {
   return Boolean(ch.id && ch.id.startsWith('viu_'))
 }
 
+function stripChannelStreamTags(rawName: string): { display: string; variantTag: string; edition: string } {
+  const editionMatch =
+    rawName.match(/^(UK|US|USA|GB|CA|AU|ZA|KE|NG|FR|DE|ES|IT)\s*[:|-]\s*/i) ||
+    rawName.match(/(?:^|\s|\|)(UK|US|USA|GB|CA|AU|ZA|KE)(?:\s*$|\|)/i)
+  const editionRaw = editionMatch?.[1]?.toUpperCase() ?? ''
+  const edition = editionRaw === 'USA' ? 'US' : editionRaw === 'GB' ? 'UK' : editionRaw
+
+  let variantTag = ''
+  if (/\b60\s*fps\b/i.test(rawName)) variantTag = '60 FPS'
+  else if (/\b50\s*fps\b/i.test(rawName)) variantTag = '50 FPS'
+  else if (/\b(4k|uhd|2160p?)\b/i.test(rawName)) variantTag = '4K'
+  else if (/\b(1080p?|fhd|full\s*hd)\b/i.test(rawName)) variantTag = '1080p'
+  else if (/\b(720p?|hd)\b/i.test(rawName)) variantTag = 'HD'
+  else if (/\b(340p?|360p?|480p?|sd|lq)\b/i.test(rawName)) variantTag = 'SD'
+  else if (/\bhevc\b/i.test(rawName)) variantTag = 'HEVC'
+  else if (/\bbackup\b/i.test(rawName)) variantTag = 'Backup'
+  else if (edition) variantTag = edition
+
+  let clean = rawName
+    .replace(/^(UK|US|USA|GB|CA|AU|ZA|KE|NG|FR|DE|ES|IT)\s*[:|-]\s*/i, '')
+    .trim()
+  for (let i = 0; i < 4; i++) {
+    const next = clean
+      .replace(/(?:\||•|\/)\s*(?:uk|us|usa|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|en|eng|(?:25|30|50|60)\s*fps|340p?|360p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|raw|vip|hevc|h\.?265|x265|hdr|hlg|low\s*latency|backup|bak|reserve|alt|s[1-9]|server\s*[1-9])\s*$/i, '')
+      .trim()
+    if (next === clean) break
+    clean = next
+  }
+  clean = clean
+    .replace(/[\[(]\s*(?:340p?|360p?|480p?|540p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|hevc|(?:25|30|50|60)\s*fps|raw|vip|full\s*hd|backup|bak|s[1-9])\s*[\])]/gi, ' ')
+    .replace(/\b(?:340p?|360p?|240p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|hevc|h\.?265|x265|hdr|hlg|(?:25|30|50|60)\s*fps|raw|vip|low\s*latency|backup|bak|reserve|s[1-9]|full\s*hd)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[-:|/• ]+|[-:|/• ]+$/g, '')
+    .trim()
+
+  return { display: clean || rawName.trim(), variantTag, edition }
+}
+
+function isSingleOriginBrand(norm: string): boolean {
+  return /^(?:skysports|tntsports|btsport|premiersports|bbcone|bbctwo|bbcthree|bbcfour|itv\d|channel[45]|supersport|optussport|tsn|canalplus|movistar|usanetwork|peacock|cbssports|nbcsports|fs[12]|msnbc|citizentv|ntvkenya|ktn|k24|tv47|kbc|inooro)/.test(
+    norm,
+  )
+}
+
+/**
+ * Safety-net frontend consolidation merging same-channel stream variants (e.g.
+ * "Sky Sports Premier League | UK" and "Sky Sports Premier League | 50 FPS")
+ * into a single channel entry with selectable server/quality mirrors.
+ */
+export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): LiveChannelDTO[] {
+  if (channels.length <= 1) return [...channels]
+  const out: LiveChannelDTO[] = []
+  const byKey = new Map<string, number>()
+
+  for (const ch of channels) {
+    const { display, variantTag, edition } = stripChannelStreamTags(ch.name)
+    const baseNorm = display.toLowerCase().replace(/[^a-z0-9]/g, '')
+    const key =
+      baseNorm && edition && !isSingleOriginBrand(baseNorm)
+        ? `${baseNorm}:${edition.toLowerCase()}`
+        : baseNorm || ch.id
+
+    const sourceMirrors =
+      ch.mirrors && ch.mirrors.length > 0
+        ? ch.mirrors
+        : ch.streamUrl
+          ? [
+              {
+                label: variantTag ? `${isViuChannel(ch) ? 'Viu' : 'Live'} ${variantTag}` : isViuChannel(ch) ? 'Viu' : 'Live',
+                streamUrl: ch.streamUrl,
+                sourceType: ch.sourceType ?? 'hls',
+                quality: variantTag || undefined,
+                provider: ch.provider,
+              },
+            ]
+          : []
+
+    const existingIdx = byKey.get(key)
+    if (existingIdx !== undefined) {
+      const ex = out[existingIdx]
+      const mergedMirrors = [...(ex.mirrors ?? [])]
+      for (const m of sourceMirrors) {
+        if (m.streamUrl && !mergedMirrors.some((em) => em.streamUrl === m.streamUrl)) {
+          mergedMirrors.push(m)
+        }
+      }
+      ex.mirrors = mergedMirrors
+      if (!ex.streamUrl && mergedMirrors[0]?.streamUrl) {
+        ex.streamUrl = mergedMirrors[0].streamUrl
+      }
+      if (!ex.nowPlaying && ch.nowPlaying) {
+        ex.nowPlaying = ch.nowPlaying
+        ex.hasLiveEpg = ch.hasLiveEpg
+      }
+      if (!ex.epgSlots?.length && ch.epgSlots?.length) {
+        ex.epgSlots = ch.epgSlots
+      }
+      continue
+    }
+
+    byKey.set(key, out.length)
+    out.push({
+      ...ch,
+      name: display,
+      mirrors: sourceMirrors.length > 0 ? sourceMirrors : ch.mirrors,
+    })
+  }
+  return out
+}
+
 function normalizeChannelLookupKey(name: string): string {
   return name
     .toLowerCase()

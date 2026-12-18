@@ -11,12 +11,13 @@ var (
 	chFamBracketRe    = regexp.MustCompile(`\[[^\]]*\]|\([^\)]*\)`)
 	chFamCallsignRe   = regexp.MustCompile(`\b[wk][a-z]{3}\b`)
 	chFamRegionTokRe  = regexp.MustCompile(`\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b`)
-	chFamQualityTokRe = regexp.MustCompile(`(?i)\b(?:340p?|360p?|240p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|hevc|h\.?265|x265|50fps|60fps|raw|vip|full\s*hd)\b`)
+	chFamQualityTokRe = regexp.MustCompile(`(?i)\b(?:340p?|360p?|240p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|hevc|h\.?265|x265|hdr|hlg|(?:25|30|50|60)\s*fps|raw|vip|low\s*latency|backup|bak|reserve|alt|s[1-9]|server\s*[1-9]|full\s*hd)\b`)
 	chFamFeedNumRe    = regexp.MustCompile(`\b(?:(\d{1,2})|(ppv|event|extra|plus|live|alternate|alt))\b`)
 	chFamMultiSpaceRe = regexp.MustCompile(`\s+`)
-	chFamStripRe      = regexp.MustCompile(`\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|central|midlands|hd|fhd|uhd|sd|4k|8k|live)\b`)
+	chFamStripRe      = regexp.MustCompile(`\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|(?:25|30|50|60)\s*fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|central|midlands|hd|fhd|uhd|sd|4k|8k|live)\b`)
 	chFamCopyDigitRe  = regexp.MustCompile(`\s+\d{1,2}$`)
-	chFamParenQualRe  = regexp.MustCompile(`(?i)[\[(]\s*(?:340p?|360p?|480p?|540p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|hevc|50fps|60fps|raw|vip|full\s*hd|bak|backup)\s*[\])]`)
+	chFamParenQualRe  = regexp.MustCompile(`(?i)[\[(]\s*(?:340p?|360p?|480p?|540p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|hevc|hdr|hlg|(?:25|30|50|60)\s*fps|raw|vip|full\s*hd|low\s*latency|bak|backup|reserve|s[1-9]|server\s*[1-9])\s*[\])]`)
+	chFamPipeSegRe    = regexp.MustCompile(`(?i)(?:\||•|/)\s*(?:uk|us|usa|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|en|eng|(?:25|30|50|60)\s*fps|340p?|360p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|raw|vip|hevc|h\.?265|x265|hdr|hlg|low\s*latency|backup|bak|reserve|alt|s[1-9]|server\s*[1-9])\s*$`)
 	chFamCountryPreRe = regexp.MustCompile(`(?i)^(us|usa|uk|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|in|tr|ar|pl|nl)\s*(?::|\||-|/|┃|—|–)\s*`)
 	chFamCountryTokRe = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(uk|gb|us|usa|ca|au|nz|ke|kenya|za|ng)(?:$|[\s\]\)\|:/-])`)
 	chFamNonEngTokRe  = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|latino|lat|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|romanian|gr|greek|ru|russian|hu|hungarian|cz|czech|bg|bulgarian|rs|hr|al|albanian|ir|farsi|persian|pk|urdu|hi|hindi|tamil|telugu|malayalam|bangla|bengali)(?:$|[\s\]\)\|:/-])`)
@@ -104,7 +105,45 @@ func canonicalCountryCode(tok string) string {
 	}
 }
 
-// StripChannelQualityTokens cleans noisy resolution/codec tags (340p/720p/1080p/4K/FHD/SD/HEVC/RAW/VIP)
+// ExtractChannelStreamVariantLabel extracts a user-facing server/quality selector label
+// (e.g. "50 FPS", "60 FPS", "4K", "1080p", "720p", "SD", "HEVC", "Backup", "S2") alongside nominal height.
+func ExtractChannelStreamVariantLabel(rawName, streamURL string) (string, int) {
+	low := strings.ToLower(strings.TrimSpace(rawName + " " + streamURL))
+	_, h := ExtractChannelQualityTier(rawName, streamURL)
+	switch {
+	case regexp.MustCompile(`\b60\s*fps\b`).MatchString(low):
+		if h == 0 {
+			h = 1080
+		}
+		return "60 FPS", h
+	case regexp.MustCompile(`\b50\s*fps\b`).MatchString(low):
+		if h == 0 {
+			h = 1080
+		}
+		return "50 FPS", h
+	case h > 0:
+		q, _ := ExtractChannelQualityTier(rawName, streamURL)
+		return q, h
+	case regexp.MustCompile(`\bhevc|h\.?265|x265\b`).MatchString(low):
+		return "HEVC", 1080
+	case regexp.MustCompile(`\b(?:backup|bak|reserve|alt)\b`).MatchString(low):
+		return "Backup", 0
+	case regexp.MustCompile(`\braw\b`).MatchString(low):
+		return "RAW", 1080
+	case regexp.MustCompile(`\bvip\b`).MatchString(low):
+		return "VIP", 1080
+	case regexp.MustCompile(`\bs([1-9])\b`).MatchString(low):
+		if m := regexp.MustCompile(`\b(s[1-9])\b`).FindStringSubmatch(low); len(m) > 1 {
+			return strings.ToUpper(m[1]), 0
+		}
+	}
+	if ed := ExtractChannelCountryEdition(rawName); ed != "" {
+		return ed, 0
+	}
+	return "Auto", 0
+}
+
+// StripChannelQualityTokens cleans noisy resolution/codec tags (340p/720p/1080p/4K/FHD/SD/HEVC/RAW/VIP/50 FPS)
 // while keeping meaningful channel names and optional country edition labels intact.
 func StripChannelQualityTokens(raw string) string {
 	s := strings.TrimSpace(raw)
@@ -112,6 +151,13 @@ func StripChannelQualityTokens(raw string) string {
 		return ""
 	}
 	s = cleanChannelDisplayName(s)
+	for {
+		trimmed := strings.TrimSpace(chFamPipeSegRe.ReplaceAllString(s, ""))
+		if trimmed == s {
+			break
+		}
+		s = trimmed
+	}
 	s = chFamParenQualRe.ReplaceAllString(s, " ")
 	s = chFamQualityTokRe.ReplaceAllString(s, " ")
 	s = strings.TrimSpace(chFamMultiSpaceRe.ReplaceAllString(s, " "))
@@ -297,9 +343,25 @@ func ChannelEnglishPriorityScore(name, group, country string) int {
 	return 0
 }
 
-// CanonicalChannelGroupingKey computes a strict grouping key for exact same-channel quality consolidation
-// (merging 340p/360p/720p/1080p/4K streams of the same channel + US state affiliates into one entry,
-// while preserving distinct country editions like US vs UK and numbered channels like Sports 1 vs 2).
+func isSingleOriginChannelBrand(norm string) bool {
+	for _, prefix := range []string{
+		"skysports", "tntsports", "btsport", "premiersports",
+		"bbcone", "bbctwo", "bbcthree", "bbcfour", "bbc1", "bbc2", "bbc3", "bbc4",
+		"itv1", "itv2", "itv3", "itv4", "channel4", "channel5",
+		"supersport", "optussport", "tsn", "canalplus", "movistar",
+		"usanetwork", "peacock", "cbssports", "nbcsports", "foxcricket", "foxsoccer",
+		"fs1", "fs2", "msnbc", "citizentv", "ntvkenya", "ktn", "k24", "tv47", "kbc", "inooro",
+	} {
+		if norm == prefix || strings.HasPrefix(norm, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanonicalChannelGroupingKey computes a strict grouping key for exact same-channel quality/stream consolidation
+// (merging 340p/360p/720p/1080p/4K/50 FPS/60 FPS/RAW/VIP streams + "| UK" & "| 50 FPS" variants of single-origin
+// networks and US state affiliates into one entry, while preserving distinct US vs UK global editions and numbered channels).
 func CanonicalChannelGroupingKey(rawName string) (groupKey string, displayLabel string) {
 	if fk, lbl, _ := DetectUSNetworkAffiliate(rawName); fk != "" {
 		return fk, lbl
@@ -310,10 +372,20 @@ func CanonicalChannelGroupingKey(rawName string) (groupKey string, displayLabel 
 	if norm == "" {
 		norm = normalizeChannelKey(rawName)
 	}
-	if edition == "US" || edition == "UK" || edition == "CA" || edition == "AU" || edition == "KE" || edition == "ZA" || edition == "FR" || edition == "DE" || edition == "ES" || edition == "IT" {
-		if norm != "" && !strings.HasSuffix(cleaned, edition) && !strings.Contains(strings.ToUpper(cleaned), " "+edition) {
-			return norm + ":" + strings.ToLower(edition), cleaned
+	if edition == "" && norm != "" {
+		// Also extract trailing edition that appeared before StripChannelQualityTokens stripped "| UK"
+		for _, tok := range []string{"uk", "us", "ca", "au", "ke", "za"} {
+			if strings.HasSuffix(norm, tok) && len(norm) > len(tok)+3 {
+				if isSingleOriginChannelBrand(strings.TrimSuffix(norm, tok)) {
+					norm = strings.TrimSuffix(norm, tok)
+				}
+			}
 		}
+	}
+	if isSingleOriginChannelBrand(norm) {
+		return norm, cleaned
+	}
+	if edition == "US" || edition == "UK" || edition == "CA" || edition == "AU" || edition == "KE" || edition == "ZA" || edition == "FR" || edition == "DE" || edition == "ES" || edition == "IT" {
 		if norm != "" {
 			return norm + ":" + strings.ToLower(edition), cleaned
 		}

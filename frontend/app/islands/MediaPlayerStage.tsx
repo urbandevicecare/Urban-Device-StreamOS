@@ -57,6 +57,7 @@ export interface ActivePlayerPayload {
   sportsReplayMirrors?: Array<{ label: string; url: string; embedUrl: string }>
   sportsHighlightVideoId?: string
   sportsHighlightFallbackUrl?: string
+  autoFullscreen?: boolean
   mediaItem?: ApiMediaItem
   episodes?: Array<Episode & { target?: string }>
   activeSeasonNum?: number

@@ -64,11 +64,8 @@ interface DetailAppProps {
   initialUser?: AuthUser | null
 }
 
-function setAmbient(color: string) {
-  if (typeof document !== 'undefined') {
-    if (isTvEnvironment()) return
-    document.documentElement.style.setProperty('--ambient-color', color)
-  }
+function setAmbient(_color: string) {
+  // Full-page ambient background effects removed for lighter, cleaner rendering
 }
 
 export default function DetailApp({

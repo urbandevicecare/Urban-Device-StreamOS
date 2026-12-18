@@ -82,7 +82,7 @@ export default function WatchPlayerView({
   const [serverLocked, setServerLocked] = useState<boolean>(false)
   const [resolving, setResolving] = useState<boolean>(false)
   const [errorMsg, setErrorMsg] = useState<string>('')
-  const [tvFullscreen, setTvFullscreen] = useState<boolean>(() => isTVDevice())
+  const [tvFullscreen, setTvFullscreen] = useState<boolean>(() => isTVDevice() || Boolean(initial.autoFullscreen))
   const [tvHudVisible, setTvHudVisible] = useState<boolean>(true)
   const [adminBusy, setAdminBusy] = useState<boolean>(false)
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false)
@@ -649,7 +649,7 @@ export default function WatchPlayerView({
 
   // Auto-enter fullscreen on TV devices + keyboard Escape handler
   useEffect(() => {
-    const tv = isTVDevice()
+    const tv = isTVDevice() || Boolean(initial.autoFullscreen)
     setTvFullscreen(tv)
     if (tv && !window.AndroidHub && containerRef.current?.requestFullscreen) {
       void containerRef.current.requestFullscreen().catch(() => {})

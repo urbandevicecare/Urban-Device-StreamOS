@@ -52,7 +52,6 @@ export default jsxRenderer(({ children, title }, c) => {
         <Script src="/app/client.ts" />
       </head>
       <body>
-        <div class="ambient-backdrop" id="ambientBackdrop" aria-hidden="true" />
         {children}
       </body>
     </html>

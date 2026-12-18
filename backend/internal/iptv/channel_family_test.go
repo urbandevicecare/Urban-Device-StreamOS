@@ -98,4 +98,23 @@ func TestQualityGroupingAndCountryVsUSStateAffiliates(t *testing.T) {
 	if ChannelEnglishPriorityScore("BBC One", "Entertainment", "UK") <= ChannelEnglishPriorityScore("TF1 FR", "Entertainment", "") {
 		t.Fatalf("expected English UK channel to score above FR foreign channel")
 	}
+
+	// 6. Pipe-separated stream variants ("| UK", "| 50 FPS", "| HD", "| SD") collapse into ONE channel with selectable mirrors
+	skyGrouped := GroupLiveChannelDTOs([]LiveChannelDTO{
+		{ID: "sky_uk", Name: "Sky Sports Premier League | UK", StreamURL: "http://cdn/sky-uk.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sky_50", Name: "Sky Sports Premier League | 50 FPS", StreamURL: "http://cdn/sky-50fps.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sky_sd", Name: "Sky Sports Premier League | SD", StreamURL: "http://cdn/sky-sd.m3u8", SourceType: "hls", Category: "Sports"},
+	})
+	if len(skyGrouped) != 1 || skyGrouped[0].Name != "Sky Sports Premier League" || len(skyGrouped[0].Mirrors) != 3 {
+		t.Fatalf("expected Sky Sports Premier League | UK / 50 FPS / SD merged into 1 channel with 3 mirrors, got %+v", skyGrouped)
+	}
+	var has50FpsLabel bool
+	for _, m := range skyGrouped[0].Mirrors {
+		if m.Quality == "50 FPS" {
+			has50FpsLabel = true
+		}
+	}
+	if !has50FpsLabel {
+		t.Fatalf("expected 50 FPS selectable mirror label preserved, got %+v", skyGrouped[0].Mirrors)
+	}
 }

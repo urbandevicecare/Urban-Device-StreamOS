@@ -44,6 +44,7 @@ export interface PlayerLaunchPayload {
   sportsReplayMirrors?: Array<{ label: string; url: string; embedUrl: string }>
   sportsHighlightVideoId?: string
   sportsHighlightFallbackUrl?: string
+  autoFullscreen?: boolean
 }
 
 interface LiveTvViewProps {

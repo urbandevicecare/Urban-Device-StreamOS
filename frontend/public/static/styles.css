@@ -58,17 +58,9 @@ input:focus-visible,
   outline-offset: 3px;
 }
 
-/* Dynamic Blurred Ambient Glow */
+/* Dynamic Blurred Ambient Glow (Disabled to avoid heavy full-page backdrop washes) */
 .ambient-backdrop {
-  position: fixed;
-  inset: -10%;
-  background:
-    radial-gradient(ellipse 65% 45% at 75% 12%, var(--ambient-color), transparent 70%),
-    radial-gradient(ellipse 45% 40% at 20% 20%, var(--ambient-secondary), transparent 65%);
-  filter: blur(72px);
-  pointer-events: none;
-  z-index: 0;
-  transition: background 0.6s ease, opacity 0.5s ease;
+  display: none;
 }
 
 /* Topbar */
@@ -612,6 +604,12 @@ input:focus-visible,
 .btn-icon-circle.active svg {
   fill: #ffffff;
   stroke: #ffffff;
+}
+
+/* Section Containers & Offscreen Render Optimization */
+.content-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }
 
 /* Section Headers */
@@ -2003,7 +2001,7 @@ input:focus-visible,
 }
 
 .page-hero-art {
-  opacity: 0.78;
+  display: none;
 }
 
 .page-stack {
@@ -2042,12 +2040,13 @@ input:focus-visible,
   font-size: 12.5px;
 }
 
-/* Home Live TV Suggested Guide Strip */
+/* Home Live TV Suggested Guide Strip (Compact 4-Pill Strip) */
 .home-guide-strip {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 16px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  margin-top: 12px;
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: none;
@@ -2060,9 +2059,10 @@ input:focus-visible,
 .home-guide-pill {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 14px;
-  border-radius: 12px;
+  gap: 7px;
+  max-width: 235px;
+  padding: 6px 11px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   white-space: nowrap;
@@ -2078,14 +2078,20 @@ input:focus-visible,
 }
 
 .home-guide-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: #ffffff;
+  max-width: 125px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-guide-ch {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-muted);
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-guide-end {
@@ -2110,11 +2116,11 @@ input:focus-visible,
 }
 
 .home-guide-more {
-  padding: 9px 14px;
-  border-radius: 12px;
+  padding: 6px 12px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: #ffffff;
   white-space: nowrap;
@@ -2751,6 +2757,7 @@ input:focus-visible,
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
 }
 
 .saved-remove-pill {
@@ -5888,24 +5895,19 @@ html.tv-mode .match-poster-card:focus * {
   gap: 16px;
 }
 
-.settings-shell *,
-.channel-modal-shell * {
-  border-radius: 0 !important;
-}
-
 .settings-shell .account-panel,
 .settings-shell .admin-card,
 .channel-dialog {
-  border-radius: 0 !important;
-  background: rgba(9, 10, 13, 0.56);
+  border-radius: 12px;
+  background: rgba(9, 10, 13, 0.62);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.45);
 }
 
 .settings-shell .account-avatar {
-  border-radius: 0 !important;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
@@ -5964,8 +5966,8 @@ html.tv-mode .match-poster-card:focus * {
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 5px;
-  border-radius: 0;
+  padding: 0 6px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.14);
@@ -5983,20 +5985,19 @@ html.tv-mode .match-poster-card:focus * {
 
 .settings-shell .search-input,
 .channel-modal-shell .settings-input {
-  border-radius: 0 !important;
-  border: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
   color: #ffffff;
-  padding: 9px 10px;
+  padding: 9px 12px;
   width: 100%;
   outline: none;
 }
 
 .settings-shell .search-input:focus,
 .channel-modal-shell .settings-input:focus {
-  border-bottom-color: #ffffff;
-  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .settings-shell .btn-primary,
@@ -6007,12 +6008,12 @@ html.tv-mode .match-poster-card:focus * {
 .settings-shell .viu-update-pill,
 .channel-modal-shell .btn-secondary,
 .channel-modal-shell .channel-toggle-btn {
-  border-radius: 0 !important;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .settings-shell .filter-pill.health-switcher {
-  border-radius: 0 !important;
+  border-radius: 8px;
   background: transparent;
   border: none;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
@@ -6025,6 +6026,7 @@ html.tv-mode .match-poster-card:focus * {
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
   color: rgba(255, 255, 255, 0.65);
   padding: 7px 10px;
 }
@@ -6052,7 +6054,7 @@ html.tv-mode .match-poster-card:focus * {
 
 .settings-square-opt {
   padding: 7px 12px;
-  border-radius: 0;
+  border-radius: 8px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.03);
   color: rgba(255, 255, 255, 0.78);
@@ -7324,6 +7326,7 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   gap: 12px;
   padding: 10px 16px;
   margin: 0 0 14px;
+  border-radius: 12px;
   background: rgba(16, 185, 129, 0.14);
   border: 1px solid rgba(52, 211, 153, 0.42);
   color: #f8fafc;
@@ -7332,7 +7335,8 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 .kickoff-alert-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 8px;
+  padding: 3px 9px;
+  border-radius: 8px;
   background: #10b981;
   color: #04130d;
   font-size: 11px;
@@ -7344,6 +7348,7 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 .livetv-search-input {
   min-width: 240px;
   max-width: 340px;
+  border-radius: 10px;
   background: rgba(15, 23, 42, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16);
   color: #f8fafc;
@@ -7354,8 +7359,57 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 .livetv-search-results-box {
   margin-bottom: 18px;
   padding: 14px 16px;
+  border-radius: 12px;
   background: rgba(15, 23, 42, 0.6);
   border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.sports-tabs-section {
+  margin-top: -12px;
+}
+
+.sports-tabs-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.sports-tab-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex: 1 1 420px;
+}
+
+.sports-tab-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.sports-tabs-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.sports-search-input.compact {
+  width: 210px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(9, 10, 13, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 12.5px;
 }
 
 .sports-filter-strip-wrap {
@@ -7450,7 +7504,11 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 278px;
+  max-width: 300px;
+  flex-shrink: 0;
   padding: 14px;
+  border-radius: 12px;
   background: rgba(15, 23, 42, 0.68);
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
@@ -7494,6 +7552,7 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 .fx-follow-btn {
   background: transparent;
   border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
   color: rgba(255, 255, 255, 0.68);
   font-size: 12px;
   padding: 2px 7px;
@@ -7518,6 +7577,7 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
   align-items: center;
   gap: 4px;
   padding: 4px 9px;
+  border-radius: 8px;
   font-size: 11.5px;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.1);
@@ -7557,7 +7617,8 @@ html.tv-mode .player-hud-info-overlay.is-hidden {
 }
 
 .remind-bell-btn {
-  padding: 4px 9px;
+  padding: 4px 10px;
+  border-radius: 8px;
   font-size: 11.5px;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.08);
