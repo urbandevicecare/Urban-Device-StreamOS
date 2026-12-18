@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'hono/jsx'
 import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChannelDTO, type LivePopularUpcomingItemDTO, type LiveProgramMetaDTO, type MatchFixtureDTO, type MatchReminderDTO } from '../../data/apiClient'
-import { findMatchingChannelsForQuery, isViuChannel, prioritizeViuChannels } from '../../data/sportsSearch'
+import { cleanChannelDisplayName, findMatchingChannelsForQuery, isViuChannel, prioritizeViuChannels } from '../../data/sportsSearch'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
@@ -959,7 +959,7 @@ export default function LiveTvView({
                       )}
                     </div>
                     <div class="ch-name">
-                      {channel.name}
+                      {cleanChannelDisplayName(channel.name)}
                       {matchReason ? ` • ${matchReason}` : ''}
                     </div>
                   </button>
@@ -1558,7 +1558,7 @@ export default function LiveTvView({
                         <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                       )}
                     </div>
-                    <div class="ch-name">{ch.name}</div>
+                    <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
                   </button>
                 )
               })}
@@ -1641,7 +1641,7 @@ export default function LiveTvView({
                       </div>
                       <div class="channel-expand-drawer">
                         <div class="channel-expand-top">
-                          <span class="channel-expand-title">{ch.name}</span>
+                          <span class="channel-expand-title">{cleanChannelDisplayName(ch.name)}</span>
                           {ch.number && <span class="channel-expand-num">CH {ch.number}</span>}
                         </div>
                         <div class="channel-expand-now">

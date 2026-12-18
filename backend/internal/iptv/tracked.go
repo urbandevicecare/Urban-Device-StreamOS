@@ -266,6 +266,21 @@ func expandTrackedMatchKeys(name, epgHint string) ([]string, string) {
 	return keys, hintBase
 }
 
+func resolveTrackedUICategoryForChannel(grp, name, catDesc string) string {
+	uiCat := resolveTrackedUICategory(grp, catDesc)
+	lowName := strings.ToLower(strings.TrimSpace(name))
+	if uiCat == "Sports" && !strings.Contains(lowName, "sports") && !strings.Contains(lowName, "deportes") {
+		if strings.Contains(lowName, "telemundo") ||
+			strings.Contains(lowName, "univision") ||
+			strings.Contains(lowName, "usa network") ||
+			strings.Contains(lowName, "peacock") ||
+			lowName == "nbc" {
+			return "Entertainment"
+		}
+	}
+	return uiCat
+}
+
 func loadEmbeddedTrackedChannels() []TrackedChannelSpec {
 	files := []struct {
 		path       string
@@ -338,7 +353,7 @@ func loadEmbeddedTrackedChannels() []TrackedChannelSpec {
 					Region:        strings.TrimSpace(ent.Region),
 					Language:      strings.TrimSpace(ent.Language),
 					SportCategory: catDesc,
-					UICategory:    resolveTrackedUICategory(grp, catDesc),
+					UICategory:    resolveTrackedUICategoryForChannel(grp, name, catDesc),
 					EPGIDHint:     strings.TrimSpace(ent.EPGIDHint),
 					LogoURL:       strings.TrimSpace(ent.LogoURL),
 					Description:   strings.TrimSpace(ent.Description),
@@ -374,6 +389,7 @@ func RefreshTrackedRegistryInMemory(specs []TrackedChannelSpec) {
 			keys, hb := expandTrackedMatchKeys(sp.Name, sp.EPGIDHint)
 			sp.MatchKeys = keys
 			sp.HintBase = hb
+			sp.UICategory = resolveTrackedUICategoryForChannel(sp.PartGroup, sp.Name, sp.SportCategory)
 		}
 		for _, k := range sp.MatchKeys {
 			if _, exists := byKey[k]; !exists {
@@ -456,6 +472,7 @@ func ListTrackedChannelsDB(ctx context.Context, pool *pgxpool.Pool) ([]TrackedCh
 			keys, hb := expandTrackedMatchKeys(sp.Name, sp.EPGIDHint)
 			sp.MatchKeys = keys
 			sp.HintBase = hb
+			sp.UICategory = resolveTrackedUICategoryForChannel(sp.PartGroup, sp.Name, sp.SportCategory)
 			if sp.LogoURL == "" {
 				sp.LogoURL = LookupTrackedChannelLogo(sp.CanonicalKey, sp.HintBase, sp.EPGIDHint)
 			}
@@ -646,6 +663,35 @@ func LookupTrackedChannelLogo(keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func isTransparentCuratedLogo(raw string) bool {
+	u := strings.ToLower(strings.TrimSpace(raw))
+	if u == "" || strings.Contains(u, "default") || strings.Contains(u, "placeholder") {
+		return false
+	}
+	if idx := strings.IndexAny(u, "?#"); idx > 0 {
+		u = u[:idx]
+	}
+	return strings.Contains(u, "tv-logos") || strings.HasSuffix(u, ".png") || strings.HasSuffix(u, ".svg")
+}
+
+// PreferTransparentChannelLogo upgrades opaque/placeholder provider logos to curated transparent PNG TV logos when available.
+func PreferTransparentChannelLogo(currentLogo, trackedLogo string, fallbackKeys ...string) string {
+	cur := strings.TrimSpace(currentLogo)
+	tr := strings.TrimSpace(trackedLogo)
+	if tr != "" {
+		if cur == "" || !strings.Contains(strings.ToLower(cur), "tv-logos") {
+			return tr
+		}
+		return cur
+	}
+	if cur == "" || !isTransparentCuratedLogo(cur) {
+		if l := LookupTrackedChannelLogo(fallbackKeys...); l != "" {
+			return l
+		}
+	}
+	return cur
 }
 
 // BackfillTrackedChannelLogos persists newly discovered EPG logos into tracked_channels and refreshes memory.

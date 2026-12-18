@@ -303,17 +303,19 @@ func EnrichPopularUpcomingArtwork(ctx context.Context, items []LivePopularUpcomi
 	if len(items) == 0 {
 		return
 	}
-	workCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	workCtx, cancel := context.WithTimeout(ctx, 4000*time.Millisecond)
 	defer cancel()
 
-	sem := make(chan struct{}, 6)
+	sem := make(chan struct{}, 10)
 	var wg sync.WaitGroup
 	for i := range items {
 		it := &items[i]
 		if it.SourceKind == "sports" && IsStrongSportsBroadcast(it.Title, it.Category) {
 			continue
 		}
-		needsArt := strings.TrimSpace(it.Backdrop) == "" || (it.ChannelLogoURL != "" && strings.TrimSpace(it.Backdrop) == strings.TrimSpace(it.ChannelLogoURL))
+		needsArt := strings.TrimSpace(it.Backdrop) == "" ||
+			strings.TrimSpace(it.PosterURL) == "" ||
+			(it.ChannelLogoURL != "" && strings.TrimSpace(it.Backdrop) == strings.TrimSpace(it.ChannelLogoURL))
 		needsDesc := IsGenericProgramDescription(it.Description, it.ChannelName)
 		if !needsArt && !needsDesc {
 			continue

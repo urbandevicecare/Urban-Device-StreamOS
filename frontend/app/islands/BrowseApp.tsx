@@ -19,11 +19,18 @@ import {
   type TraktCustomListDTO,
   type UserIPTVSourceHealthDTO,
 } from '../data/apiClient'
-import { dedupeSameChannelVariants, findMatchingChannelsForQuery, prioritizeViuChannels } from '../data/sportsSearch'
+import {
+  cleanChannelDisplayName,
+  dedupeSameChannelVariants,
+  findMatchingChannelsForQuery,
+  prioritizeViuChannels,
+} from '../data/sportsSearch'
 import {
   buildAdaptiveHomeSpotlight,
   buildBalancedLiveTvAndFootballRow,
   buildHomeOnNowStrip,
+  formatLocalClockTime,
+  formatLocalScheduleLabel,
   type HomeSpotlightSlide,
 } from '../data/homeSpotlight'
 import type { ChannelItem, ContinueWatchingItem, SportGame, TitleItem, TvGuideProgram } from '../data/catalog'
@@ -239,6 +246,8 @@ export default function BrowseApp({
   const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
   const [rotationEpoch, setRotationEpoch] = useState<number>(() => getRotationEpoch())
   const [resolvedDescsById, setResolvedDescsById] = useState<Record<string, string>>({})
+  const [resolvedShowArtByKey, setResolvedShowArtByKey] = useState<Record<string, { posterUrl?: string; backdropUrl?: string }>>({})
+  const showArtFetchedRef = useRef<Set<string>>(new Set())
   const [previewResolveNotice, setPreviewResolveNotice] = useState<string | null>(null)
   const resolvingPreviewRef = useRef<Set<string>>(new Set())
   const [iptvSourceCount, setIptvSourceCount] = useState<number>(0)
@@ -1419,7 +1428,7 @@ export default function BrowseApp({
     popularUpcoming: livePopularUpcoming,
     epgRows: effectiveEpgRows,
     channels: mergedLiveChannels,
-    maxItems: 4,
+    maxItems: 8,
   })
   const homeCombinedTvFootballRow = buildBalancedLiveTvAndFootballRow({
     liveFixtures: matchFixtures,
@@ -1674,6 +1683,40 @@ export default function BrowseApp({
       ensureItemDesc(candidate)
     }
   }, [missingDescSig])
+
+  const missingLiveShowArt = homeCombinedTvFootballRow
+    .filter((card): card is Extract<typeof card, { kind: 'live_show' }> => card.kind === 'live_show')
+    .map((card) => {
+      const sh = card.item
+      const ch = card.channel
+      const hasBackdrop = Boolean(sh.backdrop && sh.backdrop !== ch?.logoUrl)
+      const hasPoster = Boolean(sh.posterUrl && sh.posterUrl !== ch?.logoUrl)
+      const artKey = `${sh.channelId}:${sh.title.trim().toLowerCase()}`
+      return { sh, artKey, needs: !hasBackdrop && !hasPoster && !resolvedShowArtByKey[artKey] }
+    })
+    .filter((x) => x.needs)
+    .slice(0, 10)
+  const missingLiveShowArtSig = missingLiveShowArt.map((x) => x.artKey).join('|')
+
+  useEffect(() => {
+    if (!missingLiveShowArtSig) return
+    for (const entry of missingLiveShowArt) {
+      if (showArtFetchedRef.current.has(entry.artKey)) continue
+      showArtFetchedRef.current.add(entry.artKey)
+      void ApiClient.getLiveProgramMeta(entry.sh.title, entry.sh.category || '')
+        .then((res) => {
+          if (!res?.ok || (!res.backdropUrl && !res.posterUrl)) return
+          setResolvedShowArtByKey((prev) => ({
+            ...prev,
+            [entry.artKey]: {
+              posterUrl: res.posterUrl,
+              backdropUrl: res.backdropUrl || res.posterUrl,
+            },
+          }))
+        })
+        .catch(() => {})
+    }
+  }, [missingLiveShowArtSig])
   const heroBadgeLabel = !heroItem
     ? 'FEATURED'
     : isItemComingSoon(heroItem)
@@ -2967,14 +3010,14 @@ export default function BrowseApp({
                         <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
                       )}
                     </div>
-                    <div class="ch-name">{ch.name}</div>
+                    <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
                   </button>
                   <button
                     type="button"
                     tabIndex={inAndroidHub || isTvUi ? -1 : undefined}
                     class="channel-remove-btn"
-                    title={`Remove ${ch.name} from My Channels`}
-                    aria-label={`Remove ${ch.name} from My Channels`}
+                    title={`Remove ${cleanChannelDisplayName(ch.name)} from My Channels`}
+                    aria-label={`Remove ${cleanChannelDisplayName(ch.name)} from My Channels`}
                     onClick={(e) => {
                       e.stopPropagation()
                       togglePinChannel(ch.id)
@@ -2985,52 +3028,57 @@ export default function BrowseApp({
                 </div>
               ))}
             </ScrollableRow>
-            <div class="home-guide-strip">
-              {homeOnNowItems.map((prog) => (
-                <button
-                  key={prog.id}
-                  type="button"
-                  tabIndex={0}
-                  class="home-guide-pill interactive-card"
-                  onClick={() => {
-                    if (prog.fixture) {
-                      launchFixtureOrChannel(prog.fixture, true)
-                      return
-                    }
-                    openPlayer({
-                      title: `${prog.channelName} — ${prog.title}`,
-                      subtitle: prog.endLabel ? `${prog.channelName} • until ${prog.endLabel}` : prog.channelName,
-                      backdrop: prog.backdrop,
-                      progress: prog.progressPct || 100,
-                      timeText: prog.isLiveNow ? 'LIVE' : prog.timeSlot,
-                      channelId: prog.channelId,
-                      streamUrl: prog.streamUrl,
-                      sourceType: prog.sourceType,
-                      mirrors: prog.mirrors,
-                      mirrorLabels: prog.mirrorLabels,
-                      autoFullscreen: isTvUi,
-                    })
-                  }}
-                >
-                  <span class={`guide-time-pill${prog.isLiveNow ? ' live' : ''}`}>
-                    {prog.isLiveNow ? '● ON NOW' : prog.timeSlot}
-                  </span>
-                  {prog.fixture?.homeLogo && (
-                    <img
-                      src={sanitizeImageUrl(prog.fixture.homeLogo)}
-                      alt=""
-                      class="home-guide-crest"
-                      loading="lazy"
-                      onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                      onError={(e: Event) => {
-                        ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                      }}
-                    />
-                  )}
-                  <span class="home-guide-title">{prog.title}</span>
-                  <span class="home-guide-ch">{prog.channelName}</span>
-                </button>
-              ))}
+            <div class="home-guide-strip" aria-label="On Now Live TV Strip">
+              {homeOnNowItems.map((prog) => {
+                const cleanStation = cleanChannelDisplayName(prog.channelName)
+                return (
+                  <button
+                    key={prog.id}
+                    type="button"
+                    tabIndex={0}
+                    class="home-guide-pill interactive-card"
+                    onClick={() => {
+                      if (prog.fixture) {
+                        launchFixtureOrChannel(prog.fixture, true)
+                        return
+                      }
+                      openPlayer({
+                        title: `${cleanStation} — ${prog.title}`,
+                        subtitle: prog.endLabel ? `${cleanStation} • until ${prog.endLabel}` : cleanStation,
+                        backdrop: prog.backdrop,
+                        progress: prog.progressPct || 100,
+                        timeText: prog.isLiveNow ? 'LIVE' : prog.timeSlot,
+                        channelId: prog.channelId,
+                        streamUrl: prog.streamUrl,
+                        sourceType: prog.sourceType,
+                        mirrors: prog.mirrors,
+                        mirrorLabels: prog.mirrorLabels,
+                        autoFullscreen: isTvUi,
+                      })
+                    }}
+                  >
+                    {prog.isLiveNow ? (
+                      <span class="guide-live-dot" title="On Now" aria-label="On Now" />
+                    ) : (
+                      <span class="guide-time-pill">{prog.timeSlot}</span>
+                    )}
+                    {prog.fixture?.homeLogo && (
+                      <img
+                        src={sanitizeImageUrl(prog.fixture.homeLogo)}
+                        alt=""
+                        class="home-guide-crest"
+                        loading="lazy"
+                        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+                        onError={(e: Event) => {
+                          ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                        }}
+                      />
+                    )}
+                    <span class="home-guide-title">{prog.title}</span>
+                    <span class="home-guide-ch">{cleanStation}</span>
+                  </button>
+                )
+              })}
               <button type="button" tabIndex={0} class="home-guide-more interactive-card" onClick={() => switchNav('channels')}>
                 Full Guide →
               </button>
@@ -3051,15 +3099,24 @@ export default function BrowseApp({
               {homeCombinedTvFootballRow.map((card, idx) => {
                 if (card.kind === 'fixture') {
                   const fx = card.fixture
+                  const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+                  const localStatus = fx.isLive
+                    ? fx.statusText || '● LIVE'
+                    : formatLocalScheduleLabel({
+                        iso: fx.kickoffIso,
+                        unixSec: fx.matchTime,
+                        isLive: false,
+                        fallback: fx.statusText,
+                      })
                   return (
                     <MatchPosterCard
                       key={card.id}
                       wide={false}
                       title={formatCompactMatchTitle(fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title)}
-                      subtitle={`${fx.competition} • ${fx.isLive ? 'Live' : fx.timeLabel}`}
-                      statusText={fx.statusText}
+                      subtitle={`${fx.competition} • ${fx.isLive ? 'Live' : localClock}`}
+                      statusText={localStatus}
                       statusTone={fx.isLive ? 'live' : 'upcoming'}
-                      rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                      rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
                       coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
                       homeLogo={fx.homeLogo}
                       awayLogo={fx.awayLogo}
@@ -3072,16 +3129,32 @@ export default function BrowseApp({
                 if (card.kind === 'live_show') {
                   const sh = card.item
                   const ch = card.channel
+                  const cleanStation = cleanChannelDisplayName(sh.channelName)
+                  const artKey = `${sh.channelId}:${sh.title.trim().toLowerCase()}`
+                  const fetchedArt = resolvedShowArtByKey[artKey]
+                  const realCover =
+                    (sh.backdrop && sh.backdrop !== ch?.logoUrl ? sh.backdrop : '') ||
+                    (sh.posterUrl && sh.posterUrl !== ch?.logoUrl ? sh.posterUrl : '') ||
+                    fetchedArt?.backdropUrl ||
+                    fetchedArt?.posterUrl ||
+                    (ch?.nowIcon && ch.nowIcon !== ch?.logoUrl ? ch.nowIcon : '') ||
+                    ''
+                  const localSchedule = formatLocalScheduleLabel({
+                    iso: sh.startTime,
+                    isLive: sh.isLiveNow,
+                    fallback: sh.timeLabel || 'UPCOMING',
+                  })
                   return (
                     <MatchPosterCard
                       key={card.id}
                       wide={false}
                       title={sh.title}
-                      subtitle={`${sh.channelName} • ${sh.isLiveNow ? 'On Now' : sh.timeLabel || 'Upcoming'}`}
-                      statusText={sh.isLiveNow ? 'ON NOW' : sh.timeLabel || 'UPCOMING'}
+                      subtitle={`${cleanStation} • ${localSchedule}`}
+                      statusText={localSchedule}
                       statusTone={sh.isLiveNow ? 'live' : 'upcoming'}
                       rightBadge={sh.category?.slice(0, 12).toUpperCase() || 'TV'}
-                      coverUrl={sh.backdrop || ch?.logoUrl || ''}
+                      coverUrl={realCover}
+                      fallbackCoverUrl=""
                       competitionLogo={ch?.logoUrl}
                       variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                       onClick={() => {
@@ -3090,11 +3163,11 @@ export default function BrowseApp({
                           return
                         }
                         openPlayer({
-                          title: `${ch.name} — ${sh.title}`,
-                          subtitle: `${sh.category} • ${sh.isLiveNow ? 'Live Now' : sh.timeLabel || 'Upcoming'}`,
-                          backdrop: sh.backdrop || ch.logoUrl || '',
+                          title: `${cleanStation} — ${sh.title}`,
+                          subtitle: `${sh.category} • ${localSchedule}`,
+                          backdrop: realCover || ch.logoUrl || '',
                           progress: sh.isLiveNow ? 100 : 0,
-                          timeText: sh.isLiveNow ? 'LIVE' : sh.timeLabel || 'UPCOMING',
+                          timeText: sh.isLiveNow ? 'LIVE' : localSchedule,
                           channelId: ch.id,
                           streamUrl: ch.streamUrl,
                           sourceType: ch.sourceType ?? 'hls',

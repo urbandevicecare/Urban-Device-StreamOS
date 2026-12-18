@@ -866,12 +866,12 @@ input:focus-visible,
 
 .channel-tile-wrap {
   position: relative;
-  width: 106px;
+  width: 118px;
   flex-shrink: 0;
 }
 
 .channel-tile {
-  width: 106px;
+  width: 118px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -910,8 +910,8 @@ input:focus-visible,
 
 .channel-box {
   position: relative;
-  width: 106px;
-  height: 116px;
+  width: 118px;
+  height: 114px;
   border-radius: var(--radius-md);
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.035) 100%);
   backdrop-filter: blur(18px) saturate(140%);
@@ -923,7 +923,7 @@ input:focus-visible,
   align-items: center;
   justify-content: center;
   text-align: center;
-  padding: 8px;
+  padding: 5px;
   transition: border-color 0.25s ease, background 0.25s ease, transform 0.25s ease, box-shadow 0.25s ease;
 }
 
@@ -2040,13 +2040,13 @@ input:focus-visible,
   font-size: 12.5px;
 }
 
-/* Home Live TV Suggested Guide Strip (Compact 4-Pill Strip) */
+/* Home Live TV Suggested Guide Strip (Compact Scrollable 8-Item Strip + Red Live Dot) */
 .home-guide-strip {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 7px;
+  margin-top: 10px;
   overflow-x: auto;
   padding-bottom: 4px;
   scrollbar-width: none;
@@ -2056,13 +2056,23 @@ input:focus-visible,
   display: none;
 }
 
+.guide-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.85);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
 .home-guide-pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: 235px;
-  padding: 6px 11px;
-  border-radius: 10px;
+  gap: 6px;
+  max-width: 205px;
+  padding: 4px 9px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   white-space: nowrap;
@@ -2078,18 +2088,18 @@ input:focus-visible,
 }
 
 .home-guide-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #ffffff;
-  max-width: 125px;
+  max-width: 115px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .home-guide-ch {
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
-  max-width: 78px;
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -2116,11 +2126,11 @@ input:focus-visible,
 }
 
 .home-guide-more {
-  padding: 6px 12px;
-  border-radius: 10px;
+  padding: 4px 10px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #ffffff;
   white-space: nowrap;
@@ -3149,8 +3159,8 @@ input:focus-visible,
 
 .channel-tile-slot {
   position: relative;
-  width: 106px;
-  height: 116px;
+  width: 118px;
+  height: 114px;
   flex-shrink: 0;
 }
 
@@ -3325,10 +3335,12 @@ input:focus-visible,
 }
 
 .ch-logo-img {
-  max-width: 78px;
-  max-height: 54px;
+  width: 90%;
+  height: 86%;
+  max-width: 106px;
+  max-height: 98px;
   object-fit: contain;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.52));
 }
 
 .player-video,

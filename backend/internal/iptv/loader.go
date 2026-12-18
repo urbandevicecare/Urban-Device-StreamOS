@@ -291,7 +291,12 @@ func ListChannelsWithSearch(ctx context.Context, pool *pgxpool.Pool, userID, cat
 			ID:              id,
 			Name:            displayName,
 			LogoText:        strings.ToUpper(shortText),
-			LogoURL:         logoURL,
+			LogoURL: func() string {
+				if sp, ok := MatchTrackedChannel(name, id); ok {
+					return PreferTransparentChannelLogo(logoURL, sp.LogoURL, sp.CanonicalKey, sp.HintBase, sp.EPGIDHint, name)
+				}
+				return PreferTransparentChannelLogo(logoURL, "", name, id)
+			}(),
 			LogoClass:       logoClasses[idx%len(logoClasses)],
 			Dot:             dot,
 			Active:          true,
@@ -608,7 +613,12 @@ func BuildChannelEPG(ctx context.Context, pool *pgxpool.Pool, channelID string) 
 		ID:              id,
 		Name:            name,
 		LogoText:        strings.ToUpper(shortText),
-		LogoURL:         logoURL,
+		LogoURL: func() string {
+			if sp, ok := MatchTrackedChannel(name, id); ok {
+				return PreferTransparentChannelLogo(logoURL, sp.LogoURL, sp.CanonicalKey, sp.HintBase, sp.EPGIDHint, name)
+			}
+			return PreferTransparentChannelLogo(logoURL, "", name, id)
+		}(),
 		LogoClass:       "ch-ps1",
 		Dot:             dot,
 		Active:          true,

@@ -8,7 +8,7 @@ import type {
 } from './apiClient'
 import type { TitleItem } from './catalog'
 import type { TasteProfile } from './personalization'
-import { isViuChannel, normalizeTeamKey } from './sportsSearch.ts'
+import { cleanChannelDisplayName, isViuChannel, normalizeTeamKey } from './sportsSearch.ts'
 
 const TOP_FLIGHT_POPULAR_CLUB_KEYS = new Set<string>([
   'arsenal',
@@ -307,9 +307,75 @@ export interface HomeOnNowItem {
   fixture?: MatchFixtureDTO
 }
 
+export function formatLocalClockTime(isoOrUnix?: string | number, fallback = ''): string {
+  let ms = NaN
+  if (typeof isoOrUnix === 'number' && Number.isFinite(isoOrUnix) && isoOrUnix > 0) {
+    ms = isoOrUnix > 1e12 ? isoOrUnix : isoOrUnix * 1000
+  } else if (typeof isoOrUnix === 'string' && isoOrUnix.trim()) {
+    const trimmed = isoOrUnix.trim()
+    if (/^\d{10,13}$/.test(trimmed)) {
+      const n = Number(trimmed)
+      ms = n > 1e12 ? n : n * 1000
+    } else {
+      ms = Date.parse(trimmed)
+    }
+  }
+  if (!Number.isFinite(ms)) return fallback
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+}
+
+export function formatLocalScheduleLabel(opts: {
+  iso?: string
+  unixSec?: number
+  isLive?: boolean
+  fallback?: string
+  nowMs?: number
+}): string {
+  if (opts.isLive) return 'ON NOW'
+  const rawTime = opts.iso || opts.unixSec
+  let ms = NaN
+  if (typeof rawTime === 'number' && Number.isFinite(rawTime) && rawTime > 0) {
+    ms = rawTime > 1e12 ? rawTime : rawTime * 1000
+  } else if (typeof rawTime === 'string' && rawTime.trim()) {
+    ms = /^\d{10,13}$/.test(rawTime.trim())
+      ? Number(rawTime.trim()) * (rawTime.trim().length <= 10 ? 1000 : 1)
+      : Date.parse(rawTime.trim())
+  }
+  if (!Number.isFinite(ms)) return opts.fallback || 'UPCOMING'
+
+  const d = new Date(ms)
+  const localClock = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const now = new Date(opts.nowMs ?? Date.now())
+  const diffMins = Math.round((ms - now.getTime()) / 60000)
+
+  if (diffMins >= 0 && diffMins <= 90) {
+    return diffMins <= 2 ? `Starting • ${localClock}` : `In ${diffMins}m • ${localClock}`
+  }
+
+  const sameLocalDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  if (sameLocalDay) {
+    return `Today • ${localClock}`
+  }
+
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  const isTomorrow =
+    d.getFullYear() === tomorrow.getFullYear() &&
+    d.getMonth() === tomorrow.getMonth() &&
+    d.getDate() === tomorrow.getDate()
+  if (isTomorrow) {
+    return `Tomorrow • ${localClock}`
+  }
+
+  const dayStr = d.toLocaleDateString([], { weekday: 'short' })
+  return `${dayStr} • ${localClock}`
+}
+
 /**
- * Builds a concise 4-pill "On Now" strip for My Channels & Live TV:
- * - Prioritizes top European live football when active (up to 2 slots)
+ * Builds a concise scrollable "On Now" strip for My Channels & Live TV (up to 8 normalized items):
+ * - Prioritizes top European live football when active
  * - Fills with popular entertainment channels airing verified live/upcoming mainstream international & local shows
  */
 export function buildHomeOnNowStrip(opts: {
@@ -319,7 +385,7 @@ export function buildHomeOnNowStrip(opts: {
   channels: readonly LiveChannelDTO[]
   maxItems?: number
 }): HomeOnNowItem[] {
-  const maxItems = Math.max(1, Math.min(6, opts.maxItems ?? 4))
+  const maxItems = Math.max(1, Math.min(12, opts.maxItems ?? 8))
   const channelById = new Map(opts.channels.map((c) => [c.id, c]))
   const out: HomeOnNowItem[] = []
   const seenKeys = new Set<string>()
@@ -328,7 +394,7 @@ export function buildHomeOnNowStrip(opts: {
     .filter((fx) => fx.isLive || fx.statusText.toLowerCase().includes('min') || fx.statusText.toLowerCase().includes('starting'))
     .sort((a, b) => Number(b.isLive) - Number(a.isLive) || (b.priorityScore ?? 0) - (a.priorityScore ?? 0))
 
-  const footballLimit = activeFootball.length > 0 ? Math.min(2, activeFootball.length) : 0
+  const footballLimit = activeFootball.length > 0 ? Math.min(3, activeFootball.length) : 0
   for (let i = 0; i < footballLimit && out.length < maxItems; i++) {
     const fx = activeFootball[i]
     const ch = fx.matchedChannels?.[0]
@@ -337,12 +403,12 @@ export function buildHomeOnNowStrip(opts: {
       id: `onnow-fx-${fx.id}`,
       kind: 'fixture',
       channelId: ch?.channelId,
-      channelName: ch?.channelName || fx.competition,
+      channelName: cleanChannelDisplayName(ch?.channelName || fx.competition),
       title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
       backdrop: fx.coverUrl || fx.homeLogo || ch?.logoUrl || '',
       ambient: 'rgba(16, 135, 92, 0.3)',
       isLiveNow: fx.isLive,
-      timeSlot: fx.isLive ? '● LIVE' : fx.statusText,
+      timeSlot: fx.isLive ? 'LIVE' : formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.statusText),
       progressPct: 100,
       streamUrl: ch?.streamUrl,
       sourceType: (ch?.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
@@ -360,7 +426,8 @@ export function buildHomeOnNowStrip(opts: {
     if (pop.sourceKind === 'sports' || pop.category.toLowerCase() === 'sports') continue
     const ch = channelById.get(pop.channelId)
     if (!ch?.streamUrl) continue
-    const normCh = normalizeChannelLookup(pop.channelName)
+    const cleanChName = cleanChannelDisplayName(ch.name || pop.channelName)
+    const normCh = normalizeChannelLookup(cleanChName)
     let score = pop.popularity ?? 90
     if (pop.isLiveNow) score += 45
     if (pop.provider === 'viu' || isViuChannel(ch)) score += 35
@@ -372,13 +439,13 @@ export function buildHomeOnNowStrip(opts: {
         id: `onnow-pop-${pop.id}`,
         kind: 'channel',
         channelId: ch.id,
-        channelName: ch.name,
+        channelName: cleanChName,
         title: pop.title,
         backdrop: pop.backdrop || pop.posterUrl || ch.nowIcon || ch.logoUrl || '',
         ambient: pop.ambient || 'rgba(56, 102, 184, 0.28)',
         isLiveNow: pop.isLiveNow,
-        timeSlot: pop.isLiveNow ? 'ON NOW' : pop.timeLabel || 'UPCOMING',
-        endLabel: pop.endTime ? pop.endTime.slice(11, 16) : undefined,
+        timeSlot: pop.isLiveNow ? 'ON NOW' : formatLocalClockTime(pop.startTime, pop.timeLabel || 'UPCOMING'),
+        endLabel: formatLocalClockTime(pop.endTime),
         progressPct: ch.nowProgressPct ?? 40,
         streamUrl: ch.streamUrl,
         sourceType: ch.sourceType ?? 'hls',
@@ -393,8 +460,9 @@ export function buildHomeOnNowStrip(opts: {
     if (!ch?.streamUrl || (ch.category ?? '').toLowerCase() === 'sports') continue
     const slot = row.slots?.find((s) => s.isLiveNow) ?? row.slots?.[0]
     const progTitle = slot?.title || ch.nowPlaying || ''
-    if (isGenericSlotTitle(progTitle, ch.name)) continue
-    const normCh = normalizeChannelLookup(ch.name)
+    const cleanChName = cleanChannelDisplayName(ch.name)
+    if (isGenericSlotTitle(progTitle, cleanChName)) continue
+    const normCh = normalizeChannelLookup(cleanChName)
     let score = ch.popularityScore ?? 60
     if (slot?.isLiveNow || ch.hasLiveEpg) score += 35
     if (isViuChannel(ch)) score += 35
@@ -406,14 +474,45 @@ export function buildHomeOnNowStrip(opts: {
         id: `onnow-epg-${ch.id}`,
         kind: 'channel',
         channelId: ch.id,
-        channelName: ch.name,
+        channelName: cleanChName,
         title: progTitle,
         backdrop: slot?.backdrop || ch.nowIcon || ch.logoUrl || '',
         ambient: slot?.ambient || 'rgba(56, 102, 184, 0.28)',
         isLiveNow: Boolean(slot?.isLiveNow ?? true),
-        timeSlot: slot?.isLiveNow ? 'ON NOW' : slot?.startTime ? slot.startTime.slice(11, 16) : 'UPCOMING',
-        endLabel: slot?.endTime ? slot.endTime.slice(11, 16) : undefined,
+        timeSlot: slot?.isLiveNow ? 'ON NOW' : formatLocalClockTime(slot?.startTime, 'UPCOMING'),
+        endLabel: formatLocalClockTime(slot?.endTime),
         progressPct: slot?.progressPct ?? ch.nowProgressPct ?? 35,
+        streamUrl: ch.streamUrl,
+        sourceType: ch.sourceType ?? 'hls',
+        mirrors: ch.mirrors?.map((m) => m.streamUrl),
+        mirrorLabels: ch.mirrors?.map((m) => m.label),
+      },
+    })
+  }
+
+  for (const ch of opts.channels) {
+    if (!ch?.streamUrl) continue
+    const cleanChName = cleanChannelDisplayName(ch.name)
+    const progTitle = ch.nowPlaying || ''
+    if (!progTitle || isGenericSlotTitle(progTitle, cleanChName)) continue
+    const normCh = normalizeChannelLookup(cleanChName)
+    let score = (ch.popularityScore ?? 45) + (isViuChannel(ch) ? 25 : 0)
+    if (POPULAR_ENTERTAINMENT_CHANNEL_KEYS.has(normCh)) score += 24
+    if ((ch.category ?? '').toLowerCase() === 'sports') score -= 10
+    entCandidates.push({
+      score,
+      item: {
+        id: `onnow-ch-${ch.id}`,
+        kind: 'channel',
+        channelId: ch.id,
+        channelName: cleanChName,
+        title: progTitle,
+        backdrop: ch.nowIcon || ch.logoUrl || '',
+        ambient: 'rgba(56, 102, 184, 0.28)',
+        isLiveNow: true,
+        timeSlot: 'ON NOW',
+        endLabel: formatLocalClockTime(ch.nowEnd),
+        progressPct: ch.nowProgressPct ?? 35,
         streamUrl: ch.streamUrl,
         sourceType: ch.sourceType ?? 'hls',
         mirrors: ch.mirrors?.map((m) => m.streamUrl),

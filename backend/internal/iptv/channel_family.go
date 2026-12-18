@@ -189,6 +189,13 @@ var usStateAndCityTokens = map[string]bool{
 	"saltlake": true, "kansascity": true, "columbus": true, "cincinnati": true, "milwaukee": true,
 	"lasvegas": true, "memphis": true, "louisville": true, "hartford": true, "buffalo": true,
 	"neworleans": true, "anchorage": true, "honolulu": true, "fresno": true, "raleigh": true,
+	"puertorico": true, "pr": true, "newengland": true, "bayarea": true, "elpaso": true,
+	"mcallen": true, "tucson": true, "bakersfield": true, "albuquerque": true, "oklahomacity": true,
+	"omaha": true, "richmond": true, "norfolk": true, "charleston": true, "birmingham": true,
+	"knoxville": true, "tulsa": true, "wichita": true, "desmoines": true, "madison": true,
+	"rochester": true, "syracuse": true, "albany": true, "providence": true, "sacramentovalley": true,
+	"ontario": true, "atlantic": true, "northeast": true, "southeast": true, "midwest": true,
+	"southwest": true, "northwest": true, "nacional": true, "national": true, "de": true,
 	"east": true, "west": true, "central": true, "mountain": true, "pacific": true,
 	"fl": true, "ak": true, "wa": true, "ca": true, "tx": true, "ny": true, "il": true,
 	"ga": true, "oh": true, "mi": true, "pa": true, "az": true, "co": true, "ma": true,
@@ -212,6 +219,13 @@ var usCallsignNetworkMap = map[string]struct {
 	"wnyw": {"fox", "FOX"}, "kttv": {"fox", "FOX"}, "wfld": {"fox", "FOX"}, "wtxf": {"fox", "FOX"}, "wfxt": {"fox", "FOX"},
 	"wsvn": {"fox", "FOX"}, "kdfw": {"fox", "FOX"}, "waga": {"fox", "FOX"}, "kcpq": {"fox", "FOX"}, "ksaz": {"fox", "FOX"},
 	"kdvr": {"fox", "FOX"}, "wjbk": {"fox", "FOX"}, "kmsp": {"fox", "FOX"}, "wttg": {"fox", "FOX"}, "kriv": {"fox", "FOX"},
+	"wscv": {"telemundo", "Telemundo"}, "wnju": {"telemundo", "Telemundo"}, "kvea": {"telemundo", "Telemundo"},
+	"wsns": {"telemundo", "Telemundo"}, "ktmd": {"telemundo", "Telemundo"}, "kxtx": {"telemundo", "Telemundo"},
+	"ksts": {"telemundo", "Telemundo"}, "kvda": {"telemundo", "Telemundo"}, "ktaz": {"telemundo", "Telemundo"},
+	"kblr": {"telemundo", "Telemundo"}, "wkaq": {"telemundo", "Telemundo"},
+	"kmex": {"univision", "Univision"}, "wxtv": {"univision", "Univision"}, "wltv": {"univision", "Univision"},
+	"wgbp": {"univision", "Univision"}, "kuvn": {"univision", "Univision"}, "kwex": {"univision", "Univision"},
+	"ktvw": {"univision", "Univision"},
 }
 
 // DetectUSNetworkAffiliate detects US broadcast local state/city/callsign affiliates (e.g. "CBS Florida",
@@ -227,6 +241,18 @@ func DetectUSNetworkAffiliate(rawName string) (famKey string, cleanLabel string,
 		return "", "", false
 	}
 
+	words := strings.Fields(low)
+	if len(words) > 0 && words[0] == "sportsnet" && !strings.Contains(low, "one") && !strings.Contains(low, "world") && !strings.Contains(low, "360") {
+		if len(words) == 1 {
+			return "net:sportsnet:ca", "Sportsnet", false
+		}
+		for _, tok := range words[1:] {
+			if tok == "east" || tok == "west" || tok == "ontario" || tok == "pacific" || tok == "national" || tok == "ca" {
+				return "net:sportsnet:ca", "Sportsnet", tok != "national" && tok != "ca"
+			}
+		}
+	}
+
 	// Never collapse distinct sub-networks like CBS Sports, CBS News, Fox News, FS1, CNBC, NBC Sports.
 	if strings.Contains(low, "news") || strings.Contains(low, "sport") || strings.Contains(low, "business") ||
 		strings.Contains(low, "reality") || strings.Contains(low, "weather") || strings.Contains(low, "soul") ||
@@ -235,10 +261,9 @@ func DetectUSNetworkAffiliate(rawName string) (famKey string, cleanLabel string,
 		return "", "", false
 	}
 
-	words := strings.Fields(low)
 	for _, w := range words {
 		if info, ok := usCallsignNetworkMap[w]; ok {
-			isNY := w == "wcbs" || w == "wnbc" || w == "wabc" || w == "wnyw"
+			isNY := w == "wcbs" || w == "wnbc" || w == "wabc" || w == "wnyw" || w == "wnju" || w == "wxtv"
 			return "net:" + info.net + ":us", info.label, !isNY
 		}
 	}
@@ -272,6 +297,10 @@ func DetectUSNetworkAffiliate(rawName string) (famKey string, cleanLabel string,
 					hasRegionalGeo = true
 					break
 				}
+				if n, nErr := strconv.Atoi(tok); nErr == nil && n >= 2 && n <= 99 {
+					hasRegionalGeo = true
+					break
+				}
 				if len(tok) >= 4 && (strings.HasPrefix(tok, "w") || strings.HasPrefix(tok, "k")) && !hasPlainOrNational {
 					// FCC 4-letter callsign attached e.g. "CBS WCBS" / "FOX WTTG"
 					hasRegionalGeo = true
@@ -298,6 +327,10 @@ func DetectUSNetworkAffiliate(rawName string) (famKey string, cleanLabel string,
 		{"fox", "net:fox:us", "FOX"},
 		{"cw", "net:cw:us", "The CW"},
 		{"pbs", "net:pbs:us", "PBS"},
+		{"telemundo", "net:telemundo:us", "Telemundo"},
+		{"univision", "net:univision:us", "Univision"},
+		{"unimas", "net:unimas:us", "UniMas"},
+		{"ion", "net:ion:us", "ION"},
 	} {
 		if k, l, reg, ok := checkNet(pair.p, pair.k, pair.l); ok {
 			_ = joinedPairs

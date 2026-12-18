@@ -1754,11 +1754,21 @@ func (s *Server) invalidateUserIPTVCache(ctx context.Context, userID string) {
 	s.Cache.Delete(ctx, "user:iptv:playlist:v3:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v4:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:playlist:v4:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v5:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v5:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v6:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v6:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v7:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:playlist:v7:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:health:v1:"+userID)
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v1:"+userID+":direct")
 	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":proxy")
 	s.Cache.Delete(ctx, "user:iptv:full:v2:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:full:v5:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:full:v5:"+userID+":direct")
+	s.Cache.Delete(ctx, "user:iptv:full:v6:"+userID+":proxy")
+	s.Cache.Delete(ctx, "user:iptv:full:v6:"+userID+":direct")
 	s.Cache.DeletePrefix(ctx, "user:iptv:resolve:v1:"+userID+":")
 	s.Cache.DeletePrefix(ctx, "user:iptv:item:v1:"+userID+":")
 }
@@ -2200,18 +2210,7 @@ func enrichItemWithTrackedSpec(ch *PrivateIPTVItemDTO) (iptv.TrackedChannelSpec,
 	if strings.TrimSpace(ch.NowDescription) == "" && ch.Description != "" {
 		ch.NowDescription = ch.Description
 	}
-	if sp.LogoURL != "" && strings.TrimSpace(ch.LogoURL) == "" {
-		ch.LogoURL = sp.LogoURL
-	} else if strings.TrimSpace(ch.LogoURL) == "" {
-		if l := iptv.LookupTrackedChannelLogo(sp.CanonicalKey, sp.HintBase, sp.EPGIDHint, ch.Name); l != "" {
-			ch.LogoURL = l
-		}
-	} else if sp.LogoURL != "" {
-		// Prefer curated transparent channel logo over generic/broken provider thumbnails when available
-		if strings.Contains(strings.ToLower(ch.LogoURL), "default") || strings.Contains(strings.ToLower(ch.LogoURL), "placeholder") {
-			ch.LogoURL = sp.LogoURL
-		}
-	}
+	ch.LogoURL = iptv.PreferTransparentChannelLogo(ch.LogoURL, sp.LogoURL, sp.CanonicalKey, sp.HintBase, sp.EPGIDHint, ch.Name)
 	// Prioritize tracked channels above random channels, keeping explicit category ordering
 	score := 260 - sp.PriorityRank
 	if score < 110 {
@@ -2861,7 +2860,7 @@ func (s *Server) buildFullUserIPTVIndex(ctx context.Context, userID string, allo
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:full:v5:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:full:v6:" + userID + ":" + modeSuffix
 	if s.Cache != nil {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached struct {
@@ -2951,7 +2950,7 @@ func (s *Server) getConsolidatedUserIPTVCached(ctx context.Context, userID strin
 	if allowNativeDirect {
 		modeSuffix = "direct"
 	}
-	cacheKey := "user:iptv:playlist:v6:" + userID + ":" + modeSuffix
+	cacheKey := "user:iptv:playlist:v7:" + userID + ":" + modeSuffix
 	if s.Cache != nil && !forceRefresh {
 		if raw, hit := s.Cache.Get(ctx, cacheKey); hit && raw != "" {
 			var cached userIPTVPlaylistPayload

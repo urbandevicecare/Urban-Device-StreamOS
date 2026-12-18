@@ -117,4 +117,46 @@ func TestQualityGroupingAndCountryVsUSStateAffiliates(t *testing.T) {
 	if !has50FpsLabel {
 		t.Fatalf("expected 50 FPS selectable mirror label preserved, got %+v", skyGrouped[0].Mirrors)
 	}
+
+	// 7. Telemundo / Univision affiliates collapse into one national flagship while staying Entertainment (not Sports)
+	tmGrouped := GroupLiveChannelDTOs([]LiveChannelDTO{
+		{ID: "tm1", Name: "Telemundo 51 Miami", StreamURL: "http://cdn/tm1.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm2", Name: "Telemundo 47 New York", StreamURL: "http://cdn/tm2.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm3", Name: "Telemundo Los Angeles", StreamURL: "http://cdn/tm3.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm4", Name: "Telemundo East", StreamURL: "http://cdn/tm4.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm5", Name: "Telemundo HD", StreamURL: "http://cdn/tm5.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm6", Name: "US: Telemundo Puerto Rico", StreamURL: "http://cdn/tm6.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "tm7", Name: "Telemundo WSCV", StreamURL: "http://cdn/tm7.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "uv1", Name: "Univision 34 Los Angeles", StreamURL: "http://cdn/uv1.m3u8", SourceType: "hls", Category: "Entertainment"},
+		{ID: "uv2", Name: "Univision Miami", StreamURL: "http://cdn/uv2.m3u8", SourceType: "hls", Category: "Entertainment"},
+	})
+	if len(tmGrouped) != 2 {
+		t.Fatalf("expected 7 Telemundo + 2 Univision affiliates to collapse into 2 national channels, got %d: %+v", len(tmGrouped), tmGrouped)
+	}
+	if tmGrouped[0].Name != "Telemundo" || len(tmGrouped[0].Mirrors) != 7 {
+		t.Fatalf("expected Telemundo with 7 mirrors, got name=%q mirrors=%d", tmGrouped[0].Name, len(tmGrouped[0].Mirrors))
+	}
+
+	// 8. Sportsnet regional feeds collapse into one "Sportsnet" while Sportsnet One / World remain separate
+	snGrouped := GroupLiveChannelDTOs([]LiveChannelDTO{
+		{ID: "sn_e", Name: "Sportsnet East", StreamURL: "http://cdn/sne.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sn_w", Name: "Sportsnet West", StreamURL: "http://cdn/snw.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sn_o", Name: "Sportsnet Ontario", StreamURL: "http://cdn/sno.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sn_1", Name: "Sportsnet One", StreamURL: "http://cdn/sn1.m3u8", SourceType: "hls", Category: "Sports"},
+		{ID: "sn_wd", Name: "Sportsnet World", StreamURL: "http://cdn/snwd.m3u8", SourceType: "hls", Category: "Sports"},
+	})
+	if len(snGrouped) != 3 {
+		t.Fatalf("expected Sportsnet East/West/Ontario collapsed + Sportsnet One & World kept separate (3 total), got %d: %+v", len(snGrouped), snGrouped)
+	}
+
+	// 9. Transparent PNG TV logo preference upgrades opaque provider thumbnails
+	curatedPNG := "https://raw.githubusercontent.com/tv-logo/tv-logos/main/countries/united-kingdom/sky-sports-premier-league-uk.png"
+	if got := PreferTransparentChannelLogo("https://cdn.example.com/boxy-thumb.jpg", curatedPNG); got != curatedPNG {
+		t.Fatalf("expected opaque jpg upgraded to curated transparent png, got %q", got)
+	}
+
+	// 10. Telemundo tracked spec uses Entertainment UI category instead of polluting Sports tab
+	if sp, ok := MatchTrackedChannel("Telemundo 51 Miami", ""); !ok || sp.UICategory != "Entertainment" {
+		t.Fatalf("expected Telemundo tracked spec UI category 'Entertainment', got ok=%v cat=%q", ok, sp.UICategory)
+	}
 }

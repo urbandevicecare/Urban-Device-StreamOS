@@ -6,9 +6,11 @@ import {
   buildAdaptiveHomeSpotlight,
   buildBalancedLiveTvAndFootballRow,
   buildHomeOnNowStrip,
+  formatLocalClockTime,
+  formatLocalScheduleLabel,
   isTopFlightMatchdayFixture,
 } from './homeSpotlight.ts'
-import { dedupeSameChannelVariants } from './sportsSearch.ts'
+import { cleanChannelDisplayName, dedupeSameChannelVariants, isDedicatedSportsChannel } from './sportsSearch.ts'
 
 describe('homeSpotlight & channel deduplication', () => {
   it('merges Sky Sports Premier League | UK and | 50 FPS into one channel with selectable mirrors', () => {
@@ -119,24 +121,98 @@ describe('homeSpotlight & channel deduplication', () => {
     assert.ok(slides.some((s) => s.kind === 'mylist_live_tv' && s.channel.id === 'viu_hbo'))
   })
 
-  it('caps My Channels On Now strip at 4 compact items and balances Option A feed row', () => {
+  it('normalizes station names, populates up to 8 On Now items, converts local times, and excludes Telemundo from Sports', () => {
     const nowMs = Date.UTC(2026, 11, 18, 17, 0, 0)
-    const channels: LiveChannelDTO[] = [
-      { id: 'viu_bbc', name: 'BBC One', logoText: 'BBC', logoClass: 'c-blue', category: 'Entertainment', dot: 'green', active: true, provider: 'viu', streamUrl: '/api/v1/user/viu/play?kind=live&code=1' },
-      { id: 'viu_hbo', name: 'HBO', logoText: 'HBO', logoClass: 'c-blue', category: 'Movies', dot: 'green', active: true, provider: 'viu', streamUrl: '/api/v1/user/viu/play?kind=live&code=2' },
+    assert.equal(cleanChannelDisplayName('Citizen TV 4K | UHD'), 'Citizen TV')
+    assert.equal(cleanChannelDisplayName('UK: Sky Sports Main Event | 50 FPS'), 'Sky Sports Main Event')
+
+    // 8 Telemundo local affiliates collapse into 1 Telemundo with 8 mirrors, while CBS Sports stays separate
+    const mixedAffiliates: LiveChannelDTO[] = [
+      ...[
+        'Telemundo 51 Miami',
+        'Telemundo 47 New York',
+        'Telemundo Los Angeles',
+        'Telemundo East',
+        'Telemundo WSCV',
+        'Telemundo HD',
+        'Telemundo Puerto Rico',
+        'Telemundo Houston',
+      ].map((nm, i) => ({
+        id: `tm_${i}`,
+        name: nm,
+        logoText: 'TEL',
+        logoClass: 'c-blue',
+        category: 'Entertainment' as const,
+        dot: 'green' as const,
+        active: true,
+        provider: 'viu',
+        sportCategory: 'Drama',
+        streamUrl: `/api/v1/user/viu/play?kind=live&code=${900 + i}`,
+      })),
+      {
+        id: 'cbs_sports',
+        name: 'CBS Sports Network HD',
+        logoText: 'CBSS',
+        logoClass: 'c-blue',
+        category: 'Sports' as const,
+        dot: 'green' as const,
+        active: true,
+        provider: 'viu',
+        streamUrl: '/api/v1/user/viu/play?kind=live&code=555',
+      },
     ]
+    const collapsed = dedupeSameChannelVariants(mixedAffiliates)
+    assert.equal(collapsed.length, 2)
+    assert.equal(collapsed[0].name, 'Telemundo')
+    assert.equal(collapsed[0].mirrors?.length, 8)
+    assert.equal(collapsed[1].name, 'CBS Sports Network')
+
+    // Telemundo must NOT appear in dedicated Sports networks even if category/sportCategory are noisy
+    assert.equal(
+      isDedicatedSportsChannel({ name: 'Telemundo 51 Miami', category: 'Sports', sportCategory: 'Football' }),
+      false,
+    )
+    assert.equal(
+      isDedicatedSportsChannel({ name: 'Cartoon Network', category: 'Kids', sportCategory: 'Animated Series & Cartoons' }),
+      false,
+    )
+    assert.equal(
+      isDedicatedSportsChannel({ name: 'CBS Sports Network', category: 'Sports', sportCategory: 'Football' }),
+      true,
+    )
+
+    const channels: LiveChannelDTO[] = Array.from({ length: 10 }, (_, i) => ({
+      id: `viu_ch_${i}`,
+      name: `Channel ${i + 1} 4K HD`,
+      logoText: `C${i}`,
+      logoClass: 'c-blue',
+      category: 'Entertainment',
+      dot: 'green',
+      active: true,
+      provider: 'viu',
+      nowPlaying: `Show Title ${i + 1}`,
+      streamUrl: `/api/v1/user/viu/play?kind=live&code=${i + 1}`,
+    }))
     const popularUpcoming: LivePopularUpcomingItemDTO[] = [
-      { id: 'p1', title: 'EastEnders', subtitle: 'BBC One', category: 'Entertainment', sourceBadge: 'BARB', sourceKind: 'barb', provider: 'viu', channelId: 'viu_bbc', channelName: 'BBC One', timeLabel: 'ON NOW', isLiveNow: true, popularity: 120 },
-      { id: 'p2', title: 'The Last of Us', subtitle: 'HBO', category: 'Movies', sourceBadge: 'VIU', sourceKind: 'viu_epg', provider: 'viu', channelId: 'viu_hbo', channelName: 'HBO', timeLabel: '21:00', isLiveNow: false, popularity: 115 },
+      { id: 'p1', title: 'EastEnders', subtitle: 'BBC One', category: 'Entertainment', sourceBadge: 'BARB', sourceKind: 'barb', provider: 'viu', channelId: 'viu_ch_0', channelName: 'Channel 1 4K HD', timeLabel: 'ON NOW', isLiveNow: true, popularity: 120 },
+      { id: 'p2', title: 'The Last of Us', subtitle: 'HBO', category: 'Movies', sourceBadge: 'VIU', sourceKind: 'viu_epg', provider: 'viu', channelId: 'viu_ch_1', channelName: 'Channel 2 FHD', startTime: '2026-12-18T18:30:00Z', timeLabel: '18:30', isLiveNow: false, popularity: 115 },
     ]
     const onNow = buildHomeOnNowStrip({
       liveFixtures: [],
       popularUpcoming,
       epgRows: [],
       channels,
+      maxItems: 8,
     })
-    assert.equal(onNow.length, 2)
+    assert.equal(onNow.length, 8)
     assert.equal(onNow[0].title, 'EastEnders')
+    assert.equal(onNow[0].channelName, 'Channel 1')
+    assert.equal(onNow[1].channelName, 'Channel 2')
+
+    const localClock = formatLocalClockTime('2026-12-18T18:30:00Z')
+    assert.ok(localClock.length >= 4 && localClock !== '18:30Z')
+    const sched = formatLocalScheduleLabel({ iso: '2026-12-18T17:35:00Z', isLive: false, nowMs })
+    assert.ok(sched.startsWith('In 35m • '))
 
     const mixedRow = buildBalancedLiveTvAndFootballRow({
       liveFixtures: [],

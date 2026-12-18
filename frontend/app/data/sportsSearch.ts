@@ -97,6 +97,129 @@ function stripChannelStreamTags(rawName: string): { display: string; variantTag:
   return { display: clean || rawName.trim(), variantTag, edition }
 }
 
+export function cleanChannelDisplayName(rawName: string): string {
+  return stripChannelStreamTags(rawName).display
+}
+
+function detectBroadcastAffiliateBrand(cleanDisplay: string): { key: string; label: string } | null {
+  const low = cleanDisplay
+    .toLowerCase()
+    .replace(/[-_|:/.()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!low) return null
+
+  const words = low.split(' ')
+  if (words[0] === 'sportsnet' && !low.includes('one') && !low.includes('world') && !low.includes('360')) {
+    if (words.length === 1 || ['east', 'west', 'ontario', 'pacific', 'national', 'ca'].includes(words[1])) {
+      return { key: 'net:sportsnet:ca', label: 'Sportsnet' }
+    }
+  }
+
+  if (
+    low.includes('news') ||
+    low.includes('sport') ||
+    low.includes('business') ||
+    low.includes('reality') ||
+    low.includes('weather') ||
+    low.includes('soul') ||
+    low.includes('fs1') ||
+    low.includes('fs2') ||
+    low.includes('cnbc') ||
+    low.includes('msnbc') ||
+    low.includes('deportes') ||
+    low.includes('universo')
+  ) {
+    return null
+  }
+
+  const callsignNets: Record<string, { key: string; label: string }> = {
+    wcbs: { key: 'net:cbs:us', label: 'CBS' },
+    kcbs: { key: 'net:cbs:us', label: 'CBS' },
+    wbbm: { key: 'net:cbs:us', label: 'CBS' },
+    kyw: { key: 'net:cbs:us', label: 'CBS' },
+    wfor: { key: 'net:cbs:us', label: 'CBS' },
+    kiro: { key: 'net:cbs:us', label: 'CBS' },
+    wnbc: { key: 'net:nbc:us', label: 'NBC' },
+    knbc: { key: 'net:nbc:us', label: 'NBC' },
+    wmaq: { key: 'net:nbc:us', label: 'NBC' },
+    wtvj: { key: 'net:nbc:us', label: 'NBC' },
+    wabc: { key: 'net:abc:us', label: 'ABC' },
+    kabc: { key: 'net:abc:us', label: 'ABC' },
+    wls: { key: 'net:abc:us', label: 'ABC' },
+    wnyw: { key: 'net:fox:us', label: 'FOX' },
+    kttv: { key: 'net:fox:us', label: 'FOX' },
+    wscv: { key: 'net:telemundo:us', label: 'Telemundo' },
+    wnju: { key: 'net:telemundo:us', label: 'Telemundo' },
+    kvea: { key: 'net:telemundo:us', label: 'Telemundo' },
+    wsns: { key: 'net:telemundo:us', label: 'Telemundo' },
+    ktmd: { key: 'net:telemundo:us', label: 'Telemundo' },
+    kxtx: { key: 'net:telemundo:us', label: 'Telemundo' },
+    ksts: { key: 'net:telemundo:us', label: 'Telemundo' },
+    kvda: { key: 'net:telemundo:us', label: 'Telemundo' },
+    ktaz: { key: 'net:telemundo:us', label: 'Telemundo' },
+    wkaq: { key: 'net:telemundo:us', label: 'Telemundo' },
+    kmex: { key: 'net:univision:us', label: 'Univision' },
+    wxtv: { key: 'net:univision:us', label: 'Univision' },
+    wltv: { key: 'net:univision:us', label: 'Univision' },
+    kuvn: { key: 'net:univision:us', label: 'Univision' },
+  }
+  for (const w of words) {
+    if (callsignNets[w]) return callsignNets[w]
+  }
+
+  const headMap: Array<[string, string, string]> = [
+    ['telemundo', 'net:telemundo:us', 'Telemundo'],
+    ['univision', 'net:univision:us', 'Univision'],
+    ['unimas', 'net:unimas:us', 'UniMas'],
+    ['cbs', 'net:cbs:us', 'CBS'],
+    ['nbc', 'net:nbc:us', 'NBC'],
+    ['abc', 'net:abc:us', 'ABC'],
+    ['fox', 'net:fox:us', 'FOX'],
+    ['cw', 'net:cw:us', 'The CW'],
+    ['pbs', 'net:pbs:us', 'PBS'],
+  ]
+  for (const [prefix, key, label] of headMap) {
+    if (words[0] === prefix || (prefix === 'cw' && words[0] === 'the' && words[1] === 'cw')) {
+      return { key, label }
+    }
+  }
+  return null
+}
+
+export function isDedicatedSportsChannel(ch: Pick<LiveChannelDTO, 'name' | 'category' | 'sportCategory'>): boolean {
+  const nameLow = cleanChannelDisplayName(ch.name || '').toLowerCase()
+  const catLow = (ch.category ?? '').trim().toLowerCase()
+  const hasExplicitSportsTerm =
+    /\b(sports?|supersport|espn|bein|fs1|fs2|tsn|sportsnet|dazn|motorsport|racing|golf|cricket|soccer|football|f1|ufc|wwe|nba|nfl|nhl|mlb|tennis|deportes|tudn|gol)\b/i.test(
+      nameLow,
+    )
+  // Exclude general entertainment broadcast networks (Telemundo, Univision, NBC, CBS, ABC, FOX, USA Network, Peacock)
+  // unless the channel itself is a dedicated sports sub-network (e.g. CBS Sports, NBC Sports, FS1).
+  if (!hasExplicitSportsTerm) {
+    if (
+      /\b(telemundo|univision|unimas|universo|usa network|peacock|bbc\s*(one|two|three|four|news)|itv\s*[1-4]|channel\s*[45]|cnn|msnbc|cnbc|cartoon)\b/i.test(
+        nameLow,
+      ) ||
+      /^(cbs|nbc|abc|fox|the cw|cw|pbs)(\b|$)/i.test(nameLow)
+    ) {
+      return false
+    }
+  }
+  if (catLow === 'sports') return true
+  if (hasExplicitSportsTerm) return true
+  const scLow = (ch.sportCategory ?? '').trim().toLowerCase()
+  return (
+    scLow === 'football' ||
+    scLow === 'multi-sport' ||
+    scLow.includes('premier league') ||
+    scLow.includes('champions league') ||
+    scLow.includes('formula 1') ||
+    scLow.includes('boxing') ||
+    scLow.includes('wrestling')
+  )
+}
+
 function isSingleOriginBrand(norm: string): boolean {
   return /^(?:skysports|tntsports|btsport|premiersports|bbcone|bbctwo|bbcthree|bbcfour|itv\d|channel[45]|supersport|optussport|tsn|canalplus|movistar|usanetwork|peacock|cbssports|nbcsports|fs[12]|msnbc|citizentv|ntvkenya|ktn|k24|tv47|kbc|inooro)/.test(
     norm,
@@ -114,10 +237,13 @@ export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): 
   const byKey = new Map<string, number>()
 
   for (const ch of channels) {
-    const { display, variantTag, edition } = stripChannelStreamTags(ch.name)
+    const { display: rawDisplay, variantTag, edition } = stripChannelStreamTags(ch.name)
+    const affiliate = detectBroadcastAffiliateBrand(rawDisplay)
+    const display = affiliate ? affiliate.label : rawDisplay
     const baseNorm = display.toLowerCase().replace(/[^a-z0-9]/g, '')
-    const key =
-      baseNorm && edition && !isSingleOriginBrand(baseNorm)
+    const key = affiliate
+      ? affiliate.key
+      : baseNorm && edition && !isSingleOriginBrand(baseNorm)
         ? `${baseNorm}:${edition.toLowerCase()}`
         : baseNorm || ch.id
 
@@ -148,6 +274,9 @@ export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): 
       ex.mirrors = mergedMirrors
       if (!ex.streamUrl && mergedMirrors[0]?.streamUrl) {
         ex.streamUrl = mergedMirrors[0].streamUrl
+      }
+      if (ch.logoUrl && (!ex.logoUrl || (ch.logoUrl.includes('tv-logos') && !ex.logoUrl.includes('tv-logos')))) {
+        ex.logoUrl = ch.logoUrl
       }
       if (!ex.nowPlaying && ch.nowPlaying) {
         ex.nowPlaying = ch.nowPlaying

@@ -8,6 +8,7 @@ interface MatchPosterCardProps {
   rightBadge?: string
   footerText?: string
   coverUrl?: string
+  fallbackCoverUrl?: string
   homeLogo?: string
   awayLogo?: string
   competitionLogo?: string
@@ -31,12 +32,13 @@ export default function MatchPosterCard({
   competitionLogo,
   variantClass = 'sport-pl',
   wide = true,
+  fallbackCoverUrl = '/static/football-poster.jpg',
   onClick,
   onHover,
   onLeave,
 }: MatchPosterCardProps) {
   const hasCrests = Boolean(homeLogo || awayLogo)
-  const resolvedCover = coverUrl ? sanitizeImageUrl(coverUrl) : '/static/football-poster.jpg'
+  const resolvedCover = coverUrl ? sanitizeImageUrl(coverUrl) : fallbackCoverUrl
 
   return (
     <button
@@ -48,22 +50,24 @@ export default function MatchPosterCard({
       onFocus={onHover}
       onClick={onClick}
     >
-      <img
-        src={resolvedCover}
-        alt=""
-        class="match-poster-bg"
-        loading="lazy"
-        decoding="async"
-        onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-        onError={(e: Event) => {
-          const img = e.currentTarget as HTMLImageElement
-          if (!img.src.endsWith('/static/football-poster.jpg')) {
-            img.src = '/static/football-poster.jpg'
-          } else {
-            img.style.display = 'none'
-          }
-        }}
-      />
+      {resolvedCover && (
+        <img
+          src={resolvedCover}
+          alt=""
+          class="match-poster-bg"
+          loading="lazy"
+          decoding="async"
+          onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
+          onError={(e: Event) => {
+            const img = e.currentTarget as HTMLImageElement
+            if (fallbackCoverUrl && !img.src.endsWith(fallbackCoverUrl)) {
+              img.src = fallbackCoverUrl
+            } else {
+              img.style.display = 'none'
+            }
+          }}
+        />
+      )}
       <div class="match-poster-scrim" aria-hidden="true" />
 
       <div class="match-poster-content">

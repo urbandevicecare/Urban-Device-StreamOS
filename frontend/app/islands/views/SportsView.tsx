@@ -17,7 +17,7 @@ import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
-import { dedupeSameChannelVariants, findMatchingChannelsForQuery, isViuChannel, normalizeTeamKey, prioritizeViuChannels } from '../../data/sportsSearch'
+import { dedupeSameChannelVariants, findMatchingChannelsForQuery, isDedicatedSportsChannel, normalizeTeamKey, prioritizeViuChannels } from '../../data/sportsSearch'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
@@ -142,9 +142,7 @@ export default function SportsView({
   const allLivePlayableChannels = dedupeSameChannelVariants(
     prioritizeViuChannels((liveChannels ?? []).filter((ch) => Boolean(ch.streamUrl))),
   )
-  const liveSportsChannels = allLivePlayableChannels.filter(
-    (ch) => (ch.category ?? '').toLowerCase() === 'sports' || (isViuChannel(ch) && Boolean(ch.sportCategory)),
-  )
+  const liveSportsChannels = allLivePlayableChannels.filter((ch) => isDedicatedSportsChannel(ch))
 
   const hasLiveFeeds = liveSportsChannels.length > 0
 
