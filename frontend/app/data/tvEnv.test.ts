@@ -103,7 +103,7 @@ test('switchToYouTubeTvApp preserves window.AndroidHub receiver so WebView GinJa
   }
 })
 
-test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptualLoudnessDb, and blocks WebAudio DSP ducking', () => {
+test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC, and skips SABR mutation', () => {
   const scriptPath = path.resolve(process.cwd(), '../android-tv/app/src/main/assets/adblock.js')
   const scriptSource = fs.readFileSync(scriptPath, 'utf8')
 
@@ -194,25 +194,23 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
 
   vm.runInNewContext(scriptSource, sandbox)
 
-  // 1. HTMLMediaElement.prototype.volume clamps fractional loudness ducking to 1 without redundant sets when already 1
+  // 1. HTMLMediaElement.prototype.volume and captureStream remain untouched so Leanback loudness normalizer never pumps
   const media = new MockMediaElement()
   media.volume = 0.22
-  assert.equal(media.volume, 1)
-  const callsAfterFirst = media.setCalls
+  assert.equal(media.volume, 0.22)
   media.volume = 0.45
-  assert.equal(media.volume, 1)
-  assert.equal(media.setCalls, callsAfterFirst)
+  assert.equal(media.volume, 0.45)
   media.volume = 0
   assert.equal(media.volume, 0)
-  assert.equal('captureStream' in MockMediaElement.prototype, false)
+  assert.equal('captureStream' in MockMediaElement.prototype, true)
 
-  // 2. WebAudio createMediaElementSource is removed (Cobalt 22 parity) and compressor is forced to 1:1 unity
-  assert.equal('createMediaElementSource' in MockAudioContext.prototype, false)
-  assert.equal('MediaElementAudioSourceNode' in sandboxWindow, false)
+  // 2. WebAudio createMediaElementSource and DynamicsCompressorNode remain untouched for Leanback's `wa` graph
+  assert.equal('createMediaElementSource' in MockAudioContext.prototype, true)
+  assert.equal('MediaElementAudioSourceNode' in sandboxWindow, true)
   const comp = new MockAudioContext().createDynamicsCompressor()
-  assert.equal(comp.ratio.value, 1)
-  assert.equal(comp.threshold.value, 0)
-  assert.equal(comp.knee.value, 0)
+  assert.equal(comp.ratio.value, 12)
+  assert.equal(comp.threshold.value, -24)
+  assert.equal(comp.knee.value, 30)
 
   const hooks = sandboxWindow.__yt_audio_test as AudioTestExports
   assert.ok(hooks)
@@ -330,11 +328,23 @@ test('YouTube TV adblock.js strips ciphered/base64 DRC tracks, deletes perceptua
 
   const pr = getWatchResponse.contents.watchResponse.playerResponse
   const audioCfg = pr.playerConfig.audioConfig as Record<string, unknown>
-  assert.equal(audioCfg.enablePerFormatLoudness, false)
   assert.equal(audioCfg.drc, false)
-  assert.equal('loudnessDb' in audioCfg, false)
-  assert.equal('perceptualLoudnessDb' in audioCfg, false)
+  assert.equal(audioCfg.loudnessDb, 5.4)
+  assert.equal(audioCfg.perceptualLoudnessDb, -8.6)
   assert.equal('loudnessDb' in pr.streamingData.formats[0], false)
+
+  // SABR streamingData must NOT mutate adaptiveFormats
+  const sabrResponse = {
+    streamingData: {
+      serverAbrStreamingUrl: 'https://rr1.googlevideo.com/videoplayback?sabr=1',
+      adaptiveFormats: [
+        { itag: 140, mimeType: 'audio/mp4; codecs="mp4a.40.2"', bitrate: 128000 },
+        { itag: 251, mimeType: 'audio/webm; codecs="opus"', bitrate: 160000 },
+      ],
+    },
+  }
+  hooks.sanitizeStreamingAudio(sabrResponse)
+  assert.equal(sabrResponse.streamingData.adaptiveFormats.length, 2)
 
   const keptAudio = pr.streamingData.adaptiveFormats.filter((f) => f.mimeType.startsWith('audio/'))
   assert.equal(keptAudio.length, 2)

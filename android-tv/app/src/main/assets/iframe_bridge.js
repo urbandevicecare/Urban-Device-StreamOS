@@ -28,13 +28,17 @@
   }
 
   // Clean Stereo Guard for non-YouTube pages (top-level StreamOS & non-YouTube embeds)
-  // (blocks 5.1/AC-3/EC-3/DTS/xHE-AAC software downmix volume pumping on Android TV)
+  // Allows AC-3 / E-AC-3 / multichannel when hardware surround output is available.
   if (!isYouTubeHostNow) {
     try {
-      const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
+      const hwSurround = Boolean(window.__yt_hw_caps && window.__yt_hw_caps.hwSurround === true);
+      const SURROUND_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3)(?:[",\s;]|$)/i;
+      const ALWAYS_UNSUPPORTED_RE = /(?:^|[",\s;=])(ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa|mp4a\.40\.42)(?:[",\s;]|$)/i;
       const MULTI_CH_RE = /;\s*channels\s*=\s*"?([3-9]|\d{2,})/i;
       const isSurroundOrUnsupported = function (mime) {
         if (typeof mime !== 'string') return false;
+        if (ALWAYS_UNSUPPORTED_RE.test(mime)) return true;
+        if (hwSurround) return false;
         return SURROUND_RE.test(mime) || MULTI_CH_RE.test(mime);
       };
       if (typeof window.MediaSource === 'function' && typeof window.MediaSource.isTypeSupported === 'function') {
@@ -57,7 +61,7 @@
           const audio = cfg && cfg.audio;
           if (audio) {
             const ch = parseInt(String(audio.channels || '2'), 10);
-            if (audio.spatialRendering === true || (Number.isFinite(ch) && ch > 2) || isSurroundOrUnsupported(audio.contentType)) {
+            if ((!hwSurround && (audio.spatialRendering === true || (Number.isFinite(ch) && ch > 2))) || isSurroundOrUnsupported(audio.contentType)) {
               return { supported: false, smooth: false, powerEfficient: false };
             }
           }
@@ -377,6 +381,7 @@
       'volumechange',
       'ended',
     ];
+    let lastTimeUpdateTelemetryAt = 0;
     for (let i = 0; i < immediateEvents.length; i++) {
       const evName = immediateEvents[i];
       el.addEventListener(
@@ -384,7 +389,7 @@
         function () {
           activeVideo = el;
           if (autoStartActive && !userMuted) {
-            if (evName === 'volumechange' || evName === 'play' || evName === 'playing') {
+            if (evName === 'play' || evName === 'playing') {
               ensureUnmuted(el);
             }
             if ((evName === 'loadedmetadata' || evName === 'canplay') && el.paused && !el.ended) {
@@ -400,10 +405,11 @@
       'timeupdate',
       function () {
         activeVideo = el;
-        if (autoStartActive && !userMuted && el.muted) {
-          ensureUnmuted(el);
+        const now = Date.now();
+        if (now - lastTimeUpdateTelemetryAt >= 500) {
+          lastTimeUpdateTelemetryAt = now;
+          emitTelemetry(el, '', false);
         }
-        emitTelemetry(el, '', false);
       },
       { passive: true }
     );

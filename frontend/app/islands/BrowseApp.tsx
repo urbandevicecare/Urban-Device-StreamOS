@@ -53,6 +53,14 @@ import {
 } from '../data/providerAlerts'
 import { buildTitleDetailUrl } from '../data/freeStreams'
 import {
+  findDeepLinkChannel,
+  findDeepLinkFixture,
+  findDeepLinkHighlight,
+  findDeepLinkReplay,
+  parsePendingLauncherDeepLink,
+  type PendingLauncherDeepLink,
+} from '../data/launcherDeepLink'
+import {
   getNavigatorDownlinkMbps,
   loadPreferredStreamQuality,
   orderMirrorsForQualityPreference,
@@ -273,6 +281,7 @@ export default function BrowseApp({
   const descFetchAttemptedRef = useRef<Set<string>>(new Set())
   const lastScrollYRef = useRef<number>(0)
   const prefetchedRoutesRef = useRef<Set<string>>(new Set())
+  const pendingLauncherLinkRef = useRef<PendingLauncherDeepLink | null>(null)
   const prefetchRoute = (path: string) => {
     if (typeof window === 'undefined' || !path || prefetchedRoutesRef.current.has(path)) return
     prefetchedRoutesRef.current.add(path)
@@ -817,6 +826,11 @@ export default function BrowseApp({
         setSearchQuery(queryParam.trim())
       } else if (params.get('search') === '1') {
         setSearchOpen(true)
+      }
+      const deepLink = parsePendingLauncherDeepLink(window.location.pathname, window.location.search)
+      if (deepLink) {
+        pendingLauncherLinkRef.current = deepLink
+        setNav(deepLink.nav === 'livetv' ? 'channels' : 'sports')
       }
     }
     try {
@@ -1755,12 +1769,158 @@ export default function BrowseApp({
     30,
   ).slice(0, 20)
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.AndroidHub?.syncWatchNextMyList) return
+    const items = myList
+      .slice(0, 12)
+      .map((id) => effectiveCatalog.find((it) => it.id === id))
+      .filter((it): it is ApiMediaItem => Boolean(it && (it.backdrop || it.poster)))
+      .map((it) => {
+        const rawImg = sanitizeImageUrl(it.backdrop || it.poster)
+        const absImg = rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg
+        return {
+          id: it.id,
+          kind: it.format === 'movie' ? 'movie' : 'series',
+          title: it.title,
+          subtitle: Array.isArray(it.genres) ? it.genres.slice(0, 3).join(' • ') : '',
+          imageUrl: absImg,
+          deepLinkPath: buildTitleDetailUrl(it, true),
+          year: it.year || 0,
+        }
+      })
+    try {
+      window.AndroidHub.syncWatchNextMyList(JSON.stringify(items))
+    } catch {
+      // Ignore AndroidHub sync failure
+    }
+  }, [myList, effectiveCatalog])
+
+  useEffect(() => {
+    const pending = pendingLauncherLinkRef.current
+    if (!pending) return
+
+    const consume = () => {
+      pendingLauncherLinkRef.current = null
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(null, '', window.location.pathname)
+      }
+    }
+
+    if (pending.nav === 'livetv') {
+      const ch = findDeepLinkChannel(pending, [...mergedLiveChannels, ...liveChannels])
+      if (!ch || !ch.streamUrl) return
+      consume()
+      openPlayer({
+        title: pending.title || ch.nowPlaying || ch.name,
+        subtitle: ch.name,
+        backdrop: ch.nowIcon || ch.logoUrl || '',
+        progress: 0,
+        timeText: 'LIVE',
+        channelId: ch.id,
+        streamUrl: ch.streamUrl,
+        sourceType: ch.sourceType,
+        mirrors: ch.mirrors?.map((m) => m.streamUrl).filter(Boolean),
+        mirrorLabels: ch.mirrors?.map((m) => m.label).filter(Boolean),
+        autoFullscreen: true,
+      })
+      return
+    }
+
+    if (pending.nav === 'sports') {
+      const fx = findDeepLinkFixture(pending, [...matchFixtures, ...upcomingFixtures])
+      if (fx) {
+        const matchedCh = fx.matchedChannels?.[0]
+        if (matchedCh?.streamUrl) {
+          consume()
+          openPlayer({
+            title: fx.title,
+            subtitle: `${fx.competition} • ${matchedCh.channelName}`,
+            backdrop: fx.coverUrl || matchedCh.logoUrl || '',
+            progress: 0,
+            timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+            channelId: matchedCh.channelId,
+            league: fx.competition,
+            streamUrl: matchedCh.streamUrl,
+            sourceType:
+              matchedCh.sourceType === 'iframe' ||
+              matchedCh.sourceType === 'hls' ||
+              matchedCh.sourceType === 'direct_url' ||
+              matchedCh.sourceType === 'video'
+                ? matchedCh.sourceType
+                : undefined,
+            autoFullscreen: true,
+          })
+          return
+        }
+        if (fx.mirrors && fx.mirrors.length > 0) {
+          consume()
+          openPlayer({
+            title: fx.title,
+            subtitle: `${fx.competition} • ${fx.statusText}`,
+            backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+            progress: 0,
+            timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+            league: fx.competition,
+            sportsReplayMirrors: fx.mirrors.map((m) => ({
+              label: m.label,
+              url: m.url,
+              embedUrl: m.embedUrl,
+            })),
+            autoFullscreen: true,
+          })
+          return
+        }
+      }
+      const rp = findDeepLinkReplay(pending, matchReplays)
+      if (rp) {
+        consume()
+        openPlayer({
+          title: rp.title,
+          subtitle: `${rp.league} • Full Match Replay`,
+          backdrop: rp.coverUrl || rp.homeLogo || rp.competitionLogo || '',
+          progress: 0,
+          timeText: rp.dateLabel || 'REPLAY',
+          league: rp.league,
+          sportsReplayMirrors: (rp.mirrors ?? []).map((m) => ({
+            label: m.label,
+            url: m.url,
+            embedUrl: m.embedUrl,
+          })),
+          autoFullscreen: true,
+        })
+        return
+      }
+      const hl = findDeepLinkHighlight(pending, matchHighlights)
+      if (hl) {
+        consume()
+        openPlayer({
+          title: hl.title,
+          subtitle: `${hl.league || hl.channel || 'Football'} • Highlights`,
+          backdrop: hl.thumbnail || hl.homeLogo || hl.competitionLogo || '',
+          progress: 0,
+          timeText: hl.dateLabel || 'HIGHLIGHTS',
+          league: hl.league,
+          sportsHighlightVideoId: hl.videoId,
+          sportsHighlightFallbackUrl: hl.watchUrl || hl.embedUrl,
+          autoFullscreen: true,
+        })
+      }
+    }
+  }, [mergedLiveChannels, liveChannels, matchFixtures, upcomingFixtures, matchReplays, matchHighlights])
+
   const favoriteItems = effectiveCatalog.filter((item) => favorites.includes(item.id))
 
   const toggleMyList = (id: string) => {
     if (togglingMyListIdsRef.current.has(id)) return
     const wasInList = myListIdsRef.current.includes(id)
     setMyList((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    if (wasInList && typeof window !== 'undefined' && window.AndroidHub?.removeWatchNextItem) {
+      try {
+        window.AndroidHub.removeWatchNextItem(id)
+      } catch {
+        // Ignore AndroidHub failure
+      }
+    }
     if (currentUser && currentUser.status !== 'rejected') {
       togglingMyListIdsRef.current.add(id)
       void ApiClient.toggleList(id, 'mylist')

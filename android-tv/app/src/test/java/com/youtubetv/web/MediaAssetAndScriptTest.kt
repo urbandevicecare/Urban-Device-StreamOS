@@ -152,10 +152,16 @@ class MediaAssetAndScriptTest {
         assertTrue("Expected MSE hook before subframe return", mseIdx in 0 until topReturnIdx)
         assertTrue("Expected YouTube /embed/ subframes inside StreamOS to retain bridge", bridge.contains("isHostedInsideYouTubeTv"))
         assertTrue("Expected subframe D-Pad key forwarding to parent HUD", bridge.contains("__streamos_iframe_key"))
+        assertTrue("Expected hwSurround gating in iframe_bridge.js", bridge.contains("hwSurround"))
+        assertTrue("Expected 500ms timeupdate telemetry throttle in iframe_bridge.js", bridge.contains("lastTimeUpdateTelemetryAt >= 500"))
+        assertFalse(
+            "iframe_bridge.js must not call ensureUnmuted inside volumechange",
+            bridge.contains("evName === 'volumechange' || evName === 'play' || evName === 'playing'")
+        )
     }
 
     @Test
-    fun mainActivityDelegatesAudioFocusToWebViewAndKeepsWifiLock() {
+    fun mainActivityConfiguresMediaAudioFocusHardwareCapsAndNativeExoPlayer() {
         val mainActivityCandidates = listOf(
             File("src/main/java/com/youtubetv/web/MainActivity.kt"),
             File("app/src/main/java/com/youtubetv/web/MainActivity.kt")
@@ -164,23 +170,48 @@ class MediaAssetAndScriptTest {
             ?: error("Could not locate MainActivity.kt")
         val src = mainActivityFile.readText()
 
-        assertFalse("MainActivity must not force CONTENT_TYPE_MOVIE DSP on WebView audio", src.contains("CONTENT_TYPE_MOVIE"))
-        assertFalse("MainActivity must not request competing AudioFocus", src.contains("requestAudioFocus"))
+        assertTrue("MainActivity must use Chrome/126 User-Agent", src.contains("Chrome/126.0.0.0"))
+        assertTrue("MainActivity must request media AudioFocus", src.contains("requestMediaAudioFocus"))
+        assertTrue("MainActivity must use CONTENT_TYPE_MOVIE for media audio", src.contains("CONTENT_TYPE_MOVIE"))
+        assertTrue("MainActivity must query VP9 hardware decoder", src.contains("video/x-vnd.on2.vp9"))
+        assertTrue("MainActivity must query AV1 hardware decoder", src.contains("video/av01"))
+        assertTrue("MainActivity must detect surround output encodings", src.contains("ENCODING_E_AC3"))
+        assertTrue("MainActivity must expose hwSurround in caps JSON", src.contains("\"hwSurround\":"))
+        assertTrue("MainActivity must initialize native ExoPlayer", src.contains("initNativePlayer"))
+        assertTrue("MainActivity must expose playNativeStream", src.contains("fun playNativeStream("))
+        assertTrue("MainActivity must expose controlNativeStream", src.contains("fun controlNativeStream("))
+        assertTrue("MainActivity must expose stopNativeStream", src.contains("fun stopNativeStream("))
         assertTrue("MainActivity must keep STREAM_MUSIC volume routing", src.contains("AudioManager.STREAM_MUSIC"))
         assertTrue("MainActivity must keep low-latency foreground Wi-Fi lock", src.contains("WIFI_MODE_FULL_LOW_LATENCY"))
+
+        val resDir = File(resolveAssetsDir().parentFile, "res")
+        val layoutText = File(resDir, "layout/activity_main.xml").readText()
+        val playerIdx = layoutText.indexOf("nativePlayerView")
+        val webViewIdx = layoutText.indexOf("com.youtubetv.web.TvWebView")
+        assertTrue("PlayerView must exist in activity_main.xml", playerIdx >= 0)
+        assertTrue("PlayerView must be layered underneath TvWebView", playerIdx in 0 until webViewIdx)
     }
 
     @Test
-    fun adblockScriptContainsAudioNoiseGuardAndHighResThumbnailUpgrades() {
+    fun adblockScriptContainsSabrSafeAudioFixAndHighResThumbnailUpgrades() {
         val script = File(resolveAssetsDir(), "adblock.js").readText()
 
-        // Clean stereo audio guard (blocks surround/Dolby/SBR/xHE-AAC/DRC distortion sources,
-        // prioritizes 48 kHz high-bitrate stereo Opus & AAC-LC, and keeps stereo fallback playable)
+        // Volume tug-of-war and Web Audio overrides must be removed so Leanback loudness normalizer runs cleanly
+        assertFalse("adblock.js must not override HTMLMediaElement.prototype.volume", script.contains("enforceUnityVolume"))
+        assertFalse("adblock.js must not delete createMediaElementSource", script.contains("delete proto.createMediaElementSource"))
+        assertFalse("adblock.js must not wrap createDynamicsCompressor", script.contains("createDynamicsCompressor"))
+        assertFalse("adblock.js must not delete cfg.loudnessDb", script.contains("delete cfg.loudnessDb"))
+        assertFalse("adblock.js must not strip samplerate from MSE MIME strings", script.contains("min_bitrate|max_bitrate|samplerate"))
+
+        // Clean codec gating, SABR bypass, and observer childList handling
         assertTrue(script.contains("ec-3"))
         assertTrue(script.contains("ac-3"))
         assertTrue(script.contains("mp4a.40.5"))
         assertTrue(script.contains("mp4a.40.42"))
         assertTrue(script.contains("opus"))
+        assertTrue(script.contains("HW_CAPS.hwVp9"))
+        assertTrue(script.contains("HW_CAPS.hwSurround"))
+        assertTrue(script.contains("serverAbrStreamingUrl"))
         assertTrue(script.contains("isStereoOpusFormat"))
         assertTrue(script.contains("isHighClarityStereoFormat"))
         assertTrue(script.contains("native48kBonus"))
@@ -193,14 +224,9 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("signatureCipher"))
         assertTrue(script.contains("selectStabilizedAudioFormats"))
         assertTrue(script.contains("disableOutgoingDrcFlag"))
-        assertTrue(script.contains("createMediaElementSource"))
-        assertTrue(script.contains("createDynamicsCompressor"))
         assertTrue(script.contains("SURROUND_AUDIO_ITAGS"))
         assertTrue(script.contains("sanitizeAudioConfig"))
-        assertTrue(script.contains("enablePerFormatLoudness"))
-        assertTrue(script.contains("delete cfg.perceptualLoudnessDb"))
-        assertTrue(script.contains("delete cfg.loudnessDb"))
-        assertTrue(script.contains("HTMLMediaElement.prototype"))
+        assertTrue(script.contains("childList: true"))
 
         // High-res thumbnail & cover upgrades across <img>, setAttribute, CSS background/background-image, and JSON
         assertTrue(script.contains("YT_THUMB_HQ720_SQP_RE"))

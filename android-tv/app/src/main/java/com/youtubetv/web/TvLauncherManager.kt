@@ -2,11 +2,13 @@ package com.youtubetv.web
 
 import android.annotation.SuppressLint
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import android.webkit.CookieManager
 import androidx.tvprovider.media.tv.Channel
 import androidx.tvprovider.media.tv.ChannelLogoUtils
 import androidx.tvprovider.media.tv.PreviewProgram
@@ -19,6 +21,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URI
@@ -28,16 +31,23 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Publishes StreamOS "Trending on StreamOS" (with Football and Live & Upcoming Today prioritized)
- * and Play Next cards to the Android TV Launcher home screen, and validates launcher deep links.
+ * Publishes StreamOS "On TV & Football • Live, Upcoming & Replays" preview channel
+ * and Watch Next rows (in-progress Continue Watching, My List, and Trending Shows)
+ * to the Android TV Launcher home screen, handles removal/dismissal broadcasts,
+ * and validates launcher deep links.
  */
 object TvLauncherManager {
 
     private const val TAG = "TvLauncherManager"
     private const val PREFS_NAME = "youtube_tv_prefs"
     private const val KEY_CHANNEL_ID = "tv_launcher_trending_channel_id"
+    private const val KEY_DISMISSED_PREVIEW_IDS = "tv_launcher_dismissed_preview_ids"
+    private const val KEY_DISMISSED_WATCH_NEXT_IDS = "tv_launcher_dismissed_watch_next_ids"
+    private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
+    private const val MAX_STORED_IDS = 200
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
-    private const val CHANNEL_DISPLAY_NAME = "Trending on StreamOS"
+    const val CHANNEL_DISPLAY_NAME = "On TV & Football • Live, Upcoming & Replays"
+    private const val CHANNEL_DESCRIPTION = "Live & Upcoming Football, Live TV Shows, Match Replays & Highlights"
     private const val WORK_PERIODIC_NAME = "streamos_tv_launcher_periodic"
     private const val WORK_IMMEDIATE_NAME = "streamos_tv_launcher_immediate"
     const val DEFAULT_PROD_STREAMOS_URL = "https://streamos.urbandevicecare.co.uk"
@@ -55,6 +65,13 @@ object TvLauncherManager {
         val isLive: Boolean
     )
 
+    data class LauncherFeedPayload(
+        val channelTitle: String,
+        val previewItems: List<LauncherCard>,
+        val watchNextTrending: List<LauncherCard>,
+        val watchNextMyList: List<LauncherCard>
+    )
+
     internal fun buildDeepLinkUri(path: String): String {
         val cleanPath = if (path.startsWith("/") && !path.startsWith("//")) path else "/"
         val encoded = URLEncoder.encode(cleanPath, "UTF-8")
@@ -65,9 +82,10 @@ object TvLauncherManager {
         if (uriString.isNullOrBlank()) return null
         return try {
             val parsed = URI(uriString.trim())
-            if (!"streamos".equals(parsed.scheme, ignoreCase = true) ||
-                !"open".equals(parsed.host, ignoreCase = true)
-            ) {
+            val schemeOk = "streamos".equals(parsed.scheme, ignoreCase = true)
+            val hostOk = "open".equals(parsed.host, ignoreCase = true) ||
+                "play".equals(parsed.host, ignoreCase = true)
+            if (!schemeOk || !hostOk) {
                 return null
             }
             val rawQuery = parsed.rawQuery ?: return "/"
@@ -89,39 +107,183 @@ object TvLauncherManager {
         }
     }
 
-    internal fun parseTrendingFeedJson(rawJson: String): List<LauncherCard> {
-        if (rawJson.isBlank()) return emptyList()
+    internal fun filterVisibleCards(
+        cards: List<LauncherCard>,
+        dismissedIds: Set<String>,
+        watchedIds: Set<String>
+    ): List<LauncherCard> {
+        if (cards.isEmpty() || (dismissedIds.isEmpty() && watchedIds.isEmpty())) return cards
+        return cards.filter { card ->
+            card.id !in dismissedIds && card.id !in watchedIds
+        }
+    }
+
+    private fun parseCardArray(arr: JSONArray?): List<LauncherCard> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = ArrayList<LauncherCard>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            val title = obj.optString("title", "").trim()
+            val imageUrl = obj.optString("imageUrl", "").trim()
+            if (id.isEmpty() || title.isEmpty() || !imageUrl.startsWith("http")) continue
+            val rawPath = obj.optString("deepLinkPath", "/").trim()
+            val safePath = if (rawPath.startsWith("/") && !rawPath.startsWith("//")) rawPath else "/"
+            list.add(
+                LauncherCard(
+                    id = id,
+                    kind = obj.optString("kind", "movie").trim(),
+                    title = title,
+                    subtitle = obj.optString("subtitle", "").trim(),
+                    description = obj.optString("description", "").trim(),
+                    imageUrl = imageUrl,
+                    deepLinkPath = safePath,
+                    year = obj.optInt("year", 0),
+                    rating = obj.optString("rating", "").trim(),
+                    isLive = obj.optBoolean("isLive", false)
+                )
+            )
+        }
+        return list
+    }
+
+    internal fun parseLauncherFeedJson(rawJson: String): LauncherFeedPayload {
+        if (rawJson.isBlank()) {
+            return LauncherFeedPayload(CHANNEL_DISPLAY_NAME, emptyList(), emptyList(), emptyList())
+        }
         return try {
             val root = JSONObject(rawJson)
-            if (!root.optBoolean("ok", false)) return emptyList()
-            val arr = root.optJSONArray("items") ?: return emptyList()
-            val list = ArrayList<LauncherCard>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val id = obj.optString("id", "").trim()
-                val title = obj.optString("title", "").trim()
-                val imageUrl = obj.optString("imageUrl", "").trim()
-                if (id.isEmpty() || title.isEmpty() || !imageUrl.startsWith("http")) continue
-                val rawPath = obj.optString("deepLinkPath", "/").trim()
-                val safePath = if (rawPath.startsWith("/") && !rawPath.startsWith("//")) rawPath else "/"
-                list.add(
-                    LauncherCard(
-                        id = id,
-                        kind = obj.optString("kind", "movie").trim(),
-                        title = title,
-                        subtitle = obj.optString("subtitle", "").trim(),
-                        description = obj.optString("description", "").trim(),
-                        imageUrl = imageUrl,
-                        deepLinkPath = safePath,
-                        year = obj.optInt("year", 0),
-                        rating = obj.optString("rating", "").trim(),
-                        isLive = obj.optBoolean("isLive", false)
-                    )
-                )
+            if (!root.optBoolean("ok", false)) {
+                return LauncherFeedPayload(CHANNEL_DISPLAY_NAME, emptyList(), emptyList(), emptyList())
             }
-            list
+            val title = root.optString("channelTitle", CHANNEL_DISPLAY_NAME).trim()
+                .ifBlank { CHANNEL_DISPLAY_NAME }
+            LauncherFeedPayload(
+                channelTitle = title,
+                previewItems = parseCardArray(root.optJSONArray("items")),
+                watchNextTrending = parseCardArray(root.optJSONArray("watchNextTrending")),
+                watchNextMyList = parseCardArray(root.optJSONArray("watchNextMyList"))
+            )
         } catch (_: Exception) {
-            emptyList()
+            LauncherFeedPayload(CHANNEL_DISPLAY_NAME, emptyList(), emptyList(), emptyList())
+        }
+    }
+
+    internal fun parseTrendingFeedJson(rawJson: String): List<LauncherCard> {
+        return parseLauncherFeedJson(rawJson).previewItems
+    }
+
+    private fun readIdSet(context: Context, key: String): MutableSet<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getStringSet(key, null) ?: return LinkedHashSet()
+        return LinkedHashSet(raw)
+    }
+
+    private fun saveIdSet(context: Context, key: String, ids: Set<String>) {
+        val capped = if (ids.size > MAX_STORED_IDS) {
+            ids.toList().takeLast(MAX_STORED_IDS).toSet()
+        } else {
+            HashSet(ids)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putStringSet(key, capped)
+            .apply()
+    }
+
+    fun recordDismissedPreviewId(context: Context, internalId: String) {
+        if (internalId.isBlank()) return
+        val set = readIdSet(context, KEY_DISMISSED_PREVIEW_IDS)
+        set.add(internalId)
+        saveIdSet(context, KEY_DISMISSED_PREVIEW_IDS, set)
+    }
+
+    fun recordDismissedWatchNextId(context: Context, internalId: String) {
+        if (internalId.isBlank()) return
+        val set = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+        set.add(internalId)
+        saveIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS, set)
+    }
+
+    fun clearDismissedWatchNextId(context: Context, internalId: String) {
+        if (internalId.isBlank()) return
+        val set = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+        if (set.remove(internalId)) {
+            saveIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS, set)
+        }
+    }
+
+    fun recordWatchedCompletedId(context: Context, internalId: String) {
+        if (internalId.isBlank()) return
+        val set = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+        set.add(internalId)
+        saveIdSet(context, KEY_WATCHED_COMPLETED_IDS, set)
+    }
+
+    fun clearWatchedCompletedId(context: Context, internalId: String) {
+        if (internalId.isBlank()) return
+        val set = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+        if (set.remove(internalId)) {
+            saveIdSet(context, KEY_WATCHED_COMPLETED_IDS, set)
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    fun handlePreviewProgramDisabled(context: Context, programId: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || programId <= 0L) return
+        try {
+            val uri = TvContractCompat.buildPreviewProgramUri(programId)
+            val internalId = queryInternalProviderId(context, uri, TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID)
+            if (!internalId.isNullOrBlank()) {
+                recordDismissedPreviewId(context, internalId)
+            }
+            context.contentResolver.delete(uri, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed handling preview program dismissal: ${e.message}")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    fun handleWatchNextProgramDisabled(context: Context, programId: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || programId <= 0L) return
+        try {
+            val uri = TvContractCompat.buildWatchNextProgramUri(programId)
+            val internalId = queryInternalProviderId(context, uri, TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID)
+            if (!internalId.isNullOrBlank()) {
+                recordDismissedWatchNextId(context, internalId)
+            }
+            context.contentResolver.delete(uri, null, null)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed handling watch next dismissal: ${e.message}")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    fun handlePreviewProgramAddedToWatchNext(context: Context, previewProgramId: Long, watchNextProgramId: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val internalId = if (watchNextProgramId > 0L) {
+                queryInternalProviderId(
+                    context,
+                    TvContractCompat.buildWatchNextProgramUri(watchNextProgramId),
+                    TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID
+                )
+            } else {
+                null
+            } ?: if (previewProgramId > 0L) {
+                queryInternalProviderId(
+                    context,
+                    TvContractCompat.buildPreviewProgramUri(previewProgramId),
+                    TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID
+                )
+            } else {
+                null
+            }
+            if (!internalId.isNullOrBlank()) {
+                clearDismissedWatchNextId(context, internalId)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed handling add-to-watch-next broadcast: ${e.message}")
         }
     }
 
@@ -130,12 +292,12 @@ object TvLauncherManager {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        val request = PeriodicWorkRequestBuilder<TvChannelSyncWorker>(4, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<TvChannelSyncWorker>(2, TimeUnit.HOURS)
             .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
             WORK_PERIODIC_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
     }
@@ -164,58 +326,234 @@ object TvLauncherManager {
             } else {
                 null
             }
-        val cards = parseTrendingFeedJson(rawBody.orEmpty())
-        if (cards.isEmpty()) return 0
+        val payload = parseLauncherFeedJson(rawBody.orEmpty())
+        val dismissedPreview = readIdSet(context, KEY_DISMISSED_PREVIEW_IDS)
+        val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+        val previewCards = filterVisibleCards(payload.previewItems, dismissedPreview, watchedIds)
 
-        val channelId = getOrCreateDefaultChannel(context)
-        if (channelId <= 0L) return 0
+        var inserted = 0
+        if (previewCards.isNotEmpty()) {
+            val channelId = getOrCreateDefaultChannel(context)
+            if (channelId > 0L) {
+                inserted = try {
+                    val channelProgramsUri = TvContractCompat.buildPreviewProgramsUriForChannel(channelId)
+                    context.contentResolver.delete(channelProgramsUri, null, null)
 
-        return try {
-            val channelProgramsUri = TvContractCompat.buildPreviewProgramsUriForChannel(channelId)
-            context.contentResolver.delete(channelProgramsUri, null, null)
+                    var count = 0
+                    val total = previewCards.size
+                    previewCards.forEachIndexed { idx, card ->
+                        val programType = when (card.kind) {
+                            "sports", "live_tv" -> TvContractCompat.PreviewPrograms.TYPE_EVENT
+                            "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
+                            else -> TvContractCompat.PreviewPrograms.TYPE_MOVIE
+                        }
+                        val desc = card.subtitle.ifBlank { card.description }
+                        val builder = PreviewProgram.Builder()
+                            .setChannelId(channelId)
+                            .setType(programType)
+                            .setTitle(card.title)
+                            .setPosterArtUri(Uri.parse(card.imageUrl))
+                            .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
+                            .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
+                            .setInternalProviderId(card.id)
+                            .setWeight(total - idx)
+                            .setLive(card.isLive)
 
-            var inserted = 0
-            val total = cards.size
-            cards.forEachIndexed { idx, card ->
-                val programType = when (card.kind) {
-                    "sports", "live_tv" -> TvContractCompat.PreviewPrograms.TYPE_EVENT
-                    "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
-                    else -> TvContractCompat.PreviewPrograms.TYPE_MOVIE
+                        if (desc.isNotBlank()) {
+                            builder.setDescription(desc.take(180))
+                        }
+                        if (card.kind == "sports") {
+                            builder.setGenre("Football")
+                        } else if (card.kind == "live_tv") {
+                            builder.setGenre("Live TV")
+                        }
+                        if (card.year > 1900) {
+                            builder.setReleaseDate(card.year.toString())
+                        }
+                        val insertedUri = context.contentResolver.insert(
+                            TvContractCompat.PreviewPrograms.CONTENT_URI,
+                            builder.build().toContentValues()
+                        )
+                        if (insertedUri != null) count++
+                    }
+                    count
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to update Android TV preview programs: ${e.message}")
+                    0
                 }
-                val desc = card.subtitle.ifBlank { card.description }
-                val builder = PreviewProgram.Builder()
-                    .setChannelId(channelId)
-                    .setType(programType)
-                    .setTitle(card.title)
-                    .setPosterArtUri(Uri.parse(card.imageUrl))
-                    .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
-                    .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
-                    .setInternalProviderId(card.id)
-                    .setWeight(total - idx)
-                    .setLive(card.isLive)
-
-                if (desc.isNotBlank()) {
-                    builder.setDescription(desc.take(180))
-                }
-                if (card.kind == "sports") {
-                    builder.setGenre("Football")
-                } else if (card.kind == "live_tv") {
-                    builder.setGenre("Live TV")
-                }
-                if (card.year > 1900) {
-                    builder.setReleaseDate(card.year.toString())
-                }
-                val insertedUri = context.contentResolver.insert(
-                    TvContractCompat.PreviewPrograms.CONTENT_URI,
-                    builder.build().toContentValues()
-                )
-                if (insertedUri != null) inserted++
             }
-            inserted
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to update Android TV preview programs: ${e.message}")
-            0
         }
+
+        // Also keep Watch Next populated with My List + Trending Shows
+        syncWatchNextFeed(context, payload.watchNextMyList, payload.watchNextTrending)
+        return inserted
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun syncWatchNextFeed(
+        context: Context,
+        myListCards: List<LauncherCard>,
+        trendingCards: List<LauncherCard>
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+        val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+
+        val visibleMyList = filterVisibleCards(myListCards, dismissedWatchNext, watchedIds)
+        val myListIdSet = visibleMyList.map { it.id }.toSet()
+        val visibleTrending = filterVisibleCards(trendingCards, dismissedWatchNext, watchedIds)
+            .filter { it.id !in myListIdSet }
+            .take(6)
+
+        val desiredIds = LinkedHashSet<String>()
+        visibleMyList.forEach { desiredIds.add(it.id) }
+        visibleTrending.forEach { desiredIds.add(it.id) }
+
+        val existing = queryAllWatchNextRows(context)
+        val now = System.currentTimeMillis()
+        val resolver = context.contentResolver
+
+        try {
+            // Upsert My List cards (WATCH_NEXT_TYPE_WATCHLIST) without clobbering active Continue Watching
+            visibleMyList.forEachIndexed { idx, card ->
+                val row = existing[card.id]
+                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                    return@forEachIndexed
+                }
+                val values = buildWatchNextCardValues(
+                    card = card,
+                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
+                    engagementTimeMs = now - (idx * 1000L)
+                )
+                if (row != null) {
+                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                } else {
+                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                }
+            }
+
+            // Upsert Trending cards (WATCH_NEXT_TYPE_NEW) without clobbering Continue Watching or My List
+            val trendingBaseTime = now - (visibleMyList.size + 10) * 1000L
+            visibleTrending.forEachIndexed { idx, card ->
+                val row = existing[card.id]
+                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                    return@forEachIndexed
+                }
+                val values = buildWatchNextCardValues(
+                    card = card,
+                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
+                    engagementTimeMs = trendingBaseTime - (idx * 1000L)
+                )
+                if (row != null) {
+                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                } else {
+                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                }
+            }
+
+            // Remove stale/dismissed/completed non-CONTINUE rows
+            for ((internalId, row) in existing) {
+                val isAutoRow = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW ||
+                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
+                if (!isAutoRow) continue
+                val shouldPrune = internalId in dismissedWatchNext ||
+                    internalId in watchedIds ||
+                    (desiredIds.isNotEmpty() && internalId !in desiredIds)
+                if (shouldPrune) {
+                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "WatchNext feed sync skipped: ${e.message}")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    fun syncMyListToWatchNext(context: Context, itemsJson: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || itemsJson.isBlank()) return
+        val cards = try {
+            parseCardArray(JSONArray(itemsJson))
+        } catch (_: Exception) {
+            return
+        }
+        val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
+        val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
+        val visible = filterVisibleCards(cards, dismissedWatchNext, watchedIds)
+        val desiredIds = visible.map { it.id }.toSet()
+        val existing = queryAllWatchNextRows(context)
+        val now = System.currentTimeMillis()
+        val resolver = context.contentResolver
+
+        try {
+            visible.forEachIndexed { idx, card ->
+                val row = existing[card.id]
+                if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
+                    return@forEachIndexed
+                }
+                val values = buildWatchNextCardValues(
+                    card = card,
+                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
+                    engagementTimeMs = now - (idx * 1000L)
+                )
+                if (row != null) {
+                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                } else {
+                    resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                }
+            }
+            for ((internalId, row) in existing) {
+                if (row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST &&
+                    internalId !in desiredIds
+                ) {
+                    resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "syncMyListToWatchNext skipped: ${e.message}")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    fun removeWatchNextItem(context: Context, internalId: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || internalId.isBlank()) return
+        try {
+            val existingRowId = findWatchNextRowId(context, internalId)
+            if (existingRowId > 0L) {
+                context.contentResolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "removeWatchNextItem skipped: ${e.message}")
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun buildWatchNextCardValues(
+        card: LauncherCard,
+        watchNextType: Int,
+        engagementTimeMs: Long
+    ): ContentValues {
+        val progType = if (card.kind == "movie") {
+            TvContractCompat.WatchNextPrograms.TYPE_MOVIE
+        } else {
+            TvContractCompat.WatchNextPrograms.TYPE_TV_SERIES
+        }
+        val builder = WatchNextProgram.Builder()
+            .setType(progType)
+            .setWatchNextType(watchNextType)
+            .setLastEngagementTimeUtcMillis(engagementTimeMs)
+            .setTitle(card.title)
+            .setPosterArtUri(Uri.parse(card.imageUrl))
+            .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9)
+            .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
+            .setInternalProviderId(card.id)
+        val desc = card.subtitle.ifBlank { card.description }
+        if (desc.isNotBlank()) {
+            builder.setDescription(desc.take(160))
+        }
+        if (card.year > 1900) {
+            builder.setReleaseDate(card.year.toString())
+        }
+        return builder.build().toContentValues()
     }
 
     @SuppressLint("RestrictedApi")
@@ -238,11 +576,16 @@ object TvLauncherManager {
             val existingRowId = findWatchNextRowId(context, internalId)
             val completed = positionMs >= (durationMs * 0.95).toLong()
             if (completed) {
+                recordWatchedCompletedId(context, internalId)
                 if (existingRowId > 0L) {
                     resolver.delete(TvContractCompat.buildWatchNextProgramUri(existingRowId), null, null)
                 }
                 return
             }
+
+            // Actively watching clears prior dismissal/watched state so resume stays visible
+            clearDismissedWatchNextId(context, internalId)
+            clearWatchedCompletedId(context, internalId)
 
             val progType = if (kind == "movie") {
                 TvContractCompat.WatchNextPrograms.TYPE_MOVIE
@@ -278,24 +621,73 @@ object TvLauncherManager {
         }
     }
 
+    private data class ExistingWatchNextRow(val rowId: Long, val watchNextType: Int)
+
+    @SuppressLint("RestrictedApi")
+    private fun queryAllWatchNextRows(context: Context): Map<String, ExistingWatchNextRow> {
+        val map = LinkedHashMap<String, ExistingWatchNextRow>()
+        try {
+            context.contentResolver.query(
+                TvContractCompat.WatchNextPrograms.CONTENT_URI,
+                arrayOf(
+                    TvContractCompat.WatchNextPrograms._ID,
+                    TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
+                    TvContractCompat.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms._ID)
+                val provCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID)
+                val typeCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE)
+                while (cursor.moveToNext()) {
+                    if (idCol < 0 || provCol < 0 || typeCol < 0) continue
+                    val prov = cursor.getString(provCol) ?: continue
+                    if (prov.isBlank()) continue
+                    map[prov] = ExistingWatchNextRow(cursor.getLong(idCol), cursor.getInt(typeCol))
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return map
+    }
+
+    private fun queryInternalProviderId(context: Context, uri: Uri, colName: String): String? {
+        return try {
+            context.contentResolver.query(uri, arrayOf(colName), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(colName)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     @SuppressLint("RestrictedApi")
     private fun getOrCreateDefaultChannel(context: Context): Long {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedId = prefs.getLong(KEY_CHANNEL_ID, -1L)
         if (savedId > 0L && channelExists(context, savedId)) {
+            updateChannelMetadata(context, savedId)
             return savedId
         }
         val existingId = findChannelIdByProviderId(context, CHANNEL_INTERNAL_PROVIDER_ID)
         if (existingId > 0L) {
             prefs.edit().putLong(KEY_CHANNEL_ID, existingId).apply()
+            updateChannelMetadata(context, existingId)
             return existingId
         }
         return try {
             val channel = Channel.Builder()
                 .setType(TvContractCompat.Channels.TYPE_PREVIEW)
                 .setDisplayName(CHANNEL_DISPLAY_NAME)
-                .setDescription("Live Football, Live & Upcoming TV, and Trending Movies & Series")
-                .setAppLinkIntentUri(Uri.parse(buildDeepLinkUri("/")))
+                .setDescription(CHANNEL_DESCRIPTION)
+                .setAppLinkIntentUri(Uri.parse(buildDeepLinkUri("/live-tv")))
                 .setInternalProviderId(CHANNEL_INTERNAL_PROVIDER_ID)
                 .build()
             val channelUri = context.contentResolver.insert(
@@ -314,6 +706,19 @@ object TvLauncherManager {
         } catch (e: Exception) {
             Log.w(TAG, "Failed to create Android TV channel: ${e.message}")
             -1L
+        }
+    }
+
+    @SuppressLint("RestrictedApi")
+    private fun updateChannelMetadata(context: Context, channelId: Long) {
+        try {
+            val values = ContentValues().apply {
+                put(TvContractCompat.Channels.COLUMN_DISPLAY_NAME, CHANNEL_DISPLAY_NAME)
+                put(TvContractCompat.Channels.COLUMN_DESCRIPTION, CHANNEL_DESCRIPTION)
+                put(TvContractCompat.Channels.COLUMN_APP_LINK_INTENT_URI, buildDeepLinkUri("/live-tv"))
+            }
+            context.contentResolver.update(TvContractCompat.buildChannelUri(channelId), values, null, null)
+        } catch (_: Exception) {
         }
     }
 
@@ -388,12 +793,19 @@ object TvLauncherManager {
         val cleanBase = baseUrl.trim().trimEnd('/')
         if (cleanBase.isEmpty()) return null
         return try {
-            val conn = URL("$cleanBase/api/v1/tv-launcher/trending").openConnection() as? HttpURLConnection
-                ?: return null
+            val endpoint = "$cleanBase/api/v1/tv-launcher/trending"
+            val conn = URL(endpoint).openConnection() as? HttpURLConnection ?: return null
             conn.requestMethod = "GET"
             conn.connectTimeout = 6000
             conn.readTimeout = 6000
             conn.setRequestProperty("Accept", "application/json")
+            try {
+                val cookie = CookieManager.getInstance().getCookie(cleanBase)
+                if (!cookie.isNullOrBlank()) {
+                    conn.setRequestProperty("Cookie", cookie)
+                }
+            } catch (_: Exception) {
+            }
             try {
                 if (conn.responseCode !in 200..299) return null
                 conn.inputStream.bufferedReader().use { it.readText() }

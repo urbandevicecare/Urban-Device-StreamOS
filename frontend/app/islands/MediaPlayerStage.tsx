@@ -48,6 +48,12 @@ import {
   STREAM_QUALITY_OPTIONS,
   type StreamQualityPreference,
 } from '../data/qualityPreference'
+import {
+  canUseNativeExoPlayer,
+  resolveAbsoluteNativeStreamUrl,
+  type NativePlayerAudioTrack,
+  type NativePlayerState,
+} from '../data/nativePlayer'
 
 export interface ActivePlayerPayload {
   title: string
@@ -217,7 +223,10 @@ export default function MediaPlayerStage({
   const [preferredQuality, setPreferredQuality] = useState<StreamQualityPreference>(() => loadPreferredStreamQuality())
   const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; label: string }>>([])
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
+  const [nativeAudioTracks, setNativeAudioTracks] = useState<NativePlayerAudioTrack[]>([])
   const [skipShieldActive, setSkipShieldActive] = useState<boolean>(false)
+  const nativeActiveRef = useRef<boolean>(false)
+  const nativeStateRef = useRef<NativePlayerState | null>(null)
   const abrAttemptedRef = useRef<string>('')
   const settingsDropupRef = useRef<HTMLDivElement | null>(null)
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -553,23 +562,28 @@ export default function MediaPlayerStage({
     const cb = onProgressUpdateRef.current
     const session = overrideSession ?? activeMediaSessionRef.current
     if (!cb || !session) return
-    const v = videoRef.current
-    if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
-    if (action === 'start' && pendingResumeRef.current > 0 && !resumeSeekAppliedRef.current && v.currentTime < 3) {
+    const curTime = nativeActiveRef.current
+      ? (nativeStateRef.current?.currentTime ?? 0)
+      : (videoRef.current?.currentTime ?? 0)
+    const durTime = nativeActiveRef.current
+      ? (nativeStateRef.current?.duration ?? 0)
+      : (videoRef.current?.duration ?? 0)
+    if (!Number.isFinite(durTime) || durTime <= 0) return
+    if (action === 'start' && pendingResumeRef.current > 0 && !resumeSeekAppliedRef.current && curTime < 3) {
       return
     }
-    if (v.currentTime >= 3) {
+    if (curTime >= 3) {
       resumeSeekAppliedRef.current = true
       pendingResumeRef.current = 0
     }
     const now = Date.now()
     if (throttle && now - lastProgressPingRef.current < 5000) return
     lastProgressPingRef.current = now
-    const progressPct = Math.max(0, Math.min(100, (v.currentTime / v.duration) * 100))
+    const progressPct = Math.max(0, Math.min(100, (curTime / durTime) * 100))
     cb({
       action,
-      currentTime: v.currentTime,
-      duration: v.duration,
+      currentTime: curTime,
+      duration: durTime,
       progressPct,
       season: session.season,
       episode: session.episode,
@@ -646,6 +660,15 @@ export default function MediaPlayerStage({
   }
 
   const toggleVideoPlayPause = () => {
+    if (nativeActiveRef.current) {
+      const hub = window.AndroidHub
+      if (!hub?.controlNativeStream) return
+      bumpTvHud(true)
+      const isPaused = nativeStateRef.current ? Boolean(nativeStateRef.current.paused) : true
+      userPausedRef.current = !isPaused
+      hub.controlNativeStream(isPaused ? 'play' : 'pause', 0)
+      return
+    }
     const v = videoRef.current
     if (!v) return
     bumpTvHud(true)
@@ -659,6 +682,16 @@ export default function MediaPlayerStage({
   }
 
   const seekVideoRelative = (seconds: number) => {
+    if (nativeActiveRef.current) {
+      const hub = window.AndroidHub
+      const state = nativeStateRef.current
+      if (!hub?.controlNativeStream || !state || !Number.isFinite(state.duration) || state.duration <= 0) return
+      bumpTvHud(true)
+      flashSeekBadge(seconds)
+      const next = Math.max(0, Math.min(state.duration, state.currentTime + seconds))
+      hub.controlNativeStream('seek', next)
+      return
+    }
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
     bumpTvHud(true)
@@ -668,6 +701,15 @@ export default function MediaPlayerStage({
   }
 
   const seekVideoTo = (targetSec: number) => {
+    if (nativeActiveRef.current) {
+      const hub = window.AndroidHub
+      const state = nativeStateRef.current
+      if (!hub?.controlNativeStream || !state || !Number.isFinite(state.duration) || state.duration <= 0) return
+      bumpTvHud(true)
+      const next = Math.max(0, Math.min(state.duration, targetSec))
+      hub.controlNativeStream('seek', next)
+      return
+    }
     const v = videoRef.current
     if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return
     bumpTvHud(true)
@@ -676,6 +718,15 @@ export default function MediaPlayerStage({
   }
 
   const toggleVideoMute = () => {
+    if (nativeActiveRef.current) {
+      const hub = window.AndroidHub
+      if (!hub?.controlNativeStream) return
+      bumpTvHud(true)
+      const nextMuted = !(nativeStateRef.current?.muted ?? userMutedRef.current)
+      userMutedRef.current = nextMuted
+      hub.controlNativeStream('setVolume', nextMuted ? 0 : 1)
+      return
+    }
     const v = videoRef.current
     if (!v) return
     bumpTvHud(true)
@@ -703,6 +754,12 @@ export default function MediaPlayerStage({
         sendIframeCommand('seekTo', activeSkip.endTime)
         flashCustomToast(activeSkip.type === 'ed' ? 'Auto-skipped Outro' : 'Auto-skipped Intro')
       }
+      return
+    }
+    if (nativeActiveRef.current && nativeStateRef.current && nativeStateRef.current.duration > 0) {
+      const target = Math.max(0, Math.min(nativeStateRef.current.duration - 1, activeSkip.endTime))
+      window.AndroidHub?.controlNativeStream?.('seek', target)
+      flashCustomToast(activeSkip.type === 'ed' ? 'Auto-skipped Outro' : 'Auto-skipped Intro')
       return
     }
     const v = videoRef.current
@@ -1292,7 +1349,116 @@ export default function MediaPlayerStage({
     reportedRef.current = null
     setHlsLevels([])
     setSelectedHlsLevel(-1)
+    setNativeAudioTracks([])
     hlsInstanceRef.current = null
+    nativeActiveRef.current = false
+    nativeStateRef.current = null
+
+    const playbackUrl = resolvePlayableVideoUrl(url)
+    if (canUseNativeExoPlayer(playbackUrl, st)) {
+      const hub = window.AndroidHub
+      const absUrl = resolveAbsoluteNativeStreamUrl(playbackUrl, window.location.origin)
+      let nativeCancelled = false
+      const prevNativeHandler = window.__onNativePlayerState
+      nativeActiveRef.current = true
+      document.documentElement.classList.add('native-player-active')
+
+      const stopNativeThis = () => {
+        if (nativeCancelled) return
+        nativeCancelled = true
+        tearingDownRef.current = true
+        clearWatchdog()
+        nativeActiveRef.current = false
+        nativeStateRef.current = null
+        document.documentElement.classList.remove('native-player-active')
+        if (window.__onNativePlayerState === handleNativeState) {
+          window.__onNativePlayerState = prevNativeHandler
+        }
+        try {
+          hub?.stopNativeStream?.()
+        } catch {
+          // ignore
+        }
+      }
+
+      const handleNativeState = (state: NativePlayerState) => {
+        if (nativeCancelled || !state) return
+        nativeStateRef.current = state
+        const cur = Number.isFinite(state.currentTime) && state.currentTime >= 0 ? state.currentTime : 0
+        const dur = Number.isFinite(state.duration) && state.duration > 0 ? state.duration : 0
+        const buf = Number.isFinite(state.buffered) && state.buffered >= 0 ? state.buffered : 0
+        if (Array.isArray(state.audioTracks)) {
+          setNativeAudioTracks(state.audioTracks)
+        }
+        setVideoState({
+          ready: Boolean(state.ready || dur > 0 || cur > 0 || state.isPlaying),
+          paused: Boolean(state.paused),
+          ended: Boolean(state.ended),
+          currentTime: cur,
+          duration: dur,
+          bufferedEnd: buf,
+          muted: Boolean(state.muted),
+        })
+        if (state.error) {
+          setStreamErr(`Stream error (${state.error}). Try switching mirror or channel.`)
+          reportFailedOnce(String(state.error), url)
+          return
+        }
+        if (state.isPlaying || state.ready) {
+          clearWatchdog()
+          setStreamErr('')
+          reportOkOnce(url)
+          recordPlaybackPosSample(cur, dur)
+          emitProgress('start', true, session)
+        }
+        if (state.ended) {
+          emitProgress('stop', false, session)
+          triggerEndedOnce()
+        }
+      }
+
+      const flushNativeOnLeave = () => {
+        emitProgress('pause', false, session)
+      }
+      const onNativeVisibility = () => {
+        if (document.visibilityState === 'hidden') flushNativeOnLeave()
+      }
+
+      window.__onNativePlayerState = handleNativeState
+      window.addEventListener('pagehide', flushNativeOnLeave)
+      document.addEventListener('visibilitychange', onNativeVisibility)
+      const unregisterNative = registerActivePlayback(stopNativeThis)
+
+      const nativeTimeouts = resolvePlaybackWatchdogTimeouts({
+        isLive: isLiveChannel,
+        serverLocked: serverLockedRef.current,
+      })
+      watchdogRef.current = window.setTimeout(() => {
+        if (nativeCancelled || !isSafeToStartMedia({ cancelled: nativeCancelled, isConnected: video.isConnected, generation: myGen })) return
+        const stNow = nativeStateRef.current
+        if (stNow && (stNow.isPlaying || stNow.ready || stNow.currentTime > 0)) return
+        setStreamErr('Stream timed out while loading.')
+        reportFailedOnce('playback_timeout', url)
+      }, nativeTimeouts.initialLoadMs)
+
+      try {
+        hub?.playNativeStream?.(absUrl, JSON.stringify({}), targetResume * 1000, isLiveChannel)
+      } catch {
+        setStreamErr('Unable to start native TV player.')
+        reportFailedOnce('native_launch_error', url)
+      }
+
+      return () => {
+        flushNativeOnLeave()
+        if (activeMediaSessionRef.current === session) {
+          activeMediaSessionRef.current = null
+        }
+        unregisterNative()
+        stopNativeThis()
+        window.removeEventListener('pagehide', flushNativeOnLeave)
+        document.removeEventListener('visibilitychange', onNativeVisibility)
+      }
+    }
 
     const loadTimeouts = resolvePlaybackWatchdogTimeouts({
       isLive: isLiveChannel,
@@ -2021,6 +2187,38 @@ export default function MediaPlayerStage({
                                         </button>
                                       )
                                     })}
+                              </div>
+                            </div>
+                          )}
+
+                          {nativeAudioTracks.length > 1 && (
+                            <div class="yt-settings-section">
+                              <div class="yt-settings-section-label">Audio Track</div>
+                              <div class="yt-settings-list">
+                                {nativeAudioTracks.map((track) => (
+                                  <button
+                                    key={`aud-${track.index}`}
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={track.selected}
+                                    class={`yt-settings-item${track.selected ? ' active' : ''}`}
+                                    onClick={() => {
+                                      window.AndroidHub?.controlNativeStream?.('setAudioTrack', track.index)
+                                      setSettingsOpen(false)
+                                      flashCustomToast(`Audio: ${track.label}`)
+                                      focusHudControl(settingsBtnRef.current)
+                                    }}
+                                  >
+                                    <span class="yt-settings-item-left">
+                                      <span class="yt-settings-dot" aria-hidden="true" />
+                                      <span class="yt-settings-item-label">
+                                        {track.label}
+                                        {track.channels > 2 ? ` (${track.channels - 1}.1)` : ''}
+                                      </span>
+                                    </span>
+                                    {track.selected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                  </button>
+                                ))}
                               </div>
                             </div>
                           )}

@@ -53,6 +53,14 @@ class AdBlockEngine(private val context: Context) {
     fun getIframeBridgeScript(): String? = cachedIframeBridgeJs
 
     /**
+     * Returns the iframe bridge script prepended with runtime hardware capabilities.
+     */
+    fun buildIframeBridgeScript(hwCapsJson: String): String? {
+        val base = cachedIframeBridgeJs ?: return null
+        return "window.__yt_hw_caps = $hwCapsJson;\n$base"
+    }
+
+    /**
      * Returns the full injection script prepended with runtime hardware codec capabilities.
      */
     fun buildInjectionScript(hwCapsJson: String): String? {

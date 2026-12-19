@@ -1,4 +1,5 @@
 import 'hono'
+import type { NativePlayerState } from './data/nativePlayer'
 
 declare module 'hono' {
   interface ContextRenderer {
@@ -17,6 +18,9 @@ export interface AndroidHubBridge {
   configureStreamOsUrl?: () => void
   resolveSportsReplayStream?: (rawUrl: string) => string
   resolveEpisodeStream?: (callbackId: string, provider: string, episodeTarget: string, refererUrl: string) => void
+  playNativeStream?: (url: string, headersJson: string, startPositionMs: number, isLive: boolean) => void
+  controlNativeStream?: (action: string, value: number) => void
+  stopNativeStream?: () => void
   updateWatchNext?: (
     id: string,
     title: string,
@@ -27,12 +31,15 @@ export interface AndroidHubBridge {
     positionMs: number,
     durationMs: number,
   ) => void
+  syncWatchNextMyList?: (itemsJson: string) => void
+  removeWatchNextItem?: (internalId: string) => void
 }
 
 declare global {
   interface Window {
     AndroidHub?: AndroidHubBridge
     __onAndroidHubResult?: (callbackId: string, payload: unknown) => void
+    __onNativePlayerState?: (state: NativePlayerState) => void
     handleBack?: () => boolean
     hubTogglePlayPause?: () => void
     hubSeekRelative?: (seconds: number) => void

@@ -9,11 +9,11 @@ import java.io.File
 class TvLauncherManagerTest {
 
     @Test
-    fun parseTrendingFeedJsonParsesFootballLiveTvMoviesAndSeries() {
+    fun parseLauncherFeedJsonParsesOnTvFootballWatchNextTrendingAndMyList() {
         val raw = """
             {
               "ok": true,
-              "channelTitle": "Trending on StreamOS",
+              "channelTitle": "On TV & Football • Live, Upcoming & Replays",
               "items": [
                 {
                   "id": "sport:epl_1",
@@ -21,7 +21,7 @@ class TvLauncherManagerTest {
                   "title": "Arsenal vs Chelsea",
                   "subtitle": "Premier League • LIVE",
                   "imageUrl": "https://cdn.example.com/match.jpg",
-                  "deepLinkPath": "/sports",
+                  "deepLinkPath": "/sports?autoplay=1&fixtureId=epl_1",
                   "rating": "LIVE FOOTBALL",
                   "isLive": true
                 },
@@ -31,15 +31,7 @@ class TvLauncherManagerTest {
                   "title": "Severance",
                   "subtitle": "Sky Atlantic • 21:00",
                   "imageUrl": "https://cdn.example.com/tv.jpg",
-                  "deepLinkPath": "/live-tv"
-                },
-                {
-                  "id": "tmdb_movie_278",
-                  "kind": "movie",
-                  "title": "The Shawshank Redemption",
-                  "imageUrl": "https://image.tmdb.org/t/p/w1280/shaw.jpg",
-                  "deepLinkPath": "/title/tmdb_movie_278?tmdbId=278&format=movie&autoplay=1",
-                  "year": 1994
+                  "deepLinkPath": "/live-tv?autoplay=1&channelId=ch_1"
                 },
                 {
                   "id": "bad_no_img",
@@ -47,27 +39,62 @@ class TvLauncherManagerTest {
                   "title": "Missing Image",
                   "imageUrl": "not-a-url"
                 }
+              ],
+              "watchNextTrending": [
+                {
+                  "id": "tmdb_movie_278",
+                  "kind": "movie",
+                  "title": "The Shawshank Redemption",
+                  "imageUrl": "https://image.tmdb.org/t/p/w1280/shaw.jpg",
+                  "deepLinkPath": "/title/tmdb_movie_278?tmdbId=278&format=movie&autoplay=1",
+                  "year": 1994
+                }
+              ],
+              "watchNextMyList": [
+                {
+                  "id": "tmdb_series_1399",
+                  "kind": "series",
+                  "title": "Game of Thrones",
+                  "imageUrl": "https://image.tmdb.org/t/p/w1280/got.jpg",
+                  "deepLinkPath": "/title/tmdb_series_1399?tmdbId=1399&format=series&autoplay=1",
+                  "year": 2011
+                }
               ]
             }
         """.trimIndent()
 
-        val cards = TvLauncherManager.parseTrendingFeedJson(raw)
-        assertEquals(3, cards.size)
-        assertEquals("sports", cards[0].kind)
-        assertTrue(cards[0].isLive)
-        assertEquals("/sports", cards[0].deepLinkPath)
-        assertEquals("live_tv", cards[1].kind)
-        assertEquals("/live-tv", cards[1].deepLinkPath)
-        assertEquals("movie", cards[2].kind)
-        assertEquals(1994, cards[2].year)
+        val payload = TvLauncherManager.parseLauncherFeedJson(raw)
+        assertEquals("On TV & Football • Live, Upcoming & Replays", payload.channelTitle)
+        assertEquals(2, payload.previewItems.size)
+        assertEquals("sports", payload.previewItems[0].kind)
+        assertTrue(payload.previewItems[0].isLive)
+        assertEquals("/sports?autoplay=1&fixtureId=epl_1", payload.previewItems[0].deepLinkPath)
+        assertEquals("live_tv", payload.previewItems[1].kind)
+        assertEquals(1, payload.watchNextTrending.size)
+        assertEquals("tmdb_movie_278", payload.watchNextTrending[0].id)
+        assertEquals(1, payload.watchNextMyList.size)
+        assertEquals("tmdb_series_1399", payload.watchNextMyList[0].id)
     }
 
     @Test
-    fun deepLinkRoundTripAcceptsSafeRelativePathsAndRejectsUnsafeTargets() {
+    fun filterVisibleCardsHidesDismissedAndWatchedItems() {
+        val cards = listOf(
+            TvLauncherManager.LauncherCard("a", "movie", "A", "", "", "https://i/a.jpg", "/", 2024, "", false),
+            TvLauncherManager.LauncherCard("b", "series", "B", "", "", "https://i/b.jpg", "/", 2024, "", false),
+            TvLauncherManager.LauncherCard("c", "sports", "C", "", "", "https://i/c.jpg", "/", 2024, "", true)
+        )
+        val filtered = TvLauncherManager.filterVisibleCards(cards, dismissedIds = setOf("b"), watchedIds = setOf("a"))
+        assertEquals(1, filtered.size)
+        assertEquals("c", filtered[0].id)
+    }
+
+    @Test
+    fun deepLinkRoundTripAcceptsOpenAndPlayHostsAndRejectsUnsafeTargets() {
         val path = "/title/tmdb_movie_278?tmdbId=278&format=movie&autoplay=1"
         val deepLink = TvLauncherManager.buildDeepLinkUri(path)
         assertTrue(deepLink.startsWith("streamos://open?path="))
         assertEquals(path, TvLauncherManager.extractDeepLinkPath(deepLink))
+        assertEquals(path, TvLauncherManager.extractDeepLinkPath(deepLink.replace("streamos://open", "streamos://play")))
         assertEquals("/", TvLauncherManager.extractDeepLinkPath("streamos://open"))
 
         assertNull(TvLauncherManager.extractDeepLinkPath("https://evil.example/foo"))
@@ -76,7 +103,7 @@ class TvLauncherManagerTest {
     }
 
     @Test
-    fun manifestDeclaresTvLauncherPermissionsReceiverAndDeepLinkFilter() {
+    fun manifestDeclaresTvLauncherPermissionsRemovalBroadcastsAndDeepLinkHosts() {
         val candidates = listOf(
             File("src/main/AndroidManifest.xml"),
             File("app/src/main/AndroidManifest.xml")
@@ -85,8 +112,14 @@ class TvLauncherManagerTest {
             ?: error("Could not locate AndroidManifest.xml")
 
         assertTrue(manifest.contains("com.android.providers.tv.permission.WRITE_EPG_DATA"))
+        assertTrue(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"))
         assertTrue(manifest.contains("android.media.tv.action.INITIALIZE_PROGRAMS"))
+        assertTrue(manifest.contains("android.media.tv.action.PREVIEW_PROGRAM_BROWSABLE_DISABLED"))
+        assertTrue(manifest.contains("android.media.tv.action.WATCH_NEXT_PROGRAM_BROWSABLE_DISABLED"))
+        assertTrue(manifest.contains("android.media.tv.action.PREVIEW_PROGRAM_ADDED_TO_WATCH_NEXT"))
+        assertTrue(manifest.contains("android.intent.action.BOOT_COMPLETED"))
         assertTrue(manifest.contains("android:scheme=\"streamos\""))
         assertTrue(manifest.contains("android:host=\"open\""))
+        assertTrue(manifest.contains("android:host=\"play\""))
     }
 }

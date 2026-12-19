@@ -13,6 +13,7 @@
         hwAv1: false,
         hwVp9: false,
         hwHevc: false,
+        hwSurround: false,
         maxWidth: 1920,
         maxHeight: 1080,
         maxFps: 30,
@@ -77,12 +78,13 @@
     // while blocking surround passthrough (ac-3/ec-3/ac-4/5.1/Atmos), low-bitrate SBR HE-AAC (mp4a.40.5),
     // xHE-AAC (mp4a.40.42), Vorbis, FLAC/ALAC, and low-bitrate (<96kbps) audio tracks.
     const AVC_HEX_RE = /avc1\.[0-9a-f]{4}([0-9a-f]{2})/i;
-    const ALWAYS_BLOCKED_AUDIO_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3|ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa)(?:[",\s;]|$)/i;
+    const SURROUND_AC3_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3)(?:[",\s;]|$)/i;
+    const ALWAYS_BLOCKED_AUDIO_RE = /(?:^|[",\s;=])(ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa)(?:[",\s;]|$)/i;
     const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
     const OPUS_CODEC_RE = /(?:^|[",\s;=])opus(?:[",\s;]|$)/i;
     const AAC_LC_CODEC_RE = /mp4a\.40\.0?2(?![0-9])/i;
     const SURROUND_AUDIO_ITAGS = new Set([256, 258, 325, 327, 328, 338, 380, 774]);
-    const COBALT_PARAM_KEYS_RE = /^(width|height|framerate|bitrate|eotf|channels|cryptoblockformat|decode-to-texture|experimental|tunnelmode|spatialrendering|min_bitrate|max_bitrate|samplerate)\s*=/i;
+    const COBALT_PARAM_KEYS_RE = /^(width|height|framerate|bitrate|eotf|cryptoblockformat|decode-to-texture|experimental|tunnelmode|spatialrendering|min_bitrate|max_bitrate)\s*=/i;
 
     // Tracks stereo non-Dolby fallback codecs ONLY when a stream has zero stereo AAC-LC tracks,
     // ensuring sanitizeStreamingAudio's stereo fallback stays playable in MSE/canPlayType/decodingInfo.
@@ -93,96 +95,6 @@
             !!window.location &&
             String(window.location.hostname || '').includes('youtube.com') &&
             String(window.location.pathname || '').startsWith('/tv');
-    }
-
-    function isYouTubeAudioGuardPage() {
-        if (typeof window === 'undefined' || !window.location) return false;
-        const h = String(window.location.hostname || '');
-        const p = String(window.location.pathname || '');
-        if (!h.includes('youtube.com') && !h.includes('youtube-nocookie.com')) return false;
-        return p.startsWith('/tv') || p.startsWith('/embed/') || h.includes('youtube.com');
-    }
-
-    // Prevent YouTube TV & embeds from per-segment loudness ducking HTML5 <video>.volume below 1.0
-    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
-        try {
-            const volDesc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'volume');
-            if (volDesc && typeof volDesc.get === 'function' && typeof volDesc.set === 'function') {
-                Object.defineProperty(HTMLMediaElement.prototype, 'volume', {
-                    get: function () {
-                        return volDesc.get.call(this);
-                    },
-                    set: function (val) {
-                        const num = Number(val);
-                        if (isYouTubeAudioGuardPage() && Number.isFinite(num) && num > 0 && num < 1) {
-                            if (volDesc.get.call(this) === 1) {
-                                return 1;
-                            }
-                            return volDesc.set.call(this, 1);
-                        }
-                        return volDesc.set.call(this, val);
-                    },
-                    configurable: true,
-                    enumerable: volDesc.enumerable !== false
-                });
-            }
-        } catch (e) {
-        }
-    }
-
-    // Align Web Audio with Cobalt 22 on YouTube TV & YouTube Live embeds: prevent <video> capture
-    // into Web Audio GainNode / DynamicsCompressorNode software DSP so audio stays at hardware unity gain,
-    // while keeping createBufferSource UI navigation sounds intact.
-    if (isYouTubeAudioGuardPage()) {
-        try {
-            const audioProtos = [
-                typeof BaseAudioContext !== 'undefined' ? BaseAudioContext.prototype : null,
-                typeof AudioContext !== 'undefined' ? AudioContext.prototype : null,
-                typeof webkitAudioContext !== 'undefined' ? webkitAudioContext.prototype : null
-            ];
-            for (let i = 0; i < audioProtos.length; i++) {
-                const proto = audioProtos[i];
-                if (!proto) continue;
-                if ('createMediaElementSource' in proto) {
-                    try {
-                        delete proto.createMediaElementSource;
-                    } catch (e) {
-                    }
-                }
-                if (typeof proto.createDynamicsCompressor === 'function' && !proto.__ytUnityCompWrapped) {
-                    const origCreateComp = proto.createDynamicsCompressor;
-                    Object.defineProperty(proto, '__ytUnityCompWrapped', { value: true });
-                    proto.createDynamicsCompressor = function () {
-                        const comp = origCreateComp.apply(this, arguments);
-                        try {
-                            if (comp && comp.ratio) comp.ratio.value = 1;
-                            if (comp && comp.threshold) comp.threshold.value = 0;
-                            if (comp && comp.knee) comp.knee.value = 0;
-                        } catch (e) {
-                        }
-                        return comp;
-                    };
-                }
-            }
-            if (typeof window !== 'undefined' && 'MediaElementAudioSourceNode' in window) {
-                try {
-                    delete window.MediaElementAudioSourceNode;
-                } catch (e) {
-                }
-            }
-            if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype) {
-                const captureProps = ['captureStream', 'mozCaptureStream', 'webkitCaptureStream'];
-                for (let c = 0; c < captureProps.length; c++) {
-                    if (captureProps[c] in HTMLMediaElement.prototype) {
-                        try {
-                            delete HTMLMediaElement.prototype[captureProps[c]];
-                        } catch (e) {
-                        }
-                    }
-                }
-            }
-        } catch (e) {
-        }
     }
 
     function parseChannelCount(val) {
@@ -202,6 +114,9 @@
         if (!mime || typeof mime !== 'string') return false;
         const m = mime.toLowerCase();
         if (ALWAYS_BLOCKED_AUDIO_RE.test(m)) {
+            return true;
+        }
+        if (!HW_CAPS.hwSurround && SURROUND_AC3_RE.test(m)) {
             return true;
         }
         const nonAacMatch = m.match(NON_AAC_LC_AUDIO_RE);
@@ -270,7 +185,9 @@
         if (brMatch && parseInt(brMatch[1], 10) > 20000000) return { allowed: false, cleanMime: '' };
 
         const chMatch = m.match(/;\s*channels\s*=\s*"?(\d+(?:\.\d+)*)"?/);
-        if (chMatch && parseChannelCount(chMatch[1]) > 2) return { allowed: false, cleanMime: '' };
+        if (!HW_CAPS.hwSurround && chMatch && parseChannelCount(chMatch[1]) > 2) {
+            return { allowed: false, cleanMime: '' };
+        }
 
         if (m.indexOf(';') === -1) {
             return { allowed: true, cleanMime: mime };
@@ -324,7 +241,7 @@
                 if (audioCfg.spatialRendering === true) {
                     return { supported: false, smooth: false, powerEfficient: false };
                 }
-                if (parseChannelCount(audioCfg.channels) > 2) {
+                if (!HW_CAPS.hwSurround && parseChannelCount(audioCfg.channels) > 2) {
                     return { supported: false, smooth: false, powerEfficient: false };
                 }
                 if (audioCfg.contentType) {
@@ -973,19 +890,11 @@
 
     function sanitizeAudioConfig(cfg) {
         if (!cfg || typeof cfg !== 'object') return;
-        cfg.enablePerFormatLoudness = false;
+        // Only disable Stable Volume DRC; preserve loudnessDb so Leanback Web Audio
+        // applies a flat, linear gain offset without rhythmic pumping.
         if ('drc' in cfg) {
             cfg.drc = false;
         }
-        if ('applyClientSideLoudnessNormalization' in cfg) {
-            cfg.applyClientSideLoudnessNormalization = false;
-        }
-        delete cfg.loudnessDb;
-        delete cfg.perceptualLoudnessDb;
-        delete cfg.trackAbsoluteLoudnessLkfs;
-        delete cfg.loudnessTargetLkfs;
-        delete cfg.relativeLoudnessDb;
-        delete cfg.loudnessNormalizationConfig;
     }
 
     function isStereoNonDolbyFormat(f) {
@@ -993,9 +902,10 @@
         const m = f.mimeType.toLowerCase();
         if (!m.startsWith('audio/')) return false;
         if (ALWAYS_BLOCKED_AUDIO_RE.test(m)) return false;
-        if (parseChannelCount(f.audioChannels) > 2) return false;
-        if (f.itag !== undefined && SURROUND_AUDIO_ITAGS.has(Number(f.itag))) return false;
-        if (f.spatialAudioType) return false;
+        if (!HW_CAPS.hwSurround && SURROUND_AC3_RE.test(m)) return false;
+        if (!HW_CAPS.hwSurround && parseChannelCount(f.audioChannels) > 2) return false;
+        if (!HW_CAPS.hwSurround && f.itag !== undefined && SURROUND_AUDIO_ITAGS.has(Number(f.itag))) return false;
+        if (!HW_CAPS.hwSurround && f.spatialAudioType) return false;
         return true;
     }
 
@@ -1105,6 +1015,11 @@
 
     function sanitizeStreamingDataObject(sd) {
         if (!sd || typeof sd !== 'object') return;
+        // Under SABR, mutating adaptiveFormats desyncs Leanback's MSE buffer tracker
+        // from the server's binary UMP stream.
+        if (typeof sd.serverAbrStreamingUrl === 'string' && sd.serverAbrStreamingUrl.length > 0) {
+            return;
+        }
         if (Array.isArray(sd.formats)) {
             for (let i = 0; i < sd.formats.length; i++) {
                 const muxed = sd.formats[i];
@@ -2012,33 +1927,31 @@
             attachIntervalId = null;
         }
 
+        const bindVideoEl = (v) => {
+            if (!v || v === wiredAudioVideo) return;
+            wiredAudioVideo = v;
+            v.addEventListener('loadedmetadata', () => {
+                if (audioOnlyEnabled) applyAudioOnlyState(false);
+            }, { passive: true });
+        };
+
         const observer = new MutationObserver(() => {
             skipResidualAd();
-            if (audioOnlyEnabled) {
-                const v = player.querySelector('video');
-                applyAudioOnlyVisuals(v);
+            const currentVideo = player.querySelector('video');
+            if (currentVideo && currentVideo !== wiredAudioVideo) {
+                bindVideoEl(currentVideo);
+                if (audioOnlyEnabled) applyAudioOnlyState(false);
+            } else if (audioOnlyEnabled) {
+                applyAudioOnlyVisuals(currentVideo);
             }
         });
         observer.observe(player, {
             attributes: true,
-            attributeFilter: ['class']
+            attributeFilter: ['class'],
+            childList: true
         });
 
-        const video = player.querySelector('video');
-        if (video && video !== wiredAudioVideo) {
-            wiredAudioVideo = video;
-            const enforceUnityVolume = () => {
-                if (isYouTubeTvPage() && !video.muted && video.volume > 0 && video.volume < 1) {
-                    video.volume = 1;
-                }
-            };
-            video.addEventListener('loadedmetadata', () => {
-                enforceUnityVolume();
-                if (audioOnlyEnabled) applyAudioOnlyState(false);
-            }, { passive: true });
-            video.addEventListener('volumechange', enforceUnityVolume, { passive: true });
-            enforceUnityVolume();
-        }
+        bindVideoEl(player.querySelector('video'));
 
         skipResidualAd();
         if (audioOnlyEnabled) applyAudioOnlyState(false);

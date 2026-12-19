@@ -10,6 +10,9 @@ import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioAttributes as PlatformAudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.MediaCodecList
 import android.net.wifi.WifiManager
@@ -29,6 +32,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.JsResult
 import android.webkit.RenderProcessGoneDetail
@@ -44,11 +48,29 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.OptIn
 import androidx.core.content.ContextCompat
+import androidx.media3.common.AudioAttributes as Media3AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.ui.PlayerView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -62,6 +84,7 @@ import kotlin.math.min
 class MainActivity : Activity() {
 
     private lateinit var mainContainer: FrameLayout
+    private lateinit var nativePlayerView: PlayerView
     private lateinit var webView: TvWebView
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var adBlockEngine: AdBlockEngine
@@ -78,8 +101,29 @@ class MainActivity : Activity() {
     private var hasDocumentStartScript = false
     private var displayMaxWidth = 1920
     private var displayMaxHeight = 1080
+    private var hwVp9Supported = false
+    private var hwAv1Supported = false
+    private var hwSurroundSupported = false
     private var lastWideViewPortApplied: Boolean? = null
     private lateinit var hwCapsJson: String
+    private var exoPlayer: ExoPlayer? = null
+    private var nativeHttpDataSourceFactory: DefaultHttpDataSource.Factory? = null
+    private var nativeStreamActive = false
+    private var nativeStreamIsLive = false
+    private var nativeVideoWidth = 0
+    private var nativeVideoHeight = 0
+    private var nativeLastError: String? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { _ -> }
+    private val nativeTelemetryRunnable = object : Runnable {
+        override fun run() {
+            if (isDestroyed || isFinishing || !nativeStreamActive) return
+            pushNativePlayerTelemetry()
+            if (exoPlayer?.isPlaying == true) {
+                mainHandler.postDelayed(this, 500L)
+            }
+        }
+    }
     private var lastFailedUrl: String = YOUTUBE_TV_URL
     private var mainFrameLoadHadError: Boolean = false
     @Volatile
@@ -159,6 +203,7 @@ class MainActivity : Activity() {
         acquireForegroundWifiLock()
 
         mainContainer = findViewById(R.id.main_container)
+        nativePlayerView = findViewById(R.id.nativePlayerView)
         webView = findViewById(R.id.web_view)
         fullscreenContainer = findViewById(R.id.fullscreen_custom_content)
 
@@ -183,6 +228,7 @@ class MainActivity : Activity() {
         bgAudioReceiverRegistered = true
 
         hwCapsJson = detectHardwareVideoCapabilities()
+        initNativePlayer()
         adBlockEngine = AdBlockEngine(applicationContext)
         keyHandler = KeyHandler(this, webView)
 
@@ -260,18 +306,19 @@ class MainActivity : Activity() {
     }
 
     private fun detectHardwareVideoCapabilities(): String {
-        // In Android WebView, MediaCodecList often reports VP9/AV1 hardware decoders that
-        // Chromium's internal GPU driver bug list either falls back to CPU libvpx/dav1d for
-        // or cannot composite smoothly at 60fps, causing ~75% dropped frames and 2s stalls.
-        // Verify baseline H.264 + AAC decoder availability via MediaCodecList while capping
-        // WebView MSE to hardware-safe H.264 <=1080p@30fps and clean stereo AAC-LC audio.
         val hasBaselineAac = hasMediaCodecDecoder("audio/mp4a-latm")
         val hasBaselineAvc = hasMediaCodecDecoder("video/avc")
+        hwVp9Supported = hasHardwareMediaCodecDecoder("video/x-vnd.on2.vp9")
+        hwAv1Supported = hasHardwareMediaCodecDecoder("video/av01")
+        hwSurroundSupported = detectHardwareSurroundSupport()
         val (rawW, rawH) = getDisplayDimensions()
         displayMaxWidth = min(rawW, 1920)
         displayMaxHeight = min(rawH, 1080)
         val caps = buildHwCapsJson()
-        Log.d(TAG, "Configured WebView caps (avc=$hasBaselineAvc, aac=$hasBaselineAac): $caps")
+        Log.d(
+            TAG,
+            "Configured WebView caps (avc=$hasBaselineAvc, aac=$hasBaselineAac, vp9=$hwVp9Supported, av1=$hwAv1Supported, surround=$hwSurroundSupported): $caps"
+        )
         return caps
     }
 
@@ -286,8 +333,347 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hasHardwareMediaCodecDecoder(mimeType: String): Boolean {
+        return try {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { info ->
+                if (info.isEncoder) return@any false
+                if (!info.supportedTypes.any { it.equals(mimeType, ignoreCase = true) }) {
+                    return@any false
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    info.isHardwareAccelerated && !info.isSoftwareOnly
+                } else {
+                    val lower = info.name.lowercase()
+                    !lower.startsWith("omx.google.") &&
+                        !lower.startsWith("c2.android.") &&
+                        !lower.contains(".sw.")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Hardware MediaCodecList query failed for $mimeType: ${e.message}")
+            false
+        }
+    }
+
+    private fun detectHardwareSurroundSupport(): Boolean {
+        return try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+            val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            outputs.any { device ->
+                val encodings = device.encodings
+                encodings.any { enc ->
+                    enc == AudioFormat.ENCODING_E_AC3 || enc == AudioFormat.ENCODING_AC3
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Audio output surround query failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun requestMediaAudioFocus() {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        PlatformAudioAttributes.Builder()
+                            .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                            .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(audioFocusChangeListener)
+                    .build()
+                    .also { audioFocusRequest = it }
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    audioFocusChangeListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus request skipped: ${e.message}")
+        }
+    }
+
+    private fun abandonMediaAudioFocus() {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.abandonAudioFocus(audioFocusChangeListener)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "AudioFocus abandon skipped: ${e.message}")
+        }
+    }
+
     private fun buildHwCapsJson(): String {
-        return """{"hwAv1":false,"hwVp9":false,"hwHevc":false,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+        return """{"hwAv1":$hwAv1Supported,"hwVp9":$hwVp9Supported,"hwHevc":false,"hwSurround":$hwSurroundSupported,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun initNativePlayer() {
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setUserAgent(ANDROID_TV_USER_AGENT)
+        nativeHttpDataSourceFactory = httpFactory
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
+        val trackSelector = DefaultTrackSelector(this).apply {
+            val paramsBuilder = buildUponParameters()
+            if (!hwSurroundSupported) {
+                paramsBuilder.setMaxAudioChannelCount(2)
+            }
+            setParameters(paramsBuilder)
+        }
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+        val media3Attrs = Media3AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+        player.setAudioAttributes(media3Attrs, true)
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!nativeStreamActive) return
+                pushNativePlayerTelemetry()
+                mainHandler.removeCallbacks(nativeTelemetryRunnable)
+                if (isPlaying) {
+                    mainHandler.postDelayed(nativeTelemetryRunnable, 500L)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (!nativeStreamActive) return
+                if (playbackState == Player.STATE_READY) {
+                    nativeLastError = null
+                }
+                pushNativePlayerTelemetry()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                if (!nativeStreamActive) return
+                pushNativePlayerTelemetry()
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                nativeVideoWidth = videoSize.width
+                nativeVideoHeight = videoSize.height
+                if (nativeStreamActive) {
+                    pushNativePlayerTelemetry()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                nativeLastError = error.errorCodeName + (error.message?.let { ": $it" } ?: "")
+                Log.w(TAG, "Native ExoPlayer error: $nativeLastError")
+                if (nativeStreamActive) {
+                    pushNativePlayerTelemetry()
+                }
+            }
+        })
+        exoPlayer = player
+        nativePlayerView.player = player
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun startNativeStreamInternal(
+        url: String,
+        headersJson: String,
+        startPositionMs: Long,
+        isLive: Boolean
+    ) {
+        if (isDestroyed || isFinishing || !isAnimeHubUrl(webView.url)) return
+        val player = exoPlayer ?: return
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isEmpty()) return
+
+        requestMediaAudioFocus()
+        val headers = mutableMapOf<String, String>()
+        if (headersJson.isNotBlank()) {
+            try {
+                val obj = JSONObject(headersJson)
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = obj.optString(key, "")
+                    if (key.isNotBlank() && value.isNotEmpty()) {
+                        headers[key] = value
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to parse native stream headersJson: ${e.message}")
+            }
+        }
+        val hasCookieHeader = headers.keys.any { it.equals("Cookie", ignoreCase = true) }
+        if (!hasCookieHeader) {
+            val cookie = CookieManager.getInstance().getCookie(trimmedUrl)
+            if (!cookie.isNullOrBlank()) {
+                headers["Cookie"] = cookie
+            }
+        }
+        nativeHttpDataSourceFactory?.setDefaultRequestProperties(headers)
+
+        nativeStreamActive = true
+        nativeStreamIsLive = isLive
+        nativeVideoWidth = 0
+        nativeVideoHeight = 0
+        nativeLastError = null
+
+        nativePlayerView.visibility = View.VISIBLE
+        webView.setBackgroundColor(Color.TRANSPARENT)
+
+        val mediaItem = MediaItem.fromUri(trimmedUrl)
+        player.setMediaItem(mediaItem)
+        player.prepare()
+        if (startPositionMs > 0L && !isLive) {
+            player.seekTo(startPositionMs)
+        }
+        player.play()
+        pushNativePlayerTelemetry()
+        mainHandler.removeCallbacks(nativeTelemetryRunnable)
+        mainHandler.postDelayed(nativeTelemetryRunnable, 500L)
+    }
+
+    private fun controlNativeStreamInternal(action: String, value: Double) {
+        val player = exoPlayer ?: return
+        when (action) {
+            "play" -> {
+                requestMediaAudioFocus()
+                player.play()
+            }
+            "pause" -> player.pause()
+            "seek" -> {
+                val targetMs = (value * 1000.0).toLong().coerceAtLeast(0L)
+                player.seekTo(targetMs)
+            }
+            "setVolume" -> {
+                player.volume = value.toFloat().coerceIn(0f, 1f)
+            }
+            "setAudioTrack" -> {
+                val requestedIdx = value.toInt()
+                selectNativeAudioTrack(player, requestedIdx)
+            }
+            "stop" -> {
+                stopNativeStreamInternal()
+                return
+            }
+        }
+        if (nativeStreamActive) {
+            pushNativePlayerTelemetry()
+        }
+    }
+
+    private fun selectNativeAudioTrack(player: ExoPlayer, targetIndex: Int) {
+        if (targetIndex < 0) return
+        var flatIdx = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                if (flatIdx == targetIndex) {
+                    val override = TrackSelectionOverride(group.mediaTrackGroup, i)
+                    val params = player.trackSelectionParameters
+                        .buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .addOverride(override)
+                        .build()
+                    player.trackSelectionParameters = params
+                    return
+                }
+                flatIdx += 1
+            }
+        }
+    }
+
+    private fun stopNativeStreamInternal() {
+        mainHandler.removeCallbacks(nativeTelemetryRunnable)
+        val wasActive = nativeStreamActive
+        nativeStreamActive = false
+        nativeStreamIsLive = false
+        nativeVideoWidth = 0
+        nativeVideoHeight = 0
+        nativeLastError = null
+        exoPlayer?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+        }
+        if (::nativePlayerView.isInitialized) {
+            nativePlayerView.visibility = View.GONE
+        }
+        if (::webView.isInitialized) {
+            webView.setBackgroundColor(Color.BLACK)
+        }
+        if (wasActive) {
+            Log.d(TAG, "Stopped native ExoPlayer stream")
+        }
+    }
+
+    private fun pushNativePlayerTelemetry() {
+        if (isDestroyed || isFinishing || !nativeStreamActive) return
+        val player = exoPlayer ?: return
+        val currentTimeSec = (player.currentPosition.coerceAtLeast(0L)) / 1000.0
+        val rawDur = player.duration
+        val durationSec = if (!nativeStreamIsLive && rawDur != C.TIME_UNSET && rawDur > 0L) {
+            rawDur / 1000.0
+        } else {
+            0.0
+        }
+        val bufferedSec = (player.bufferedPosition.coerceAtLeast(0L)) / 1000.0
+        val isPlaying = player.isPlaying
+        val playbackState = player.playbackState
+        val isReady = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
+        val audioTracksJson = JSONArray()
+        var flatIdx = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                val lang = fmt.language.orEmpty()
+                val rawLabel = fmt.label.orEmpty()
+                val label = when {
+                    rawLabel.isNotBlank() -> rawLabel
+                    lang.isNotBlank() -> lang.uppercase()
+                    else -> "Track ${flatIdx + 1}"
+                }
+                val item = JSONObject().apply {
+                    put("index", flatIdx)
+                    put("label", label)
+                    put("language", lang)
+                    put("channels", if (fmt.channelCount > 0) fmt.channelCount else 2)
+                    put("selected", group.isTrackSelected(i))
+                }
+                audioTracksJson.put(item)
+                flatIdx += 1
+            }
+        }
+        val payload = JSONObject().apply {
+            put("currentTime", currentTimeSec)
+            put("duration", durationSec)
+            put("buffered", bufferedSec)
+            put("isPlaying", isPlaying)
+            put("paused", !isPlaying && playbackState != Player.STATE_BUFFERING)
+            put("ended", playbackState == Player.STATE_ENDED)
+            put("ready", isReady)
+            put("isLive", nativeStreamIsLive || player.isCurrentMediaItemLive)
+            put("muted", player.volume <= 0.001f)
+            put("volume", player.volume.toDouble())
+            put("audioTracks", audioTracksJson)
+            put("videoWidth", nativeVideoWidth)
+            put("videoHeight", nativeVideoHeight)
+            put("error", nativeLastError ?: JSONObject.NULL)
+        }
+        val js = "window.__onNativePlayerState && window.__onNativePlayerState($payload);"
+        webView.evaluateJavascript(js, null)
     }
 
     private fun getDisplayDimensions(): Pair<Int, Int> {
@@ -558,6 +944,7 @@ class MainActivity : Activity() {
 
     private fun switchToYouTube() {
         keyHandler.cancelPending()
+        stopNativeStreamInternal()
         val wasOffline = offlineOverlay.visibility == View.VISIBLE
         hideOfflineOverlay()
         val currentUrl = webView.url ?: ""
@@ -759,6 +1146,32 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun playNativeStream(
+            url: String,
+            headersJson: String,
+            startPositionMs: Long,
+            isLive: Boolean
+        ) {
+            runOnUiThread {
+                startNativeStreamInternal(url, headersJson, startPositionMs, isLive)
+            }
+        }
+
+        @JavascriptInterface
+        fun controlNativeStream(action: String, value: Double) {
+            runOnUiThread {
+                controlNativeStreamInternal(action, value)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopNativeStream() {
+            runOnUiThread {
+                stopNativeStreamInternal()
+            }
+        }
+
+        @JavascriptInterface
         fun updateWatchNext(
             id: String,
             title: String,
@@ -781,6 +1194,20 @@ class MainActivity : Activity() {
                     positionMs,
                     durationMs
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun syncWatchNextMyList(itemsJson: String) {
+            catalogExecutor.execute {
+                TvLauncherManager.syncMyListToWatchNext(applicationContext, itemsJson)
+            }
+        }
+
+        @JavascriptInterface
+        fun removeWatchNextItem(internalId: String) {
+            catalogExecutor.execute {
+                TvLauncherManager.removeWatchNextItem(applicationContext, internalId)
             }
         }
     }
@@ -861,7 +1288,7 @@ class MainActivity : Activity() {
                 )
                 hasDocumentStartScript = true
             }
-            adBlockEngine.getIframeBridgeScript()?.let { bridgeScript ->
+            adBlockEngine.buildIframeBridgeScript(hwCapsJson)?.let { bridgeScript ->
                 WebViewCompat.addDocumentStartJavaScript(
                     webView,
                     bridgeScript,
@@ -953,6 +1380,9 @@ class MainActivity : Activity() {
                 super.onPageStarted(view, url, favicon)
                 if (url != null && !url.startsWith("data:") && url != "about:blank") {
                     mainFrameLoadHadError = false
+                    if (!isAnimeHubUrl(url)) {
+                        stopNativeStreamInternal()
+                    }
                 }
                 updateScrollLock(url)
                 if (!hasDocumentStartScript && url != null && (url.contains("youtube.com") || url.contains("youtube-nocookie.com"))) {
@@ -1079,9 +1509,10 @@ class MainActivity : Activity() {
             isFocusable = true
             isFocusableInTouchMode = true
         }
+        val insertIndex = (mainContainer.indexOfChild(nativePlayerView) + 1).coerceAtLeast(0)
         mainContainer.addView(
             freshWebView,
-            0,
+            insertIndex,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1186,6 +1617,7 @@ class MainActivity : Activity() {
         isExitingApp = false
         setupImmersiveMode()
         acquireForegroundWifiLock()
+        requestMediaAudioFocus()
         webView.allowBackgroundPlayback = backgroundPlayEnabled
         webView.onResume()
         webView.resumeTimers()
@@ -1210,9 +1642,18 @@ class MainActivity : Activity() {
             startBackgroundAudioServiceIfNeeded()
         } else {
             releaseForegroundWifiLock()
+            abandonMediaAudioFocus()
             webView.onPause()
         }
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (!backgroundPlayEnabled) {
+            exoPlayer?.pause()
+            mainHandler.removeCallbacks(nativeTelemetryRunnable)
+        }
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -1222,10 +1663,17 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        abandonMediaAudioFocus()
         releaseForegroundWifiLock()
         appUpdateManager.shutdown()
         BackgroundAudioService.stop(this)
         catalogExecutor.shutdownNow()
+        nativeStreamActive = false
+        exoPlayer?.release()
+        exoPlayer = null
+        if (::nativePlayerView.isInitialized) {
+            nativePlayerView.player = null
+        }
         if (bgAudioReceiverRegistered) {
             try {
                 unregisterReceiver(bgAudioControlReceiver)
@@ -1260,10 +1708,10 @@ class MainActivity : Activity() {
          * Instructs YouTube servers to deliver the official Leanback TV living room application.
          */
         const val COBALT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 12) Cobalt/22.2.3-gold (PS4)"
+            "Mozilla/5.0 (Linux; Android 13; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 CrKey/1.56.500000"
 
         const val ANDROID_TV_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 StreamOSTV/1.0"
+            "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.0"
 
         internal fun shouldShowErrorForHttpStatus(statusCode: Int): Boolean = statusCode >= 400
 
