@@ -87,15 +87,14 @@
     }
 
     // 0. Hardware Codec, Clean Stereo Audio, Frame-Rate & Display Resolution Guard
-    // Forces hardware-accelerated H.264 (avc1) <=1080p@30fps and high-clarity native stereo audio:
-    // 256k AAC-LC (141), 48 kHz high-bitrate Opus (251, zero 44.1->48 kHz resampling), or 128k AAC-LC (140),
-    // while blocking surround passthrough (ac-3/ec-3/ac-4/5.1/Atmos), low-bitrate SBR HE-AAC (mp4a.40.5),
+    // Forces hardware-accelerated H.264 (avc1) <=1080p@30fps and hardware-friendly stereo AAC-LC
+    // (mp4a.40.2 <=2ch, 256k itag 141 > 128k itag 140), while blocking surround passthrough
+    // (ac-3/ec-3/ac-4/5.1/Atmos), software WebM/MP4 Opus (251), SBR HE-AAC (mp4a.40.5),
     // xHE-AAC (mp4a.40.42), Vorbis, FLAC/ALAC, and low-bitrate (<96kbps) audio tracks.
     const AVC_HEX_RE = /avc1\.[0-9a-f]{4}([0-9a-f]{2})/i;
     const SURROUND_AC3_RE = /(?:^|[",\s;=])(ec-3|ec\+3|eac3|ac-3|ac3)(?:[",\s;]|$)/i;
     const ALWAYS_BLOCKED_AUDIO_RE = /(?:^|[",\s;=])(ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa)(?:[",\s;]|$)/i;
-    const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
-    const OPUS_CODEC_RE = /(?:^|[",\s;=])opus(?:[",\s;]|$)/i;
+    const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(opus|vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
     const AAC_LC_CODEC_RE = /mp4a\.40\.0?2(?![0-9])/i;
     const SURROUND_AUDIO_ITAGS = new Set([256, 258, 325, 327, 328, 338, 380, 774]);
     const COBALT_PARAM_KEYS_RE = /^(width|height|framerate|bitrate|eotf|cryptoblockformat|decode-to-texture|experimental|tunnelmode|spatialrendering|min_bitrate|max_bitrate)\s*=/i;
@@ -184,8 +183,8 @@
                 return true;
             }
         }
-        // Allow native 48 kHz stereo WebM Opus (high-clarity itag 251); block other WebM codecs unless fallback active
-        if (m.startsWith('audio/webm') && !OPUS_CODEC_RE.test(m) && !fallbackAllowedAudioCodecs.has('audio/webm')) {
+        // Force fMP4 stereo AAC-LC (140/141); block WebM audio unless non-AAC stereo fallback active
+        if (m.startsWith('audio/webm') && !fallbackAllowedAudioCodecs.has('audio/webm')) {
             return true;
         }
         return false;
@@ -970,18 +969,13 @@
     function scoreAudioCandidate(f) {
         const br = Number(f.averageBitrate || f.bitrate || 0);
         const sr = f.audioSampleRate ? parseInt(String(f.audioSampleRate), 10) : 0;
-        const m = typeof f.mimeType === 'string' ? f.mimeType.toLowerCase() : '';
         const isHighQuality = (br >= 96000 || (br === 0 && f.audioQuality !== 'AUDIO_QUALITY_LOW')) &&
             (sr === 0 || sr >= 44100);
-        // Prefer 256k AAC-LC (141) > 48 kHz high-bitrate Opus (251) > 128k 44.1 kHz AAC-LC (140)
-        // Native 48 kHz avoids Android TV AudioFlinger sample-rate conversion artifacts.
         const premiumBitrateBonus = br >= 224000 ? 100000 : 0;
         const native48kBonus = sr >= 48000 ? 50000 : 0;
-        const opusClarityBonus = (OPUS_CODEC_RE.test(m) && br >= 110000) ? 45000 : 0;
         return (isHighQuality ? 100000000 : 0) +
             premiumBitrateBonus +
             native48kBonus +
-            opusClarityBonus +
             (Number.isFinite(br) ? br : 0);
     }
 
@@ -1010,22 +1004,12 @@
         if (!isStereoNonDolbyFormat(f)) return false;
         const m = f.mimeType.toLowerCase();
         if (!m.startsWith('audio/mp4') || !AAC_LC_CODEC_RE.test(m)) return false;
-        if (NON_AAC_LC_AUDIO_RE.test(m) || OPUS_CODEC_RE.test(m)) return false;
+        if (NON_AAC_LC_AUDIO_RE.test(m)) return false;
         return true;
     }
 
-    function isStereoOpusFormat(f) {
-        if (!isStereoNonDolbyFormat(f)) return false;
-        const m = f.mimeType.toLowerCase();
-        if (!OPUS_CODEC_RE.test(m)) return false;
-        if (f.audioQuality === 'AUDIO_QUALITY_LOW') return false;
-        const itag = f.itag !== undefined ? Number(f.itag) : 0;
-        const br = Number(f.averageBitrate || f.bitrate || 0);
-        return itag === 251 || br >= 96000;
-    }
-
     function isHighClarityStereoFormat(f) {
-        return isCleanStereoAacFormat(f) || isStereoOpusFormat(f);
+        return isCleanStereoAacFormat(f);
     }
 
     function registerFallbackAudioMime(mime) {

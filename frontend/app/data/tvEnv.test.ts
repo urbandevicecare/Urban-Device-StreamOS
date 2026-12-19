@@ -512,14 +512,24 @@ test('YouTube TV adblock.js sets AudioContext latencyHint=playback and blocks We
   assert.equal(mse.isTypeSupported('video/webm; codecs="vp09.00.51.08.01.01.01.01.00"'), false)
   assert.equal(mse.isTypeSupported('video/mp4; codecs="av01.0.08M.08"'), false)
   assert.equal(mse.isTypeSupported('video/mp4; codecs="avc1.640028"'), true)
-  assert.equal(mse.isTypeSupported('audio/webm; codecs="opus"'), true)
+  assert.equal(mse.isTypeSupported('audio/webm; codecs="opus"'), false)
+  assert.equal(mse.isTypeSupported('audio/mp4; codecs="opus"'), false)
   assert.equal(mse.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'), true)
+
+  const mediaEl = new MockMediaElement()
+  assert.equal(mediaEl.canPlayType('audio/webm; codecs="opus"'), '')
+  assert.equal(mediaEl.canPlayType('audio/mp4; codecs="opus"'), '')
+  assert.equal(mediaEl.canPlayType('audio/mp4; codecs="mp4a.40.2"'), 'probably')
 
   const mc = (sandbox.navigator as { mediaCapabilities: { decodingInfo: (cfg: unknown) => Promise<{ supported: boolean }> } }).mediaCapabilities
   const vp9Info = await mc.decodingInfo({ video: { contentType: 'video/webm; codecs="vp09.00.51.08"', width: 1920, height: 1080, framerate: 30 } })
   const h264Info = await mc.decodingInfo({ video: { contentType: 'video/mp4; codecs="avc1.640028"', width: 1920, height: 1080, framerate: 30 } })
+  const opusInfo = await mc.decodingInfo({ audio: { contentType: 'audio/webm; codecs="opus"' } })
+  const aacInfo = await mc.decodingInfo({ audio: { contentType: 'audio/mp4; codecs="mp4a.40.2"' } })
   assert.equal(vp9Info.supported, false)
   assert.equal(h264Info.supported, true)
+  assert.equal(opusInfo.supported, false)
+  assert.equal(aacInfo.supported, true)
 })
 
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {
