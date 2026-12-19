@@ -143,6 +143,7 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
     sanitizeAudioConfig: (cfg: Record<string, unknown>) => void
     sanitizeStreamingAudio: (obj: unknown) => void
     disableOutgoingDrcFlag: (body: string) => string
+    upgradeThumbnailsInObject: (obj: unknown) => void
   }
 
   const sandboxWindow: Record<string, unknown> = {
@@ -392,6 +393,28 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
   assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats.length, 1)
   assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].itag, 251)
   assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].audioTrack.audioIsDefault, true)
+
+  // 7. Chrome/126 SHIELD Android TV 320x180 hqdefault?sqp= thumbnails upgrade cleanly to 1280x720 hq720
+  const browsePayload = {
+    contents: {
+      itemSectionRenderer: {
+        thumbnails: [
+          {
+            url: 'https://i.ytimg.com/vi/rFZHOHl-L8A/hqdefault.jpg?v=6ad62bed&sqp=-oaymwEVCMACELQB&rs=AOn4CLAO',
+            width: 320,
+            height: 180,
+          },
+        ],
+      },
+    },
+  }
+  hooks.upgradeThumbnailsInObject(browsePayload)
+  assert.equal(
+    browsePayload.contents.itemSectionRenderer.thumbnails[0].url,
+    'https://i.ytimg.com/vi/rFZHOHl-L8A/hq720.jpg',
+  )
+  assert.equal(browsePayload.contents.itemSectionRenderer.thumbnails[0].width, 1280)
+  assert.equal(browsePayload.contents.itemSectionRenderer.thumbnails[0].height, 720)
 })
 
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {

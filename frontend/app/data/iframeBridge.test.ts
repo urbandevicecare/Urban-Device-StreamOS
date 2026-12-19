@@ -313,4 +313,88 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.equal(inferMediaSourceType('https://rumble.com/embed/v7h6v16/?pub=4pc9ma', 'hls'), 'iframe')
     assert.equal(inferMediaSourceType('https://geo.dailymotion.com/player/xdcdz.html?video=1', 'hls'), 'iframe')
   })
+
+  it('clicks start overlay when paused video exists and removes inert/!important lock during native tap', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const bridgePath = path.resolve(testDir, '../../../android-tv/app/src/main/assets/iframe_bridge.js')
+    const bridgeCode = fs.readFileSync(bridgePath, 'utf8')
+
+    let overlayClicked = false
+    const mockPausedVideo = {
+      tagName: 'VIDEO',
+      isConnected: true,
+      readyState: 0,
+      currentSrc: '',
+      src: '',
+      paused: true,
+      ended: false,
+      muted: false,
+      volume: 1,
+      currentTime: 0,
+      duration: 0,
+      buffered: { length: 0, end: () => 0 },
+      addEventListener() {},
+      play() {
+        return Promise.reject(new Error('NotAllowedError'))
+      },
+      pause() {},
+    }
+    const overlayBtn = {
+      tagName: 'BUTTON',
+      click() {
+        overlayClicked = true
+      },
+    }
+    class LocalFakeElement {
+      attachShadow() {
+        return { querySelectorAll: () => [], appendChild() {} }
+      }
+    }
+    class LocalFakeMediaElement {
+      play() {
+        return Promise.resolve()
+      }
+      load() {}
+    }
+    const overlayBridgeListeners: Array<(ev: { data: unknown }) => void> = []
+    const overlayCtx = vm.createContext({
+      window: {
+        frames: [],
+        location: { hostname: 'geo.dailymotion.com' },
+        addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+          if (type === 'message') overlayBridgeListeners.push(fn)
+        },
+        top: { location: { hostname: 'streamos.urbandevicecare.co.uk' }, postMessage() {} },
+      },
+      Element: LocalFakeElement,
+      HTMLMediaElement: LocalFakeMediaElement,
+      document: {
+        readyState: 'complete',
+        head: { appendChild() {} },
+        documentElement: { appendChild() {} },
+        createElement: () => ({ id: '', textContent: '' }),
+        querySelectorAll: (sel: string) => (sel === 'video' ? [mockPausedVideo] : []),
+        querySelector: (sel: string) => (sel === '.dmp_StartScreen button' ? overlayBtn : null),
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: () => 1,
+      Date,
+      Math,
+      Number,
+      Boolean,
+      Set,
+      Object,
+      Array,
+    })
+    vm.runInContext(bridgeCode, overlayCtx)
+    for (const msg of buildIframeCommandMessages('play', undefined, true, 0, false)) {
+      for (const listener of overlayBridgeListeners) listener({ data: msg })
+    }
+    assert.equal(overlayClicked, true)
+
+    const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+    assert.ok(stageSrc.includes("iframe.removeAttribute('inert')"))
+    assert.ok(stageSrc.includes("iframe.style.setProperty('pointer-events', 'auto', 'important')"))
+  })
 })

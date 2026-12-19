@@ -968,7 +968,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun switchToYouTubeMusic() {
+    private fun openYouTubeMusicInternal() {
         keyHandler.cancelPending()
         stopNativeStreamInternal()
         hideOfflineOverlay()
@@ -1015,7 +1015,7 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun switchToYouTubeMusic() {
             runOnUiThread {
-                switchToYouTubeMusic()
+                openYouTubeMusicInternal()
             }
         }
 

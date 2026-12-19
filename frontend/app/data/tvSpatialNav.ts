@@ -440,12 +440,23 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
   }
 }
 
+function getActiveTvFocusScopeRoot(): Document | Element {
+  if (typeof document === 'undefined') {
+    throw new Error('document unavailable')
+  }
+  const openDialog = document.querySelector('dialog[open]')
+  if (openDialog) return openDialog
+  const fullscreenPlayer = document.querySelector('.watch-tv-fullscreen')
+  if (fullscreenPlayer) return fullscreenPlayer
+  return document
+}
+
 export function focusInitialTvTarget(): boolean {
   if (typeof document === 'undefined') return false
-  const openDialog = document.querySelector('dialog[open]')
-  const scope: Document | Element = openDialog ?? document
+  const scope = getActiveTvFocusScopeRoot()
   const preferred =
     (scope.querySelector('main .btn-primary, main .poster-card, main .channel-tile, main .sport-card, main .epg-channel-cell') as HTMLElement | null) ??
+    (scope.querySelector('.player-tv-scrubber, .player-stage[tabindex], .cinema-back-btn') as HTMLElement | null) ??
     (scope.querySelector('.nav-pill') as HTMLElement | null)
 
   if (preferred && isElementFocusableVisible(preferred)) {
@@ -482,8 +493,7 @@ function rememberFocusedRect(el: HTMLElement): void {
 
 function recoverLostFocus(): boolean {
   if (typeof document === 'undefined') return false
-  const openDialog = document.querySelector('dialog[open]')
-  const scope: Document | Element = openDialog ?? document
+  const scope = getActiveTvFocusScopeRoot()
   const nodes = collectFocusableNodes(scope)
   if (nodes.length === 0) return false
   if (lastFocusedRect) {
@@ -529,11 +539,20 @@ export function isTvFocusPrefetchHref(href: string | null | undefined): boolean 
 export function shouldRescueTrappedIframeFocus(
   activeTagName: string | null | undefined,
   hasPlayerScrubber: boolean,
+  outsideFullscreenPlayer = false,
 ): boolean {
+  if (outsideFullscreenPlayer) return true
   const tag = String(activeTagName || '').toUpperCase()
   if (tag === 'IFRAME') return true
   if (hasPlayerScrubber && (!tag || tag === 'BODY' || tag === 'HTML')) return true
   return false
+}
+
+export function shouldBlockBackgroundClickInFullscreen(
+  hasFullscreenPlayer: boolean,
+  isInsideFullscreenPlayer: boolean,
+): boolean {
+  return hasFullscreenPlayer && !isInsideFullscreenPlayer
 }
 
 function showInstantTvNavBar(): void {
@@ -574,15 +593,21 @@ function findActiveTvPlayerScrubber(): HTMLElement | null {
   const scrubber = document.querySelector<HTMLElement>(
     '.watch-tv-fullscreen .player-tv-scrubber, .player-stage .player-tv-scrubber',
   )
-  if (!scrubber || !isElementFocusableVisible(scrubber)) return null
+  if (!scrubber) return null
+  if (scrubber.closest('[aria-hidden="true"], [hidden], .detail-player-drawer:not(.is-open)')) {
+    return null
+  }
+  const style = window.getComputedStyle(scrubber)
+  if (style.display === 'none' || style.visibility === 'hidden') return null
+  const rect = scrubber.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
   return scrubber
 }
 
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
-  const openDialog = document.querySelector('dialog[open]')
   const active = document.activeElement as HTMLElement | null
   const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover') ?? null
-  const scope: Document | Element = openPlayerMenu ?? openDialog ?? document
+  const scope: Document | Element = openPlayerMenu ?? getActiveTvFocusScopeRoot()
   const nodes = collectFocusableNodes(scope)
   if (nodes.length === 0) return false
 
@@ -709,11 +734,18 @@ export function installTvSpatialNav(): void {
 
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
     let active = document.activeElement as HTMLElement | null
+    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
     const scrubber = findActiveTvPlayerScrubber()
-    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber)) && scrubber) {
+    const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber), outsideFullscreen)) {
       window.focus()
-      scrubber.focus({ preventScroll: true })
-      active = scrubber
+      if (scrubber) {
+        scrubber.focus({ preventScroll: true })
+        active = scrubber
+      } else if (fullscreenEl) {
+        recoverLostFocus()
+        active = document.activeElement as HTMLElement | null
+      }
     }
     if (isPlayerStageHandlingArrows(active, dir)) {
       const spec = ARROW_KEY_MAP[dir]
@@ -749,8 +781,10 @@ export function installTvSpatialNav(): void {
   window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
     window.focus()
     let active = document.activeElement as HTMLElement | null
+    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
     const scrubber = findActiveTvPlayerScrubber()
-    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber))) {
+    const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber), outsideFullscreen)) {
       if (scrubber) {
         scrubber.focus({ preventScroll: true })
         active = scrubber
@@ -759,13 +793,16 @@ export function installTvSpatialNav(): void {
         active = document.activeElement as HTMLElement | null
       }
     }
-    if (!active || active === document.body || active === document.documentElement || !isElementFocusableVisible(active)) {
+    if (!active || active === document.body || active === document.documentElement || (!isElementFocusableVisible(active) && active !== scrubber)) {
       recoverLostFocus()
       active = document.activeElement as HTMLElement | null
       if (!active || active === document.body || active === document.documentElement) {
         focusInitialTvTarget()
         active = document.activeElement as HTMLElement | null
       }
+    }
+    if (shouldBlockBackgroundClickInFullscreen(Boolean(fullscreenEl), Boolean(active && fullscreenEl?.contains(active)))) {
+      return 'none'
     }
     if (!active || active === document.body || active === document.documentElement) {
       return 'none'
@@ -779,7 +816,7 @@ export function installTvSpatialNav(): void {
     ) {
       return 'native'
     }
-    if (active.matches('.player-tv-scrubber, .player-tv-shield')) {
+    if (active.matches('.player-tv-scrubber, .player-tv-shield, .player-stage')) {
       active.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'Enter',

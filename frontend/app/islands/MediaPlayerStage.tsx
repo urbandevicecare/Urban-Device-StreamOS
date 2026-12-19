@@ -210,6 +210,7 @@ export default function MediaPlayerStage({
   const tvPlayBtnRef = useRef<HTMLButtonElement | null>(null)
   const tvShieldRef = useRef<HTMLDivElement | null>(null)
   const tvControlsRowRef = useRef<HTMLDivElement | null>(null)
+  const loadingStageRef = useRef<HTMLDivElement | null>(null)
 
   const [streamErr, setStreamErr] = useState('')
   const [iframeTelemetry, setIframeTelemetry] = useState<IframeTelemetry | null>(null)
@@ -244,7 +245,8 @@ export default function MediaPlayerStage({
   const tapTimerRef = useRef<number | null>(null)
   const lastProgressPingRef = useRef<number>(0)
   const lastIframeScrobbleRef = useRef<{ ts: number; paused?: boolean; stopped?: boolean }>({ ts: 0 })
-  const tapSentRef = useRef<boolean>(false)
+  const tapAttemptsRef = useRef<number>(0)
+  const lastTapTsRef = useRef<number>(0)
   const autoSkippedKeysRef = useRef<Set<string>>(new Set())
   const userPausedRef = useRef<boolean>(false)
   const userMutedRef = useRef<boolean>(false)
@@ -435,15 +437,17 @@ export default function MediaPlayerStage({
           !loading &&
           !errorMsg &&
           !streamErr &&
-          !telemetryRef.current?.ready,
+          !telemetryRef.current?.ready &&
+          Date.now() - mountTsRef.current >= 5500,
         )
         const iframePlaying = Boolean(telemetryRef.current?.ready && !telemetryRef.current.paused)
+        const nativePlaying = Boolean(nativeActiveRef.current && nativeStateRef.current?.isPlaying && !nativeStateRef.current?.paused)
         const v = videoRef.current
         const videoPlaying = Boolean(v && v.readyState >= 1 && !v.paused && !v.ended)
-        if (iframePlaying || iframeLoadedOpaque || videoPlaying) {
+        if (iframePlaying || iframeLoadedOpaque || nativePlaying || videoPlaying) {
           updateHudVisible(false)
           if (active && active.closest('.player-tv-controls-row')) {
-            tvScrubberRef.current?.focus()
+            tvScrubberRef.current?.focus({ preventScroll: true })
           }
         }
       }, 3800)
@@ -499,19 +503,28 @@ export default function MediaPlayerStage({
     if (!tvMode || !window.AndroidHub?.tapPlayerCenter) return
     const shield = tvShieldRef.current
     const iframe = iframeRef.current
-    if (shield) shield.style.pointerEvents = 'none'
-    if (iframe) iframe.style.pointerEvents = 'auto'
+    if (shield) shield.style.setProperty('pointer-events', 'none', 'important')
+    if (iframe) {
+      iframe.removeAttribute('inert')
+      iframe.style.setProperty('pointer-events', 'auto', 'important')
+    }
     window.AndroidHub.tapPlayerCenter()
     if (tapTimerRef.current !== null) {
       window.clearTimeout(tapTimerRef.current)
     }
     tapTimerRef.current = window.setTimeout(() => {
-      if (shield) shield.style.pointerEvents = ''
-      if (iframe) iframe.style.pointerEvents = ''
+      if (shield) shield.style.removeProperty('pointer-events')
+      if (iframe) {
+        iframe.style.removeProperty('pointer-events')
+        if (tvMode && !passthroughMode) {
+          iframe.setAttribute('inert', '')
+          iframe.tabIndex = -1
+        }
+      }
       tapTimerRef.current = null
       window.focus()
       ;(tvScrubberRef.current ?? tvPlayBtnRef.current)?.focus({ preventScroll: true })
-    }, 220)
+    }, 260)
   }
 
   const lastVideoStateSyncRef = useRef<number>(0)
@@ -777,7 +790,8 @@ export default function MediaPlayerStage({
     setPassthroughMode(false)
     setSeekBadge('')
     updateHudVisible(true)
-    tapSentRef.current = false
+    tapAttemptsRef.current = 0
+    lastTapTsRef.current = 0
     userPausedRef.current = false
     userMutedRef.current = false
     endedTriggeredRef.current = false
@@ -858,13 +872,17 @@ export default function MediaPlayerStage({
         return
       }
 
-      if (parsed.needTap && tvMode && !tapSentRef.current) {
-        tapSentRef.current = true
-        triggerNativeIframeTap()
-        window.setTimeout(() => {
-          if (!userMutedRef.current) sendIframeCommand('unmute')
-          if (!userPausedRef.current) sendIframeCommand('play')
-        }, 280)
+      if (parsed.needTap && tvMode && !userPausedRef.current) {
+        const nowTap = Date.now()
+        if (tapAttemptsRef.current < 2 && nowTap - lastTapTsRef.current >= 2200) {
+          tapAttemptsRef.current += 1
+          lastTapTsRef.current = nowTap
+          triggerNativeIframeTap()
+          window.setTimeout(() => {
+            if (!userMutedRef.current) sendIframeCommand('unmute')
+            if (!userPausedRef.current) sendIframeCommand('play')
+          }, 300)
+        }
       }
 
       if (parsed.telemetry) {
@@ -1099,13 +1117,29 @@ export default function MediaPlayerStage({
     }
   }, [playerData?.streamUrl, playerData?.sourceType, tvMode, passthroughMode])
 
+  // Trap TV focus inside the fullscreen player even while stream URLs are still resolving
+  useEffect(() => {
+    if (!tvMode || (!loading && !abrSwitching)) return
+    const focusLoadingStage = () => {
+      loadingStageRef.current?.focus({ preventScroll: true })
+    }
+    const rafId = window.requestAnimationFrame(focusLoadingStage)
+    const timerId = window.setTimeout(focusLoadingStage, 60)
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.clearTimeout(timerId)
+    }
+  }, [tvMode, loading, abrSwitching])
+
   // Auto-focus YouTube-style scrubber when player mounts on TV, and guarantee D-Pad keys never get lost
   useEffect(() => {
     if (!tvMode || loading || !playerData?.streamUrl || passthroughMode) return
-    const focusTimer = window.setTimeout(() => {
+    const focusScrubberOrControl = () => {
       const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
-      target?.focus()
-    }, 120)
+      target?.focus({ preventScroll: true })
+    }
+    const focusRaf = window.requestAnimationFrame(focusScrubberOrControl)
+    const focusTimer = window.setTimeout(focusScrubberOrControl, 80)
 
     const st = playerData.sourceType
     const focusFirstTopbarAction = () => {
@@ -1170,9 +1204,10 @@ export default function MediaPlayerStage({
         }
         if (
           active.closest('.player-tv-controls-row') ||
-          active.closest('.cinema-episodes-panel') ||
-          active.closest('.cinema-sidebar') ||
-          active.closest('.detail-hero-actions-row')
+          (!isFullscreen &&
+            (active.closest('.cinema-episodes-panel') ||
+              active.closest('.cinema-sidebar') ||
+              active.closest('.detail-hero-actions-row')))
         ) {
           if (active.closest('.player-tv-controls-row')) {
             bumpTvHud(true)
@@ -1239,6 +1274,7 @@ export default function MediaPlayerStage({
     window.addEventListener('keydown', onWindowKeyDown)
     window.addEventListener('blur', onWindowBlurRescue)
     return () => {
+      window.cancelAnimationFrame(focusRaf)
       window.clearTimeout(focusTimer)
       document.removeEventListener('focusin', onHudFocusIn)
       window.removeEventListener('keydown', onWindowKeyDown)
@@ -1410,6 +1446,9 @@ export default function MediaPlayerStage({
           reportOkOnce(url)
           recordPlaybackPosSample(cur, dur)
           emitProgress('start', true, session)
+          if (state.isPlaying && hudTimerRef.current === null) {
+            bumpTvHud(true)
+          }
         }
         if (state.ended) {
           emitProgress('stop', false, session)
@@ -1750,7 +1789,11 @@ export default function MediaPlayerStage({
 
   if (loading || abrSwitching) {
     return (
-      <div class="player-stage player-stage-theater">
+      <div
+        ref={loadingStageRef}
+        tabIndex={tvMode ? 0 : undefined}
+        class="player-stage player-stage-theater"
+      >
         {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" loading="lazy" decoding="async" />}
         <div class="player-status-overlay">
           <div class="player-spinner" />
@@ -2435,6 +2478,23 @@ export default function MediaPlayerStage({
                 sendIframeCommand('play')
               }
             }, 1100)
+            if (tvMode) {
+              window.setTimeout(() => {
+                if (
+                  !userPausedRef.current &&
+                  tapAttemptsRef.current === 0 &&
+                  (!telemetryRef.current?.ready || telemetryRef.current.paused)
+                ) {
+                  tapAttemptsRef.current = 1
+                  lastTapTsRef.current = Date.now()
+                  triggerNativeIframeTap()
+                  window.setTimeout(() => {
+                    if (!userMutedRef.current) sendIframeCommand('unmute')
+                    if (!userPausedRef.current) sendIframeCommand('play')
+                  }, 300)
+                }
+              }, 1900)
+            }
           }}
           onError={() => reportFailedOnce('iframe_load_error', rawIframeUrl)}
         />

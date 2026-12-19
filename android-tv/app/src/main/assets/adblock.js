@@ -373,8 +373,10 @@
             if (failedHdThumbKeys.has(key)) {
                 return { upgraded: url, key, safeDirect: true, targetWidth: 0, targetHeight: 0 };
             }
+            const upgraded = `${mLow[1]}hq720${live}.${mLow[5]}`;
+            rememberStrippedFallback(upgraded, url);
             return {
-                upgraded: `${mLow[1]}hq720${live}.${mLow[5]}`,
+                upgraded,
                 key,
                 safeDirect: verifiedHdThumbKeys.has(key),
                 targetWidth: 1280,
@@ -603,10 +605,47 @@
             const mClean = origUrl.match(YT_THUMB_HQ720_CLEAN_RE);
             if (mClean) {
                 const key = `${mClean[3]}:${mClean[2] ? 'w' : 'j'}${mClean[5] ? ':l' : ''}`;
+                const fallbackUrl = strippedThumbFallbackMap.get(origUrl) ||
+                    `${mClean[1]}hqdefault${mClean[5] || ''}.${mClean[6]}`;
                 if (failedHdThumbKeys.has(key)) {
-                    const fallbackUrl = strippedThumbFallbackMap.get(origUrl) ||
-                        `${mClean[1]}hqdefault${mClean[5] || ''}.${mClean[6]}`;
                     return applyNative(val.replace(origUrl, fallbackUrl));
+                }
+                if (!verifiedHdThumbKeys.has(key) && nativeImgSrcSet && !pendingBgProbes.has(origUrl)) {
+                    try {
+                        const probe = document.createElement('img');
+                        pendingBgProbes.set(origUrl, { probe, cbs: [] });
+                        probe.addEventListener('load', () => {
+                            pendingBgProbes.delete(origUrl);
+                            if (probe.naturalWidth === 120 && probe.naturalHeight === 90) {
+                                rememberThumbKey(failedHdThumbKeys, key);
+                                try {
+                                    const currentImg = styleDecl.backgroundImage || '';
+                                    const currentBg = styleDecl.background || '';
+                                    if (currentImg.indexOf(origUrl) !== -1 || currentBg.indexOf(origUrl) !== -1) {
+                                        applyNative(val.replace(origUrl, fallbackUrl));
+                                    }
+                                } catch (e) {
+                                }
+                            } else if (probe.naturalWidth >= 640) {
+                                rememberThumbKey(verifiedHdThumbKeys, key);
+                            }
+                        }, { once: true });
+                        probe.addEventListener('error', () => {
+                            pendingBgProbes.delete(origUrl);
+                            rememberThumbKey(failedHdThumbKeys, key);
+                            try {
+                                const currentImg = styleDecl.backgroundImage || '';
+                                const currentBg = styleDecl.background || '';
+                                if (currentImg.indexOf(origUrl) !== -1 || currentBg.indexOf(origUrl) !== -1) {
+                                    applyNative(val.replace(origUrl, fallbackUrl));
+                                }
+                            } catch (e) {
+                            }
+                        }, { once: true });
+                        nativeImgSrcSet.call(probe, origUrl);
+                    } catch (e) {
+                        pendingBgProbes.delete(origUrl);
+                    }
                 }
             }
             return applyNative(val);
@@ -1212,7 +1251,7 @@
             const entry = arr[i];
             if (!entry || typeof entry.url !== 'string') continue;
             const url = entry.url;
-            if (YT_THUMB_HQ720_SQP_RE.test(url)) {
+            if (YT_THUMB_HQ720_SQP_RE.test(url) || YT_THUMB_LOW_RE.test(url)) {
                 const info = analyzeYtThumbUrl(url);
                 if (info.upgraded !== url) {
                     entry.url = info.upgraded;
@@ -1500,7 +1539,7 @@
     }
 
     function injectStreamOsGuideItems(data) {
-        if (!data || typeof data !== 'object' || data.__streamOsGuideInjected) return;
+        if (isYouTubeMusicPage() || !data || typeof data !== 'object' || data.__streamOsGuideInjected) return;
         const hasFooter = !!(data.footer && data.footer.guideSectionRenderer && Array.isArray(data.footer.guideSectionRenderer.items));
         const hasItems = Array.isArray(data.items);
         if (!hasFooter && !hasItems) return;
@@ -2529,7 +2568,8 @@
             sanitizeAudioConfig,
             sanitizeStreamingDataObject,
             sanitizeStreamingAudio,
-            disableOutgoingDrcFlag
+            disableOutgoingDrcFlag,
+            upgradeThumbnailsInObject
         };
     }
 })();

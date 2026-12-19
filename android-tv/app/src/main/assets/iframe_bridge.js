@@ -302,6 +302,24 @@
     } catch (_) {}
   }
 
+  function querySelectorAcrossRoots(sel) {
+    try {
+      const direct = typeof document !== 'undefined' && typeof document.querySelector === 'function'
+        ? document.querySelector(sel)
+        : null;
+      if (direct) return direct;
+    } catch (_) {}
+    let found = null;
+    shadowRoots.forEach(function (root) {
+      if (found || !root || typeof root.querySelector !== 'function') return;
+      try {
+        const hit = root.querySelector(sel);
+        if (hit) found = hit;
+      } catch (_) {}
+    });
+    return found;
+  }
+
   function tryClickStartOverlay() {
     if (clickedStartOverlay || !autoStartActive || typeof document === 'undefined') return false;
     const selectors = [
@@ -317,7 +335,7 @@
     ];
     for (let i = 0; i < selectors.length; i++) {
       try {
-        const btn = document.querySelector(selectors[i]);
+        const btn = querySelectorAcrossRoots(selectors[i]);
         if (
           btn &&
           btn.tagName !== 'A' &&
@@ -514,6 +532,9 @@
         pendingPlayCmd = false;
         userMuted = false;
         safePlay(v, cmdObj.reqId, true);
+        if (v.paused && !clickedStartOverlay) {
+          tryClickStartOverlay();
+        }
         break;
       case 'pause':
         autoStartActive = false;
@@ -526,6 +547,9 @@
         if (v.paused || v.ended) {
           autoStartActive = true;
           safePlay(v, cmdObj.reqId, true);
+          if (v.paused && !clickedStartOverlay) {
+            tryClickStartOverlay();
+          }
         } else {
           autoStartActive = false;
           try {
@@ -628,7 +652,8 @@
     if (autoStartActive) {
       if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {
         safePlay(v, '', false);
-      } else if (!v || v.paused) {
+      }
+      if (!v || (v.paused && !clickedStartOverlay)) {
         tryClickStartOverlay();
       }
     }

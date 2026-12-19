@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import {
   computeCenteredScrollTarget,
   computeHorizontalCenterScrollLeft,
   findNextSpatialTarget,
   isTvFocusPrefetchHref,
+  shouldBlockBackgroundClickInFullscreen,
   shouldKeepTopScrollVisible,
   shouldRescueTrappedIframeFocus,
   type SpatialNode,
@@ -245,4 +249,22 @@ test('TV focus prefetch allowlist and iframe focus-trap detection helpers behave
   assert.equal(shouldRescueTrappedIframeFocus('BODY', true), true)
   assert.equal(shouldRescueTrappedIframeFocus('BODY', false), false)
   assert.equal(shouldRescueTrappedIframeFocus('BUTTON', true), false)
+  assert.equal(shouldRescueTrappedIframeFocus('BUTTON', false, true), true)
+
+  assert.equal(shouldBlockBackgroundClickInFullscreen(true, false), true)
+  assert.equal(shouldBlockBackgroundClickInFullscreen(true, true), false)
+  assert.equal(shouldBlockBackgroundClickInFullscreen(false, false), false)
+
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const stylesCss = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+  const hiddenHudStart = stylesCss.indexOf('html.tv-mode .player-tv-hud.is-hidden')
+  const hiddenHudEnd = stylesCss.indexOf('}', hiddenHudStart)
+  assert.ok(hiddenHudStart >= 0 && hiddenHudEnd > hiddenHudStart)
+  const hiddenHudBlock = stylesCss.slice(hiddenHudStart, hiddenHudEnd)
+  assert.equal(
+    hiddenHudBlock.includes('visibility: hidden'),
+    false,
+    'Hidden TV HUD must use opacity/pointer-events instead of visibility: hidden so scrubber focus is not dropped',
+  )
+  assert.ok(stylesCss.includes('html.native-player-active .detail-section'))
 })

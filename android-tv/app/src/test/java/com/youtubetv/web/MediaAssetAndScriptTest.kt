@@ -241,6 +241,7 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("YT_THUMB_HQ720_SQP_RE"))
         assertTrue(script.contains("YT_THUMB_HQ720_CLEAN_RE"))
         assertTrue(script.contains("YT_THUMB_LOW_RE"))
+        assertTrue(script.contains("YT_THUMB_HQ720_SQP_RE.test(url) || YT_THUMB_LOW_RE.test(url)"))
         assertTrue(script.contains("YT_COVER_WH_RE"))
         assertTrue(script.contains("strippedThumbFallbackMap"))
         assertTrue(script.contains("backgroundImage"))
@@ -296,6 +297,7 @@ class MediaAssetAndScriptTest {
         assertTrue(mainSrc.contains("https://music.youtube.com"))
         assertTrue(mainSrc.contains("YOUTUBE_MUSIC_USER_AGENT"))
         assertTrue(mainSrc.contains("fun switchToYouTubeMusic()"))
+        assertTrue(mainSrc.contains("fun openYouTubeMusicInternal()"))
         assertTrue(mainSrc.contains("isYouTubeMusicUrl(webView.url)"))
 
         val resDir = File(assetsDir.parentFile, "res")

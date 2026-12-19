@@ -517,6 +517,36 @@ export default function DetailApp({
     }
   }, [playerState, playerFullscreen])
 
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const lockBg = Boolean(playerState && playerFullscreen)
+    const drawer = playerSlotRef.current
+    const mainEl = drawer?.closest('main.detail-view')
+    if (!mainEl) return
+    const bgTargets = mainEl.querySelectorAll<HTMLElement>(
+      '.detail-stage-panel, .detail-section, .related-movies-section, .topbar',
+    )
+    bgTargets.forEach((el) => {
+      if (lockBg) {
+        el.setAttribute('inert', '')
+        el.setAttribute('aria-hidden', 'true')
+      } else {
+        el.removeAttribute('inert')
+        if (!el.classList.contains('detail-stage-panel') || !playerState) {
+          el.removeAttribute('aria-hidden')
+        }
+      }
+    })
+    return () => {
+      bgTargets.forEach((el) => {
+        el.removeAttribute('inert')
+        if (!el.classList.contains('detail-stage-panel')) {
+          el.removeAttribute('aria-hidden')
+        }
+      })
+    }
+  }, [playerState, playerFullscreen])
+
   const effectiveSeasonsCount = Math.max(item.seasonsCount || 0, seasonGroups.length)
   const metaParts: (string | number)[] = [item.rating, item.year]
   if (effectiveSeasonsCount > 0 && item.format !== 'movie') {
@@ -608,6 +638,10 @@ export default function DetailApp({
     const isTvNow = typeof window !== 'undefined' && (isTvEnvironment() || Boolean(window.AndroidHub))
     if (isTvNow) {
       setPlayerFullscreen(true)
+      const activeEl = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+      if (activeEl && !activeEl.closest('.detail-player-drawer')) {
+        activeEl.blur()
+      }
     }
     const preloaded = consumePreloadedEpisode(epMediaId, epSeason, epNum)
     const hasLazySource = Boolean(
