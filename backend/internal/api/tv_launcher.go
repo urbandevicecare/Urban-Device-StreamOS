@@ -19,7 +19,7 @@ import (
 const (
 	tvLauncherCacheKey       = "tv:launcher:trending:v3"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
-	tvLauncherCacheTTL       = 10 * time.Minute
+	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
 	tvLauncherWatchNextLimit = 10
 	tvLauncherMyListLimit    = 12
@@ -36,6 +36,8 @@ type TvLauncherItemDTO struct {
 	Year         int    `json:"year,omitempty"`
 	Rating       string `json:"rating,omitempty"`
 	IsLive       bool   `json:"isLive,omitempty"`
+	StartTimeMs  int64  `json:"startTimeMs,omitempty"`
+	EndTimeMs    int64  `json:"endTimeMs,omitempty"`
 }
 
 func normalizeLauncherTitleKey(title string) string {
@@ -201,7 +203,14 @@ func buildLiveTvDeepLink(channelID, channelName, title string) string {
 	return "/live-tv?" + q.Encode()
 }
 
+func isEndedFixtureStatus(status string) bool {
+	s := strings.ToUpper(strings.TrimSpace(status))
+	return s == "FT" || s == "AET" || s == "PEN" || s == "ENDED" || s == "FINISHED" ||
+		strings.Contains(s, "FULL TIME") || strings.Contains(s, "FULL-TIME")
+}
+
 func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []TvLauncherItemDTO, replays []TvLauncherItemDTO, highlights []TvLauncherItemDTO) {
+	now := time.Now().UTC()
 	var ranked []struct {
 		score int
 		item  TvLauncherItemDTO
@@ -211,6 +220,19 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 	addFixture := func(fx sportsengine.MatchFixture) {
 		if fx.ID == "" || fx.Title == "" || seen[fx.ID] {
 			return
+		}
+		if !fx.IsLive && isEndedFixtureStatus(fx.StatusText) {
+			return
+		}
+		var startMs, endMs int64
+		if rawKick := strings.TrimSpace(fx.KickoffISO); rawKick != "" {
+			if kickoff, err := time.Parse(time.RFC3339, rawKick); err == nil {
+				if !fx.IsLive && kickoff.Add(120*time.Minute).Before(now) {
+					return
+				}
+				startMs = kickoff.UnixMilli()
+				endMs = kickoff.Add(115 * time.Minute).UnixMilli()
+			}
 		}
 		img := firstNonEmptyString(fx.CoverURL, fx.HomeLogo, fx.CompetitionLogo)
 		if !strings.HasPrefix(img, "http") {
@@ -252,6 +274,8 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 				DeepLinkPath: buildSportsDeepLink("fixtureId", fx.ID, fx.Title),
 				Rating:       badge,
 				IsLive:       fx.IsLive,
+				StartTimeMs:  startMs,
+				EndTimeMs:    endMs,
 			},
 		})
 	}
@@ -364,11 +388,26 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 		return nil
 	}
 	snap := iptv.GetChartsAndSportsSnapshot(ctx)
-	upcoming := iptv.MatchChartsAndSportsToChannels(candidates, snap, nil, time.Now().UTC())
+	now := time.Now().UTC()
+	upcoming := iptv.MatchChartsAndSportsToChannels(candidates, snap, nil, now)
 	out := make([]TvLauncherItemDTO, 0, len(upcoming))
 	for _, it := range upcoming {
 		if len(out) >= 8 {
 			break
+		}
+		var startMs, endMs int64
+		if rawStart := strings.TrimSpace(it.StartTime); rawStart != "" {
+			if t, err := time.Parse(time.RFC3339, rawStart); err == nil {
+				startMs = t.UnixMilli()
+			}
+		}
+		if rawEnd := strings.TrimSpace(it.EndTime); rawEnd != "" {
+			if t, err := time.Parse(time.RFC3339, rawEnd); err == nil {
+				if t.Before(now) {
+					continue
+				}
+				endMs = t.UnixMilli()
+			}
 		}
 		img := firstNonEmptyString(it.Backdrop, it.PosterURL, it.ChannelLogoURL)
 		if !strings.HasPrefix(img, "http") || it.Title == "" {
@@ -398,6 +437,8 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 			DeepLinkPath: buildLiveTvDeepLink(it.ChannelID, it.ChannelName, it.Title),
 			Rating:       badge,
 			IsLive:       it.IsLiveNow,
+			StartTimeMs:  startMs,
+			EndTimeMs:    endMs,
 		})
 	}
 	return out

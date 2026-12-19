@@ -27,8 +27,15 @@ class ErrorOverlayPolicyTest {
     fun detectsYouTubeAndStreamOsHubUrlsAcrossRedirectsAndLanHosts() {
         assertTrue(MainActivity.isYouTubeHostUrl("https://www.youtube.com/tv#/watch?v=123"))
         assertTrue(MainActivity.isYouTubeHostUrl("https://youtube.com/tv"))
+        assertTrue(MainActivity.isYouTubeHostUrl("https://music.youtube.com/"))
         assertTrue(MainActivity.isYouTubeHostUrl("https://youtu.be/123"))
         assertFalse(MainActivity.isYouTubeHostUrl("https://streamos.urbandevicecare.co.uk/live-tv"))
+
+        assertTrue(MainActivity.isYouTubeMusicUrl("https://music.youtube.com/"))
+        assertTrue(MainActivity.isYouTubeMusicUrl("https://music.youtube.com/watch?v=abc"))
+        assertFalse(MainActivity.isYouTubeMusicUrl("https://www.youtube.com/tv"))
+        assertTrue(MainActivity.isYouTubeTvUrl("https://www.youtube.com/tv"))
+        assertFalse(MainActivity.isYouTubeTvUrl("https://music.youtube.com/"))
 
         // Production Cloudflare domain recognized even when configured URL is default LAN or parent/www domain
         assertTrue(

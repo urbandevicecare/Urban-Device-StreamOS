@@ -77,15 +77,22 @@ class TvLauncherManagerTest {
     }
 
     @Test
-    fun filterVisibleCardsHidesDismissedAndWatchedItems() {
+    fun filterVisibleCardsHidesDismissedWatchedAndExpiredItems() {
+        val nowMs = 1_700_000_000_000L
         val cards = listOf(
             TvLauncherManager.LauncherCard("a", "movie", "A", "", "", "https://i/a.jpg", "/", 2024, "", false),
             TvLauncherManager.LauncherCard("b", "series", "B", "", "", "https://i/b.jpg", "/", 2024, "", false),
-            TvLauncherManager.LauncherCard("c", "sports", "C", "", "", "https://i/c.jpg", "/", 2024, "", true)
+            TvLauncherManager.LauncherCard("c", "sports", "C", "", "", "https://i/c.jpg", "/", 2024, "", true, startTimeMs = nowMs - 60_000L, endTimeMs = nowMs + 60_000L),
+            TvLauncherManager.LauncherCard("d", "live_tv", "D", "", "", "https://i/d.jpg", "/", 2024, "", false, startTimeMs = nowMs - 3_600_000L, endTimeMs = nowMs - 1_000L),
+            TvLauncherManager.LauncherCard("e", "movie", "E", "", "", "https://i/e.jpg", "/", 2024, "", false, startTimeMs = 0L, endTimeMs = 0L)
         )
-        val filtered = TvLauncherManager.filterVisibleCards(cards, dismissedIds = setOf("b"), watchedIds = setOf("a"))
-        assertEquals(1, filtered.size)
-        assertEquals("c", filtered[0].id)
+        val filtered = TvLauncherManager.filterVisibleCards(
+            cards,
+            dismissedIds = setOf("b"),
+            watchedIds = setOf("a"),
+            nowMs = nowMs
+        )
+        assertEquals(listOf("c", "e"), filtered.map { it.id })
     }
 
     @Test

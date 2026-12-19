@@ -44,7 +44,9 @@ object TvLauncherManager {
     private const val KEY_DISMISSED_PREVIEW_IDS = "tv_launcher_dismissed_preview_ids"
     private const val KEY_DISMISSED_WATCH_NEXT_IDS = "tv_launcher_dismissed_watch_next_ids"
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
+    private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val MAX_STORED_IDS = 200
+    private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
     const val CHANNEL_DISPLAY_NAME = "On TV & Football • Live, Upcoming & Replays"
     private const val CHANNEL_DESCRIPTION = "Live & Upcoming Football, Live TV Shows, Match Replays & Highlights"
@@ -62,7 +64,9 @@ object TvLauncherManager {
         val deepLinkPath: String,
         val year: Int,
         val rating: String,
-        val isLive: Boolean
+        val isLive: Boolean,
+        val startTimeMs: Long = 0L,
+        val endTimeMs: Long = 0L
     )
 
     data class LauncherFeedPayload(
@@ -110,11 +114,14 @@ object TvLauncherManager {
     internal fun filterVisibleCards(
         cards: List<LauncherCard>,
         dismissedIds: Set<String>,
-        watchedIds: Set<String>
+        watchedIds: Set<String>,
+        nowMs: Long = System.currentTimeMillis()
     ): List<LauncherCard> {
-        if (cards.isEmpty() || (dismissedIds.isEmpty() && watchedIds.isEmpty())) return cards
+        if (cards.isEmpty()) return cards
         return cards.filter { card ->
-            card.id !in dismissedIds && card.id !in watchedIds
+            card.id !in dismissedIds &&
+                card.id !in watchedIds &&
+                (card.endTimeMs <= 0L || card.endTimeMs > nowMs)
         }
     }
 
@@ -140,7 +147,9 @@ object TvLauncherManager {
                     deepLinkPath = safePath,
                     year = obj.optInt("year", 0),
                     rating = obj.optString("rating", "").trim(),
-                    isLive = obj.optBoolean("isLive", false)
+                    isLive = obj.optBoolean("isLive", false),
+                    startTimeMs = obj.optLong("startTimeMs", 0L),
+                    endTimeMs = obj.optLong("endTimeMs", 0L)
                 )
             )
         }
@@ -292,7 +301,7 @@ object TvLauncherManager {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
-        val request = PeriodicWorkRequestBuilder<TvChannelSyncWorker>(2, TimeUnit.HOURS)
+        val request = PeriodicWorkRequestBuilder<TvChannelSyncWorker>(30, TimeUnit.MINUTES)
             .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
@@ -300,6 +309,15 @@ object TvLauncherManager {
             ExistingPeriodicWorkPolicy.UPDATE,
             request
         )
+    }
+
+    fun triggerThrottledSync(context: Context, minIntervalMs: Long = MIN_THROTTLED_SYNC_MS) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastSync = prefs.getLong(KEY_LAST_SYNC_TS, 0L)
+        if (System.currentTimeMillis() - lastSync >= minIntervalMs) {
+            triggerImmediateSync(context)
+        }
     }
 
     fun triggerImmediateSync(context: Context) {
@@ -386,6 +404,10 @@ object TvLauncherManager {
 
         // Also keep Watch Next populated with My List + Trending Shows
         syncWatchNextFeed(context, payload.watchNextMyList, payload.watchNextTrending)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis())
+            .apply()
         return inserted
     }
 

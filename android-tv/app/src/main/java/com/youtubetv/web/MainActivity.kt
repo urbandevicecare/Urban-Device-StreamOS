@@ -217,7 +217,7 @@ class MainActivity : Activity() {
 
         backgroundPlayEnabled = prefs.getBoolean(KEY_BACKGROUND_PLAY, false)
         audioOnlyEnabled = prefs.getBoolean(KEY_AUDIO_ONLY, false)
-        webView.allowBackgroundPlayback = backgroundPlayEnabled
+        webView.allowBackgroundPlayback = false
 
         ContextCompat.registerReceiver(
             this,
@@ -694,6 +694,15 @@ class MainActivity : Activity() {
         keyHandler.onOpenSidebar = { toggle ->
             if (!isYouTubeHostUrl(webView.url)) {
                 switchToYouTube()
+            } else if (isYouTubeMusicUrl(webView.url)) {
+                if (toggle) {
+                    webView.evaluateJavascript(
+                        "window.__yt_openStreamOsSettings && window.__yt_openStreamOsSettings(true);",
+                        null
+                    )
+                } else {
+                    switchToYouTube()
+                }
             } else if (!toggle) {
                 switchToAnimeHub()
             } else {
@@ -702,6 +711,7 @@ class MainActivity : Activity() {
         }
         keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }
         keyHandler.isStreamOsActive = { isAnimeHubUrl(webView.url) }
+        keyHandler.isMusicModeActive = { isYouTubeMusicUrl(webView.url) }
         keyHandler.onBackIntercept = {
             if (customView != null) {
                 hideCustomView()
@@ -732,19 +742,19 @@ class MainActivity : Activity() {
     }
 
     private fun startBackgroundAudioServiceIfNeeded() {
-        if (!backgroundPlayEnabled || isExitingApp || isAnimeHubUrl(webView.url)) return
+        if (!backgroundPlayEnabled || isExitingApp || !isYouTubeMusicUrl(webView.url)) return
         val pageTitle = webView.title
-            ?.takeIf { it.isNotBlank() && !it.equals("YouTube", ignoreCase = true) }
+            ?.takeIf { it.isNotBlank() && !it.equals("YouTube", ignoreCase = true) && !it.equals("YouTube Music", ignoreCase = true) }
         BackgroundAudioService.start(this, pageTitle, audioOnlyEnabled)
     }
 
     private fun setupOfflineOverlay() {
         btnOfflineRetry.setOnClickListener {
             hideOfflineOverlay()
-            webView.settings.userAgentString = if (isAnimeHubUrl(lastFailedUrl)) {
-                ANDROID_TV_USER_AGENT
-            } else {
-                COBALT_USER_AGENT
+            webView.settings.userAgentString = when {
+                isAnimeHubUrl(lastFailedUrl) -> ANDROID_TV_USER_AGENT
+                isYouTubeMusicUrl(lastFailedUrl) -> YOUTUBE_MUSIC_USER_AGENT
+                else -> COBALT_USER_AGENT
             }
             updateScrollLock(lastFailedUrl)
             webView.loadUrl(lastFailedUrl)
@@ -948,10 +958,24 @@ class MainActivity : Activity() {
         val wasOffline = offlineOverlay.visibility == View.VISIBLE
         hideOfflineOverlay()
         val currentUrl = webView.url ?: ""
-        if (!isYouTubeHostUrl(currentUrl) || wasOffline) {
+        if (!isYouTubeTvUrl(currentUrl) || wasOffline) {
+            webView.allowBackgroundPlayback = false
             webView.settings.userAgentString = COBALT_USER_AGENT
             updateScrollLock(YOUTUBE_TV_URL)
             webView.loadUrl(YOUTUBE_TV_URL)
+        }
+    }
+
+    private fun switchToYouTubeMusic() {
+        keyHandler.cancelPending()
+        stopNativeStreamInternal()
+        hideOfflineOverlay()
+        val currentUrl = webView.url ?: ""
+        if (!isYouTubeMusicUrl(currentUrl)) {
+            webView.allowBackgroundPlayback = backgroundPlayEnabled
+            webView.settings.userAgentString = YOUTUBE_MUSIC_USER_AGENT
+            updateScrollLock(YOUTUBE_MUSIC_URL)
+            webView.loadUrl(YOUTUBE_MUSIC_URL)
         }
     }
 
@@ -987,6 +1011,13 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun switchToYouTubeMusic() {
+            runOnUiThread {
+                switchToYouTubeMusic()
+            }
+        }
+
+        @JavascriptInterface
         fun switchToLiveTv() {
             runOnUiThread {
                 switchToAnimeHub()
@@ -1010,7 +1041,7 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, backgroundPlayEnabled).apply()
             val next = backgroundPlayEnabled
             runOnUiThread {
-                webView.allowBackgroundPlayback = next
+                webView.allowBackgroundPlayback = next && isYouTubeMusicUrl(webView.url)
                 updateHwCapsAndModes()
                 if (!next) {
                     BackgroundAudioService.stop(this@MainActivity)
@@ -1280,6 +1311,7 @@ class MainActivity : Activity() {
                     setOf(
                         "https://www.youtube.com",
                         "https://youtube.com",
+                        "https://music.youtube.com",
                         "https://m.youtube.com",
                         "https://www.youtube-nocookie.com",
                         "https://youtube-nocookie.com",
@@ -1519,15 +1551,16 @@ class MainActivity : Activity() {
             )
         )
         webView = freshWebView
-        webView.allowBackgroundPlayback = backgroundPlayEnabled
+        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeMusicUrl(targetUrl)
         hwCapsJson = buildHwCapsJson()
         hasDocumentStartScript = false
         lastWideViewPortApplied = null
         keyHandler.updateWebView(freshWebView)
         configureWebView()
 
-        if (isAnimeHubUrl(targetUrl)) {
-            webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+        when {
+            isAnimeHubUrl(targetUrl) -> webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+            isYouTubeMusicUrl(targetUrl) -> webView.settings.userAgentString = YOUTUBE_MUSIC_USER_AGENT
         }
         updateScrollLock(targetUrl)
         webView.loadUrl(targetUrl)
@@ -1565,6 +1598,7 @@ class MainActivity : Activity() {
 
     private fun updateScrollLock(url: String?) {
         val isYouTubeTv = url?.contains("youtube.com/tv") == true
+        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeMusicUrl(url)
         webView.lockScrollToOrigin = isYouTubeTv
         val wantWideViewPort = !isYouTubeTv
         if (lastWideViewPortApplied != wantWideViewPort) {
@@ -1618,7 +1652,7 @@ class MainActivity : Activity() {
         setupImmersiveMode()
         acquireForegroundWifiLock()
         requestMediaAudioFocus()
-        webView.allowBackgroundPlayback = backgroundPlayEnabled
+        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeMusicUrl(webView.url)
         webView.onResume()
         webView.resumeTimers()
         BackgroundAudioService.stop(this)
@@ -1635,12 +1669,13 @@ class MainActivity : Activity() {
     override fun onPause() {
         keyHandler.cancelPending()
         android.webkit.CookieManager.getInstance().flush()
-        if (backgroundPlayEnabled && !isFinishing && !isExitingApp && !isAnimeHubUrl(webView.url)) {
+        if (backgroundPlayEnabled && !isFinishing && !isExitingApp && isYouTubeMusicUrl(webView.url)) {
             webView.allowBackgroundPlayback = true
             webView.resumeTimers()
             releaseForegroundWifiLock()
             startBackgroundAudioServiceIfNeeded()
         } else {
+            webView.allowBackgroundPlayback = false
             releaseForegroundWifiLock()
             abandonMediaAudioFocus()
             webView.onPause()
@@ -1649,10 +1684,9 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        if (!backgroundPlayEnabled) {
-            exoPlayer?.pause()
-            mainHandler.removeCallbacks(nativeTelemetryRunnable)
-        }
+        exoPlayer?.pause()
+        mainHandler.removeCallbacks(nativeTelemetryRunnable)
+        TvLauncherManager.triggerThrottledSync(applicationContext)
         super.onStop()
     }
 
@@ -1698,6 +1732,7 @@ class MainActivity : Activity() {
         private const val KEY_STREAMOS_URL = "streamos_hub_url"
         private const val KEY_SKIPPED_UPDATE_VERSION = "skipped_update_version"
         const val YOUTUBE_TV_URL = "https://www.youtube.com/tv"
+        const val YOUTUBE_MUSIC_URL = "https://music.youtube.com"
         const val APP_ASSETS_HOST = "appassets.androidplatform.net"
         const val DEFAULT_EMULATOR_STREAMOS_URL = "http://10.0.2.2:8787"
         const val DEFAULT_LAN_STREAMOS_URL = "http://192.168.1.2:8787"
@@ -1709,6 +1744,9 @@ class MainActivity : Activity() {
          */
         const val COBALT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 CrKey/1.56.500000"
+
+        const val YOUTUBE_MUSIC_USER_AGENT =
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         const val ANDROID_TV_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.0"
@@ -1740,6 +1778,15 @@ class MainActivity : Activity() {
         internal fun isYouTubeHostUrl(url: String?): Boolean {
             val host = extractHostAndPort(url)?.first ?: return false
             return host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be"
+        }
+
+        internal fun isYouTubeMusicUrl(url: String?): Boolean {
+            val host = extractHostAndPort(url)?.first ?: return false
+            return host == "music.youtube.com"
+        }
+
+        internal fun isYouTubeTvUrl(url: String?): Boolean {
+            return isYouTubeHostUrl(url) && !isYouTubeMusicUrl(url)
         }
 
         internal fun isStreamOsHubUrl(url: String?, configuredUrl: String?): Boolean {

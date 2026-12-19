@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"streamflix-api/internal/cache"
+	"streamflix-api/internal/sportsengine"
 )
 
 func TestComposeOnTvAndFootballFeedAndWatchNextTrending(t *testing.T) {
@@ -127,5 +128,42 @@ func TestHandleTvLauncherTrendingCachedAndEmptyHTTP(t *testing.T) {
 	emptySrv.HandleTvLauncherTrending(emptyRec, httptest.NewRequest(http.MethodGet, "/api/v1/tv-launcher/trending", nil))
 	if emptyRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK on empty server, got %d", emptyRec.Code)
+	}
+}
+
+func TestCollectSportsLauncherSlicesFiltersEndedFixturesAndSetsTimestamps(t *testing.T) {
+	now := time.Now().UTC()
+	rep := sportsengine.ReplaysResponse{
+		Fixtures: []sportsengine.MatchFixture{
+			{
+				ID:         "ended_ft",
+				Title:      "Old Game FT",
+				StatusText: "FT",
+				KickoffISO: now.Add(-1 * time.Hour).Format(time.RFC3339),
+				CoverURL:   "https://img/old.jpg",
+			},
+			{
+				ID:         "ended_time",
+				Title:      "Past Game",
+				StatusText: "Final",
+				KickoffISO: now.Add(-4 * time.Hour).Format(time.RFC3339),
+				CoverURL:   "https://img/past.jpg",
+			},
+			{
+				ID:         "upcoming_ok",
+				Title:      "Arsenal vs Liverpool",
+				StatusText: "Today 20:00",
+				KickoffISO: now.Add(2 * time.Hour).Format(time.RFC3339),
+				CoverURL:   "https://img/ars.jpg",
+				IsEPL:      true,
+			},
+		},
+	}
+	fixtures, _, _ := collectSportsLauncherSlices(rep)
+	if len(fixtures) != 1 || fixtures[0].ID != "sport:upcoming_ok" {
+		t.Fatalf("expected only upcoming_ok fixture, got %+v", fixtures)
+	}
+	if fixtures[0].StartTimeMs <= 0 || fixtures[0].EndTimeMs <= fixtures[0].StartTimeMs {
+		t.Fatalf("expected populated startTimeMs/endTimeMs, got %+v", fixtures[0])
 	}
 }

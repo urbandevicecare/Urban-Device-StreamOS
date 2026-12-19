@@ -39,7 +39,21 @@
     } catch (e) {
     }
 
-    // 0a. Background Playback Visibility Guard (prevents YouTube from pausing when backgrounded)
+    function isYouTubeMusicPage() {
+        return typeof window !== 'undefined' &&
+            !!window.location &&
+            String(window.location.hostname || '').toLowerCase() === 'music.youtube.com';
+    }
+
+    function isEffectiveBgPlay() {
+        return bgPlayEnabled && isYouTubeMusicPage();
+    }
+
+    function isEffectiveAudioOnly() {
+        return audioOnlyEnabled && isYouTubeMusicPage();
+    }
+
+    // 0a. Background Playback Visibility Guard (strictly scoped to YouTube Music)
     try {
         const docProto = typeof Document !== 'undefined' ? Document.prototype : null;
         const hiddenDesc = docProto && Object.getOwnPropertyDescriptor(docProto, 'hidden');
@@ -47,7 +61,7 @@
         if (hiddenDesc && hiddenDesc.get) {
             Object.defineProperty(document, 'hidden', {
                 get: function() {
-                    return bgPlayEnabled ? false : hiddenDesc.get.call(this);
+                    return isEffectiveBgPlay() ? false : hiddenDesc.get.call(this);
                 },
                 configurable: true
             });
@@ -55,13 +69,13 @@
         if (visDesc && visDesc.get) {
             Object.defineProperty(document, 'visibilityState', {
                 get: function() {
-                    return bgPlayEnabled ? 'visible' : visDesc.get.call(this);
+                    return isEffectiveBgPlay() ? 'visible' : visDesc.get.call(this);
                 },
                 configurable: true
             });
         }
         const swallowBgVisibility = function(ev) {
-            if (bgPlayEnabled) {
+            if (isEffectiveBgPlay()) {
                 ev.stopImmediatePropagation();
             }
         };
@@ -169,8 +183,8 @@
             /;\s*spatialrendering\s*=\s*"?(?:true|1)"?/i.test(m)) {
             return { allowed: false, cleanMime: '' };
         }
-        const maxW = audioOnlyEnabled ? 256 : MAX_VIDEO_WIDTH;
-        const maxH = audioOnlyEnabled ? 240 : MAX_VIDEO_HEIGHT;
+        const maxW = isEffectiveAudioOnly() ? 256 : MAX_VIDEO_WIDTH;
+        const maxH = isEffectiveAudioOnly() ? 240 : MAX_VIDEO_HEIGHT;
 
         const wMatch = m.match(/;\s*width\s*=\s*"?(\d+)/);
         if (wMatch && parseInt(wMatch[1], 10) > maxW) return { allowed: false, cleanMime: '' };
@@ -283,7 +297,7 @@
                     return { supported: false, smooth: false, powerEfficient: false };
                 }
                 const info = await origDecodingInfo(cleanConfig);
-                if (audioOnlyEnabled &&
+                if (isEffectiveAudioOnly() &&
                     ((videoCfg.width && videoCfg.width > 256) ||
                      (videoCfg.height && videoCfg.height > 240))) {
                     return {
@@ -1270,18 +1284,15 @@
         }
     }
 
-    // 1. StreamOS Sidebar Guide Injection (after Settings + divider)
+    // 1. Clean 3-Item StreamOS Sidebar Guide Injection + Multi-Level Settings Sub-Menu
     const STREAMOS_GUIDE_ITEMS = [
+        { id: 'music', iconType: 'MUSIC', getLabel: () => 'Music' },
         { id: 'live_tv', iconType: 'TV', getLabel: () => 'Live TV & Entertainment' },
-        { id: 'server_url', iconType: 'CAST_ICON', getLabel: () => 'StreamOS Server URL' },
-        { id: 'bg_play', iconType: 'HEADSET', getLabel: () => 'Background Play: ' + (bgPlayEnabled ? 'ON' : 'OFF') },
-        { id: 'audio_only', iconType: 'MUSIC', getLabel: () => 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF') },
-        { id: 'update_app', iconType: 'CHECK_CIRCLE', getLabel: () => 'Update App' }
+        { id: 'streamos_settings', iconType: 'SETTINGS', getLabel: () => 'StreamOS Settings' }
     ];
-    const injectedGuideEntries = {
-        bg_play: null,
-        audio_only: null
-    };
+    let streamOsSettingsOpen = false;
+    let streamOsSettingsFocusIdx = 0;
+    let streamOsSettingsOverlayEl = null;
 
     function hasGuideStringHint(text) {
         return typeof text === 'string' && text.includes('"guideSectionRenderer"');
@@ -1290,6 +1301,8 @@
     function isSettingsGuideEntry(item) {
         const ger = item && item.guideEntryRenderer;
         if (!ger) return false;
+        const title = ger.formattedTitle && ger.formattedTitle.simpleText;
+        if (title && matchStreamOsGuideLabel(title)) return false;
         const iconType = ger.icon && ger.icon.iconType;
         const nav = ger.navigationEndpoint;
         return iconType === 'SETTINGS' || !!(nav && nav.applicationSettingsEndpoint);
@@ -1298,47 +1311,177 @@
     function matchStreamOsGuideLabel(label) {
         if (!label || typeof label !== 'string') return '';
         const text = label.trim();
+        if (text === 'Music') return 'music';
         if (text === 'Live TV & Entertainment') return 'live_tv';
-        if (text === 'StreamOS Server URL') return 'server_url';
-        if (text.startsWith('Background Play:')) return 'bg_play';
-        if (text.startsWith('Audio Only:')) return 'audio_only';
-        if (text === 'Update App') return 'update_app';
+        if (text === 'StreamOS Settings') return 'streamos_settings';
         return '';
     }
 
-    function updateGuideEntryDomLabel(prefix, newLabel) {
-        const entries = document.querySelectorAll('ytlr-guide-entry-renderer');
-        for (let i = 0; i < entries.length; i++) {
-            const el = entries[i];
-            const currentAria = (el.getAttribute('aria-label') || '').trim();
-            if (!currentAria.startsWith(prefix)) continue;
-            el.setAttribute('aria-label', newLabel);
-            try {
-                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
-                let node;
-                while ((node = walker.nextNode())) {
-                    if (node.nodeValue && node.nodeValue.trim().startsWith(prefix)) {
-                        node.nodeValue = newLabel;
-                        break;
-                    }
-                }
-            } catch (e) {
+    function getStreamOsServerUrlLabel() {
+        try {
+            const hub = typeof window !== 'undefined' ? window.AndroidHub : null;
+            if (hub && typeof hub.getStreamOsUrl === 'function') {
+                return String(hub.getStreamOsUrl() || '').trim() || 'Default server';
             }
+        } catch (e) {
+        }
+        return 'Configure StreamOS endpoint';
+    }
+
+    function getStreamOsSettingsItems() {
+        return [
+            {
+                id: 'server_url',
+                title: 'StreamOS Server URL',
+                subtitle: getStreamOsServerUrlLabel(),
+                badge: 'Edit',
+                active: false
+            },
+            {
+                id: 'bg_play',
+                title: 'Background Play',
+                subtitle: 'YouTube Music only (music.youtube.com)',
+                badge: bgPlayEnabled ? 'ON' : 'OFF',
+                active: bgPlayEnabled
+            },
+            {
+                id: 'audio_only',
+                title: 'Music Only',
+                subtitle: 'Audio-only mode on YouTube Music (music.youtube.com)',
+                badge: audioOnlyEnabled ? 'ON' : 'OFF',
+                active: audioOnlyEnabled
+            },
+            {
+                id: 'update_app',
+                title: 'Update App',
+                subtitle: 'Check for the latest StreamOS TV release',
+                badge: 'Check',
+                active: false
+            }
+        ];
+    }
+
+    function renderStreamOsSettingsOverlay() {
+        if (!streamOsSettingsOverlayEl || typeof document === 'undefined') return;
+        const items = getStreamOsSettingsItems();
+        if (streamOsSettingsFocusIdx < 0) streamOsSettingsFocusIdx = 0;
+        if (streamOsSettingsFocusIdx >= items.length) streamOsSettingsFocusIdx = items.length - 1;
+
+        while (streamOsSettingsOverlayEl.firstChild) {
+            streamOsSettingsOverlayEl.removeChild(streamOsSettingsOverlayEl.firstChild);
+        }
+
+        const panel = document.createElement('div');
+        panel.setAttribute('data-streamos-settings-panel', '1');
+        panel.style.cssText =
+            'width:min(560px,88vw);background:rgba(14,16,22,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +
+            'border:1px solid rgba(255,255,255,0.16);border-radius:14px;padding:24px 26px;color:#fff;' +
+            'box-shadow:0 24px 64px rgba(0,0,0,0.65);font-family:Roboto,Inter,-apple-system,sans-serif;';
+
+        const header = document.createElement('div');
+        header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;';
+        const titleWrap = document.createElement('div');
+        const h = document.createElement('div');
+        h.textContent = 'StreamOS Settings';
+        h.style.cssText = 'font-size:22px;font-weight:700;letter-spacing:-0.01em;color:#ffffff;';
+        const sub = document.createElement('div');
+        sub.textContent = 'Press Up/Down to navigate, OK to select, Back to close';
+        sub.style.cssText = 'font-size:12px;color:rgba(255,255,255,0.58);margin-top:4px;';
+        titleWrap.appendChild(h);
+        titleWrap.appendChild(sub);
+        header.appendChild(titleWrap);
+        panel.appendChild(header);
+
+        const list = document.createElement('div');
+        list.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
+
+        items.forEach((item, idx) => {
+            const focused = idx === streamOsSettingsFocusIdx;
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.setAttribute('data-streamos-setting-id', item.id);
+            row.setAttribute('data-focused', focused ? '1' : '0');
+            row.style.cssText =
+                'display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;text-align:left;' +
+                'padding:14px 16px;border-radius:10px;cursor:pointer;outline:none;' +
+                'border:1px solid ' + (focused ? '#ffffff' : 'rgba(255,255,255,0.12)') + ';' +
+                'background:' + (focused ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.06)') + ';' +
+                'color:' + (focused ? '#0b0d12' : '#f4f5f7') + ';';
+
+            const left = document.createElement('div');
+            left.style.cssText = 'display:flex;flex-direction:column;min-width:0;';
+            const rowTitle = document.createElement('div');
+            rowTitle.textContent = item.title;
+            rowTitle.style.cssText = 'font-size:16px;font-weight:700;line-height:1.25;';
+            const rowSub = document.createElement('div');
+            rowSub.textContent = item.subtitle;
+            rowSub.style.cssText =
+                'font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px;' +
+                'color:' + (focused ? 'rgba(11,13,18,0.72)' : 'rgba(255,255,255,0.6)') + ';';
+            left.appendChild(rowTitle);
+            left.appendChild(rowSub);
+
+            const badge = document.createElement('span');
+            badge.textContent = item.badge;
+            badge.style.cssText =
+                'flex-shrink:0;font-size:12px;font-weight:700;letter-spacing:0.04em;padding:5px 10px;border-radius:6px;' +
+                (item.active
+                    ? (focused ? 'background:#16a34a;color:#fff;' : 'background:rgba(34,197,94,0.22);color:#86efac;')
+                    : (focused ? 'background:rgba(11,13,18,0.12);color:#0b0d12;' : 'background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.8);'));
+
+            row.appendChild(left);
+            row.appendChild(badge);
+            row.addEventListener('click', (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                streamOsSettingsFocusIdx = idx;
+                executeStreamOsGuideAction(item.id);
+            });
+            list.appendChild(row);
+        });
+
+        panel.appendChild(list);
+        streamOsSettingsOverlayEl.appendChild(panel);
+    }
+
+    function openStreamOsSettingsModal() {
+        if (typeof document === 'undefined' || !document.body) return;
+        if (!streamOsSettingsOverlayEl) {
+            const overlay = document.createElement('div');
+            overlay.id = 'streamos-settings-overlay';
+            overlay.style.cssText =
+                'position:fixed;inset:0;z-index:2147483640;display:flex;align-items:center;justify-content:center;' +
+                'background:rgba(0,0,0,0.62);';
+            overlay.addEventListener('click', (ev) => {
+                if (ev.target === overlay) closeStreamOsSettingsModal();
+            });
+            document.body.appendChild(overlay);
+            streamOsSettingsOverlayEl = overlay;
+        }
+        streamOsSettingsOverlayEl.style.display = 'flex';
+        streamOsSettingsOpen = true;
+        renderStreamOsSettingsOverlay();
+    }
+
+    function closeStreamOsSettingsModal() {
+        streamOsSettingsOpen = false;
+        if (streamOsSettingsOverlayEl) {
+            streamOsSettingsOverlayEl.style.display = 'none';
         }
     }
 
+    window.__yt_openStreamOsSettings = function(toggle) {
+        if (toggle && streamOsSettingsOpen) {
+            closeStreamOsSettingsModal();
+            return 'closed';
+        }
+        openStreamOsSettingsModal();
+        return 'open';
+    };
+
     function syncStreamOsGuideLabels() {
-        const bgLabel = 'Background Play: ' + (bgPlayEnabled ? 'ON' : 'OFF');
-        const audioLabel = 'Audio Only: ' + (audioOnlyEnabled ? 'ON' : 'OFF');
-        if (injectedGuideEntries.bg_play && injectedGuideEntries.bg_play.formattedTitle) {
-            injectedGuideEntries.bg_play.formattedTitle.simpleText = bgLabel;
-        }
-        if (injectedGuideEntries.audio_only && injectedGuideEntries.audio_only.formattedTitle) {
-            injectedGuideEntries.audio_only.formattedTitle.simpleText = audioLabel;
-        }
-        if (typeof document !== 'undefined') {
-            updateGuideEntryDomLabel('Background Play:', bgLabel);
-            updateGuideEntryDomLabel('Audio Only:', audioLabel);
+        if (streamOsSettingsOpen) {
+            renderStreamOsSettingsOverlay();
         }
     }
 
@@ -1351,9 +1494,6 @@
                 formattedTitle: { simpleText: spec.getLabel() },
                 navigationEndpoint: { commandExecutorCommand: { commands: [] } }
             };
-            if (spec.id === 'bg_play' || spec.id === 'audio_only') {
-                injectedGuideEntries[spec.id] = ger;
-            }
             out.push({ guideEntryRenderer: ger });
         }
         return out;
@@ -1403,7 +1543,7 @@
         const alreadyInjected = targetItems.some((it) => {
             const title = it && it.guideEntryRenderer && it.guideEntryRenderer.formattedTitle &&
                 it.guideEntryRenderer.formattedTitle.simpleText;
-            return title === 'Live TV & Entertainment';
+            return title === 'Live TV & Entertainment' || title === 'StreamOS Settings' || title === 'Music';
         });
 
         if (!alreadyInjected) {
@@ -1415,7 +1555,6 @@
             Array.prototype.splice.apply(targetItems, [insertAt, 0].concat(customEntries));
         }
 
-        // Ensure scrollable footer mode so all 6 footer entries scroll cleanly without overlapping body items
         if (hasItems && data.items.length > 0) {
             let hasScrollSection = false;
             for (let s = 0; s < data.items.length; s++) {
@@ -1442,10 +1581,19 @@
 
     function executeStreamOsGuideAction(action) {
         const hub = typeof window !== 'undefined' ? window.AndroidHub : null;
+        if (action === 'streamos_settings') {
+            openStreamOsSettingsModal();
+            return;
+        }
         if (!hub) return;
-        if (action === 'live_tv') {
+        if (action === 'music') {
+            closeStreamOsSettingsModal();
+            if (typeof hub.switchToYouTubeMusic === 'function') hub.switchToYouTubeMusic();
+        } else if (action === 'live_tv') {
+            closeStreamOsSettingsModal();
             if (typeof hub.switchToLiveTv === 'function') hub.switchToLiveTv();
         } else if (action === 'server_url') {
+            closeStreamOsSettingsModal();
             if (typeof hub.configureStreamOsUrl === 'function') hub.configureStreamOsUrl();
         } else if (action === 'bg_play') {
             if (typeof hub.toggleBackgroundPlay === 'function') {
@@ -1465,8 +1613,34 @@
                 }
             }
         } else if (action === 'update_app') {
+            closeStreamOsSettingsModal();
             if (typeof hub.checkForUpdates === 'function') hub.checkForUpdates();
         }
+    }
+
+    function handleStreamOsSettingsKey(dirOrAction) {
+        if (!streamOsSettingsOpen) return false;
+        const items = getStreamOsSettingsItems();
+        if (dirOrAction === 'up') {
+            streamOsSettingsFocusIdx = (streamOsSettingsFocusIdx - 1 + items.length) % items.length;
+            renderStreamOsSettingsOverlay();
+            return true;
+        }
+        if (dirOrAction === 'down') {
+            streamOsSettingsFocusIdx = (streamOsSettingsFocusIdx + 1) % items.length;
+            renderStreamOsSettingsOverlay();
+            return true;
+        }
+        if (dirOrAction === 'left' || dirOrAction === 'back') {
+            closeStreamOsSettingsModal();
+            return true;
+        }
+        if (dirOrAction === 'activate') {
+            const target = items[streamOsSettingsFocusIdx];
+            if (target) executeStreamOsGuideAction(target.id);
+            return true;
+        }
+        return true;
     }
 
     // 1. Hook JSON.parse - fast substring pre-check skips non-matching JSONs in <0.01ms
@@ -1754,7 +1928,7 @@
 
     function applyAudioOnlyVisuals(video) {
         if (!video || !video.style) return;
-        if (audioOnlyEnabled) {
+        if (isEffectiveAudioOnly()) {
             video.style.setProperty('opacity', '0', 'important');
             video.style.setProperty('visibility', 'hidden', 'important');
         } else {
@@ -1769,15 +1943,16 @@
         applyAudioOnlyVisuals(video);
 
         if (!player) return;
+        const effectiveAudio = isEffectiveAudioOnly();
         const srcKey = (video && video.currentSrc) ? video.currentSrc : 'default';
-        const modeKey = `${audioOnlyEnabled ? 'audio' : 'video'}:${srcKey}`;
+        const modeKey = `${effectiveAudio ? 'audio' : 'video'}:${srcKey}`;
         if (!forceQualitySync && modeKey === lastQualityModeKey) {
             return;
         }
         lastQualityModeKey = modeKey;
 
         try {
-            if (audioOnlyEnabled) {
+            if (effectiveAudio) {
                 if (typeof player.setPlaybackQualityRange === 'function') {
                     player.setPlaybackQualityRange('tiny', 'tiny');
                 }
@@ -1878,8 +2053,47 @@
         return action ? { entry, action } : null;
     }
 
-    if (window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/tv')) {
+    if (typeof window !== 'undefined' && isYouTubeTvPage()) {
+        window.handleBack = function() {
+            if (streamOsSettingsOpen) {
+                closeStreamOsSettingsModal();
+                return true;
+            }
+            return false;
+        };
         document.addEventListener('keydown', function(ev) {
+            if (streamOsSettingsOpen) {
+                const k = ev.key;
+                const kc = ev.keyCode;
+                if (k === 'ArrowUp' || kc === 38) {
+                    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+                    handleStreamOsSettingsKey('up');
+                    return;
+                }
+                if (k === 'ArrowDown' || kc === 40) {
+                    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+                    handleStreamOsSettingsKey('down');
+                    return;
+                }
+                if (k === 'ArrowLeft' || kc === 37 || k === 'Escape' || kc === 27) {
+                    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+                    handleStreamOsSettingsKey('back');
+                    return;
+                }
+                if (k === 'Enter' || kc === 13) {
+                    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+                    if (!ev.repeat) {
+                        suppressNextEnterKeyUp = true;
+                        setTimeout(() => { suppressNextEnterKeyUp = false; }, 400);
+                        handleStreamOsSettingsKey('activate');
+                    }
+                    return;
+                }
+                if (k === 'ArrowRight' || kc === 39) {
+                    ev.preventDefault(); ev.stopPropagation(); ev.stopImmediatePropagation();
+                    return;
+                }
+            }
             if (ev.keyCode !== 13 && ev.key !== 'Enter') return;
             const matched = getFocusedStreamOsGuideEntry();
             if (!matched) return;
@@ -1931,7 +2145,7 @@
             if (!v || v === wiredAudioVideo) return;
             wiredAudioVideo = v;
             v.addEventListener('loadedmetadata', () => {
-                if (audioOnlyEnabled) applyAudioOnlyState(false);
+                if (isEffectiveAudioOnly()) applyAudioOnlyState(false);
             }, { passive: true });
         };
 
@@ -1940,8 +2154,8 @@
             const currentVideo = player.querySelector('video');
             if (currentVideo && currentVideo !== wiredAudioVideo) {
                 bindVideoEl(currentVideo);
-                if (audioOnlyEnabled) applyAudioOnlyState(false);
-            } else if (audioOnlyEnabled) {
+                if (isEffectiveAudioOnly()) applyAudioOnlyState(false);
+            } else if (isEffectiveAudioOnly()) {
                 applyAudioOnlyVisuals(currentVideo);
             }
         });
@@ -1954,7 +2168,7 @@
         bindVideoEl(player.querySelector('video'));
 
         skipResidualAd();
-        if (audioOnlyEnabled) applyAudioOnlyState(false);
+        if (isEffectiveAudioOnly()) applyAudioOnlyState(false);
     }
 
     attachIntervalId = setInterval(() => {
@@ -2101,6 +2315,211 @@
         }
         document.addEventListener('scroll', resetScrollOrigin, { capture: true, passive: true });
         window.addEventListener('scroll', resetScrollOrigin, { passive: true });
+    }
+
+    // 6. YouTube Music TV Experience (music.youtube.com): Floating Switcher, Clean CSS & 2D D-Pad Spatial Nav
+    if (isYouTubeMusicPage()) {
+        let currentYtmFocus = null;
+
+        const injectMusicTvUi = () => {
+            if (typeof document === 'undefined' || !document.head || !document.body) return;
+            if (!document.getElementById('ytm-tv-style')) {
+                const st = document.createElement('style');
+                st.id = 'ytm-tv-style';
+                st.textContent =
+                    'html,body{cursor:none!important;}' +
+                    'ytmusic-mealbar-promo-renderer,ytmusic-statement-banner-renderer,.ytmusic-promo-banner-renderer{display:none!important;}' +
+                    '[data-ytm-focus="1"]{outline:3px solid #ffffff!important;outline-offset:2px!important;border-radius:8px!important;position:relative!important;z-index:10!important;}' +
+                    '#ytm-tv-topbar{position:fixed;top:12px;right:18px;z-index:2147483000;display:flex;gap:8px;align-items:center;background:rgba(10,12,18,0.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,0.16);border-radius:10px;padding:6px 8px;}' +
+                    '#ytm-tv-topbar button{background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.12);border-radius:7px;padding:7px 12px;font-size:13px;font-weight:600;cursor:pointer;font-family:Roboto,Inter,sans-serif;}' +
+                    '#ytm-tv-topbar button[data-ytm-focus="1"]{background:#fff;color:#0b0d12;}';
+                document.head.appendChild(st);
+            }
+            if (!document.getElementById('ytm-tv-topbar')) {
+                const bar = document.createElement('div');
+                bar.id = 'ytm-tv-topbar';
+                const mkBtn = (label, onClick) => {
+                    const b = document.createElement('button');
+                    b.type = 'button';
+                    b.textContent = label;
+                    b.addEventListener('click', (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        onClick();
+                    });
+                    return b;
+                };
+                bar.appendChild(mkBtn('YouTube TV', () => {
+                    if (window.AndroidHub && typeof window.AndroidHub.switchToYouTubeTV === 'function') {
+                        window.AndroidHub.switchToYouTubeTV();
+                    }
+                }));
+                bar.appendChild(mkBtn('Live TV', () => {
+                    if (window.AndroidHub && typeof window.AndroidHub.switchToLiveTv === 'function') {
+                        window.AndroidHub.switchToLiveTv();
+                    }
+                }));
+                bar.appendChild(mkBtn('Settings', () => openStreamOsSettingsModal()));
+                document.body.appendChild(bar);
+            }
+        };
+
+        const collectYtmCandidates = () => {
+            const selector = [
+                '#ytm-tv-topbar button',
+                'ytmusic-guide-entry-renderer',
+                'ytmusic-search-box input',
+                'ytmusic-chip-cloud-chip-renderer a',
+                'ytmusic-two-row-item-renderer a.ytmusic-two-row-item-renderer',
+                'ytmusic-two-row-item-renderer .image-wrapper',
+                'ytmusic-responsive-list-item-renderer',
+                'ytmusic-player-bar tp-yt-paper-icon-button',
+                'ytmusic-player-bar button',
+                'a[href]',
+                'button'
+            ].join(',');
+            const raw = document.querySelectorAll(selector);
+            const seen = new Set();
+            const out = [];
+            for (let i = 0; i < raw.length; i++) {
+                const el = raw[i];
+                if (!el || seen.has(el)) continue;
+                if (el.closest && el.closest('#streamos-settings-overlay')) continue;
+                if (el.disabled || el.getAttribute('aria-hidden') === 'true') continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < 12 || r.height < 12) continue;
+                if (r.bottom < -400 || r.top > window.innerHeight + 600) continue;
+                seen.add(el);
+                out.push({ el, rect: r });
+            }
+            return out;
+        };
+
+        const setYtmFocus = (el) => {
+            if (currentYtmFocus && currentYtmFocus !== el) {
+                currentYtmFocus.removeAttribute('data-ytm-focus');
+            }
+            currentYtmFocus = el;
+            if (!el) return;
+            el.setAttribute('data-ytm-focus', '1');
+            try {
+                if (typeof el.focus === 'function') el.focus({ preventScroll: true });
+            } catch (e) {
+            }
+            try {
+                if (typeof el.scrollIntoView === 'function') {
+                    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                }
+            } catch (e) {
+            }
+        };
+
+        window.__ytm_dpad = function(dir) {
+            if (streamOsSettingsOpen) {
+                return handleStreamOsSettingsKey(dir);
+            }
+            injectMusicTvUi();
+            const candidates = collectYtmCandidates();
+            if (candidates.length === 0) return false;
+            if (!currentYtmFocus || !document.contains(currentYtmFocus)) {
+                const preferred = candidates.find((c) => !c.el.closest('#ytm-tv-topbar')) || candidates[0];
+                setYtmFocus(preferred.el);
+                return true;
+            }
+            const origin = currentYtmFocus.getBoundingClientRect();
+            const ox = origin.left + origin.width / 2;
+            const oy = origin.top + origin.height / 2;
+            let best = null;
+            let bestScore = Infinity;
+
+            for (let i = 0; i < candidates.length; i++) {
+                const c = candidates[i];
+                if (c.el === currentYtmFocus) continue;
+                const cx = c.rect.left + c.rect.width / 2;
+                const cy = c.rect.top + c.rect.height / 2;
+                const dx = cx - ox;
+                const dy = cy - oy;
+                let primary = 0;
+                let perp = 0;
+                if (dir === 'right') {
+                    if (dx <= 6) continue;
+                    primary = dx; perp = Math.abs(dy);
+                } else if (dir === 'left') {
+                    if (dx >= -6) continue;
+                    primary = -dx; perp = Math.abs(dy);
+                } else if (dir === 'down') {
+                    if (dy <= 6) continue;
+                    primary = dy; perp = Math.abs(dx);
+                } else if (dir === 'up') {
+                    if (dy >= -6) continue;
+                    primary = -dy; perp = Math.abs(dx);
+                } else {
+                    continue;
+                }
+                const score = primary + perp * 2.5;
+                if (score < bestScore) {
+                    bestScore = score;
+                    best = c.el;
+                }
+            }
+            if (best) {
+                setYtmFocus(best);
+                return true;
+            }
+            return false;
+        };
+
+        window.__ytm_activate = function() {
+            if (streamOsSettingsOpen) {
+                handleStreamOsSettingsKey('activate');
+                return 'activated';
+            }
+            if (!currentYtmFocus || !document.contains(currentYtmFocus)) {
+                return 'none';
+            }
+            const tag = String(currentYtmFocus.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA') {
+                return 'native';
+            }
+            try {
+                const innerPlay = currentYtmFocus.querySelector &&
+                    currentYtmFocus.querySelector('ytmusic-play-button-renderer, a[href], button');
+                if (currentYtmFocus.tagName === 'YTMUSIC-RESPONSIVE-LIST-ITEM-RENDERER' && innerPlay && typeof innerPlay.click === 'function') {
+                    innerPlay.click();
+                } else if (typeof currentYtmFocus.click === 'function') {
+                    currentYtmFocus.click();
+                }
+                return 'activated';
+            } catch (e) {
+                return 'none';
+            }
+        };
+
+        window.handleBack = function() {
+            if (streamOsSettingsOpen) {
+                closeStreamOsSettingsModal();
+                return true;
+            }
+            const closeBtn = document.querySelector('ytmusic-player-page .toggle-player-page-button, tp-yt-paper-dialog[aria-hidden="false"] .close-button');
+            const playerPage = document.querySelector('ytmusic-player-page');
+            if (playerPage && playerPage.hasAttribute('player-page-open_')) {
+                if (closeBtn && typeof closeBtn.click === 'function') {
+                    closeBtn.click();
+                    return true;
+                }
+            }
+            if (window.history && window.history.length > 1 && window.location.pathname && window.location.pathname !== '/') {
+                window.history.back();
+                return true;
+            }
+            return false;
+        };
+
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', injectMusicTvUi, { once: true });
+        } else {
+            injectMusicTvUi();
+        }
     }
 
     if (typeof window !== 'undefined' && window.__yt_test_expose === true) {

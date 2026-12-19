@@ -20,6 +20,7 @@ class KeyHandler(
     var onBackIntercept: (() -> Boolean)? = null
     var isOfflineOverlayOpen: (() -> Boolean)? = null
     var isStreamOsActive: (() -> Boolean)? = null
+    var isMusicModeActive: (() -> Boolean)? = null
 
     fun updateWebView(newWebView: WebView) {
         this.webView = newWebView
@@ -99,6 +100,9 @@ class KeyHandler(
                 if (isStreamOsActive?.invoke() == true) {
                     return dispatchStreamOsActivate(action, event)
                 }
+                if (isMusicModeActive?.invoke() == true) {
+                    return dispatchMusicActivate(action, event)
+                }
                 // Remap DPAD_CENTER to KEYCODE_ENTER (scanCode = 0) for reliable selection in Leanback
                 val remappedEvent = KeyEvent(
                     event.downTime,
@@ -148,7 +152,7 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                if (isStreamOsActive?.invoke() == true) {
+                if (isStreamOsActive?.invoke() == true || isMusicModeActive?.invoke() == true) {
                     if (action == KeyEvent.ACTION_UP || event.isCanceled) {
                         if (lastDpadKeyCode == keyCode) {
                             lastDpadKeyCode = 0
@@ -173,7 +177,8 @@ class KeyHandler(
                             KeyEvent.KEYCODE_DPAD_LEFT -> "left"
                             else -> "right"
                         }
-                        webView.evaluateJavascript("window.__streamos_dpad && window.__streamos_dpad('$dir');", null)
+                        val fn = if (isMusicModeActive?.invoke() == true) "__ytm_dpad" else "__streamos_dpad"
+                        webView.evaluateJavascript("window.$fn && window.$fn('$dir');", null)
                     }
                     return true
                 }
@@ -190,6 +195,9 @@ class KeyHandler(
                 if (isStreamOsActive?.invoke() == true) {
                     return dispatchStreamOsActivate(action, event)
                 }
+                if (isMusicModeActive?.invoke() == true) {
+                    return dispatchMusicActivate(action, event)
+                }
                 webView.dispatchKeyEvent(event)
                 return true
             }
@@ -204,8 +212,16 @@ class KeyHandler(
      * KEYCODE_ENTER only for editable controls (<input>/<select>/<textarea>).
      */
     private fun dispatchStreamOsActivate(action: Int, event: KeyEvent): Boolean {
+        return dispatchJsActivate("window.__streamos_activate ? window.__streamos_activate() : 'native'", action, event)
+    }
+
+    private fun dispatchMusicActivate(action: Int, event: KeyEvent): Boolean {
+        return dispatchJsActivate("window.__ytm_activate ? window.__ytm_activate() : 'native'", action, event)
+    }
+
+    private fun dispatchJsActivate(jsExpr: String, action: Int, event: KeyEvent): Boolean {
         if (action == KeyEvent.ACTION_UP && !event.isCanceled && event.repeatCount == 0) {
-            webView.evaluateJavascript("window.__streamos_activate ? window.__streamos_activate() : 'native'") { res ->
+            webView.evaluateJavascript(jsExpr) { res ->
                 if (res?.trim('"') == "native") {
                     val now = SystemClock.uptimeMillis()
                     webView.dispatchKeyEvent(
@@ -258,8 +274,11 @@ class KeyHandler(
                     return 'open_sidebar';
                 }
                 window.__yt_root_back_ts = now;
-                const isYoutubeTv = window.location.hostname.includes('youtube.com');
-                if (isYoutubeTv) {
+                const isYoutubeHost = window.location.hostname.includes('youtube.com');
+                if (isYoutubeHost) {
+                    if (window.location.hostname.toLowerCase() === 'music.youtube.com') {
+                        return 'prime_music';
+                    }
                     const active = document.activeElement;
                     const inGuideOrPicker = !!(
                         document.querySelector('ytlr-guide-response:not(.jrEMd)') ||
@@ -288,6 +307,19 @@ class KeyHandler(
                     backToast?.cancel()
                     lastBackPressTime = 0L
                     onOpenSidebar?.invoke(false)
+                }
+                "prime_music" -> {
+                    val currentTime = SystemClock.elapsedRealtime()
+                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
+                        backToast?.cancel()
+                        lastBackPressTime = 0L
+                        onOpenSidebar?.invoke(false)
+                    } else {
+                        lastBackPressTime = currentTime
+                        backToast?.cancel()
+                        backToast = Toast.makeText(activity, "Press Back again for YouTube TV", Toast.LENGTH_SHORT)
+                        backToast?.show()
+                    }
                 }
                 "prime_youtube" -> {
                     val currentTime = SystemClock.elapsedRealtime()
