@@ -184,6 +184,7 @@ class MediaAssetAndScriptTest {
         assertTrue("MainActivity must use CONTENT_TYPE_MOVIE for media audio", src.contains("CONTENT_TYPE_MOVIE"))
         assertTrue("MainActivity must query VP9 hardware decoder", src.contains("video/x-vnd.on2.vp9"))
         assertTrue("MainActivity must query AV1 hardware decoder", src.contains("video/av01"))
+        assertTrue("MainActivity must lock WebView hwVp9/hwAv1 off to prevent dropped-frame audio underruns", src.contains("\"hwAv1\":false,\"hwVp9\":false"))
         assertTrue("MainActivity must detect surround output encodings", src.contains("ENCODING_E_AC3"))
         assertTrue("MainActivity must expose hwSurround in caps JSON", src.contains("\"hwSurround\":"))
         assertTrue("MainActivity must initialize native ExoPlayer", src.contains("initNativePlayer"))
@@ -235,6 +236,8 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("disableOutgoingDrcFlag"))
         assertTrue(script.contains("SURROUND_AUDIO_ITAGS"))
         assertTrue(script.contains("sanitizeAudioConfig"))
+        assertTrue(script.contains("createPlaybackAudioContextProxy"))
+        assertTrue(script.contains("latencyHint: 'playback'"))
         assertTrue(script.contains("childList: true"))
 
         // High-res thumbnail & cover upgrades across <img>, setAttribute, CSS background/background-image, and JSON

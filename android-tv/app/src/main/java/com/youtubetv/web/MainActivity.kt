@@ -417,7 +417,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildHwCapsJson(): String {
-        return """{"hwAv1":$hwAv1Supported,"hwVp9":$hwVp9Supported,"hwHevc":false,"hwSurround":$hwSurroundSupported,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+        // Android TV MediaCodecList commonly advertises VP9/AV1 decoders that Chromium WebView
+        // drops ~50% of frames on (causing A/V sync stalls and audio underrun crackles).
+        // Keep WebView MSE on hardware H.264 (avc1 <=1080p@30fps); ExoPlayer uses MediaCodec directly.
+        return """{"hwAv1":false,"hwVp9":false,"hwHevc":false,"hwSurround":$hwSurroundSupported,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
     }
 
     @OptIn(UnstableApi::class)

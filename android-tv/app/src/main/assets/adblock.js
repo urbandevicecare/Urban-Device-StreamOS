@@ -111,6 +111,50 @@
             String(window.location.pathname || '').startsWith('/tv');
     }
 
+    // Request sustained 'playback' AudioContext buffer depth on YouTube TV & Music so
+    // WebAudio (wa) loudness scaling does not underrun/crackle under tiny 'interactive' buffers.
+    function createPlaybackAudioContextProxy(OrigAC) {
+        if (typeof OrigAC !== 'function' || OrigAC.__ytPlaybackLatencyWrapped) return OrigAC;
+        const wrapped = new Proxy(OrigAC, {
+            construct: function(target, args, newTarget) {
+                let nextArgs = args;
+                try {
+                    if (!args || args.length === 0 || args[0] === undefined) {
+                        nextArgs = [{ latencyHint: 'playback' }];
+                    } else if (args[0] && typeof args[0] === 'object' &&
+                        (args[0].latencyHint === undefined || args[0].latencyHint === 'interactive')) {
+                        nextArgs = [Object.assign({}, args[0], { latencyHint: 'playback' })].concat(Array.prototype.slice.call(args, 1));
+                    }
+                    return Reflect.construct(target, nextArgs, newTarget);
+                } catch (e) {
+                    return Reflect.construct(target, args || [], newTarget);
+                }
+            }
+        });
+        try {
+            Object.defineProperty(wrapped, '__ytPlaybackLatencyWrapped', { value: true });
+        } catch (e) {
+        }
+        return wrapped;
+    }
+
+    if (typeof window !== 'undefined' && (isYouTubeTvPage() || isYouTubeMusicPage())) {
+        try {
+            const origAc = window.AudioContext;
+            if (typeof origAc === 'function') {
+                const proxiedAc = createPlaybackAudioContextProxy(origAc);
+                window.AudioContext = proxiedAc;
+                if (window.webkitAudioContext === origAc) {
+                    window.webkitAudioContext = proxiedAc;
+                }
+            }
+            if (typeof window.webkitAudioContext === 'function' && window.webkitAudioContext !== window.AudioContext) {
+                window.webkitAudioContext = createPlaybackAudioContextProxy(window.webkitAudioContext);
+            }
+        } catch (e) {
+        }
+    }
+
     function parseChannelCount(val) {
         if (val === undefined || val === null || val === '') return 0;
         if (typeof val === 'number') return isFinite(val) ? val : 0;

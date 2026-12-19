@@ -417,6 +417,111 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
   assert.equal(browsePayload.contents.itemSectionRenderer.thumbnails[0].height, 720)
 })
 
+test('YouTube TV adblock.js sets AudioContext latencyHint=playback and blocks WebView VP9/AV1 while allowing H.264 + Opus/AAC', async () => {
+  const scriptPath = path.resolve(process.cwd(), '../android-tv/app/src/main/assets/adblock.js')
+  const scriptSource = fs.readFileSync(scriptPath, 'utf8')
+
+  const observedCtorOpts: Array<unknown> = []
+  class CapturingAudioContext {
+    public opts: unknown
+    constructor(opts?: unknown) {
+      this.opts = opts
+      observedCtorOpts.push(opts)
+    }
+    createMediaElementSource(): Record<string, unknown> {
+      return {}
+    }
+  }
+
+  class MockMediaSource {
+    static isTypeSupported(mime: string): boolean {
+      return typeof mime === 'string' && mime.length > 0
+    }
+  }
+
+  class MockMediaElement {
+    canPlayType(mime: string): string {
+      return typeof mime === 'string' && mime.length > 0 ? 'probably' : ''
+    }
+  }
+
+  const sandboxWindow: Record<string, unknown> = {
+    __yt_hw_caps: {
+      hwAv1: false,
+      hwVp9: false,
+      hwHevc: false,
+      hwSurround: false,
+      maxWidth: 1920,
+      maxHeight: 1080,
+      maxFps: 30,
+    },
+    location: {
+      hostname: 'www.youtube.com',
+      pathname: '/tv',
+      hash: '#/watch?v=J2kMUsU5mCo',
+    },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo: () => {},
+    addEventListener: () => {},
+    AudioContext: CapturingAudioContext,
+    MediaSource: MockMediaSource,
+  }
+
+  const sandbox: Record<string, unknown> = {
+    window: sandboxWindow,
+    document: {
+      head: { appendChild: () => {} },
+      body: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      documentElement: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {} }),
+      createTextNode: () => ({}),
+      addEventListener: () => {},
+      dispatchEvent: () => true,
+    },
+    navigator: {
+      mediaCapabilities: {
+        decodingInfo: async () => ({ supported: true, smooth: true, powerEfficient: true }),
+      },
+    },
+    HTMLMediaElement: MockMediaElement,
+    AudioContext: CapturingAudioContext,
+    BaseAudioContext: CapturingAudioContext,
+    XMLHttpRequest: function XMLHttpRequest() {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+  }
+  ;(sandbox.XMLHttpRequest as { prototype: Record<string, unknown> }).prototype = { open: () => {}, send: () => {} }
+
+  vm.runInNewContext(scriptSource, sandbox)
+
+  const ProxiedAC = sandboxWindow.AudioContext as typeof CapturingAudioContext
+  const ctxDefault = new ProxiedAC()
+  const ctxInteractive = new ProxiedAC({ latencyHint: 'interactive', sampleRate: 48000 })
+  const ctxCustom = new ProxiedAC({ latencyHint: 'balanced', sampleRate: 48000 })
+  assert.equal(ctxDefault instanceof CapturingAudioContext, true)
+  assert.deepEqual(JSON.parse(JSON.stringify(observedCtorOpts[0])), { latencyHint: 'playback' })
+  assert.deepEqual(JSON.parse(JSON.stringify(observedCtorOpts[1])), { latencyHint: 'playback', sampleRate: 48000 })
+  assert.deepEqual(JSON.parse(JSON.stringify(observedCtorOpts[2])), { latencyHint: 'balanced', sampleRate: 48000 })
+  assert.equal(typeof ctxDefault.createMediaElementSource, 'function')
+
+  const mse = sandboxWindow.MediaSource as typeof MockMediaSource
+  assert.equal(mse.isTypeSupported('video/webm; codecs="vp09.00.51.08.01.01.01.01.00"'), false)
+  assert.equal(mse.isTypeSupported('video/mp4; codecs="av01.0.08M.08"'), false)
+  assert.equal(mse.isTypeSupported('video/mp4; codecs="avc1.640028"'), true)
+  assert.equal(mse.isTypeSupported('audio/webm; codecs="opus"'), true)
+  assert.equal(mse.isTypeSupported('audio/mp4; codecs="mp4a.40.2"'), true)
+
+  const mc = (sandbox.navigator as { mediaCapabilities: { decodingInfo: (cfg: unknown) => Promise<{ supported: boolean }> } }).mediaCapabilities
+  const vp9Info = await mc.decodingInfo({ video: { contentType: 'video/webm; codecs="vp09.00.51.08"', width: 1920, height: 1080, framerate: 30 } })
+  const h264Info = await mc.decodingInfo({ video: { contentType: 'video/mp4; codecs="avc1.640028"', width: 1920, height: 1080, framerate: 30 } })
+  assert.equal(vp9Info.supported, false)
+  assert.equal(h264Info.supported, true)
+})
+
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {
   assert.equal(
     resolveTopbarVisibilityOnScroll({ currentScrollY: 20, lastScrollY: 0, currentlyVisible: true }),
