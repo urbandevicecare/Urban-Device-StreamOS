@@ -171,6 +171,15 @@ class MediaAssetAndScriptTest {
         val src = mainActivityFile.readText()
 
         assertTrue("MainActivity must use Chrome/126 User-Agent", src.contains("Chrome/126.0.0.0"))
+        assertTrue(
+            "COBALT_USER_AGENT must advertise SHIELD Android TV Chrome/126 for interactive TVHTML5 UI & audio",
+            MainActivity.COBALT_USER_AGENT.contains("SHIELD Android TV") &&
+                MainActivity.COBALT_USER_AGENT.contains("Chrome/126.0.0.0")
+        )
+        assertFalse(
+            "COBALT_USER_AGENT must not contain CrKey (triggers Cast Receiver 'Ready to cast' mode)",
+            MainActivity.COBALT_USER_AGENT.contains("CrKey", ignoreCase = true)
+        )
         assertTrue("MainActivity must request media AudioFocus", src.contains("requestMediaAudioFocus"))
         assertTrue("MainActivity must use CONTENT_TYPE_MOVIE for media audio", src.contains("CONTENT_TYPE_MOVIE"))
         assertTrue("MainActivity must query VP9 hardware decoder", src.contains("video/x-vnd.on2.vp9"))

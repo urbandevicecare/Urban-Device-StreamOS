@@ -254,8 +254,10 @@ class MainActivity : Activity() {
                 updateScrollLock(deepLinkUrl)
                 webView.loadUrl(deepLinkUrl)
             } else {
-                if (isAnimeHubUrl(webView.url)) {
-                    webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+                when {
+                    isAnimeHubUrl(webView.url) -> webView.settings.userAgentString = ANDROID_TV_USER_AGENT
+                    isYouTubeMusicUrl(webView.url) -> webView.settings.userAgentString = YOUTUBE_MUSIC_USER_AGENT
+                    else -> webView.settings.userAgentString = COBALT_USER_AGENT
                 }
                 updateScrollLock(webView.url)
             }
@@ -1684,6 +1686,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        CookieManager.getInstance().flush()
         exoPlayer?.pause()
         mainHandler.removeCallbacks(nativeTelemetryRunnable)
         TvLauncherManager.triggerThrottledSync(applicationContext)
@@ -1739,11 +1742,12 @@ class MainActivity : Activity() {
         private val CALLBACK_ID_RE = Regex("^[a-zA-Z0-9_]{1,64}$")
 
         /**
-         * Cobalt Living Room User-Agent string.
-         * Instructs YouTube servers to deliver the official Leanback TV living room application.
+         * Android TV Chrome User-Agent string (without CrKey/ Cast Receiver token).
+         * Instructs YouTube servers to deliver the full interactive TVHTML5 living room UI
+         * with modern Chrome/126 audio/codec support instead of TVHTML5_CAST ("Ready to cast").
          */
         const val COBALT_USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 13; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36 CrKey/1.56.500000"
+            "Mozilla/5.0 (Linux; Android 13; SHIELD Android TV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
         const val YOUTUBE_MUSIC_USER_AGENT =
             "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
