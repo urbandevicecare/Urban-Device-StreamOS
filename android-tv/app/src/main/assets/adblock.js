@@ -25,6 +25,11 @@
     const MAX_VIDEO_HEIGHT = Math.min(HW_CAPS.maxHeight || 1080, 1080);
     const MAX_VIDEO_FPS = HW_CAPS.maxFps || 30;
 
+    // Audio policy. false = never rewrite loudness metadata, DRC flags or audio format lists,
+    // so YouTube's own loudness controller always sees a coherent stream description.
+    // The MSE codec guard below still steers playback to hardware-friendly stereo AAC-LC.
+    const AUDIO_TAMPER = false;
+
     let bgPlayEnabled = !!HW_CAPS.backgroundPlay;
     let audioOnlyEnabled = !!HW_CAPS.audioOnly;
     try {
@@ -858,7 +863,11 @@
     }
 
     function hasStreamingAudioHint(text) {
-        return typeof text === 'string' && (
+        if (typeof text !== 'string') return false;
+        if (!AUDIO_TAMPER) {
+            return text.indexOf('"streamingData"') !== -1;
+        }
+        return (
             text.indexOf('"adaptiveFormats"') !== -1 ||
             text.indexOf('"streamingData"') !== -1 ||
             text.indexOf('"audioConfig"') !== -1
@@ -980,6 +989,7 @@
     }
 
     function sanitizeAudioConfig(cfg) {
+        if (!AUDIO_TAMPER) return;
         if (!cfg || typeof cfg !== 'object') return;
         // Only disable Stable Volume DRC; preserve loudnessDb so Leanback Web Audio
         // applies a flat, linear gain offset without rhythmic pumping.
@@ -1094,8 +1104,31 @@
         return filtered;
     }
 
+    // Read-only: decides whether the non-AAC fallback codecs must be allowed for this video.
+    function detectAudioFallbackNeed(sd) {
+        if (!sd || !Array.isArray(sd.adaptiveFormats)) return;
+        let hasAnyAudio = false;
+        let hasCleanAac = false;
+        for (let i = 0; i < sd.adaptiveFormats.length; i++) {
+            const f = sd.adaptiveFormats[i];
+            if (!f || typeof f.mimeType !== 'string' || !f.mimeType.toLowerCase().startsWith('audio/')) continue;
+            hasAnyAudio = true;
+            if (isCleanStereoAacFormat(f)) { hasCleanAac = true; break; }
+        }
+        if (!hasAnyAudio) return;
+        fallbackAllowedAudioCodecs.clear();
+        if (hasCleanAac) return;
+        for (let i = 0; i < sd.adaptiveFormats.length; i++) {
+            const f = sd.adaptiveFormats[i];
+            if (f && typeof f.mimeType === 'string' && f.mimeType.toLowerCase().startsWith('audio/') && isStereoNonDolbyFormat(f)) {
+                registerFallbackAudioMime(f.mimeType);
+            }
+        }
+    }
+
     function sanitizeStreamingDataObject(sd) {
         if (!sd || typeof sd !== 'object') return;
+        if (!AUDIO_TAMPER) { detectAudioFallbackNeed(sd); return; }
         // Under SABR, mutating adaptiveFormats desyncs Leanback's MSE buffer tracker
         // from the server's binary UMP stream.
         if (typeof sd.serverAbrStreamingUrl === 'string' && sd.serverAbrStreamingUrl.length > 0) {
@@ -1180,7 +1213,7 @@
         'loggingDirectives',
         'trackingParams'
     ]);
-    const MAX_AUDIO_SANITIZE_DEPTH = 10;
+    const MAX_AUDIO_SANITIZE_DEPTH = AUDIO_TAMPER ? 10 : 2;
 
     function sanitizeStreamingAudio(obj, depth) {
         if (!obj || typeof obj !== 'object') return;
@@ -1199,6 +1232,13 @@
 
         if (obj.streamingData && typeof obj.streamingData === 'object') {
             sanitizeStreamingDataObject(obj.streamingData);
+            if (!AUDIO_TAMPER) return;
+        }
+        if (!AUDIO_TAMPER) {
+            if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                sanitizeStreamingAudio(obj.playerResponse, d + 1);
+            }
+            return;
         }
         if (obj.audioConfig && typeof obj.audioConfig === 'object') {
             sanitizeAudioConfig(obj.audioConfig);
@@ -1222,6 +1262,7 @@
     }
 
     function disableOutgoingDrcFlag(body) {
+        if (!AUDIO_TAMPER) return body;
         if (typeof body !== 'string') {
             return body;
         }
@@ -1235,6 +1276,7 @@
     }
 
     function stripOutgoingDrcBinaryBody(body) {
+        if (!AUDIO_TAMPER) return body;
         if (!body || typeof TextDecoder !== 'function' || typeof TextEncoder !== 'function') {
             return body;
         }
@@ -1748,7 +1790,7 @@
     };
 
     // 2. Hook Fetch API synchronously (zero Promise overhead for googlevideo.com media chunks)
-    function sanitizePayloadForFetch(data, isGuideEndpoint) {
+    function sanitizePayloadForFetch(data, isGuideEndpoint, isPlayerEndpoint) {
         if (!data || typeof data !== 'object') return data;
         if (isGuideEndpoint) {
             injectStreamOsGuideItems(data);
@@ -1756,25 +1798,27 @@
             if (hasAnyAdKeys(data)) {
                 pruneAdsFromObject(data, 0);
             }
-            sanitizeStreamingAudio(data);
+            if (AUDIO_TAMPER || isPlayerEndpoint) {
+                sanitizeStreamingAudio(data);
+            }
             upgradeThumbnailsInObject(data, 0);
         }
         return data;
     }
 
-    function wrapSanitizedFetchResponse(response, isGuideEndpoint) {
+    function wrapSanitizedFetchResponse(response, isGuideEndpoint, isPlayerEndpoint) {
         if (!response || typeof response !== 'object') return response;
         if (typeof response.clone === 'function') {
             const origClone = response.clone;
             response.clone = function() {
-                return wrapSanitizedFetchResponse(origClone.call(this), isGuideEndpoint);
+                return wrapSanitizedFetchResponse(origClone.call(this), isGuideEndpoint, isPlayerEndpoint);
             };
         }
         if (typeof response.json === 'function') {
             const originalJson = response.json;
             response.json = async function() {
                 const data = await originalJson.apply(this);
-                return sanitizePayloadForFetch(data, isGuideEndpoint);
+                return sanitizePayloadForFetch(data, isGuideEndpoint, isPlayerEndpoint);
             };
         }
         if (typeof response.text === 'function') {
@@ -1783,7 +1827,7 @@
                 const text = await originalText.apply(this);
                 if (typeof text !== 'string' || !text) return text;
                 const needsAd = !isGuideEndpoint && hasAdStringHint(text);
-                const needsAudio = !isGuideEndpoint && hasStreamingAudioHint(text);
+                const needsAudio = AUDIO_TAMPER && !isGuideEndpoint && hasStreamingAudioHint(text);
                 const needsThumb = !isGuideEndpoint && hasThumbStringHint(text);
                 const needsGuide = isGuideEndpoint || hasGuideStringHint(text);
                 if (!needsAd && !needsAudio && !needsThumb && !needsGuide) {
@@ -1791,7 +1835,7 @@
                 }
                 try {
                     const parsed = originalJsonParse(text);
-                    sanitizePayloadForFetch(parsed, isGuideEndpoint);
+                    sanitizePayloadForFetch(parsed, isGuideEndpoint, isPlayerEndpoint);
                     const sanitized = JSON.stringify(parsed);
                     rememberSanitizedXhrText(sanitized);
                     return sanitized;
@@ -1828,7 +1872,7 @@
                 }
                 if (cleanedBody !== init.body) {
                     return originalFetch.call(this, resource, Object.assign({}, init, { body: cleanedBody }))
-                        .then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
+                        .then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint, isPlayerEndpoint));
                 }
             } else if (isPlayerEndpoint && !init && typeof Request !== 'undefined' && resource instanceof Request && typeof resource.clone === 'function' && typeof resource.text === 'function') {
                 const method = String(resource.method || 'GET').toUpperCase();
@@ -1837,10 +1881,10 @@
                         const cleanedBody = disableOutgoingDrcFlag(bodyText);
                         const nextReq = cleanedBody !== bodyText ? new Request(resource, { body: cleanedBody }) : resource;
                         return originalFetch.call(this, nextReq);
-                    }).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
+                    }).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint, isPlayerEndpoint));
                 }
             }
-            return originalFetch.apply(this, arguments).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint));
+            return originalFetch.apply(this, arguments).then((response) => wrapSanitizedFetchResponse(response, isGuideEndpoint, isPlayerEndpoint));
         };
     }
 
@@ -1893,7 +1937,7 @@
                             return this.__ytPrunedText;
                         }
                         const needsAd = !isGuide && hasAdStringHint(originalText);
-                        const needsAudio = !isGuide && hasStreamingAudioHint(originalText);
+                        const needsAudio = AUDIO_TAMPER && !isGuide && hasStreamingAudioHint(originalText);
                         const needsThumb = !isGuide && hasThumbStringHint(originalText);
                         const needsGuide = isGuide || hasGuideStringHint(originalText);
                         if (!needsAd && !needsAudio && !needsThumb && !needsGuide) {
@@ -1936,13 +1980,14 @@
                 if (resp && typeof resp === 'object' && this.responseType === 'json' &&
                     this.__url && typeof this.__url === 'string') {
                     const isGuide = this.__url.includes('/guide');
-                    const isTarget = isGuide ||
-                        this.__url.includes('/player') ||
-                        this.__url.includes('/browse') ||
-                        this.__url.includes('/search') ||
-                        this.__url.includes('/next') ||
+                    const isPlayer = this.__url.includes('/player') ||
                         this.__url.includes('/get_watch') ||
                         this.__url.includes('/reel');
+                    const isTarget = isGuide ||
+                        isPlayer ||
+                        this.__url.includes('/browse') ||
+                        this.__url.includes('/search') ||
+                        this.__url.includes('/next');
                     if (isTarget && (!sanitizedResponseObjects || !sanitizedResponseObjects.has(resp))) {
                         if (sanitizedResponseObjects) sanitizedResponseObjects.add(resp);
                         if (isGuide) {
@@ -1951,7 +1996,9 @@
                             if (hasAnyAdKeys(resp)) {
                                 pruneAdsFromObject(resp, 0);
                             }
-                            sanitizeStreamingAudio(resp);
+                            if (AUDIO_TAMPER || isPlayer) {
+                                sanitizeStreamingAudio(resp);
+                            }
                             upgradeThumbnailsInObject(resp, 0);
                         }
                     }
@@ -1965,6 +2012,7 @@
 
     // 4. Lightweight Event-Driven Ad Skipper (stops interval once MutationObserver attaches)
     let cachedPlayer = null;
+    let lastAdSeekAt = 0;
     function skipResidualAd() {
         const player = cachedPlayer || document.querySelector('.html5-video-player');
         if (!player) return;
@@ -1973,8 +2021,14 @@
         if (!isAdShowing) return;
 
         const video = player.querySelector('video');
+        // Seek at most once per 1.5s: this runs on every class mutation and repeated
+        // seeks-to-end flush the MSE audio buffer (audible blips at ad boundaries).
         if (video && !isNaN(video.duration) && video.duration > 0 && isFinite(video.duration)) {
-            video.currentTime = video.duration;
+            const nowMs = Date.now();
+            if (nowMs - lastAdSeekAt > 1500) {
+                lastAdSeekAt = nowMs;
+                video.currentTime = video.duration;
+            }
         }
 
         const skipButtons = player.querySelectorAll(

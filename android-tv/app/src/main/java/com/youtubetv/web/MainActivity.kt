@@ -420,7 +420,10 @@ class MainActivity : Activity() {
         // Android TV MediaCodecList commonly advertises VP9/AV1 decoders that Chromium WebView
         // drops ~50% of frames on (causing A/V sync stalls and audio underrun crackles).
         // Keep WebView MSE on hardware H.264 (avc1 <=1080p@30fps); ExoPlayer uses MediaCodec directly.
-        return """{"hwAv1":false,"hwVp9":false,"hwHevc":false,"hwSurround":$hwSurroundSupported,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
+        // WebView MSE has no passthrough: advertising surround makes YouTube serve 5.1/E-AC-3
+        // that gets decoded and downmixed in software (level swings, crackle). Keep it stereo;
+        // ExoPlayer still uses hwSurroundSupported directly.
+        return """{"hwAv1":false,"hwVp9":false,"hwHevc":false,"hwSurround":false,"maxWidth":$displayMaxWidth,"maxHeight":$displayMaxHeight,"maxFps":30,"backgroundPlay":$backgroundPlayEnabled,"audioOnly":$audioOnlyEnabled}"""
     }
 
     @OptIn(UnstableApi::class)

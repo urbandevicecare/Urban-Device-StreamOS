@@ -186,7 +186,7 @@ class MediaAssetAndScriptTest {
         assertTrue("MainActivity must query AV1 hardware decoder", src.contains("video/av01"))
         assertTrue("MainActivity must lock WebView hwVp9/hwAv1 off to prevent dropped-frame audio underruns", src.contains("\"hwAv1\":false,\"hwVp9\":false"))
         assertTrue("MainActivity must detect surround output encodings", src.contains("ENCODING_E_AC3"))
-        assertTrue("MainActivity must expose hwSurround in caps JSON", src.contains("\"hwSurround\":"))
+        assertTrue("MainActivity must lock WebView hwSurround off to keep MSE stereo", src.contains("\"hwSurround\":false"))
         assertTrue("MainActivity must initialize native ExoPlayer", src.contains("initNativePlayer"))
         assertTrue("MainActivity must expose playNativeStream", src.contains("fun playNativeStream("))
         assertTrue("MainActivity must expose controlNativeStream", src.contains("fun controlNativeStream("))
@@ -238,6 +238,10 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("sanitizeAudioConfig"))
         assertTrue(script.contains("createPlaybackAudioContextProxy"))
         assertTrue(script.contains("latencyHint: 'playback'"))
+        assertTrue(script.contains("const AUDIO_TAMPER = false"))
+        assertTrue(script.contains("detectAudioFallbackNeed"))
+        assertTrue(script.contains("lastAdSeekAt"))
+        assertTrue(script.contains("AUDIO_TAMPER || isPlayerEndpoint"))
         assertTrue(script.contains("childList: true"))
 
         // High-res thumbnail & cover upgrades across <img>, setAttribute, CSS background/background-image, and JSON
