@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  decideHudAutoHideAction,
   formatLiveTimeWindowLabel,
   formatMinutesLeftLabel,
   resolveLiveBackdropArt,
@@ -164,5 +165,50 @@ test('resolveLiveBackdropArt prioritizes broadcast stills, sports posters, and f
       fallbackPoster: '/static/football-poster.jpg',
     }),
     { url: 'https://img.example/cnn-logo.png', isLogoOnly: true },
+  )
+})
+
+test('decideHudAutoHideAction hides playing streams, retries while buffering/opaque-loading, and keeps when user-paused', () => {
+  const base = {
+    menuBusy: false,
+    userPaused: false,
+    hasError: false,
+    loading: false,
+    ended: false,
+    sourceType: 'iframe',
+    hasStreamUrl: true,
+    iframeTelemetryReady: false,
+    iframePaused: true,
+    iframeMountAgeMs: 4200,
+    nativePlaying: false,
+    videoPlaying: false,
+  }
+  assert.equal(decideHudAutoHideAction(base), 'retry')
+  assert.equal(decideHudAutoHideAction({ ...base, iframeMountAgeMs: 5500 }), 'hide')
+
+  assert.equal(
+    decideHudAutoHideAction({ ...base, iframeTelemetryReady: true, iframePaused: true }),
+    'retry',
+  )
+  assert.equal(
+    decideHudAutoHideAction({ ...base, iframeTelemetryReady: true, iframePaused: false }),
+    'hide',
+  )
+  assert.equal(
+    decideHudAutoHideAction({ ...base, iframeTelemetryReady: true, iframePaused: false, userPaused: true }),
+    'keep',
+  )
+
+  assert.equal(
+    decideHudAutoHideAction({ ...base, sourceType: 'hls', videoPlaying: true }),
+    'hide',
+  )
+  assert.equal(
+    decideHudAutoHideAction({ ...base, sourceType: 'hls', nativePlaying: true }),
+    'hide',
+  )
+  assert.equal(
+    decideHudAutoHideAction({ ...base, sourceType: 'hls', videoPlaying: true, menuBusy: true }),
+    'retry',
   )
 })

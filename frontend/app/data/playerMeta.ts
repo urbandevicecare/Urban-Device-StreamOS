@@ -340,3 +340,41 @@ export function resolveLiveBackdropArt(params: {
   }
   return { url: '', isLogoOnly: false }
 }
+
+export interface HudAutoHideCheckInput {
+  menuBusy: boolean
+  userPaused: boolean
+  hasError: boolean
+  loading: boolean
+  ended: boolean
+  sourceType?: string
+  hasStreamUrl: boolean
+  iframeTelemetryReady: boolean
+  iframePaused: boolean
+  iframeMountAgeMs: number
+  nativePlaying: boolean
+  videoPlaying: boolean
+}
+
+export type HudAutoHideAction = 'hide' | 'retry' | 'keep'
+
+export function decideHudAutoHideAction(input: HudAutoHideCheckInput): HudAutoHideAction {
+  if (input.menuBusy) return 'retry'
+  if (input.hasError || input.ended || !input.hasStreamUrl || input.userPaused) {
+    return 'keep'
+  }
+  const iframeLoadedOpaque =
+    input.sourceType === 'iframe' &&
+    !input.loading &&
+    !input.iframeTelemetryReady &&
+    input.iframeMountAgeMs >= 5500
+  const iframePlaying =
+    input.sourceType === 'iframe' &&
+    input.iframeTelemetryReady &&
+    !input.iframePaused
+  if (iframePlaying || iframeLoadedOpaque || input.nativePlaying || input.videoPlaying) {
+    return 'hide'
+  }
+  return 'retry'
+}
+

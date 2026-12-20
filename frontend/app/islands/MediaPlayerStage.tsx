@@ -54,6 +54,7 @@ import {
   type NativePlayerAudioTrack,
   type NativePlayerState,
 } from '../data/nativePlayer'
+import { decideHudAutoHideAction } from '../data/playerMeta'
 
 export interface ActivePlayerPayload {
   title: string
@@ -241,6 +242,14 @@ export default function MediaPlayerStage({
   const watchdogRef = useRef<number | null>(null)
   const stallWatchdogRef = useRef<number | null>(null)
   const hudTimerRef = useRef<number | null>(null)
+  const suppressHudFocusBumpRef = useRef<boolean>(false)
+  const latestHudContextRef = useRef({
+    loading,
+    errorMsg,
+    streamErr,
+    playerData,
+  })
+  latestHudContextRef.current = { loading, errorMsg, streamErr, playerData }
   const seekTimerRef = useRef<number | null>(null)
   const tapTimerRef = useRef<number | null>(null)
   const lastProgressPingRef = useRef<number>(0)
@@ -415,6 +424,55 @@ export default function MediaPlayerStage({
     onTvHudVisibilityChange?.(visible)
   }
 
+  const scheduleHudHideCheck = (delayMs: number) => {
+    if (typeof window === 'undefined') return
+    if (hudTimerRef.current !== null) {
+      window.clearTimeout(hudTimerRef.current)
+      hudTimerRef.current = null
+    }
+    hudTimerRef.current = window.setTimeout(() => {
+      hudTimerRef.current = null
+      const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
+      const menuBusy =
+        settingsOpenRef.current ||
+        Boolean(active?.closest('.yt-settings-dropup, .yt-settings-glass-menu, .cinema-server-popover'))
+      const ctx = latestHudContextRef.current
+      const v = videoRef.current
+      const action = decideHudAutoHideAction({
+        menuBusy,
+        userPaused: userPausedRef.current,
+        hasError: Boolean(ctx.errorMsg || ctx.streamErr),
+        loading: Boolean(ctx.loading),
+        ended: endedTriggeredRef.current,
+        sourceType: ctx.playerData?.sourceType,
+        hasStreamUrl: Boolean(ctx.playerData?.streamUrl),
+        iframeTelemetryReady: Boolean(telemetryRef.current?.ready),
+        iframePaused: Boolean(telemetryRef.current?.paused),
+        iframeMountAgeMs: Date.now() - mountTsRef.current,
+        nativePlaying: Boolean(
+          nativeActiveRef.current && nativeStateRef.current?.isPlaying && !nativeStateRef.current?.paused,
+        ),
+        videoPlaying: Boolean(v && v.readyState >= 1 && !v.paused && !v.ended),
+      })
+      if (action === 'hide') {
+        updateHudVisible(false)
+        if (active && active.closest('.player-tv-controls-row, .cinema-topbar, .skip-oped-bar')) {
+          const fallbackTarget = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
+          if (fallbackTarget) {
+            suppressHudFocusBumpRef.current = true
+            try {
+              fallbackTarget.focus({ preventScroll: true })
+            } finally {
+              suppressHudFocusBumpRef.current = false
+            }
+          }
+        }
+      } else if (action === 'retry') {
+        scheduleHudHideCheck(1500)
+      }
+    }, delayMs)
+  }
+
   const bumpTvHud = (autoHide = true) => {
     updateHudVisible(true)
     if (hudTimerRef.current !== null) {
@@ -422,35 +480,7 @@ export default function MediaPlayerStage({
       hudTimerRef.current = null
     }
     if (autoHide) {
-      hudTimerRef.current = window.setTimeout(() => {
-        const active = typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null
-        const menuBusy =
-          settingsOpenRef.current ||
-          Boolean(active?.closest('.yt-settings-dropup, .yt-settings-glass-menu, .cinema-server-popover'))
-        if (menuBusy) {
-          bumpTvHud(true)
-          return
-        }
-        const iframeLoadedOpaque = Boolean(
-          playerData?.sourceType === 'iframe' &&
-          playerData.streamUrl &&
-          !loading &&
-          !errorMsg &&
-          !streamErr &&
-          !telemetryRef.current?.ready &&
-          Date.now() - mountTsRef.current >= 5500,
-        )
-        const iframePlaying = Boolean(telemetryRef.current?.ready && !telemetryRef.current.paused)
-        const nativePlaying = Boolean(nativeActiveRef.current && nativeStateRef.current?.isPlaying && !nativeStateRef.current?.paused)
-        const v = videoRef.current
-        const videoPlaying = Boolean(v && v.readyState >= 1 && !v.paused && !v.ended)
-        if (iframePlaying || iframeLoadedOpaque || nativePlaying || videoPlaying) {
-          updateHudVisible(false)
-          if (active && active.closest('.player-tv-controls-row')) {
-            tvScrubberRef.current?.focus({ preventScroll: true })
-          }
-        }
-      }, 3800)
+      scheduleHudHideCheck(3800)
     }
   }
 
@@ -1250,6 +1280,7 @@ export default function MediaPlayerStage({
     }
 
     const onHudFocusIn = (e: FocusEvent) => {
+      if (suppressHudFocusBumpRef.current) return
       const target = e.target as HTMLElement | null
       if (target?.tagName === 'IFRAME') {
         rescueTrappedIframeFocus()
@@ -1305,7 +1336,7 @@ export default function MediaPlayerStage({
     setStreamErr('')
     setVideoState(INITIAL_VIDEO_STATE)
     setSeekBadge('')
-    updateHudVisible(true)
+    bumpTvHud(true)
     userPausedRef.current = false
     userMutedRef.current = false
     endedTriggeredRef.current = false
@@ -1860,7 +1891,9 @@ export default function MediaPlayerStage({
 
         <div
           class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}
-          onFocusCapture={() => bumpTvHud(true)}
+          onFocusCapture={() => {
+            if (!suppressHudFocusBumpRef.current) bumpTvHud(true)
+          }}
         >
           <div class="player-tv-hud-top">
             <span class="player-tv-clock">
@@ -1919,7 +1952,9 @@ export default function MediaPlayerStage({
           <div
             ref={tvControlsRowRef}
             class="player-tv-controls-row yt-controls-row"
-            onFocusCapture={() => bumpTvHud(true)}
+            onFocusCapture={() => {
+              if (!suppressHudFocusBumpRef.current) bumpTvHud(true)
+            }}
             onKeyDown={(e) => {
               bumpTvHud(true)
               if (e.key === 'ArrowUp' && !settingsOpenRef.current) {
