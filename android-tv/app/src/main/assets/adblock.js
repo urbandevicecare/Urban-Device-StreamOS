@@ -142,12 +142,19 @@
         return wrapped;
     }
 
-    // A/B switch for crackle diagnosis: in the YouTube TV console run
-    //   localStorage.streamos_no_webaudio = '1'   (then reload)  to make YouTube fall back from
-    //   Web Audio ("wa" in Stats for Nerds) to plain <video> element volume. Remove with
-    //   localStorage.removeItem('streamos_no_webaudio').
+    // Direct Audio (bypass Web Audio "wa") is ON by default on YouTube TV/Music to prevent
+    // WebView WebAudio render-thread underruns, pauses, and crackle.
+    // Toggle from StreamOS Settings or localStorage.streamos_no_webaudio = '0' / '1'.
     const NO_WEBAUDIO = (function () {
-        try { return window.localStorage.getItem('streamos_no_webaudio') === '1'; } catch (e) { return false; }
+        try {
+            const val = window.localStorage.getItem('streamos_no_webaudio');
+            return val === null ? true : val !== '0';
+        } catch (e) {
+            return true;
+        }
+    })();
+    const ALLOW_OPUS = (function () {
+        try { return window.localStorage.getItem('streamos_allow_opus') === '1'; } catch (e) { return false; }
     })();
     if (NO_WEBAUDIO && typeof window !== 'undefined' && (isYouTubeTvPage() || isYouTubeMusicPage())) {
         try {
@@ -199,12 +206,12 @@
         const nonAacMatch = m.match(NON_AAC_LC_AUDIO_RE);
         if (nonAacMatch) {
             const codec = nonAacMatch[1].toLowerCase();
-            if (!fallbackAllowedAudioCodecs.has(codec)) {
+            if (!(ALLOW_OPUS && codec === 'opus') && !fallbackAllowedAudioCodecs.has(codec)) {
                 return true;
             }
         }
-        // Force fMP4 stereo AAC-LC (140/141); block WebM audio unless non-AAC stereo fallback active
-        if (m.startsWith('audio/webm') && !fallbackAllowedAudioCodecs.has('audio/webm')) {
+        // Force fMP4 stereo AAC-LC (140/141); block WebM audio unless non-AAC stereo fallback or ALLOW_OPUS is active
+        if (m.startsWith('audio/webm') && !(ALLOW_OPUS && !m.includes('vorbis')) && !fallbackAllowedAudioCodecs.has('audio/webm')) {
             return true;
         }
         return false;
@@ -1474,6 +1481,20 @@
                 active: audioOnlyEnabled
             },
             {
+                id: 'no_webaudio',
+                title: 'Direct Audio (No WebAudio)',
+                subtitle: 'Fixes crackle & pauses on YouTube TV (reloads)',
+                badge: NO_WEBAUDIO ? 'ON' : 'OFF',
+                active: NO_WEBAUDIO
+            },
+            {
+                id: 'allow_opus',
+                title: 'Allow Opus 48 kHz Audio',
+                subtitle: 'A/B test 48 kHz Opus vs AAC-LC (reloads)',
+                badge: ALLOW_OPUS ? 'ON' : 'OFF',
+                active: ALLOW_OPUS
+            },
+            {
                 id: 'update_app',
                 title: 'Update App',
                 subtitle: 'Check for the latest StreamOS TV release',
@@ -1705,6 +1726,22 @@
         const hub = typeof window !== 'undefined' ? window.AndroidHub : null;
         if (action === 'streamos_settings') {
             openStreamOsSettingsModal();
+            return;
+        }
+        if (action === 'no_webaudio') {
+            try { window.localStorage.setItem('streamos_no_webaudio', NO_WEBAUDIO ? '0' : '1'); } catch (e) {}
+            closeStreamOsSettingsModal();
+            if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+                window.location.reload();
+            }
+            return;
+        }
+        if (action === 'allow_opus') {
+            try { window.localStorage.setItem('streamos_allow_opus', ALLOW_OPUS ? '0' : '1'); } catch (e) {}
+            closeStreamOsSettingsModal();
+            if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+                window.location.reload();
+            }
             return;
         }
         if (!hub) return;

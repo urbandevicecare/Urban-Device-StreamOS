@@ -452,6 +452,9 @@ test('YouTube TV adblock.js sets AudioContext latencyHint=playback and blocks We
       pathname: '/tv',
       hash: '#/watch?v=J2kMUsU5mCo',
     },
+    localStorage: {
+      getItem: (k: string) => (k === 'streamos_no_webaudio' ? '0' : null),
+    },
     scrollX: 0,
     scrollY: 0,
     scrollTo: () => {},
@@ -524,20 +527,26 @@ test('YouTube TV adblock.js sets AudioContext latencyHint=playback and blocks We
   assert.equal(aacInfo.supported, true)
 })
 
-test('YouTube TV adblock.js hides AudioContext when localStorage.streamos_no_webaudio=1', () => {
+test('YouTube TV adblock.js hides AudioContext by default and honors streamos_allow_opus=1', () => {
   const scriptPath = path.resolve(process.cwd(), '../android-tv/app/src/main/assets/adblock.js')
   const scriptSource = fs.readFileSync(scriptPath, 'utf8')
   class MockAudioContext {}
+  class MockMediaSource {
+    static isTypeSupported(mime: string): boolean {
+      return typeof mime === 'string' && mime.length > 0
+    }
+  }
   const sandboxWindow: Record<string, unknown> = {
     __yt_hw_caps: { hwAv1: false, hwVp9: false, hwHevc: false, hwSurround: false, maxWidth: 1920, maxHeight: 1080, maxFps: 30 },
     location: { hostname: 'www.youtube.com', pathname: '/tv', hash: '#/watch?v=test' },
-    localStorage: { getItem: (k: string) => (k === 'streamos_no_webaudio' ? '1' : null) },
+    localStorage: { getItem: (k: string) => (k === 'streamos_allow_opus' ? '1' : null) },
     scrollX: 0,
     scrollY: 0,
     scrollTo: () => {},
     addEventListener: () => {},
     AudioContext: MockAudioContext,
     webkitAudioContext: MockAudioContext,
+    MediaSource: MockMediaSource,
   }
   const sandbox: Record<string, unknown> = {
     window: sandboxWindow,
@@ -562,6 +571,9 @@ test('YouTube TV adblock.js hides AudioContext when localStorage.streamos_no_web
   vm.runInNewContext(scriptSource, sandbox)
   assert.equal(sandboxWindow.AudioContext, undefined)
   assert.equal(sandboxWindow.webkitAudioContext, undefined)
+  const mse = sandboxWindow.MediaSource as typeof MockMediaSource
+  assert.equal(mse.isTypeSupported('audio/webm; codecs="opus"'), true)
+  assert.equal(mse.isTypeSupported('audio/webm; codecs="vorbis"'), false)
 })
 
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {
