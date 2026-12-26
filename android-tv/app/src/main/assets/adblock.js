@@ -1410,7 +1410,6 @@
 
     // 1. Clean 3-Item StreamOS Sidebar Guide Injection + Multi-Level Settings Sub-Menu
     const STREAMOS_GUIDE_ITEMS = [
-        { id: 'music', iconType: 'MUSIC', getLabel: () => 'Music' },
         { id: 'live_tv', iconType: 'TV', getLabel: () => 'Live TV & Entertainment' },
         { id: 'streamos_settings', iconType: 'SETTINGS', getLabel: () => 'StreamOS Settings' }
     ];
@@ -1435,7 +1434,6 @@
     function matchStreamOsGuideLabel(label) {
         if (!label || typeof label !== 'string') return '';
         const text = label.trim();
-        if (text === 'Music') return 'music';
         if (text === 'Live TV & Entertainment') return 'live_tv';
         if (text === 'StreamOS Settings') return 'streamos_settings';
         return '';
@@ -1667,7 +1665,7 @@
         const alreadyInjected = targetItems.some((it) => {
             const title = it && it.guideEntryRenderer && it.guideEntryRenderer.formattedTitle &&
                 it.guideEntryRenderer.formattedTitle.simpleText;
-            return title === 'Live TV & Entertainment' || title === 'StreamOS Settings' || title === 'Music';
+            return title === 'Live TV & Entertainment' || title === 'StreamOS Settings';
         });
 
         if (!alreadyInjected) {

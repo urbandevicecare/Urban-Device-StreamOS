@@ -271,7 +271,8 @@ class MediaAssetAndScriptTest {
         val guideBlockEnd = script.indexOf("];", guideBlockStart)
         assertTrue("Expected STREAMOS_GUIDE_ITEMS array", guideBlockStart >= 0 && guideBlockEnd > guideBlockStart)
         val guideBlock = script.substring(guideBlockStart, guideBlockEnd)
-        assertTrue(guideBlock.contains("'Music'"))
+        assertFalse("Top-level sidebar must not inject or hijack native YouTube TV Music", guideBlock.contains("'Music'"))
+        assertFalse("matchStreamOsGuideLabel must not hijack YouTube TV Music", script.contains("if (text === 'Music') return 'music';"))
         assertTrue(guideBlock.contains("'Live TV & Entertainment'"))
         assertTrue(guideBlock.contains("'StreamOS Settings'"))
         assertFalse("Top-level sidebar must not include Audio Only", guideBlock.contains("Audio Only"))
@@ -307,6 +308,7 @@ class MediaAssetAndScriptTest {
         assertTrue(mainSrc.contains("YOUTUBE_MUSIC_USER_AGENT"))
         assertTrue(mainSrc.contains("fun switchToYouTubeMusic()"))
         assertTrue(mainSrc.contains("fun openYouTubeMusicInternal()"))
+        assertFalse("openYouTubeMusicInternal must not load music.youtube.com", mainSrc.contains("webView.loadUrl(YOUTUBE_MUSIC_URL)"))
         assertTrue(mainSrc.contains("isYouTubeMusicUrl(webView.url)"))
 
         val resDir = File(assetsDir.parentFile, "res")

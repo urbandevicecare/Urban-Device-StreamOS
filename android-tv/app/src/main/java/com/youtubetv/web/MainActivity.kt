@@ -975,16 +975,7 @@ class MainActivity : Activity() {
     }
 
     private fun openYouTubeMusicInternal() {
-        keyHandler.cancelPending()
-        stopNativeStreamInternal()
-        hideOfflineOverlay()
-        val currentUrl = webView.url ?: ""
-        if (!isYouTubeMusicUrl(currentUrl)) {
-            webView.allowBackgroundPlayback = backgroundPlayEnabled
-            webView.settings.userAgentString = YOUTUBE_MUSIC_USER_AGENT
-            updateScrollLock(YOUTUBE_MUSIC_URL)
-            webView.loadUrl(YOUTUBE_MUSIC_URL)
-        }
+        switchToYouTube()
     }
 
     private fun switchToAnimeHub(forceReload: Boolean = false) {
