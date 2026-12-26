@@ -296,6 +296,12 @@ func (s *Server) HandleABRStart(w http.ResponseWriter, r *http.Request) {
 		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "fallback": true, "error": "manual_abr_disabled"})
 		return
 	}
+	// Server-side transcoding costs CPU plus input+output bandwidth per viewer. Off unless explicitly
+	// enabled; the player already handles ok:false by switching mirror / using the native ExoPlayer.
+	if os.Getenv("ABR_COMPAT_ENABLED") != "1" {
+		auth.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "fallback": true, "error": "transcode_disabled"})
+		return
+	}
 	inputURL, ok := s.resolveSafeABRInputURL(body.URL)
 	if !ok {
 		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "fallback": true, "error": "invalid_abr_source"})

@@ -7735,4 +7735,21 @@ html.native-player-active .topbar {
   pointer-events: none !important;
 }
 
+/* ---- TV performance overrides ------------------------------------------------
+   Weak TV GPUs repaint blurred layers and large soft shadows on every focus move.
+   Keep focus feedback to a hard outline + transform (compositor-friendly). */
+html.tv-mode *,
+html.tv-mode *::before,
+html.tv-mode *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.tv-mode .poster-card:focus-visible .card-frame,
+html.tv-mode .poster-card:hover .card-frame,
+html.tv-mode .channel-tile-expandable:focus-visible {
+  box-shadow: none !important;
+  outline: 3px solid rgba(255, 255, 255, 0.92);
+  outline-offset: 2px;
+}
+
 

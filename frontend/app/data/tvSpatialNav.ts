@@ -294,7 +294,7 @@ function getContainerTag(el: HTMLElement, selector: string, prefix: string, map:
   return id
 }
 
-function isElementFocusableVisible(el: HTMLElement): boolean {
+function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean {
   if (el.getAttribute('tabindex') === '-1') return false
   if (el.classList.contains('cw-remove-btn') || el.classList.contains('channel-remove-btn')) return false
   if (el.closest('[aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
@@ -307,45 +307,95 @@ function isElementFocusableVisible(el: HTMLElement): boolean {
   if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && !el.closest('.watch-tv-fullscreen, dialog[open]')) {
     return false
   }
+  if (!requireBox) return true
   const rect = el.getBoundingClientRect()
   return rect.width > 0 && rect.height > 0
 }
 
-function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLElement>[] {
-  const trackMap = new WeakMap<HTMLElement, string>()
-  const colMap = new WeakMap<HTMLElement, string>()
-  const raw = Array.from(scopeRoot.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
-  const nodes: SpatialNode<HTMLElement>[] = []
+interface FocusMeta {
+  el: HTMLElement
+  rowTrackId: string | null
+  trackKind?: 'carousel' | 'epg'
+  columnContainerId: string | null
+  columnKind?: 'rail'
+}
 
+// Per-element static metadata (visibility, track/column membership) is expensive to derive
+// (getComputedStyle + several closest() calls per element), so it is cached and only rebuilt
+// after a DOM/attribute mutation. Geometry is still read fresh on every key press.
+const persistentTrackMap = new WeakMap<HTMLElement, string>()
+const persistentColMap = new WeakMap<HTMLElement, string>()
+let focusDomVersion = 0
+let focusMetaCache: { scope: Document | Element; version: number; metas: FocusMeta[] } | null = null
+let focusDomObserver: MutationObserver | null = null
+
+function ensureFocusDomObserver(): void {
+  if (focusDomObserver || typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
+  focusDomObserver = new MutationObserver(() => {
+    focusDomVersion += 1
+  })
+  focusDomObserver.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class', 'hidden', 'aria-hidden', 'tabindex', 'open', 'disabled', 'inert', 'href'],
+  })
+  window.addEventListener('resize', () => {
+    focusDomVersion += 1
+  })
+}
+
+function buildFocusMeta(scopeRoot: Document | Element): FocusMeta[] {
+  const raw = Array.from(scopeRoot.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
+  const metas: FocusMeta[] = []
   for (const el of raw) {
-    if (!isElementFocusableVisible(el)) continue
-    const r = el.getBoundingClientRect()
+    if (!isElementFocusableVisible(el, false)) continue
     const rowTrackId = getContainerTag(
       el,
       '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row',
       'track',
-      trackMap,
+      persistentTrackMap,
     )
-    const trackKind = el.closest('.epg-track-row') ? 'epg' : rowTrackId ? 'carousel' : undefined
-    nodes.push({
+    metas.push({
       el,
-      rect: {
-        left: r.left,
-        top: r.top,
-        right: r.right,
-        bottom: r.bottom,
-        width: r.width,
-        height: r.height,
-      },
       rowTrackId,
-      trackKind,
+      trackKind: el.closest('.epg-track-row') ? 'epg' : rowTrackId ? 'carousel' : undefined,
       columnContainerId: getContainerTag(
         el,
         '.season-accordion-list, .epg-channels-col, .tv-side-rail',
         'col',
-        colMap,
+        persistentColMap,
       ),
       columnKind: el.closest('.tv-side-rail') ? 'rail' : undefined,
+    })
+  }
+  return metas
+}
+
+function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLElement>[] {
+  ensureFocusDomObserver()
+  const cacheable = focusDomObserver !== null
+  let metas: FocusMeta[]
+  if (cacheable && focusMetaCache && focusMetaCache.scope === scopeRoot && focusMetaCache.version === focusDomVersion) {
+    metas = focusMetaCache.metas
+  } else {
+    const versionAtBuild = focusDomVersion
+    metas = buildFocusMeta(scopeRoot)
+    focusMetaCache = cacheable ? { scope: scopeRoot, version: versionAtBuild, metas } : null
+  }
+
+  const nodes: SpatialNode<HTMLElement>[] = []
+  for (const m of metas) {
+    if (!m.el.isConnected) continue
+    const r = m.el.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) continue
+    nodes.push({
+      el: m.el,
+      rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+      rowTrackId: m.rowTrackId,
+      trackKind: m.trackKind,
+      columnContainerId: m.columnContainerId,
+      columnKind: m.columnKind,
     })
   }
   return nodes
@@ -517,6 +567,24 @@ function recoverLostFocus(): boolean {
   return focusInitialTvTarget()
 }
 
+/**
+ * Blurs a cross-origin iframe that stole focus and returns focus to the top document.
+ * window.focus() alone leaves document.activeElement pointing at the <iframe>, which is what
+ * made the remote appear dead when no scrubber / fullscreen container existed to refocus.
+ */
+function releaseIframeFocus(): void {
+  if (typeof document === 'undefined') return
+  const active = document.activeElement as HTMLElement | null
+  if (active && active.tagName === 'IFRAME') {
+    try {
+      active.blur()
+    } catch {
+      // ignore
+    }
+  }
+  window.focus()
+}
+
 const prefetchedTvUrls = new Set<string>()
 let tvFocusPrefetchTimer: number | null = null
 let lastSpatialScrolledEl: HTMLElement | null = null
@@ -570,7 +638,12 @@ function showInstantTvNavBar(): void {
   }
 }
 
+// SSR HTML is served `no-store`, so a prefetched page can never be reused by the real navigation:
+// prefetching only doubled server work and bandwidth. Re-enable only after HTML becomes cacheable.
+const TV_FOCUS_PREFETCH_ENABLED = false
+
 function scheduleTvFocusPrefetch(target: HTMLElement | null): void {
+  if (!TV_FOCUS_PREFETCH_ENABLED) return
   if (typeof window === 'undefined' || !target) return
   const link = target.tagName === 'A' ? target : (target.closest('a[href]') as HTMLElement | null)
   const href = link?.getAttribute('href')
@@ -705,6 +778,22 @@ export function installTvSpatialNav(): void {
     })
   })
 
+  // Focus watchdog: a third-party embed can re-grab focus at any time (autofocus, window.focus()
+  // inside the frame). Key events are routed to the top document by KeyHandler.kt, so focus
+  // sitting inside an iframe means a dead remote. Check cheaply and pull it back.
+  window.setInterval(() => {
+    const active = document.activeElement as HTMLElement | null
+    if (!active || active.tagName !== 'IFRAME') return
+    if (document.querySelector('.player-passthrough-exit')) return
+    releaseIframeFocus()
+    const scrubber = findActiveTvPlayerScrubber()
+    if (scrubber) {
+      scrubber.focus({ preventScroll: true })
+    } else {
+      recoverLostFocus()
+    }
+  }, 300)
+
   const isPlayerStageHandlingArrows = (active: HTMLElement | null, dir: SpatialDirection): boolean => {
     if (!active) return false
     const tag = active.tagName
@@ -738,11 +827,11 @@ export function installTvSpatialNav(): void {
     const scrubber = findActiveTvPlayerScrubber()
     const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
     if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber), outsideFullscreen)) {
-      window.focus()
+      releaseIframeFocus()
       if (scrubber) {
         scrubber.focus({ preventScroll: true })
         active = scrubber
-      } else if (fullscreenEl) {
+      } else {
         recoverLostFocus()
         active = document.activeElement as HTMLElement | null
       }
@@ -779,7 +868,7 @@ export function installTvSpatialNav(): void {
   }
 
   window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
-    window.focus()
+    releaseIframeFocus()
     let active = document.activeElement as HTMLElement | null
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
     const scrubber = findActiveTvPlayerScrubber()

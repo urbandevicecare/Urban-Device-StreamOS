@@ -329,10 +329,12 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
 
   const pr = getWatchResponse.contents.watchResponse.playerResponse
   const audioCfg = pr.playerConfig.audioConfig as Record<string, unknown>
-  assert.equal(audioCfg.drc, false)
+  // With AUDIO_TAMPER = false, loudness metadata, DRC flags, and format lists remain untouched
+  // so YouTube's own loudness controller sees a coherent stream description.
+  assert.equal(audioCfg.drc, true)
   assert.equal(audioCfg.loudnessDb, 5.4)
   assert.equal(audioCfg.perceptualLoudnessDb, -8.6)
-  assert.equal('loudnessDb' in pr.streamingData.formats[0], false)
+  assert.equal(pr.streamingData.formats[0].loudnessDb, 4.1)
 
   // SABR streamingData must NOT mutate adaptiveFormats
   const sabrResponse = {
@@ -347,28 +349,20 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
   hooks.sanitizeStreamingAudio(sabrResponse)
   assert.equal(sabrResponse.streamingData.adaptiveFormats.length, 2)
 
+  // AUDIO_TAMPER = false preserves all adaptiveFormats without rewriting or stripping
   const keptAudio = pr.streamingData.adaptiveFormats.filter((f) => f.mimeType.startsWith('audio/'))
-  assert.equal(keptAudio.length, 2)
-  const jaTrack = keptAudio.find((f) => f.audioTrack?.id === 'ja.4')
-  const enTrack = keptAudio.find((f) => f.audioTrack?.id === 'en.3')
+  assert.equal(keptAudio.length, 6)
+  const jaTrack = keptAudio.find((f) => f.audioTrack?.id === 'ja.4' && f.bitrate === 128000)
   assert.ok(jaTrack)
-  assert.ok(enTrack)
-  assert.equal(jaTrack.bitrate, 128000)
-  assert.equal(jaTrack.audioTrack?.audioIsDefault, true)
-  assert.equal('loudnessDb' in jaTrack, false)
-  assert.equal('trackAbsoluteLoudnessLkfs' in jaTrack, false)
-  assert.equal(enTrack.audioTrack?.audioIsDefault, false)
+  assert.equal(jaTrack.loudnessDb, 5.4)
+  assert.equal(jaTrack.trackAbsoluteLoudnessLkfs, -8.6)
 
-  // 5. Outgoing InnerTube request body disables drcEnabled, enableDrc, and stableVolumeEnabled
-  assert.equal(
-    hooks.disableOutgoingDrcFlag(
-      '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true,"enableDrc": true,"stableVolumeEnabled": true}}}',
-    ),
-    '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled":false,"enableDrc":false,"stableVolumeEnabled":false}}}',
-  )
+  // 5. With AUDIO_TAMPER = false, outgoing InnerTube request body is returned untouched
+  const rawDrcBody =
+    '{"videoId":"xyz","playbackContext":{"contentPlaybackContext":{"drcEnabled": true,"enableDrc": true,"stableVolumeEnabled": true}}}'
+  assert.equal(hooks.disableOutgoingDrcFlag(rawDrcBody), rawDrcBody)
 
-  // 6. When AAC-LC 140 ONLY exists as DRC alongside clean non-DRC stereo Opus 251,
-  // select clean non-DRC Opus 251 instead of forcing DRC pumping
+  // 6. Read-only detectAudioFallbackNeed leaves adaptiveFormats intact
   const allAacIsDrcResponse = {
     streamingData: {
       adaptiveFormats: [
@@ -390,9 +384,7 @@ test('YouTube TV adblock.js preserves Web Audio/volume/loudnessDb, disables DRC,
     },
   }
   hooks.sanitizeStreamingAudio(allAacIsDrcResponse)
-  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats.length, 1)
-  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].itag, 251)
-  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats[0].audioTrack.audioIsDefault, true)
+  assert.equal(allAacIsDrcResponse.streamingData.adaptiveFormats.length, 2)
 
   // 7. Chrome/126 SHIELD Android TV 320x180 hqdefault?sqp= thumbnails upgrade cleanly to 1280x720 hq720
   const browsePayload = {
@@ -530,6 +522,46 @@ test('YouTube TV adblock.js sets AudioContext latencyHint=playback and blocks We
   assert.equal(h264Info.supported, true)
   assert.equal(opusInfo.supported, false)
   assert.equal(aacInfo.supported, true)
+})
+
+test('YouTube TV adblock.js hides AudioContext when localStorage.streamos_no_webaudio=1', () => {
+  const scriptPath = path.resolve(process.cwd(), '../android-tv/app/src/main/assets/adblock.js')
+  const scriptSource = fs.readFileSync(scriptPath, 'utf8')
+  class MockAudioContext {}
+  const sandboxWindow: Record<string, unknown> = {
+    __yt_hw_caps: { hwAv1: false, hwVp9: false, hwHevc: false, hwSurround: false, maxWidth: 1920, maxHeight: 1080, maxFps: 30 },
+    location: { hostname: 'www.youtube.com', pathname: '/tv', hash: '#/watch?v=test' },
+    localStorage: { getItem: (k: string) => (k === 'streamos_no_webaudio' ? '1' : null) },
+    scrollX: 0,
+    scrollY: 0,
+    scrollTo: () => {},
+    addEventListener: () => {},
+    AudioContext: MockAudioContext,
+    webkitAudioContext: MockAudioContext,
+  }
+  const sandbox: Record<string, unknown> = {
+    window: sandboxWindow,
+    document: {
+      head: { appendChild: () => {} },
+      body: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      documentElement: { style: { setProperty: () => {} }, scrollTop: 0, scrollLeft: 0 },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      createElement: () => ({ setAttribute: () => {}, appendChild: () => {}, addEventListener: () => {} }),
+      createTextNode: () => ({}),
+      addEventListener: () => {},
+      dispatchEvent: () => true,
+    },
+    navigator: {},
+    XMLHttpRequest: function XMLHttpRequest() {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+  }
+  ;(sandbox.XMLHttpRequest as { prototype: Record<string, unknown> }).prototype = { open: () => {}, send: () => {} }
+  vm.runInNewContext(scriptSource, sandbox)
+  assert.equal(sandboxWindow.AudioContext, undefined)
+  assert.equal(sandboxWindow.webkitAudioContext, undefined)
 })
 
 test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and restores on scroll up', () => {

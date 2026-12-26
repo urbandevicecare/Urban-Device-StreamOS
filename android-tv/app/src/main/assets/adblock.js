@@ -142,7 +142,22 @@
         return wrapped;
     }
 
-    if (typeof window !== 'undefined' && (isYouTubeTvPage() || isYouTubeMusicPage())) {
+    // A/B switch for crackle diagnosis: in the YouTube TV console run
+    //   localStorage.streamos_no_webaudio = '1'   (then reload)  to make YouTube fall back from
+    //   Web Audio ("wa" in Stats for Nerds) to plain <video> element volume. Remove with
+    //   localStorage.removeItem('streamos_no_webaudio').
+    const NO_WEBAUDIO = (function () {
+        try { return window.localStorage.getItem('streamos_no_webaudio') === '1'; } catch (e) { return false; }
+    })();
+    if (NO_WEBAUDIO && typeof window !== 'undefined' && (isYouTubeTvPage() || isYouTubeMusicPage())) {
+        try {
+            Object.defineProperty(window, 'AudioContext', { value: undefined, writable: true, configurable: true });
+            Object.defineProperty(window, 'webkitAudioContext', { value: undefined, writable: true, configurable: true });
+        } catch (e) {
+        }
+    }
+
+    if (!NO_WEBAUDIO && typeof window !== 'undefined' && (isYouTubeTvPage() || isYouTubeMusicPage())) {
         try {
             const origAc = window.AudioContext;
             if (typeof origAc === 'function') {

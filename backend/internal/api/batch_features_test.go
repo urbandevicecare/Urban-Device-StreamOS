@@ -829,6 +829,25 @@ func TestHandleABRStartRejectsManualMultiBitrateMode(t *testing.T) {
 	}
 }
 
+func TestHandleABRStartDisablesCompatTranscodeByDefault(t *testing.T) {
+	t.Setenv("ABR_COMPAT_ENABLED", "")
+	srv := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/stream/abr/start", strings.NewReader(`{"url":"/api/v1/sports/proxy?test=1","mode":"compat"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.HandleABRStart(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 fallback JSON for disabled compat transcode, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response failed: %v", err)
+	}
+	if payload["ok"] != false || payload["fallback"] != true || payload["error"] != "transcode_disabled" {
+		t.Fatalf("unexpected response for disabled compat transcode: %+v", payload)
+	}
+}
+
 func TestPrepareSearchLiveChannelsPreservesRegionalVariants(t *testing.T) {
 	raw := []PrivateIPTVItemDTO{
 		{ID: "viu_ch_4529", Name: "Cartoon Network | UK", StreamURL: "/api/v1/user/viu/play?kind=live&code=4529", SourceType: "hls", Kind: "live", Provider: "viu"},

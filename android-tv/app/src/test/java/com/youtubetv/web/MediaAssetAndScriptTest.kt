@@ -239,6 +239,8 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("createPlaybackAudioContextProxy"))
         assertTrue(script.contains("latencyHint: 'playback'"))
         assertTrue(script.contains("const AUDIO_TAMPER = false"))
+        assertTrue(script.contains("streamos_no_webaudio"))
+        assertTrue(script.contains("const NO_WEBAUDIO ="))
         assertTrue(script.contains("detectAudioFallbackNeed"))
         assertTrue(script.contains("lastAdSeekAt"))
         assertTrue(script.contains("AUDIO_TAMPER || isPlayerEndpoint"))

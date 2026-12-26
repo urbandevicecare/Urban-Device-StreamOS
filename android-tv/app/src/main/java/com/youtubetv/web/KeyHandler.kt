@@ -166,7 +166,7 @@ class KeyHandler(
                             lastDpadStepMs = now
                         } else {
                             // Throttle repeats and guard against runaway virtual-remote stuck repeats
-                            if (event.repeatCount > 24 || now - lastDpadStepMs < DPAD_REPEAT_INTERVAL_MS) {
+                            if (event.repeatCount > 120 || now - lastDpadStepMs < DPAD_REPEAT_INTERVAL_MS) {
                                 return true
                             }
                             lastDpadStepMs = now
@@ -220,7 +220,8 @@ class KeyHandler(
     }
 
     private fun dispatchJsActivate(jsExpr: String, action: Int, event: KeyEvent): Boolean {
-        if (action == KeyEvent.ACTION_UP && !event.isCanceled && event.repeatCount == 0) {
+        // Activate on key DOWN (not UP): saves the whole press duration (~80-150 ms) of perceived latency.
+        if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             webView.evaluateJavascript(jsExpr) { res ->
                 if (res?.trim('"') == "native") {
                     val now = SystemClock.uptimeMillis()
@@ -396,6 +397,6 @@ class KeyHandler(
     companion object {
         private const val DOUBLE_BACK_DELAY_MS = 2000L
         private const val LONG_PRESS_BACK_MS = 500L
-        private const val DPAD_REPEAT_INTERVAL_MS = 140L
+        private const val DPAD_REPEAT_INTERVAL_MS = 90L
     }
 }
