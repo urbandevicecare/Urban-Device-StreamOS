@@ -35,3 +35,17 @@ export function upsertUserIPTVSource(
   updated[idx] = next
   return updated
 }
+
+/**
+ * Only exposes the VPS `(Proxy)` backup mirror outside the Android TV APK
+ * (e.g., Hisense VIDAA and standard web browsers where CORS/mixed-content can occur).
+ */
+export function shouldIncludePrivateProxyFallback(opts: {
+  hasAndroidHub: boolean
+  streamUrl: string
+  fallbackUrl?: string | null
+}): boolean {
+  if (opts.hasAndroidHub) return false
+  const fb = (opts.fallbackUrl ?? '').trim()
+  return Boolean(fb && fb !== opts.streamUrl)
+}

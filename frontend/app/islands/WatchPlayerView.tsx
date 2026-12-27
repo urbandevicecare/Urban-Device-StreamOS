@@ -14,6 +14,7 @@ import {
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
 import { sanitizeImageUrl } from '../data/imageUrl'
+import { shouldIncludePrivateProxyFallback } from '../data/viuShared'
 import { stopAllActivePlayback } from '../data/activePlayback'
 import {
   buildLiveChannelMirrors,
@@ -242,7 +243,15 @@ export default function WatchPlayerView({
                   if (res.ok && res.streamUrl) {
                     const st: 'hls' | 'direct_url' = res.sourceType === 'hls' ? 'hls' : 'direct_url'
                     const list = [{ url: res.streamUrl, label: lbl, sourceType: st }]
-                    if (res.fallbackUrl && res.fallbackUrl !== res.streamUrl) {
+                    const hasAndroidHub = typeof window !== 'undefined' && Boolean(window.AndroidHub)
+                    if (
+                      shouldIncludePrivateProxyFallback({
+                        hasAndroidHub,
+                        streamUrl: res.streamUrl,
+                        fallbackUrl: res.fallbackUrl,
+                      }) &&
+                      res.fallbackUrl
+                    ) {
                       list.push({ url: res.fallbackUrl, label: `${lbl} (Proxy)`, sourceType: st })
                     }
                     return list

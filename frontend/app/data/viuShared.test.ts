@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { formatLinkedViuAccount, upsertUserIPTVSource } from './viuShared.ts'
+import { formatLinkedViuAccount, shouldIncludePrivateProxyFallback, upsertUserIPTVSource } from './viuShared.ts'
 import type { UserIPTVSourceDTO } from './apiClient.ts'
 
 test('formatLinkedViuAccount prioritizes @username, then displayName, then email', () => {
@@ -66,4 +66,34 @@ test('upsertUserIPTVSource replaces matching source id in place and prepends new
   })
   assert.equal(added.length, 3)
   assert.equal(added[0]?.id, 's3')
+})
+
+test('shouldIncludePrivateProxyFallback hides proxy mirror on Android TV APK and keeps it for VIDAA/web', () => {
+  const direct = 'https://cdn.example.com/live/master.m3u8'
+  const proxy = '/api/v1/user/iptv/stream?url=https%3A%2F%2Fcdn.example.com%2Flive%2Fmaster.m3u8'
+
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: true, streamUrl: direct, fallbackUrl: proxy }),
+    false,
+  )
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: false, streamUrl: direct, fallbackUrl: proxy }),
+    true,
+  )
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: false, streamUrl: direct, fallbackUrl: '' }),
+    false,
+  )
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: false, streamUrl: direct, fallbackUrl: '   ' }),
+    false,
+  )
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: false, streamUrl: direct, fallbackUrl: direct }),
+    false,
+  )
+  assert.equal(
+    shouldIncludePrivateProxyFallback({ hasAndroidHub: false, streamUrl: direct, fallbackUrl: null }),
+    false,
+  )
 })
