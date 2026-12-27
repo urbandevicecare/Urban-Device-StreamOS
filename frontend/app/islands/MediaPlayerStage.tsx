@@ -331,16 +331,13 @@ export default function MediaPlayerStage({
   }
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
+  const hasAndroidHubBridge = Boolean(typeof window !== 'undefined' && window.AndroidHub)
   const isDefaultNativeIframe = Boolean(
     tvMode &&
       playerData?.sourceType === 'iframe' &&
       playerData?.streamUrl &&
-      shouldUseNativeIframeControlsOnTv(playerData.streamUrl),
+      shouldUseNativeIframeControlsOnTv(playerData.streamUrl, hasAndroidHubBridge),
   )
-
-  useEffect(() => {
-    setPassthroughMode(isDefaultNativeIframe)
-  }, [isDefaultNativeIframe, playerData?.streamUrl, playerData?.sourceType])
 
   useEffect(() => {
     const active = Boolean(tvMode && playerData?.sourceType === 'iframe' && passthroughMode)
@@ -930,7 +927,7 @@ export default function MediaPlayerStage({
   useEffect(() => {
     setIframeTelemetry(null)
     telemetryRef.current = null
-    setPassthroughMode(false)
+    setPassthroughMode(isDefaultNativeIframe)
     setSeekBadge('')
     updateHudVisible(true)
     tapAttemptsRef.current = 0
@@ -940,6 +937,7 @@ export default function MediaPlayerStage({
     endedTriggeredRef.current = false
     mountTsRef.current = Date.now()
     lastIframeScrobbleRef.current = { ts: 0 }
+    let lastAutoPlayNudgeAt = 0
 
     const url = playerData?.streamUrl
     const st = playerData?.sourceType
@@ -1070,7 +1068,12 @@ export default function MediaPlayerStage({
         }
 
         // Ensure initial autoplay starts unmuted and auto-hides HUD cleanly once playing
-        if (next.muted && !userMutedRef.current && Date.now() - mountTsRef.current < 10000) {
+        const nowAuto = Date.now()
+        if (next.ready && next.paused && !userPausedRef.current && nowAuto - mountTsRef.current < 10000 && nowAuto - lastAutoPlayNudgeAt >= 1200) {
+          lastAutoPlayNudgeAt = nowAuto
+          sendIframeCommand('play')
+        }
+        if (next.muted && !userMutedRef.current && nowAuto - mountTsRef.current < 10000) {
           sendIframeCommand('unmute')
         }
         if (tvMode && prev?.paused !== next.paused) {
@@ -1236,7 +1239,7 @@ export default function MediaPlayerStage({
         iframePlayCheckTimerRef.current = null
       }
     }
-  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.activeSeasonNum, playerData?.activeEpNum, tvMode])
+  }, [playerData?.streamUrl, playerData?.sourceType, playerData?.activeSeasonNum, playerData?.activeEpNum, tvMode, isDefaultNativeIframe])
 
   // Close the glassy settings menu when clicking/tapping outside it
   useEffect(() => {
@@ -2760,6 +2763,7 @@ export default function MediaPlayerStage({
       tvMode,
       latchedIframeResumeRef.current.seconds,
       cineSrcQualityParam,
+      hasAndroidHubBridge,
     )
     const isSportsContext = Boolean(
       playerData.sportsReplayMirrors?.length ||

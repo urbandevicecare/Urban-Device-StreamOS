@@ -22,6 +22,7 @@ import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
 import { ScrollableRow } from './ScrollableRow'
+import { buildLiveTvDiscoveryShelves } from '../../data/shelfBuilder'
 
 type SportsTabKey = 'all' | 'myteams' | 'epl' | 'ucl' | 'europa' | 'laliga' | 'seriea' | 'bundesliga'
 
@@ -753,6 +754,110 @@ export default function SportsView({
           </ScrollableRow>
         </section>
       )}
+
+      {/* PPV & Live Events */}
+      {(() => {
+        const safeChannels = liveChannels ?? []
+        const sportDiscovery = buildLiveTvDiscoveryShelves({
+          channels: safeChannels,
+          epgRows: liveEpgRows,
+          popularUpcoming: [],
+          maxPerRow: 20,
+        })
+        return (
+          <>
+            {sportDiscovery.liveSportsOnNow.length > 0 && (
+              <section class="content-section">
+                <div class="section-header">
+                  <div>
+                    <div class="eyebrow-tag">AIRING RIGHT NOW</div>
+                    <h2 class="section-title">Live Sports Broadcasts ({sportDiscovery.liveSportsOnNow.length})</h2>
+                  </div>
+                </div>
+                <ScrollableRow label="Live Sports Broadcasts">
+                  {sportDiscovery.liveSportsOnNow.map((card, idx) => {
+                    const ch = safeChannels.find((c) => c.id === card.channelId)
+                    return (
+                      <MatchPosterCard
+                        key={card.id}
+                        title={card.title}
+                        subtitle={`${card.channelName} • ${card.description}`}
+                        statusText={card.badge}
+                        statusTone="live"
+                        rightBadge={card.category.slice(0, 10).toUpperCase()}
+                        coverUrl={card.backdrop}
+                        competitionLogo={card.channelLogo}
+                        variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                        onClick={() => {
+                          if (ch) launchChannel(ch)
+                        }}
+                      />
+                    )
+                  })}
+                </ScrollableRow>
+              </section>
+            )}
+
+            {sportDiscovery.upcomingSports24h.length > 0 && (
+              <section class="content-section">
+                <div class="section-header">
+                  <div>
+                    <div class="eyebrow-tag">NEXT 24 HOURS</div>
+                    <h2 class="section-title">Starting Soon &amp; Today&apos;s Sports ({sportDiscovery.upcomingSports24h.length})</h2>
+                  </div>
+                </div>
+                <ScrollableRow label="Starting Soon and Today's Sports">
+                  {sportDiscovery.upcomingSports24h.map((card, idx) => {
+                    const ch = safeChannels.find((c) => c.id === card.channelId)
+                    return (
+                      <MatchPosterCard
+                        key={card.id}
+                        title={card.title}
+                        subtitle={`${card.channelName} • ${card.description}`}
+                        statusText={card.badge}
+                        statusTone="upcoming"
+                        rightBadge={card.category.slice(0, 10).toUpperCase()}
+                        coverUrl={card.backdrop}
+                        competitionLogo={card.channelLogo}
+                        variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
+                        onClick={() => {
+                          if (ch) launchChannel(ch)
+                        }}
+                      />
+                    )
+                  })}
+                </ScrollableRow>
+              </section>
+            )}
+
+            {sportDiscovery.ppvChannels.length > 0 && (
+              <section class="content-section">
+                <div class="section-header">
+                  <div>
+                    <div class="eyebrow-tag">PPV • UFC • BOXING • F1 • TENNIS</div>
+                    <h2 class="section-title">PPV &amp; Live Events ({sportDiscovery.ppvChannels.length})</h2>
+                  </div>
+                </div>
+                <ScrollableRow label="PPV and Live Events">
+                  {sportDiscovery.ppvChannels.map((ch, idx) => (
+                    <MatchPosterCard
+                      key={`sp-ppv-${ch.id}`}
+                      title={ch.name}
+                      subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event Feed'}
+                      statusText={ch.nowPlaying ? '● LIVE' : 'EVENT'}
+                      statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
+                      rightBadge="PPV"
+                      coverUrl={ch.nowIcon || ch.logoUrl}
+                      variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
+                      onClick={() => launchChannel(ch)}
+                    />
+                  ))}
+                </ScrollableRow>
+              </section>
+            )}
+          </>
+        )
+      })()}
 
       {/* Live Sports Channels (Horizontal Carousel) */}
       <section class="content-section">

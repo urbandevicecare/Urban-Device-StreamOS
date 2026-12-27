@@ -21,6 +21,9 @@ class TvLauncherManagerTest {
                   "title": "Arsenal vs Chelsea",
                   "subtitle": "Premier League • LIVE",
                   "imageUrl": "https://cdn.example.com/match.jpg",
+                  "homeLogo": "https://cdn.example.com/ars.png",
+                  "awayLogo": "https://cdn.example.com/che.png",
+                  "competitionLogo": "https://cdn.example.com/epl.png",
                   "deepLinkPath": "/sports?autoplay=1&fixtureId=epl_1",
                   "rating": "LIVE FOOTBALL",
                   "isLive": true
@@ -69,6 +72,9 @@ class TvLauncherManagerTest {
         assertEquals("sports", payload.previewItems[0].kind)
         assertTrue(payload.previewItems[0].isLive)
         assertEquals("/sports?autoplay=1&fixtureId=epl_1", payload.previewItems[0].deepLinkPath)
+        assertEquals("https://cdn.example.com/ars.png", payload.previewItems[0].homeLogo)
+        assertEquals("https://cdn.example.com/che.png", payload.previewItems[0].awayLogo)
+        assertEquals("https://cdn.example.com/epl.png", payload.previewItems[0].competitionLogo)
         assertEquals("live_tv", payload.previewItems[1].kind)
         assertEquals(1, payload.watchNextTrending.size)
         assertEquals("tmdb_movie_278", payload.watchNextTrending[0].id)
@@ -176,17 +182,26 @@ class TvLauncherManagerTest {
             TvLauncherCardRenderer.classifyArtworkLayout(1280, 720, "movie")
         )
         assertEquals(
-            TvLauncherCardRenderer.ArtworkLayoutMode.PORTRAIT_POSTER,
+            TvLauncherCardRenderer.ArtworkLayoutMode.LANDSCAPE_BLEED,
             TvLauncherCardRenderer.classifyArtworkLayout(500, 750, "movie")
         )
         assertEquals(
-            TvLauncherCardRenderer.ArtworkLayoutMode.CONTAINED_BADGE,
+            TvLauncherCardRenderer.ArtworkLayoutMode.LANDSCAPE_BLEED,
             TvLauncherCardRenderer.classifyArtworkLayout(400, 400, "sports")
+        )
+        assertEquals(
+            TvLauncherCardRenderer.ArtworkLayoutMode.CONTAINED_BADGE,
+            TvLauncherCardRenderer.classifyArtworkLayout(320, 320, "live_tv")
         )
         assertEquals(
             TvLauncherCardRenderer.ArtworkLayoutMode.CONTAINED_BADGE,
             TvLauncherCardRenderer.classifyArtworkLayout(0, 0, "live_tv")
         )
+        val footballAsset = listOf(
+            File("src/main/assets/football-poster.jpg"),
+            File("app/src/main/assets/football-poster.jpg")
+        ).firstOrNull { it.isFile }
+        assertTrue("Expected bundled football-poster.jpg asset for sports cards", footballAsset != null)
 
         val liveCopy = TvLauncherCardRenderer.buildCardOverlayCopy(
             title = "Arsenal vs Chelsea",

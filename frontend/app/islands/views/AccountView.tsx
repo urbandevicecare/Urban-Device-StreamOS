@@ -21,6 +21,11 @@ import {
   STREAM_QUALITY_OPTIONS,
   type StreamQualityPreference,
 } from '../../data/qualityPreference'
+import {
+  loadHomeSectionPrefs,
+  saveHomeSectionPrefs,
+  type HomeSectionPrefs,
+} from '../../data/shelfBuilder'
 
 interface AccountViewProps {
   user: AuthUser | null
@@ -111,6 +116,7 @@ export default function AccountView({
   const [adminTab, setAdminTab] = useState<'users' | 'catalog' | 'health'>('users')
   const [healthTab, setHealthTab] = useState<'channels' | 'videos' | 'episodes'>('channels')
   const [preferredQuality, setPreferredQuality] = useState<StreamQualityPreference>(() => loadPreferredStreamQuality())
+  const [homePrefs, setHomePrefs] = useState<HomeSectionPrefs>(() => loadHomeSectionPrefs())
   const [adminCatalogSearch, setAdminCatalogSearch] = useState('')
 
   // Private email-tied invite system (7-day expiry)
@@ -1174,6 +1180,43 @@ export default function AccountView({
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div class="settings-quality-block">
+            <div class="settings-section-head">
+              <div class="eyebrow-tag">HOME SECTIONS</div>
+              <div class="admin-user-sub">
+                Choose which optional discovery rows appear on your Home page.
+              </div>
+            </div>
+            <div class="settings-quality-options" role="radiogroup" aria-label="Anime & Donghua on Home">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!homePrefs.showAnimeOnHome}
+                class={`settings-square-opt${!homePrefs.showAnimeOnHome ? ' active' : ''}`}
+                onClick={() => {
+                  const next: HomeSectionPrefs = { showAnimeOnHome: false }
+                  saveHomeSectionPrefs(next)
+                  setHomePrefs(next)
+                }}
+              >
+                Hide Anime on Home
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={homePrefs.showAnimeOnHome}
+                class={`settings-square-opt${homePrefs.showAnimeOnHome ? ' active' : ''}`}
+                onClick={() => {
+                  const next: HomeSectionPrefs = { showAnimeOnHome: true }
+                  saveHomeSectionPrefs(next)
+                  setHomePrefs(next)
+                }}
+              >
+                Show Anime on Home
+              </button>
             </div>
           </div>
 

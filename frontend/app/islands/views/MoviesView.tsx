@@ -17,17 +17,22 @@ import {
 } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import {
-  orderGenreBucketsByPreference,
   rankAdaptiveForYouTitles,
   rankLatestAndPopular,
   rankTitlesByTaste,
 } from '../../data/personalization'
+import {
+  buildUniqueGenreShelves,
+  buildViuCuratedShelves,
+  MOVIE_GENRE_SHELVES,
+  takeUniqueShelfItems,
+} from '../../data/shelfBuilder'
 import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import type { ApiMediaItem } from '../../data/apiClient'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
-import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
+import { ScrollableRow } from './ScrollableRow'
 
 interface MoviesViewProps {
   catalog: TitleItem[]
@@ -70,106 +75,62 @@ export default function MoviesView({
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
+  const seen = new Set<string>()
 
-  const latestPopularMovies = rotateWindowSlice(
-    rankLatestAndPopular(rawMovies, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const latestPopularMovies = takeUniqueShelfItems(
+    rotateWindowSlice(rankLatestAndPopular(rawMovies, profile), epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
-  const forYouMovies = rotateWindowSlice(
-    rankAdaptiveForYouTitles(rawMovies, profile, likedAndListed),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const forYouMovies = takeUniqueShelfItems(
+    rotateWindowSlice(rankAdaptiveForYouTitles(rawMovies, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
   const globalTopKeys = new Set<string>(latestPopularMovies.slice(0, 5).map((i) => `movie:${i.title.toLowerCase()}`))
-  const localMovies = rotateWindowSlice(
-    selectAfricanItemsForHome(rawMovies, 24, globalTopKeys, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    24,
-  ).slice(0, 18)
+  const localMovies = takeUniqueShelfItems(
+    rotateWindowSlice(selectAfricanItemsForHome(rawMovies, 36, globalTopKeys, profile), epoch, adaptivePinFirst, 3, 36),
+    seen,
+    18,
+  )
 
-  const netflixTopMovies = rotateWindowSlice(
-    selectNetflixTopRatedForHome(rawMovies, 24, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    24,
-  ).slice(0, 18)
+  const netflixTopMovies = takeUniqueShelfItems(
+    rotateWindowSlice(selectNetflixTopRatedForHome(rawMovies, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    seen,
+    18,
+  )
 
-  const internationalMovies = rotateWindowSlice(
-    rankLatestAndPopular(
-      rawMovies.filter((i) => !isAfricanSpotlightItem(i)),
-      profile,
-    ),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const internationalMovies =
+    netflixTopMovies.length > 0
+      ? []
+      : takeUniqueShelfItems(
+          rotateWindowSlice(
+            rankLatestAndPopular(
+              rawMovies.filter((i) => !isAfricanSpotlightItem(i)),
+              profile,
+            ),
+            epoch,
+            adaptivePinFirst,
+            3,
+            36,
+          ),
+          seen,
+          18,
+        )
 
-  const matchGenre = (item: TitleItem, keywords: string[]) => {
-    const hay = `${(item.genres ?? []).join(' ')} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
-    return keywords.some((kw) => hay.includes(kw))
-  }
-
-  const rawGenreBuckets: AdaptiveGenreBucket<ApiMediaItem>[] = [
-    {
-      label: 'Action & Adventure',
-      keywords: ['action', 'adventure'],
-      items: rankAdaptiveForYouTitles(
-        rawMovies.filter((i) => matchGenre(i, ['action', 'adventure'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Sci-Fi & Thriller',
-      keywords: ['sci-fi', 'thriller', 'mystery', 'crime'],
-      items: rankAdaptiveForYouTitles(
-        rawMovies.filter((i) => matchGenre(i, ['sci-fi', 'thriller', 'mystery', 'crime'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Drama & Romance',
-      keywords: ['drama', 'romance'],
-      items: rankAdaptiveForYouTitles(
-        rawMovies.filter((i) => matchGenre(i, ['drama', 'romance'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Comedy & Family',
-      keywords: ['comedy', 'family', 'animation'],
-      items: rankAdaptiveForYouTitles(
-        rawMovies.filter((i) => matchGenre(i, ['comedy', 'family'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Local & Regional Cinema',
-      keywords: ['kenya', 'africa', 'south africa', 'nollywood'],
-      items: localMovies,
-    },
-    {
-      label: 'International & Blockbusters',
-      keywords: ['international', '4k'],
-      items: internationalMovies,
-    },
-  ].filter((b) => b.items.length > 0)
-
-  const orderedGenreBuckets = orderGenreBucketsByPreference(rawGenreBuckets, profile)
+  const viuMovieShelves = buildViuCuratedShelves(rawMovies, seen, {
+    maxShelves: 4,
+    maxItems: 18,
+    minItems: 4,
+  })
+  const genreShelves = buildUniqueGenreShelves(
+    rankAdaptiveForYouTitles(rawMovies, profile, likedAndListed),
+    MOVIE_GENRE_SHELVES,
+    seen,
+    { maxItems: 18, minItems: 4 },
+  )
 
   const africanMovies = allMovies.filter(isAfricanSpotlightItem)
   const marqueePool = buildRotatingSpotlightPool(
@@ -297,10 +258,10 @@ export default function MoviesView({
                   ? `ADAPTED TO YOUR WATCHLIST & LIKES: ${profile.topGenres.join(' • ').toUpperCase()}`
                   : 'POPULAR & TOP PICKS FOR TONIGHT'}
               </div>
-              <h2 class="section-title">Picked For You</h2>
+              <h2 class="section-title">Recommended Movies</h2>
             </div>
           </div>
-          <ScrollableRow label="Movies Picked For You">
+          <ScrollableRow label="Recommended Movies">
             {forYouMovies.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
           </ScrollableRow>
         </section>
@@ -327,10 +288,10 @@ export default function MoviesView({
           <div class="section-header">
             <div>
               <div class="eyebrow-tag">INTERNATIONAL • TOP RATED CINEMA</div>
-              <h2 class="section-title">Netflix Top Rated &amp; Global Hits</h2>
+              <h2 class="section-title">Global Top Rated &amp; Netflix Hits</h2>
             </div>
           </div>
-          <ScrollableRow label="Netflix Top Rated Movies">
+          <ScrollableRow label="Global Top Rated and Netflix Hits">
             {(netflixTopMovies.length > 0 ? netflixTopMovies : internationalMovies).map((item) =>
               renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' }),
             )}
@@ -338,13 +299,35 @@ export default function MoviesView({
         </section>
       )}
 
-      {/* 5. Explore Movies by Genre (Auto-ordered by user preference) */}
-      <AdaptiveGenreCarouselSection
-        title="Explore Movies by Genre"
-        eyebrow={profile.topGenres.length > 0 ? 'AUTO-ORDERED BY YOUR WATCHLIST & LIKES' : 'BROWSE BY FILM GENRE'}
-        buckets={orderedGenreBuckets}
-        renderItem={(item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
-      />
+      {/* 5. Viu Curated Movie Collections (unique titles) */}
+      {viuMovieShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      ))}
+
+      {/* 6. Unique Movie Genre Shelves (no title repeats across sections) */}
+      {genreShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      ))}
     </div>
   )
 }

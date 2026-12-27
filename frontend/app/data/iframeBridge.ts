@@ -53,11 +53,12 @@ export function isCineHdEmbedHost(rawUrl: string): boolean {
 /**
  * Returns true for third-party iframe hosts (Dailymotion, Rumble, OK.ru, Lulustream/luplaylu,
  * AnimeGG, etc.) that should keep their default native controls visible & D-Pad-operable on TV
- * while ads and popups remain stripped by `iframe_bridge.js`.
- * CineHD (`cinesrc.st`, `vidcore.net`, `vidlink.pro`, `cinemaos.tech`, `play.xpass.top`) and
- * YouTube embeds continue using StreamOS's custom YouTube-style TV HUD.
+ * browsers without `AndroidHub` script injection (e.g. VIDAA).
+ * On the Android TV APK (`hasAndroidHubBridge === true`), `iframe_bridge.js` is injected at
+ * document_start into every cross-origin iframe, so StreamOS keeps its custom YouTube-style TV HUD.
  */
-export function shouldUseNativeIframeControlsOnTv(rawUrl: string): boolean {
+export function shouldUseNativeIframeControlsOnTv(rawUrl: string, hasAndroidHubBridge = false): boolean {
+  if (hasAndroidHubBridge) return false
   const trimmed = (rawUrl ?? '').trim()
   if (!trimmed) return false
   if (isCineHdEmbedHost(trimmed)) return false
@@ -141,12 +142,13 @@ export function enhanceIframeEmbedUrl(
   tvMode: boolean,
   resumeSeconds = 0,
   qualityParam = '',
+  hasAndroidHubBridge = false,
 ): string {
   if (!rawUrl) return rawUrl
   try {
     const parsed = new URL(rawUrl)
     const host = parsed.hostname.toLowerCase()
-    const keepNativeControls = tvMode && shouldUseNativeIframeControlsOnTv(rawUrl)
+    const keepNativeControls = tvMode && shouldUseNativeIframeControlsOnTv(rawUrl, hasAndroidHubBridge)
     if (host.includes('dailymotion.com')) {
       parsed.searchParams.set('autoplay', '1')
       parsed.searchParams.set('mute', '0')

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v3"
+	tvLauncherCacheKey       = "tv:launcher:trending:v4"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
@@ -26,18 +26,21 @@ const (
 )
 
 type TvLauncherItemDTO struct {
-	ID           string `json:"id"`
-	Kind         string `json:"kind"` // "sports" | "live_tv" | "movie" | "series"
-	Title        string `json:"title"`
-	Subtitle     string `json:"subtitle,omitempty"`
-	Description  string `json:"description,omitempty"`
-	ImageURL     string `json:"imageUrl"`
-	DeepLinkPath string `json:"deepLinkPath"`
-	Year         int    `json:"year,omitempty"`
-	Rating       string `json:"rating,omitempty"`
-	IsLive       bool   `json:"isLive,omitempty"`
-	StartTimeMs  int64  `json:"startTimeMs,omitempty"`
-	EndTimeMs    int64  `json:"endTimeMs,omitempty"`
+	ID              string `json:"id"`
+	Kind            string `json:"kind"` // "sports" | "live_tv" | "movie" | "series"
+	Title           string `json:"title"`
+	Subtitle        string `json:"subtitle,omitempty"`
+	Description     string `json:"description,omitempty"`
+	ImageURL        string `json:"imageUrl"`
+	HomeLogo        string `json:"homeLogo,omitempty"`
+	AwayLogo        string `json:"awayLogo,omitempty"`
+	CompetitionLogo string `json:"competitionLogo,omitempty"`
+	DeepLinkPath    string `json:"deepLinkPath"`
+	Year            int    `json:"year,omitempty"`
+	Rating          string `json:"rating,omitempty"`
+	IsLive          bool   `json:"isLive,omitempty"`
+	StartTimeMs     int64  `json:"startTimeMs,omitempty"`
+	EndTimeMs       int64  `json:"endTimeMs,omitempty"`
 }
 
 func normalizeLauncherTitleKey(title string) string {
@@ -45,11 +48,13 @@ func normalizeLauncherTitleKey(title string) string {
 }
 
 // composeOnTvAndFootballFeed populates the Android TV Preview Channel
-// ("On TV & Football • Live, Upcoming & Replays") with live/upcoming football up front
-// (3–5 leading slots), interleaved with Live & Upcoming TV shows, football replays, and highlights.
+// ("On TV & Football • Live, Upcoming & Replays") prioritizing live/upcoming football ONLY
+// when games are available, followed by Live & Upcoming TV shows and Shows/Entertainment.
+// Football highlights and replays are strictly low-priority tail filler (capped at 2 each).
 func composeOnTvAndFootballFeed(
 	fixtures []TvLauncherItemDTO,
 	liveTv []TvLauncherItemDTO,
+	entertainment []TvLauncherItemDTO,
 	replays []TvLauncherItemDTO,
 	highlights []TvLauncherItemDTO,
 	maxTotal int,
@@ -77,63 +82,69 @@ func composeOnTvAndFootballFeed(
 		return true
 	}
 
-	// Prioritize live/upcoming football at the front (3 slots, up to 5 if live/EPL/UCL)
-	fixtureCap := 3
-	if len(fixtures) > 3 {
-		extraMajor := 0
-		for i := 3; i < len(fixtures) && extraMajor < 2; i++ {
-			ratingUp := strings.ToUpper(fixtures[i].Rating)
-			if fixtures[i].IsLive || strings.Contains(ratingUp, "EPL") || strings.Contains(ratingUp, "UCL") {
-				extraMajor++
+	// 1. Prioritize live/upcoming football at the front (3 slots, up to 5 if live/EPL/UCL) ONLY when games exist
+	if len(fixtures) > 0 {
+		fixtureCap := 3
+		if len(fixtures) > 3 {
+			extraMajor := 0
+			for i := 3; i < len(fixtures) && extraMajor < 2; i++ {
+				ratingUp := strings.ToUpper(fixtures[i].Rating)
+				if fixtures[i].IsLive || strings.Contains(ratingUp, "EPL") || strings.Contains(ratingUp, "UCL") {
+					extraMajor++
+				}
 			}
+			fixtureCap += extraMajor
 		}
-		fixtureCap += extraMajor
-	}
-	for _, f := range fixtures {
-		if len(out) >= fixtureCap || len(out) >= maxTotal {
-			break
-		}
-		appendUnique(f)
-	}
-
-	// Interleave Live & Upcoming TV shows, match replays, and highlights
-	li, ri, hi := 0, 0, 0
-	for len(out) < maxTotal && (li < len(liveTv) || ri < len(replays) || hi < len(highlights)) {
-		for li < len(liveTv) {
-			added := appendUnique(liveTv[li])
-			li++
-			if added {
+		for _, f := range fixtures {
+			if len(out) >= fixtureCap || len(out) >= maxTotal {
 				break
 			}
-		}
-		if len(out) >= maxTotal {
-			break
-		}
-		for ri < len(replays) {
-			added := appendUnique(replays[ri])
-			ri++
-			if added {
-				break
-			}
-		}
-		if len(out) >= maxTotal {
-			break
-		}
-		for hi < len(highlights) {
-			added := appendUnique(highlights[hi])
-			hi++
-			if added {
-				break
-			}
+			appendUnique(f)
 		}
 	}
 
-	// Fill any remaining slots with additional upcoming football fixtures
+	// 2. Live & Upcoming TV shows immediately after active games (or slot 0 when no games are available)
+	for _, lv := range liveTv {
+		if len(out) >= maxTotal {
+			break
+		}
+		appendUnique(lv)
+	}
+
+	// 3. Shows & Entertainment (series + movies) take priority over replays/highlights
+	for _, ent := range entertainment {
+		if len(out) >= maxTotal {
+			break
+		}
+		appendUnique(ent)
+	}
+
+	// 4. Any remaining upcoming football fixtures beyond the leading cap
 	for _, f := range fixtures {
 		if len(out) >= maxTotal {
 			break
 		}
 		appendUnique(f)
+	}
+
+	// 5. Football highlights & replays ONLY as low-priority tail filler (max 2 each)
+	addedHighlights := 0
+	for _, h := range highlights {
+		if len(out) >= maxTotal || addedHighlights >= 2 {
+			break
+		}
+		if appendUnique(h) {
+			addedHighlights++
+		}
+	}
+	addedReplays := 0
+	for _, r := range replays {
+		if len(out) >= maxTotal || addedReplays >= 2 {
+			break
+		}
+		if appendUnique(r) {
+			addedReplays++
+		}
 	}
 	return out
 }
@@ -234,10 +245,7 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 				endMs = kickoff.Add(115 * time.Minute).UnixMilli()
 			}
 		}
-		img := firstNonEmptyString(fx.CoverURL, fx.HomeLogo, fx.CompetitionLogo)
-		if !strings.HasPrefix(img, "http") {
-			return
-		}
+		img := firstNonEmptyString(fx.CoverURL, "/static/football-poster.jpg")
 		seen[fx.ID] = true
 		badge := "FOOTBALL"
 		score := fx.PriorityScore
@@ -265,17 +273,20 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 		}{
 			score: score,
 			item: TvLauncherItemDTO{
-				ID:           "sport:" + fx.ID,
-				Kind:         "sports",
-				Title:        fx.Title,
-				Subtitle:     sub,
-				Description:  sub,
-				ImageURL:     img,
-				DeepLinkPath: buildSportsDeepLink("fixtureId", fx.ID, fx.Title),
-				Rating:       badge,
-				IsLive:       fx.IsLive,
-				StartTimeMs:  startMs,
-				EndTimeMs:    endMs,
+				ID:              "sport:" + fx.ID,
+				Kind:            "sports",
+				Title:           fx.Title,
+				Subtitle:        sub,
+				Description:     sub,
+				ImageURL:        img,
+				HomeLogo:        strings.TrimSpace(fx.HomeLogo),
+				AwayLogo:        strings.TrimSpace(fx.AwayLogo),
+				CompetitionLogo: strings.TrimSpace(fx.CompetitionLogo),
+				DeepLinkPath:    buildSportsDeepLink("fixtureId", fx.ID, fx.Title),
+				Rating:          badge,
+				IsLive:          fx.IsLive,
+				StartTimeMs:     startMs,
+				EndTimeMs:       endMs,
 			},
 		})
 	}
@@ -303,10 +314,7 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 		if r.ID == "" || r.Title == "" || seen[r.ID] {
 			continue
 		}
-		img := firstNonEmptyString(r.CoverURL, r.HomeLogo, r.CompetitionLogo)
-		if !strings.HasPrefix(img, "http") {
-			continue
-		}
+		img := firstNonEmptyString(r.CoverURL, "/static/football-poster.jpg")
 		seen[r.ID] = true
 		sub := strings.TrimSpace(r.League)
 		if r.DateLabel != "" {
@@ -317,14 +325,17 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 			}
 		}
 		replays = append(replays, TvLauncherItemDTO{
-			ID:           "replay:" + r.ID,
-			Kind:         "sports",
-			Title:        r.Title,
-			Subtitle:     sub,
-			Description:  sub,
-			ImageURL:     img,
-			DeepLinkPath: buildSportsDeepLink("replayId", r.ID, r.Title),
-			Rating:       "MATCH REPLAY",
+			ID:              "replay:" + r.ID,
+			Kind:            "sports",
+			Title:           r.Title,
+			Subtitle:        sub,
+			Description:     sub,
+			ImageURL:        img,
+			HomeLogo:        strings.TrimSpace(r.HomeLogo),
+			AwayLogo:        strings.TrimSpace(r.AwayLogo),
+			CompetitionLogo: strings.TrimSpace(r.CompetitionLogo),
+			DeepLinkPath:    buildSportsDeepLink("replayId", r.ID, r.Title),
+			Rating:          "MATCH REPLAY",
 		})
 	}
 
@@ -335,20 +346,20 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 		if h.ID == "" || h.Title == "" || seen[h.ID] {
 			continue
 		}
-		img := firstNonEmptyString(h.Thumbnail, h.HomeLogo, h.CompetitionLogo)
-		if !strings.HasPrefix(img, "http") {
-			continue
-		}
+		img := firstNonEmptyString(h.Thumbnail, "/static/football-poster.jpg")
 		seen[h.ID] = true
 		highlights = append(highlights, TvLauncherItemDTO{
-			ID:           "hl:" + h.ID,
-			Kind:         "sports",
-			Title:        h.Title,
-			Subtitle:     firstNonEmptyString(h.League, h.Channel, "Football Highlights"),
-			Description:  h.DateLabel,
-			ImageURL:     img,
-			DeepLinkPath: buildSportsDeepLink("highlightId", h.ID, h.Title),
-			Rating:       "HIGHLIGHTS",
+			ID:              "hl:" + h.ID,
+			Kind:            "sports",
+			Title:           h.Title,
+			Subtitle:        firstNonEmptyString(h.League, h.Channel, "Football Highlights"),
+			Description:     h.DateLabel,
+			ImageURL:        img,
+			HomeLogo:        strings.TrimSpace(h.HomeLogo),
+			AwayLogo:        strings.TrimSpace(h.AwayLogo),
+			CompetitionLogo: strings.TrimSpace(h.CompetitionLogo),
+			DeepLinkPath:    buildSportsDeepLink("highlightId", h.ID, h.Title),
+			Rating:          "HIGHLIGHTS",
 		})
 	}
 	return fixtures, replays, highlights
@@ -682,8 +693,9 @@ func (s *Server) HandleTvLauncherTrending(w http.ResponseWriter, r *http.Request
 			}
 		}
 
+		entertainmentShows := composeWatchNextTrendingFeed(series, movies, 10)
 		pub = tvLauncherPublicCachePayload{
-			Items:             composeOnTvAndFootballFeed(sports.fixtures, liveTv, sports.replays, sports.highlights, tvLauncherMaxItems),
+			Items:             composeOnTvAndFootballFeed(sports.fixtures, liveTv, entertainmentShows, sports.replays, sports.highlights, tvLauncherMaxItems),
 			WatchNextTrending: composeWatchNextTrendingFeed(movies, series, tvLauncherWatchNextLimit),
 		}
 		if s.Cache != nil && (len(pub.Items) > 0 || len(pub.WatchNextTrending) > 0) {

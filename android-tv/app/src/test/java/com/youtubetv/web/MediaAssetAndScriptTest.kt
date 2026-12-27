@@ -336,5 +336,8 @@ class MediaAssetAndScriptTest {
         assertTrue(bridgeSrc.contains("function showEmbedChromeAgain()"))
         assertTrue(bridgeSrc.contains("cmdObj.hideNativeUi === false"))
         assertTrue(bridgeSrc.contains("__streamos_ad_only"))
+        assertTrue(bridgeSrc.contains("function isAdVideoElement(el)"))
+        assertTrue(bridgeSrc.contains("'button.button_play'"))
+        assertTrue(bridgeSrc.contains("function isVideoUnloaded(v)"))
     }
 }

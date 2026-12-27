@@ -46,7 +46,20 @@ import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, 
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
+import { resolveTvBackAction } from '../data/tvBackNav'
 import { buildHeroDescription, isPlaceholderDescription } from '../data/playerMeta'
+import {
+  HOME_SECTIONS_EVENT,
+  HOME_SECTIONS_STORAGE_KEY,
+  loadHomeSectionPrefs,
+  selectCriticallyAcclaimed,
+  selectNewMovieArrivals,
+  selectRecentlyAddedMovies,
+  selectRecentEpisodesSeries,
+  selectViuSpotlightRow,
+  takeUniqueShelfItems,
+  type HomeSectionPrefs,
+} from '../data/shelfBuilder'
 import {
   clearDismissedProviderAlerts,
   dismissProviderAlert,
@@ -246,11 +259,14 @@ export default function BrowseApp({
   const isLoggedIn = Boolean(currentUser)
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
+  const [homeSectionPrefs, setHomeSectionPrefs] = useState<HomeSectionPrefs>({ showAnimeOnHome: false })
   const [clock, setClock] = useState('')
   const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
   const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
   const [searchLimit, setSearchLimit] = useState<number>(30)
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
+  const [tvMenuOpen, setTvMenuOpen] = useState<boolean>(false)
+  const [exitToastVisible, setExitToastVisible] = useState<boolean>(false)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
   const [isTvUi, setIsTvUi] = useState<boolean>(() => isTvEnvironment())
   const [topbarVisible, setTopbarVisible] = useState<boolean>(true)
@@ -273,6 +289,13 @@ export default function BrowseApp({
   const searchMorphRef = useRef<HTMLDivElement | null>(null)
   const searchQueryRef = useRef<string>(searchQuery)
   const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
+  const lastFocusedBeforeMenuRef = useRef<HTMLElement | null>(null)
+  const tvRailRef = useRef<HTMLElement | null>(null)
+  const navRef = useRef<NavTab>(nav)
+  const navHistoryRef = useRef<NavTab[]>([])
+  const poppingHistoryRef = useRef<boolean>(false)
+  const exitToastTimerRef = useRef<number | null>(null)
+  const exitConfirmPendingRef = useRef<boolean>(false)
   const togglingMyListIdsRef = useRef<Set<string>>(new Set())
   const myListIdsRef = useRef<string[]>(initialMyList)
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
@@ -302,6 +325,60 @@ export default function BrowseApp({
   favoriteIdsRef.current = favorites
   currentUserRef.current = currentUser
   searchQueryRef.current = searchQuery
+  navRef.current = nav
+
+  const clearExitConfirm = () => {
+    if (exitToastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(exitToastTimerRef.current)
+      exitToastTimerRef.current = null
+    }
+    exitConfirmPendingRef.current = false
+    setExitToastVisible(false)
+  }
+
+  const openTvMenu = (): boolean => {
+    if (activeWatch) return false
+    clearExitConfirm()
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !active.closest('.tv-side-rail')
+      ) {
+        lastFocusedBeforeMenuRef.current = active
+      }
+    }
+    setTvMenuOpen(true)
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const rail = tvRailRef.current
+        if (!rail) return
+        const target =
+          (rail.querySelector('.tv-rail-item.active') as HTMLElement | null) ??
+          (rail.querySelector('.tv-rail-item') as HTMLElement | null)
+        target?.focus({ preventScroll: true })
+      })
+    }
+    return true
+  }
+
+  const closeTvMenu = (restoreFocus = true): boolean => {
+    clearExitConfirm()
+    setTvMenuOpen(false)
+    if (restoreFocus && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const prev = lastFocusedBeforeMenuRef.current
+        if (prev && prev.isConnected && !prev.closest('.tv-side-rail')) {
+          prev.focus({ preventScroll: true })
+        } else {
+          focusInitialTvTarget()
+        }
+      })
+    }
+    return true
+  }
 
   const scrollGenreOptionIntoView = (targetBtn?: HTMLElement | number | null) => {
     const list = genreFilterListRef.current
@@ -936,6 +1013,22 @@ export default function BrowseApp({
 
   useEffect(() => {
     setWatchPrefs(loadWatchPrefs())
+    setHomeSectionPrefs(loadHomeSectionPrefs())
+    const onHomeSectionsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<HomeSectionPrefs>).detail
+      if (detail && typeof detail.showAnimeOnHome === 'boolean') {
+        setHomeSectionPrefs({ showAnimeOnHome: detail.showAnimeOnHome })
+      } else {
+        setHomeSectionPrefs(loadHomeSectionPrefs())
+      }
+    }
+    const onHomeSectionsStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === HOME_SECTIONS_STORAGE_KEY) {
+        setHomeSectionPrefs(loadHomeSectionPrefs())
+      }
+    }
+    window.addEventListener(HOME_SECTIONS_EVENT, onHomeSectionsChanged)
+    window.addEventListener('storage', onHomeSectionsStorage)
     setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
     if (typeof window !== 'undefined' && window.AndroidHub) {
       setInAndroidHub(true)
@@ -997,13 +1090,25 @@ export default function BrowseApp({
     }
     const onPopState = () => {
       stopAllActivePlayback()
+      clearExitConfirm()
+      setTvMenuOpen(false)
       const next = navFromPath(window.location.pathname)
+      if (poppingHistoryRef.current) {
+        poppingHistoryRef.current = false
+      } else if (navHistoryRef.current.at(-1) === next) {
+        navHistoryRef.current.pop()
+      }
       setActiveWatch(null)
       setSearchOpen(false)
       setSearchQuery('')
       setNav(next)
       if (next === 'mylist') {
         void refreshUserLists()
+      }
+      if (isTvEnvironment()) {
+        void ensureTvTabDataWarm(next, false)
+        window.scrollTo({ top: 0, behavior: 'auto' })
+        window.requestAnimationFrame(() => focusInitialTvTarget())
       }
     }
     const onPageShow = (event: PageTransitionEvent) => {
@@ -1120,6 +1225,8 @@ export default function BrowseApp({
     return () => {
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener(HOME_SECTIONS_EVENT, onHomeSectionsChanged)
+      window.removeEventListener('storage', onHomeSectionsStorage)
       document.removeEventListener('click', onTvLinkClick, true)
       if (tvIdleWarmTimerRef.current !== null) {
         window.clearTimeout(tvIdleWarmTimerRef.current)
@@ -1131,6 +1238,7 @@ export default function BrowseApp({
       }
       document.removeEventListener('visibilitychange', onVisibilityRefresh)
       window.clearInterval(liveFixturePoll)
+      if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current)
       window.clearInterval(epgRefreshTimer)
       window.clearInterval(sportsRefreshTimer)
       window.clearInterval(catalogRefreshTimer)
@@ -1350,30 +1458,121 @@ export default function BrowseApp({
     }
   }, [searchOpen])
 
+  useEffect(() => {
+    if (!isTvUi) return
+    const rail = tvRailRef.current
+    if (!rail) return
+    rail.inert = !tvMenuOpen
+  }, [isTvUi, tvMenuOpen, activeWatch])
+
+  useEffect(() => {
+    if (!isTvUi || typeof window === 'undefined') return
+    window.__streamos_openTvMenu = () => openTvMenu()
+    window.__streamos_closeTvMenu = (restoreFocus = true) => closeTvMenu(restoreFocus)
+    window.__streamos_toggleTvMenu = () => (tvMenuOpen ? closeTvMenu(true) : openTvMenu())
+    return () => {
+      delete window.__streamos_openTvMenu
+      delete window.__streamos_closeTvMenu
+      delete window.__streamos_toggleTvMenu
+    }
+  }, [isTvUi, tvMenuOpen, activeWatch])
+
   // Android TV Remote Back integration (KeyHandler.kt):
-  // Closes open search/dialogs or returns to Home before allowing double-Back Hub Switcher drawer
+  // Differentiates dialogs/search, page history pop, floating menu reveal, and double-Back exit at root
   useEffect(() => {
     if (typeof window === 'undefined' || activeWatch) return
     window.handleBack = () => {
-      if (channelDialogRef.current?.open) {
-        channelDialogRef.current.close()
-        return true
+      if (!isTvUi) {
+        if (channelDialogRef.current?.open) {
+          channelDialogRef.current.close()
+          return true
+        }
+        if (searchOpen || searchQuery.trim() !== '') {
+          setSearchOpen(false)
+          setSearchQuery('')
+          return true
+        }
+        if (nav !== 'all') {
+          switchNav('all')
+          return true
+        }
+        return false
       }
-      if (searchOpen || searchQuery.trim() !== '') {
-        setSearchOpen(false)
-        setSearchQuery('')
-        return true
+
+      const openDialog =
+        (channelDialogRef.current?.open ? channelDialogRef.current : null) ??
+        (typeof document !== 'undefined' ? (document.querySelector('dialog[open]') as HTMLDialogElement | null) : null)
+      const decision = resolveTvBackAction({
+        hasOpenDialog: Boolean(openDialog),
+        hasActiveWatch: false,
+        searchOpen: searchOpen || searchQuery.trim() !== '',
+        menuOpen: tvMenuOpen,
+        nav,
+        hasTabHistory: navHistoryRef.current.length > 0,
+        scrollY: window.scrollY || 0,
+        exitConfirmPending: exitConfirmPendingRef.current,
+      })
+
+      switch (decision) {
+        case 'close_dialog':
+          openDialog?.close()
+          return true
+        case 'close_watch':
+          return true
+        case 'close_search':
+          setSearchOpen(false)
+          setSearchQuery('')
+          window.requestAnimationFrame(() => focusInitialTvTarget())
+          return true
+        case 'open_menu':
+          return openTvMenu()
+        case 'close_menu':
+          return closeTvMenu(true)
+        case 'pop_history': {
+          clearExitConfirm()
+          setTvMenuOpen(false)
+          const prevTab = navHistoryRef.current.pop()
+          if (window.history.length > 1) {
+            poppingHistoryRef.current = true
+            window.history.back()
+          } else if (prevTab) {
+            setNav(prevTab)
+            window.history.replaceState({ nav: prevTab }, '', NAV_PATHS[prevTab])
+            window.scrollTo({ top: 0, behavior: 'auto' })
+            window.requestAnimationFrame(() => focusInitialTvTarget())
+          }
+          return true
+        }
+        case 'go_home':
+          clearExitConfirm()
+          setTvMenuOpen(false)
+          navHistoryRef.current = []
+          setNav('all')
+          window.history.replaceState({ nav: 'all' }, '', '/')
+          window.scrollTo({ top: 0, behavior: 'auto' })
+          window.requestAnimationFrame(() => focusInitialTvTarget())
+          return true
+        case 'confirm_exit':
+          exitConfirmPendingRef.current = true
+          setExitToastVisible(true)
+          if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current)
+          exitToastTimerRef.current = window.setTimeout(() => {
+            clearExitConfirm()
+          }, 2500)
+          return true
+        case 'exit_app':
+          clearExitConfirm()
+          if (window.AndroidHub?.exitApp) {
+            window.AndroidHub.exitApp()
+            return true
+          }
+          return false
       }
-      if (nav !== 'all') {
-        switchNav('all')
-        return true
-      }
-      return false
     }
     return () => {
       delete window.handleBack
     }
-  }, [activeWatch, searchOpen, searchQuery, nav])
+  }, [activeWatch, searchOpen, searchQuery, nav, isTvUi, tvMenuOpen])
 
   useEffect(() => {
     if (!authResolved || !isTvEnvironment()) return
@@ -1842,6 +2041,24 @@ export default function BrowseApp({
     (i) => !isUnplayableVerifiedPreview(i),
   )
   const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
+
+  const homeDedupSeen = new Set<string>()
+  const homeNonAnimePool = [
+    ...(filteredMoviesRaw as ApiMediaItem[]),
+    ...(filteredSeriesRaw as ApiMediaItem[]),
+  ].filter((it) => it.category !== 'anime' && it.origin !== 'anime')
+  const homeViuSpotlight = selectViuSpotlightRow(homeNonAnimePool, homeDedupSeen, 20)
+  const homeNewMovieArrivals = selectNewMovieArrivals(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20)
+  const homeRecentlyAddedMovies = selectRecentlyAddedMovies(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20)
+  const homeRecentEpisodes = selectRecentEpisodesSeries(filteredSeriesRaw as ApiMediaItem[], homeDedupSeen, 20)
+  const homeCriticallyAcclaimed = selectCriticallyAcclaimed(homeNonAnimePool, homeDedupSeen, 20)
+  const homeUniqueAfrican = takeUniqueShelfItems(africanItems as ApiMediaItem[], homeDedupSeen, 20)
+  const homeUniqueNetflix = takeUniqueShelfItems(netflixItems as ApiMediaItem[], homeDedupSeen, 20)
+  const homeUniqueSeries = takeUniqueShelfItems(seriesItems as ApiMediaItem[], homeDedupSeen, 20)
+  const homeUniqueMovies = takeUniqueShelfItems(movieItems as ApiMediaItem[], homeDedupSeen, 20)
+  const homeUniqueAnime = homeSectionPrefs.showAnimeOnHome
+    ? takeUniqueShelfItems(trendingItems as ApiMediaItem[], homeDedupSeen, 16)
+    : []
 
   const heroFilterConnected = (items: ApiMediaItem[]) =>
     items.filter(
@@ -2320,10 +2537,16 @@ export default function BrowseApp({
 
   const switchNav = (nextNav: NavTab) => {
     stopAllActivePlayback()
+    clearExitConfirm()
+    setTvMenuOpen(false)
     setActiveWatch(null)
     setSearchOpen(false)
     setSearchQuery('')
+    const currentNav = navRef.current
     if (nextNav === 'mylist' && !isLoggedIn) {
+      if (currentNav !== 'account' && navHistoryRef.current.at(-1) !== currentNav) {
+        navHistoryRef.current = [...navHistoryRef.current.slice(-19), currentNav]
+      }
       setPostLoginPath('/my-list')
       setLoginPrompt('Sign in to view and manage My List.')
       setNav('account')
@@ -2333,11 +2556,14 @@ export default function BrowseApp({
       }
       return
     }
-    if (nextNav === nav) {
+    if (nextNav === currentNav) {
       if (nextNav === 'mylist' && isLoggedIn) {
         void refreshUserLists()
       }
       return
+    }
+    if (navHistoryRef.current.at(-1) !== currentNav) {
+      navHistoryRef.current = [...navHistoryRef.current.slice(-19), currentNav]
     }
     setNav(nextNav)
     if (nextNav === 'mylist' && isLoggedIn) {
@@ -2354,10 +2580,7 @@ export default function BrowseApp({
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
       if (isTvEnvironment()) {
         window.requestAnimationFrame(() => {
-          const active = document.activeElement
-          if (!active || active === document.body || active === document.documentElement) {
-            focusInitialTvTarget()
-          }
+          focusInitialTvTarget()
         })
       }
     }
@@ -2660,14 +2883,40 @@ export default function BrowseApp({
     <>
       {isTvUi && !activeWatch && (
         <>
-          <nav class="tv-side-rail" aria-label="TV navigation">
+          <div
+            class={`tv-side-rail-backdrop${tvMenuOpen ? ' is-open' : ''}`}
+            aria-hidden="true"
+            onClick={() => closeTvMenu(true)}
+          />
+          <nav
+            ref={tvRailRef}
+            class={`tv-side-rail${tvMenuOpen ? ' is-open' : ''}`}
+            role={tvMenuOpen ? 'dialog' : undefined}
+            aria-modal={tvMenuOpen ? 'true' : undefined}
+            aria-hidden={!tvMenuOpen ? 'true' : undefined}
+            aria-label="TV navigation"
+            onKeyDown={(ev: KeyboardEvent) => {
+              if (
+                exitConfirmPendingRef.current &&
+                (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')
+              ) {
+                clearExitConfirm()
+              }
+            }}
+          >
             <button
               type="button"
               class={`tv-rail-item${searchOpen ? ' active' : ''}`}
               aria-label="Search"
               onClick={() => {
-                if (searchOpen) setSearchQuery('')
-                setSearchOpen(!searchOpen)
+                const nextOpen = !searchOpen
+                clearExitConfirm()
+                setTvMenuOpen(false)
+                if (!nextOpen) setSearchQuery('')
+                setSearchOpen(nextOpen)
+                if (nextOpen) {
+                  window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }))
+                }
               }}
             >
               <span class="tv-rail-icon">{renderTvRailIcon('search')}</span>
@@ -2715,6 +2964,9 @@ export default function BrowseApp({
                 {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
               </span>
             </button>
+            <div class="tv-rail-hint">
+              {nav === 'all' && navHistoryRef.current.length === 0 ? '→ Hide • Back Exit' : '→ Hide • Back Return'}
+            </div>
           </nav>
           {searchOpen && (
             <div class="tv-floating-search">
@@ -2736,6 +2988,11 @@ export default function BrowseApp({
                 }}
                 onBlur={handleSearchInputBlur}
               />
+            </div>
+          )}
+          {exitToastVisible && (
+            <div class="tv-exit-toast" role="status" aria-live="polite">
+              Press Back again to exit
             </div>
           )}
         </>
@@ -3681,8 +3938,85 @@ export default function BrowseApp({
             </section>
           )}
 
+        {/* Viu Spotlight / Noteworthy (directly from Viu top groupTitle row when connected) */}
+        {homeViuSpotlight && homeViuSpotlight.items.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">{homeViuSpotlight.eyebrow}</div>
+                <h2 class="section-title">{homeViuSpotlight.title}</h2>
+              </div>
+            </div>
+            <ScrollableRow label={homeViuSpotlight.title}>
+              {homeViuSpotlight.items.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* New Movie Arrivals */}
+        {homeNewMovieArrivals.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">FRESH RELEASES</div>
+                <h2 class="section-title">New Movie Arrivals</h2>
+              </div>
+            </div>
+            <ScrollableRow label="New Movie Arrivals">
+              {homeNewMovieArrivals.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Recently Added Movies */}
+        {homeRecentlyAddedMovies.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">JUST ADDED TO STREAMOS</div>
+                <h2 class="section-title">Recently Added Movies</h2>
+              </div>
+            </div>
+            <ScrollableRow label="Recently Added Movies">
+              {homeRecentlyAddedMovies.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Recent Episodes */}
+        {homeRecentEpisodes.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">NEW EPISODES</div>
+                <h2 class="section-title">Recent Episodes</h2>
+              </div>
+            </div>
+            <ScrollableRow label="Recent Episodes">
+              {homeRecentEpisodes.map((item) =>
+                renderPosterCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }),
+              )}
+            </ScrollableRow>
+          </section>
+        )}
+
+        {/* Critically Acclaimed */}
+        {homeCriticallyAcclaimed.length > 0 && nav === 'all' && !q && (
+          <section class="content-section">
+            <div class="section-header">
+              <div>
+                <div class="eyebrow-tag">TOP RATED &amp; AWARD WINNERS</div>
+                <h2 class="section-title">Critically Acclaimed</h2>
+              </div>
+            </div>
+            <ScrollableRow label="Critically Acclaimed">
+              {homeCriticallyAcclaimed.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+            </ScrollableRow>
+          </section>
+        )}
+
         {/* Trending Near You (Regional Spotlight Picks) */}
-        {africanItems.length > 0 && nav === 'all' && !q && (
+        {homeUniqueAfrican.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -3691,13 +4025,13 @@ export default function BrowseApp({
               </div>
             </div>
             <ScrollableRow label="Trending Near You">
-              {africanItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              {homeUniqueAfrican.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>
         )}
 
         {/* Netflix Top Rated */}
-        {netflixItems.length > 0 && nav === 'all' && !q && (
+        {homeUniqueNetflix.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -3706,19 +4040,19 @@ export default function BrowseApp({
               </div>
             </div>
             <ScrollableRow label="Netflix Top Rated">
-              {netflixItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              {homeUniqueNetflix.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
             </ScrollableRow>
           </section>
         )}
 
         {/* Series (Wide 16:9 Cards) */}
-        {nav === 'all' && !q && (
+        {homeUniqueSeries.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Series</h2>
             </div>
             <ScrollableRow label="Series">
-              {seriesItems.map((item) =>
+              {homeUniqueSeries.map((item) =>
                 renderPosterCard(item, { frameClass: 'series-wide-frame', showSeriesOverlay: true }),
               )}
               </ScrollableRow>
@@ -3726,25 +4060,25 @@ export default function BrowseApp({
           )}
 
         {/* Movies (Tall Theatrical 2:3 Posters) */}
-        {nav === 'all' && !q && (
+        {homeUniqueMovies.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Movies</h2>
             </div>
             <ScrollableRow label="Movies">
-              {movieItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+              {homeUniqueMovies.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
               </ScrollableRow>
             </section>
           )}
 
-        {/* Trending Anime & Donghua */}
-        {nav === 'all' && !q && (
+        {/* Trending Anime & Donghua (hidden on Home by default; toggle in Account -> Home Sections) */}
+        {homeSectionPrefs.showAnimeOnHome && homeUniqueAnime.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Trending Anime &amp; Donghua</h2>
             </div>
             <ScrollableRow label="Trending Anime and Donghua">
-              {trendingItems.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
+              {homeUniqueAnime.map((item) => renderPosterCard(item, { frameClass: 'poster-frame' }))}
               </ScrollableRow>
             </section>
           )}
@@ -3933,6 +4267,10 @@ export default function BrowseApp({
               favorites={favorites}
               traktLists={traktLists}
               dismissedIds={dismissedIds}
+              pinnedChannelIds={pinnedChannelIds}
+              liveChannels={mergedLiveChannels}
+              liveEpgRows={effectiveEpgRows}
+              livePopularUpcoming={livePopularUpcoming}
               profile={tasteProfile}
               onRemoveContinueWatching={(id) => {
                 removeLocalContinueWatching(id)

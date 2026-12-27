@@ -385,7 +385,7 @@ function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean 
   ) {
     return false
   }
-  if (el.closest('[aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
+  if (el.closest('[inert], [aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
     return false
   }
   const style = window.getComputedStyle(el)
@@ -802,6 +802,11 @@ function findActiveTvPlayerTarget(): HTMLElement | null {
 
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const active = document.activeElement as HTMLElement | null
+  if (dir === 'right' && active?.closest('.tv-side-rail.is-open')) {
+    if (window.__streamos_closeTvMenu?.(true)) {
+      return true
+    }
+  }
   const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover') ?? null
   const scope: Document | Element = openPlayerMenu ?? getActiveTvFocusScopeRoot()
   const nodes = collectFocusableNodes(scope)
@@ -831,6 +836,16 @@ function handleSpatialArrowKey(dir: SpatialDirection): boolean {
       }
     })
     return true
+  }
+  if (
+    dir === 'left' &&
+    active &&
+    !active.closest('.tv-side-rail, .watch-tv-fullscreen, .player-stage, dialog[open], .epg-track-row, input, textarea, select') &&
+    typeof window.__streamos_openTvMenu === 'function'
+  ) {
+    if (window.__streamos_openTvMenu()) {
+      return true
+    }
   }
   return Boolean(openPlayerMenu)
 }
@@ -1151,11 +1166,24 @@ export function installTvSpatialNav(): void {
         const path = window.location.pathname
         const isRootTvPath = path === '/' || path === '/tv' || path === '/vidaa'
         if (typeof window.handleBack === 'function') {
-          e.preventDefault()
-          e.stopPropagation()
           const handled = window.handleBack()
-          if (!handled && window.history.length > 1 && !isRootTvPath) {
+          if (handled) {
+            e.preventDefault()
+            e.stopPropagation()
+            return
+          }
+          if (window.history.length > 1 && !isRootTvPath) {
+            e.preventDefault()
+            e.stopPropagation()
             window.history.back()
+            return
+          }
+          if (isRootTvPath) {
+            try {
+              window.close()
+            } catch {
+              // allow native TV browser back-exit
+            }
           }
           return
         }

@@ -33,8 +33,12 @@ func TestComposeOnTvAndFootballFeedAndWatchNextTrending(t *testing.T) {
 		{ID: "h1", Kind: "sports", Title: "UCL Highlights", ImageURL: "https://img/h1.jpg", DeepLinkPath: "/sports?autoplay=1&highlightId=h1", Rating: "HIGHLIGHTS"},
 	}
 
-	got := composeOnTvAndFootballFeed(fixtures, liveTv, replays, highlights, 18)
-	if len(got) < 8 {
+	entertainment := []TvLauncherItemDTO{
+		{ID: "e1", Kind: "series", Title: "The Last of Us", ImageURL: "https://img/e1.jpg", DeepLinkPath: "/title/e1?autoplay=1"},
+	}
+
+	got := composeOnTvAndFootballFeed(fixtures, liveTv, entertainment, replays, highlights, 18)
+	if len(got) < 9 {
 		t.Fatalf("expected combined On TV & Football feed items, got %d", len(got))
 	}
 	for i := 0; i < 3; i++ {
@@ -42,23 +46,33 @@ func TestComposeOnTvAndFootballFeedAndWatchNextTrending(t *testing.T) {
 			t.Fatalf("expected slot %d to prioritize football, got kind=%q (%s)", i, got[i].Kind, got[i].Title)
 		}
 	}
-	foundLiveTv, foundReplay, foundHighlight := false, false, false
-	for _, it := range got {
+	liveIdx, entIdx, replayIdx, highlightIdx := -1, -1, -1, -1
+	for i, it := range got {
 		if it.ID == "l_dup" {
 			t.Fatalf("duplicate title Arsenal vs Chelsea from liveTv must be skipped")
 		}
-		if it.ID == "l1" {
-			foundLiveTv = true
-		}
-		if it.ID == "r1" {
-			foundReplay = true
-		}
-		if it.ID == "h1" {
-			foundHighlight = true
+		switch it.ID {
+		case "l1":
+			liveIdx = i
+		case "e1":
+			entIdx = i
+		case "r1":
+			replayIdx = i
+		case "h1":
+			highlightIdx = i
 		}
 	}
-	if !foundLiveTv || !foundReplay || !foundHighlight {
-		t.Fatalf("expected liveTv=%v replay=%v highlight=%v in On TV & Football feed", foundLiveTv, foundReplay, foundHighlight)
+	if liveIdx < 0 || entIdx < 0 || replayIdx < 0 || highlightIdx < 0 {
+		t.Fatalf("expected liveIdx=%d entIdx=%d replayIdx=%d highlightIdx=%d in feed", liveIdx, entIdx, replayIdx, highlightIdx)
+	}
+	if !(liveIdx < entIdx && entIdx < highlightIdx && highlightIdx < replayIdx) {
+		t.Fatalf("expected Live TV (%d) and Entertainment (%d) before Highlights (%d) and Replays (%d)", liveIdx, entIdx, highlightIdx, replayIdx)
+	}
+
+	// When no live/upcoming games are available, lead with Live TV & entertainment before replays
+	noGames := composeOnTvAndFootballFeed(nil, liveTv, entertainment, replays, highlights, 18)
+	if len(noGames) != 6 || noGames[0].Kind != "live_tv" || noGames[3].ID != "e1" || noGames[4].ID != "h1" || noGames[5].ID != "r1" {
+		t.Fatalf("expected no-games feed to lead with Live TV and entertainment and end with replays, got %+v", noGames)
 	}
 
 	// Verify Watch Next trending interleaves movies and series

@@ -1,14 +1,21 @@
 import type { Child } from 'hono/jsx'
-import type { ApiMediaItem, TraktCustomListDTO } from '../../data/apiClient'
+import type { ApiMediaItem, EpgRowDTO, LiveChannelDTO, LivePopularUpcomingItemDTO, TraktCustomListDTO } from '../../data/apiClient'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
+import {
+  buildMyListUpcomingOnLiveTv,
+  normalizeShelfTitleKey,
+  takeUniqueShelfItems,
+} from '../../data/shelfBuilder'
+import { cleanChannelDisplayName } from '../../data/sportsSearch'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
+import MatchPosterCard from './MatchPosterCard'
 import { ScrollableRow } from './ScrollableRow'
 
 interface MyListViewProps {
@@ -18,6 +25,10 @@ interface MyListViewProps {
   favorites: string[]
   traktLists?: TraktCustomListDTO[]
   dismissedIds?: string[]
+  pinnedChannelIds?: string[]
+  liveChannels?: LiveChannelDTO[]
+  liveEpgRows?: EpgRowDTO[]
+  livePopularUpcoming?: LivePopularUpcomingItemDTO[]
   profile: TasteProfile
   onRemoveContinueWatching?: (id: string) => void
   onToggleMyList: (id: string) => void
@@ -36,6 +47,10 @@ export default function MyListView({
   favorites,
   traktLists = [],
   dismissedIds = [],
+  pinnedChannelIds = [],
+  liveChannels = [],
+  liveEpgRows = [],
+  livePopularUpcoming = [],
   profile,
   onToggleMyList,
   onDismissRecommendation,
@@ -49,10 +64,37 @@ export default function MyListView({
   const favoriteItems = Array.from(new Set(favorites))
     .map((id) => catalog.find((item) => item.id === id))
     .filter((item): item is TitleItem => Boolean(item))
-  const recommendedItems = rankTitlesByTaste(
-    catalog.filter((item) => !uniqueMyList.includes(item.id) && !favorites.includes(item.id) && !dismissedIds.includes(item.id)),
-    profile,
-  ).slice(0, 14)
+
+  const combinedSavedSeen = new Set<string>()
+  const combinedSaved = [...savedItems, ...favoriteItems].filter((it) => {
+    const key = normalizeShelfTitleKey(it)
+    if (combinedSavedSeen.has(key)) return false
+    combinedSavedSeen.add(key)
+    return true
+  })
+  const savedMovies = combinedSaved.filter((it) => it.format === 'movie' && it.category !== 'anime')
+  const savedSeriesAndAnime = combinedSaved.filter((it) => it.format !== 'movie' || it.category === 'anime')
+  const pinnedChannels = pinnedChannelIds
+    .map((id) => liveChannels.find((ch) => ch.id === id))
+    .filter((ch): ch is LiveChannelDTO => Boolean(ch))
+  const upcomingOnLive = buildMyListUpcomingOnLiveTv({
+    savedItems: combinedSaved as ApiMediaItem[],
+    pinnedChannelIds,
+    channels: liveChannels,
+    epgRows: liveEpgRows,
+    popularUpcoming: livePopularUpcoming,
+    limit: 20,
+  })
+
+  const recSeen = new Set<string>(combinedSavedSeen)
+  const recommendedItems = takeUniqueShelfItems(
+    rankTitlesByTaste(
+      catalog.filter((item) => !uniqueMyList.includes(item.id) && !favorites.includes(item.id) && !dismissedIds.includes(item.id)),
+      profile,
+    ),
+    recSeen,
+    14,
+  )
 
   const seenHero = new Set<string>()
   const heroPool = [...savedItems, ...favoriteItems, ...recommendedItems]
@@ -149,7 +191,7 @@ export default function MyListView({
         </section>
       ) : null}
 
-      {/* Saved Queue (Horizontal Row) */}
+      {/* Saved Movies */}
       <section class="content-section">
         <div class="section-header">
           <div>
@@ -158,43 +200,151 @@ export default function MyListView({
                 ? `YOUR WATCH PROFILE: ${profile.topGenres.slice(0, 3).join(' • ').toUpperCase()}`
                 : 'SAVED FOR LATER'}
             </div>
-            <h2 class="section-title">Saved Queue ({savedItems.length})</h2>
+            <h2 class="section-title">Saved Movies ({savedMovies.length})</h2>
           </div>
         </div>
-        {savedItems.length === 0 ? (
+        {savedMovies.length === 0 ? (
           <div class="empty-state-box">
-            Your saved queue is empty. Add titles from any page to keep them ready here.
+            Your saved movies queue is empty. Add movies from any page to keep them ready here.
           </div>
         ) : (
-          <ScrollableRow label="Saved Queue">
-            {savedItems.map((item) => (
+          <ScrollableRow label="Saved Movies">
+            {savedMovies.map((item) => (
               <div key={item.id} class="saved-card-wrap">
-                {renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' })}
-                <button
-                  type="button"
-                  tabIndex={-1}
-                  class="saved-remove-pill"
-                  onClick={() => onToggleMyList(item.id)}
-                >
-                  Remove
-                </button>
+                {renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
+                {uniqueMyList.includes(item.id) && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    class="saved-remove-pill"
+                    onClick={() => onToggleMyList(item.id)}
+                  >
+                    Remove
+                  </button>
+                )}
               </div>
             ))}
           </ScrollableRow>
         )}
       </section>
 
-      {/* Favorites (Horizontal Row) */}
-      {favoriteItems.length > 0 && (
+      {/* Saved Series & Anime */}
+      {savedSeriesAndAnime.length > 0 && (
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">YOUR TOP RATED &amp; LIKED</div>
-              <h2 class="section-title">My Favorites ({favoriteItems.length})</h2>
+              <div class="eyebrow-tag">SHOWS &amp; ANIMATION</div>
+              <h2 class="section-title">Saved Series &amp; Anime ({savedSeriesAndAnime.length})</h2>
             </div>
           </div>
-          <ScrollableRow label="My Favorites">
-            {favoriteItems.map((item) => renderCard(item, { frameClass: 'fav-frame', showHeart: true, cardStyle: 'normal' }))}
+          <ScrollableRow label="Saved Series and Anime">
+            {savedSeriesAndAnime.map((item) => (
+              <div key={item.id} class="saved-card-wrap">
+                {renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' })}
+                {uniqueMyList.includes(item.id) && (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    class="saved-remove-pill"
+                    onClick={() => onToggleMyList(item.id)}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+            ))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* Pinned Live Channels */}
+      {pinnedChannels.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">QUICK TUNE</div>
+              <h2 class="section-title">Pinned Live Channels ({pinnedChannels.length})</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Pinned Live Channels">
+            {pinnedChannels.map((ch) => (
+              <button
+                key={`ml-pin-${ch.id}`}
+                type="button"
+                class="channel-tile"
+                onClick={() =>
+                  onPlay({
+                    title: ch.nowPlaying || ch.name,
+                    subtitle: cleanChannelDisplayName(ch.name),
+                    backdrop: ch.nowIcon || ch.logoUrl || '',
+                    progress: ch.nowProgressPct ?? 100,
+                    timeText: 'LIVE',
+                    channelId: ch.id,
+                    streamUrl: ch.streamUrl,
+                    sourceType: ch.sourceType ?? 'hls',
+                    mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                    mirrorLabels: ch.mirrors?.map((m) => m.label),
+                  })
+                }
+              >
+                <div class="channel-box">
+                  <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                  {ch.logoUrl ? (
+                    <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                  ) : (
+                    <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                  )}
+                </div>
+                <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+              </button>
+            ))}
+          </ScrollableRow>
+        </section>
+      )}
+
+      {/* Upcoming on Live TV (From Your List) */}
+      {upcomingOnLive.length > 0 && (
+        <section class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">MATCHING YOUR SAVED TITLES &amp; PINNED STATIONS</div>
+              <h2 class="section-title">Upcoming on Live TV (From Your List)</h2>
+            </div>
+          </div>
+          <ScrollableRow label="Upcoming on Live TV From Your List">
+            {upcomingOnLive.map((card, idx) => {
+              const ch = liveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`ml-live-${card.id}`}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone={card.isLiveNow ? 'live' : 'upcoming'}
+                  rightBadge={card.category.slice(0, 10).toUpperCase()}
+                  coverUrl={card.backdrop}
+                  fallbackCoverUrl=""
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                  onClick={() => {
+                    if (ch) {
+                      onPlay({
+                        title: card.title,
+                        subtitle: card.channelName,
+                        backdrop: card.backdrop || ch.logoUrl || '',
+                        progress: card.progressPct,
+                        timeText: card.isLiveNow ? 'LIVE' : card.badge,
+                        channelId: ch.id,
+                        streamUrl: ch.streamUrl,
+                        sourceType: ch.sourceType ?? 'hls',
+                        mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                        mirrorLabels: ch.mirrors?.map((m) => m.label),
+                      })
+                    }
+                  }}
+                />
+              )
+            })}
           </ScrollableRow>
         </section>
       )}

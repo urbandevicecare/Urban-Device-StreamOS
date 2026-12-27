@@ -5,13 +5,19 @@ import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems } from '../../data/mediaSeparation'
 import {
   balanceAnimeProviders,
-  orderGenreBucketsByPreference,
   rankAdaptiveForYouTitles,
   rankLatestAndPopular,
   rankTitlesByTaste,
   resolveAnimeProviderBucket,
   type TasteProfile,
 } from '../../data/personalization'
+import {
+  ANIME_GENRE_SHELVES,
+  buildUniqueGenreShelves,
+  buildViuCuratedShelves,
+  selectCriticallyAcclaimed,
+  takeUniqueShelfItems,
+} from '../../data/shelfBuilder'
 import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import {
@@ -23,7 +29,7 @@ import {
 } from '../../data/spotlightCarousel'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
-import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
+import { ScrollableRow } from './ScrollableRow'
 
 interface AnimeViewProps {
   catalog: ApiMediaItem[]
@@ -57,28 +63,43 @@ export default function AnimeView({
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
+  const seen = new Set<string>()
 
   const latestPopularPool = rankLatestAndPopular(animeRaw, profile)
-  const latestAnimeRow = rotateWindowSlice(latestPopularPool, epoch, adaptivePinFirst, 3, 28).slice(0, 18)
+  const latestAnimeRow = takeUniqueShelfItems(
+    rotateWindowSlice(latestPopularPool, epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
   const adaptivePool = rankAdaptiveForYouTitles(animeRaw, profile, likedAndListed)
-  const forYouAnimeRow = rotateWindowSlice(adaptivePool, epoch, adaptivePinFirst, 3, 28).slice(0, 18)
+  const forYouAnimeRow = takeUniqueShelfItems(
+    rotateWindowSlice(adaptivePool, epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
-  const japaneseAnimeRow = rankLatestAndPopular(
-    animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ah' || !(i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
-    profile,
-  ).slice(0, 18)
-  const donghuaRow = rankLatestAndPopular(
-    animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
-    profile,
-  ).slice(0, 18)
-  const animeMovies = balanceAnimeProviders(
+  const donghuaRow = takeUniqueShelfItems(
     rankLatestAndPopular(
-      animeRaw.filter((i) => i.format === 'movie'),
+      animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
       profile,
     ),
-    profile.donghuaAffinity,
-  ).slice(0, 18)
+    seen,
+    18,
+  )
+  const topRatedAnimeRow = selectCriticallyAcclaimed(animeRaw, seen, 18)
+
+  const viuAnimeShelves = buildViuCuratedShelves(animeRaw, seen, {
+    maxShelves: 4,
+    maxItems: 18,
+    minItems: 4,
+  })
+  const genreShelves = buildUniqueGenreShelves(
+    adaptivePool,
+    ANIME_GENRE_SHELVES,
+    seen,
+    { maxItems: 18, minItems: 4 },
+  )
 
   // Rotate across balanced Popular Today / Latest Release Anime & Donghua
   const animeSpotlightCandidates = balanceAnimeProviders(
@@ -108,62 +129,6 @@ export default function AnimeView({
   )
   const spotlightCarousel = useRotatingSpotlight(animePool, 7500)
   const spotlight = spotlightCarousel.activeItem ?? animeAll[0]
-
-  const matchGenre = (item: TitleItem, keywords: string[]) => {
-    const hay = `${(item.genres ?? []).join(' ')} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
-    return keywords.some((kw) => hay.includes(kw))
-  }
-
-  const rawGenreBuckets: AdaptiveGenreBucket<ApiMediaItem>[] = [
-    {
-      label: 'Action & Shonen',
-      keywords: ['action', 'adventure', 'martial', 'shonen'],
-      items: rankAdaptiveForYouTitles(
-        animeRaw.filter((i) => matchGenre(i, ['action', 'adventure', 'shonen', 'martial'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Dark Fantasy',
-      keywords: ['dark fantasy', 'fantasy', 'supernatural'],
-      items: rankAdaptiveForYouTitles(
-        animeRaw.filter((i) => matchGenre(i, ['dark fantasy', 'fantasy', 'supernatural', 'demon'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Donghua Cultivation',
-      keywords: ['donghua', 'cultivation', 'wuxia'],
-      items: donghuaRow,
-    },
-    {
-      label: 'Sci-Fi & Thriller',
-      keywords: ['sci-fi', 'mecha', 'thriller', 'cyber'],
-      items: rankAdaptiveForYouTitles(
-        animeRaw.filter((i) => matchGenre(i, ['sci-fi', 'mecha', 'thriller', 'mystery', 'cyber'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Drama & Romance',
-      keywords: ['drama', 'romance', 'slice of life'],
-      items: rankAdaptiveForYouTitles(
-        animeRaw.filter((i) => matchGenre(i, ['drama', 'romance', 'slice of life', 'comedy'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'All Anime & Films',
-      keywords: ['anime'],
-      items: animeAll.slice(0, 18),
-    },
-  ].filter((b) => b.items.length > 0)
-
-  const orderedGenreBuckets = orderGenreBucketsByPreference(rawGenreBuckets, profile)
 
   const spotlightEp = spotlight ? Math.max(spotlight.latestEpisode ?? 0, spotlight.episodesCount ?? 0, 1) : 1
   const spotlightBadge = spotlight?.priorityTags?.includes('popular_today')
@@ -263,10 +228,10 @@ export default function AnimeView({
           <div class="section-header">
             <div>
               <div class="eyebrow-tag">LATEST EPISODES &amp; POPULAR TODAY</div>
-              <h2 class="section-title">Latest &amp; Trending Now</h2>
+              <h2 class="section-title">Latest &amp; Popular Anime &amp; Donghua</h2>
             </div>
           </div>
-          <ScrollableRow label="Latest and Trending Anime">
+          <ScrollableRow label="Latest and Popular Anime">
             {latestAnimeRow.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' }))}
           </ScrollableRow>
         </section>
@@ -282,7 +247,7 @@ export default function AnimeView({
                   ? `ADAPTED TO YOUR WATCHLIST & LIKES: ${profile.topGenres.join(' • ').toUpperCase()}`
                   : 'POPULAR ANIME & TOP RATINGS'}
               </div>
-              <h2 class="section-title">Recommended For You</h2>
+              <h2 class="section-title">Recommended</h2>
             </div>
           </div>
           <ScrollableRow label="Recommended Anime For You">
@@ -291,58 +256,65 @@ export default function AnimeView({
         </section>
       )}
 
-      {/* 3. Japanese Anime Flagships (Normal Cards) */}
-      {japaneseAnimeRow.length > 0 && (
-        <section class="content-section">
-          <div class="section-header">
-            <div>
-              <div class="eyebrow-tag">INTERNATIONAL • JAPANESE SIMULCASTS</div>
-              <h2 class="section-title">Anime Series</h2>
-            </div>
-          </div>
-          <ScrollableRow label="Anime Series">
-            {japaneseAnimeRow.map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
-          </ScrollableRow>
-        </section>
-      )}
-
-      {/* 4. Donghua & Cultivation Features (Netflix Expanding Cards) */}
+      {/* 3. Donghua & Trending Near You (no repeats) */}
       {donghuaRow.length > 0 && (
         <section class="content-section">
           <div class="section-header">
             <div>
               <div class="eyebrow-tag">CHINESE ANIMATION &amp; MARTIAL FANTASY</div>
-              <h2 class="section-title">Donghua &amp; Fantasy</h2>
+              <h2 class="section-title">Trending Near You • Donghua</h2>
             </div>
           </div>
-          <ScrollableRow label="Donghua and Fantasy">
+          <ScrollableRow label="Trending Near You Donghua">
             {donghuaRow.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' }))}
           </ScrollableRow>
         </section>
       )}
 
-      {/* 5. Anime Movies & Films (Tall 2:3 Posters) */}
-      {animeMovies.length > 0 && (
+      {/* 4. Global Top Rated & Fan Favorites (no repeats) */}
+      {topRatedAnimeRow.length > 0 && (
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">THEATRICAL ANIME &amp; DONGHUA FEATURES</div>
-              <h2 class="section-title">Anime Movies &amp; Films</h2>
+              <div class="eyebrow-tag">HIGHEST RATED ANIME &amp; DONGHUA</div>
+              <h2 class="section-title">Global Top Rated &amp; Fan Favorites</h2>
             </div>
           </div>
-          <ScrollableRow label="Anime Movies and Films">
-            {animeMovies.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          <ScrollableRow label="Global Top Rated Anime">
+            {topRatedAnimeRow.map((item) => renderCard(item, { frameClass: 'poster-frame', cardStyle: 'normal' }))}
           </ScrollableRow>
         </section>
       )}
 
-      {/* 6. Explore by Genre (Auto-ordered by Watch History, Favorites & My List) */}
-      <AdaptiveGenreCarouselSection
-        title="Explore Anime by Genre"
-        eyebrow={profile.topGenres.length > 0 ? 'AUTO-SORTED BY YOUR PREFERENCES' : 'BROWSE BY MOOD & STYLE'}
-        buckets={orderedGenreBuckets}
-        renderItem={(item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
-      />
+      {/* 5. Viu Curated Animation Collections */}
+      {viuAnimeShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      ))}
+
+      {/* 6. Unique Anime Genre Shelves (no title repeats across sections) */}
+      {genreShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' }))}
+          </ScrollableRow>
+        </section>
+      ))}
     </div>
   )
 }

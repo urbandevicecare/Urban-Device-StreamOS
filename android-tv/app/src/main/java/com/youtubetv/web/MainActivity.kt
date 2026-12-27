@@ -787,7 +787,14 @@ class MainActivity : Activity() {
 
         keyHandler.onOpenSidebar = { toggle ->
             if (!isYouTubeHostUrl(webView.url)) {
-                switchToYouTube()
+                if (toggle) {
+                    webView.evaluateJavascript(
+                        "window.__streamos_toggleTvMenu && window.__streamos_toggleTvMenu();",
+                        null
+                    )
+                } else {
+                    switchToYouTube()
+                }
             } else if (isYouTubeMusicUrl(webView.url)) {
                 if (toggle) {
                     webView.evaluateJavascript(
@@ -807,6 +814,10 @@ class MainActivity : Activity() {
         keyHandler.isStreamOsActive = { isAnimeHubUrl(webView.url) }
         keyHandler.isIframePassthroughActive = { iframePassthroughActive }
         keyHandler.isMusicModeActive = { isYouTubeMusicUrl(webView.url) }
+        keyHandler.onExitApp = {
+            isExitingApp = true
+            finish()
+        }
         keyHandler.onBackIntercept = {
             if (customView != null) {
                 hideCustomView()
@@ -1137,6 +1148,14 @@ class MainActivity : Activity() {
         fun switchToYouTubeTV() {
             runOnUiThread {
                 switchToYouTube()
+            }
+        }
+
+        @JavascriptInterface
+        fun exitApp() {
+            runOnUiThread {
+                isExitingApp = true
+                finish()
             }
         }
 

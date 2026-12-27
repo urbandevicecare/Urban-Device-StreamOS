@@ -12,6 +12,7 @@ declare module 'hono' {
 
 export interface AndroidHubBridge {
   switchToYouTubeTV?: () => void
+  exitApp?: () => void
   openSwitcher?: () => void
   tapPlayerCenter?: () => void
   tapPlayerAt?: (xRatio: number, yRatio: number) => void
@@ -47,5 +48,8 @@ declare global {
     hubSeekRelative?: (seconds: number) => void
     __streamos_dpad?: (direction: 'up' | 'down' | 'left' | 'right') => boolean
     __streamos_activate?: () => 'activated' | 'native' | 'none'
+    __streamos_openTvMenu?: () => boolean
+    __streamos_closeTvMenu?: (restoreFocus?: boolean) => boolean
+    __streamos_toggleTvMenu?: () => boolean
   }
 }

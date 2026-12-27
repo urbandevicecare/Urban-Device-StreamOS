@@ -17,6 +17,7 @@ class KeyHandler(
     private var webView: WebView
 ) {
     var onOpenSidebar: ((toggle: Boolean) -> Unit)? = null
+    var onExitApp: (() -> Unit)? = null
     var onBackIntercept: (() -> Boolean)? = null
     var isOfflineOverlayOpen: (() -> Boolean)? = null
     var isStreamOsActive: (() -> Boolean)? = null
@@ -249,8 +250,14 @@ class KeyHandler(
     private fun handleBackPress() {
         val jsBack = """
             (function() {
-                if (typeof window.handleBack === 'function' && window.handleBack()) {
-                    return 'handled';
+                const isYoutubeHost = window.location.hostname.includes('youtube.com');
+                if (typeof window.handleBack === 'function') {
+                    if (window.handleBack()) {
+                        return 'handled';
+                    }
+                    if (!isYoutubeHost) {
+                        return 'exit';
+                    }
                 }
                 const hash = window.location.hash || '';
                 const isSubView = hash.startsWith('#/watch') ||
@@ -268,7 +275,6 @@ class KeyHandler(
                     }));
                     return 'handled';
                 }
-                const isYoutubeHost = window.location.hostname.includes('youtube.com');
                 if (isYoutubeHost) {
                     const active = document.activeElement;
                     const inGuideOrPicker = !!(
@@ -302,6 +308,10 @@ class KeyHandler(
 
         webView.evaluateJavascript(jsBack) { result ->
             when (result?.trim('"')) {
+                "exit" -> {
+                    lastBackPressTime = 0L
+                    onExitApp?.invoke()
+                }
                 "handled" -> lastBackPressTime = 0L
                 else -> {
                     lastBackPressTime = 0L

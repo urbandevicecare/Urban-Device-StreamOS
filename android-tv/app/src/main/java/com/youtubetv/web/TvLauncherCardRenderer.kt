@@ -7,8 +7,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -43,7 +41,8 @@ object TvLauncherCardRenderer {
     private const val MIN_VALID_JPEG_BYTES = 1024L
     private const val HTTP_TIMEOUT_MS = 5000
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 6 * 1024 * 1024
-    private const val CACHE_KEY_PREFIX = "card_v1_"
+    private const val CACHE_KEY_PREFIX = "card_v2_"
+    private const val FOOTBALL_FALLBACK_ASSET = "football-poster.jpg"
 
     private val TMDB_SIZE_REGEX = Regex("/t/p/(?:w92|w154|w185|w300|w342|w500|w780)/")
     private val YT_THUMB_REGEX = Regex(
@@ -92,16 +91,16 @@ object TvLauncherCardRenderer {
     internal fun classifyArtworkLayout(srcWidth: Int, srcHeight: Int, kind: String): ArtworkLayoutMode {
         if (srcWidth <= 0 || srcHeight <= 0) return ArtworkLayoutMode.CONTAINED_BADGE
         val aspect = srcWidth.toFloat() / srcHeight.toFloat()
-        if (srcWidth >= 480 && aspect >= 1.38f) {
-            return ArtworkLayoutMode.LANDSCAPE_BLEED
-        }
         val normalizedKind = kind.trim().lowercase()
-        val isSquareishBroadcastArt =
-            (normalizedKind == "sports" || normalizedKind == "live_tv") && aspect in 0.72f..1.37f
-        if (srcWidth < 420 || srcHeight < 300 || isSquareishBroadcastArt) {
+        val isSmallSquareStationLogo =
+            normalizedKind == "live_tv" && srcWidth < 400 && aspect in 0.75f..1.35f
+        if (isSmallSquareStationLogo) {
             return ArtworkLayoutMode.CONTAINED_BADGE
         }
-        return ArtworkLayoutMode.PORTRAIT_POSTER
+        if (srcWidth >= 300 && srcHeight >= 220) {
+            return ArtworkLayoutMode.LANDSCAPE_BLEED
+        }
+        return ArtworkLayoutMode.CONTAINED_BADGE
     }
 
     internal fun buildCardOverlayCopy(
@@ -188,8 +187,8 @@ object TvLauncherCardRenderer {
         } else {
             ""
         }
-        val synopsisLine = if (synopsisCandidate.length > 130) {
-            synopsisCandidate.take(129).trimEnd() + "…"
+        val synopsisLine = if (synopsisCandidate.length > 150) {
+            synopsisCandidate.take(149).trimEnd() + "…"
         } else {
             synopsisCandidate
         }
@@ -215,9 +214,15 @@ object TvLauncherCardRenderer {
         year: Int,
         isLive: Boolean,
         progressRatio: Float = 0f,
-        baseUrl: String = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+        baseUrl: String = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL,
+        homeLogo: String = "",
+        awayLogo: String = "",
+        competitionLogo: String = ""
     ): Uri {
         val hdUrl = upgradeToHdArtworkUrl(rawImageUrl, baseUrl)
+        val hdHomeLogo = upgradeToHdArtworkUrl(homeLogo, baseUrl)
+        val hdAwayLogo = upgradeToHdArtworkUrl(awayLogo, baseUrl)
+        val hdCompLogo = upgradeToHdArtworkUrl(competitionLogo, baseUrl)
         val copy = buildCardOverlayCopy(
             title = title,
             subtitle = subtitle,
@@ -232,6 +237,9 @@ object TvLauncherCardRenderer {
         val keyMaterial = listOf(
             cardId,
             hdUrl,
+            hdHomeLogo,
+            hdAwayLogo,
+            hdCompLogo,
             copy.badgeText,
             copy.yearRatingChip,
             copy.title,
@@ -253,13 +261,31 @@ object TvLauncherCardRenderer {
                 return TvLauncherCardProvider.buildCardUri(context.packageName, fileName)
             }
 
-            val srcBitmap = if (hdUrl.startsWith("http")) downloadBitmap(hdUrl) else null
+            val isSports = kind.trim().equals("sports", ignoreCase = true)
+            var srcBitmap = if (hdUrl.startsWith("http")) downloadBitmap(hdUrl) else null
+            if (isSports && (srcBitmap == null || srcBitmap.height <= 0 || srcBitmap.width.toFloat() / srcBitmap.height.toFloat() < 1.25f)) {
+                val fallbackFootball = loadAssetBitmap(context, FOOTBALL_FALLBACK_ASSET)
+                if (fallbackFootball != null) {
+                    if (srcBitmap != null && !srcBitmap.isRecycled) srcBitmap.recycle()
+                    srcBitmap = fallbackFootball
+                }
+            }
+            val homeLogoBitmap = if (isSports && hdHomeLogo.startsWith("http")) downloadBitmap(hdHomeLogo) else null
+            val awayLogoBitmap = if (isSports && hdAwayLogo.startsWith("http")) downloadBitmap(hdAwayLogo) else null
+            val compLogoBitmap = if (isSports && homeLogoBitmap == null && awayLogoBitmap == null && hdCompLogo.startsWith("http")) {
+                downloadBitmap(hdCompLogo)
+            } else {
+                null
+            }
             val rendered = renderCompositeBitmap(
                 srcBitmap = srcBitmap,
                 copy = copy,
                 kind = kind,
                 isLive = isLive,
-                progressRatio = progressRatio
+                progressRatio = progressRatio,
+                homeLogoBitmap = homeLogoBitmap,
+                awayLogoBitmap = awayLogoBitmap,
+                compLogoBitmap = compLogoBitmap
             )
             try {
                 val tmpFile = File(cardsDir, "$fileName.tmp")
@@ -279,9 +305,10 @@ object TvLauncherCardRenderer {
                 }
             } finally {
                 rendered.recycle()
-                if (srcBitmap != null && !srcBitmap.isRecycled) {
-                    srcBitmap.recycle()
-                }
+                if (srcBitmap != null && !srcBitmap.isRecycled) srcBitmap.recycle()
+                if (homeLogoBitmap != null && !homeLogoBitmap.isRecycled) homeLogoBitmap.recycle()
+                if (awayLogoBitmap != null && !awayLogoBitmap.isRecycled) awayLogoBitmap.recycle()
+                if (compLogoBitmap != null && !compLogoBitmap.isRecycled) compLogoBitmap.recycle()
             }
 
             if (outFile.isFile && outFile.length() > MIN_VALID_JPEG_BYTES) {
@@ -305,7 +332,10 @@ object TvLauncherCardRenderer {
         copy: CardOverlayCopy,
         kind: String,
         isLive: Boolean,
-        progressRatio: Float
+        progressRatio: Float,
+        homeLogoBitmap: Bitmap? = null,
+        awayLogoBitmap: Bitmap? = null,
+        compLogoBitmap: Bitmap? = null
     ): Bitmap {
         val out = Bitmap.createBitmap(CARD_WIDTH, CARD_HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
@@ -317,29 +347,20 @@ object TvLauncherCardRenderer {
             ArtworkLayoutMode.CONTAINED_BADGE
         }
 
-        when (layoutMode) {
-            ArtworkLayoutMode.LANDSCAPE_BLEED -> {
-                if (srcBitmap != null) {
-                    drawLandscapeBleed(canvas, srcBitmap)
-                }
-            }
-            ArtworkLayoutMode.PORTRAIT_POSTER -> {
-                if (srcBitmap != null) {
-                    drawPortraitPosterLayout(canvas, srcBitmap)
-                }
-            }
-            ArtworkLayoutMode.CONTAINED_BADGE -> {
-                drawContainedBadgeLayout(canvas, srcBitmap, isSports)
-            }
+        if (layoutMode == ArtworkLayoutMode.CONTAINED_BADGE) {
+            drawContainedBadgeLayout(canvas, srcBitmap, isSports)
+        } else if (srcBitmap != null) {
+            // Always cover the entire 1280x720 rectangular card edge-to-edge
+            drawLandscapeBleed(canvas, srcBitmap)
         }
 
         val leftX = 56f
-        val maxTextWidth = if (layoutMode == ArtworkLayoutMode.LANDSCAPE_BLEED) 1120 else 840
+        val maxTextWidth = CARD_WIDTH - 112
 
         drawTopBadges(
             canvas = canvas,
             leftX = leftX,
-            topY = 48f,
+            topY = 44f,
             copy = copy,
             isLive = isLive,
             isContinuing = progressRatio in 0.01f..0.95f
@@ -348,10 +369,13 @@ object TvLauncherCardRenderer {
         drawBottomCopy(
             canvas = canvas,
             leftX = leftX,
-            bottomAnchorY = 666f,
+            bottomAnchorY = 668f,
             maxTextWidth = maxTextWidth,
             copy = copy,
-            isSports = isSports
+            isSports = isSports,
+            homeLogoBitmap = homeLogoBitmap,
+            awayLogoBitmap = awayLogoBitmap,
+            compLogoBitmap = compLogoBitmap
         )
 
         if (progressRatio in 0.01f..0.95f) {
@@ -362,111 +386,47 @@ object TvLauncherCardRenderer {
     }
 
     private fun drawLandscapeBleed(canvas: Canvas, src: Bitmap) {
+        val aspect = if (src.height > 0) src.width.toFloat() / src.height.toFloat() else 1.77f
         val scale = max(CARD_WIDTH.toFloat() / src.width, CARD_HEIGHT.toFloat() / src.height)
         val drawW = src.width * scale
         val drawH = src.height * scale
         val left = (CARD_WIDTH - drawW) * 0.5f
-        // Slight top bias keeps faces/heads visible on landscape stills
-        val top = (CARD_HEIGHT - drawH) * 0.35f
+        // Keep faces/characters framed when center-cropping portrait posters or wide stills
+        val topBias = if (aspect < 1.38f) 0.22f else 0.35f
+        val top = (CARD_HEIGHT - drawH) * topBias
         val dst = RectF(left, top, left + drawW, top + drawH)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, dst, paint)
 
         val bottomScrim = Paint().apply {
             shader = LinearGradient(
-                0f, 180f, 0f, CARD_HEIGHT.toFloat(),
-                intArrayOf(0x00080A10, 0x88080A10.toInt(), 0xEE080A10.toInt()),
-                floatArrayOf(0f, 0.52f, 1f),
+                0f, 150f, 0f, CARD_HEIGHT.toFloat(),
+                intArrayOf(0x00080A10, 0x99080A10.toInt(), 0xF2080A10.toInt()),
+                floatArrayOf(0f, 0.48f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 180f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bottomScrim)
+        canvas.drawRect(0f, 150f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bottomScrim)
 
         val leftVignette = Paint().apply {
             shader = LinearGradient(
-                0f, 0f, 820f, 0f,
-                intArrayOf(0xCC080A10.toInt(), 0x44080A10, 0x00080A10),
-                floatArrayOf(0f, 0.55f, 1f),
+                0f, 0f, 920f, 0f,
+                intArrayOf(0xD8080A10.toInt(), 0x66080A10, 0x00080A10),
+                floatArrayOf(0f, 0.56f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 0f, 820f, CARD_HEIGHT.toFloat(), leftVignette)
+        canvas.drawRect(0f, 0f, 920f, CARD_HEIGHT.toFloat(), leftVignette)
 
         val topVignette = Paint().apply {
             shader = LinearGradient(
-                0f, 0f, 0f, 140f,
-                0x88080A10.toInt(),
+                0f, 0f, 0f, 150f,
+                0x99080A10.toInt(),
                 0x00080A10,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), 140f, topVignette)
-    }
-
-    private fun drawPortraitPosterLayout(canvas: Canvas, src: Bitmap) {
-        // Soft ambient blur approximation by downscaling then bilinearly upscaling
-        val tiny = Bitmap.createScaledBitmap(src, 64, 36, true)
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true }
-        canvas.drawBitmap(
-            tiny,
-            Rect(0, 0, tiny.width, tiny.height),
-            RectF(0f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat()),
-            bgPaint
-        )
-        if (tiny !== src && !tiny.isRecycled) {
-            tiny.recycle()
-        }
-        canvas.drawColor(0xBF090C14.toInt())
-
-        // Soft directional darkening behind left-aligned typography
-        val scrim = Paint().apply {
-            shader = LinearGradient(
-                0f, 0f, 940f, 0f,
-                intArrayOf(0xDC080A10.toInt(), 0xAA080A10.toInt(), 0x22080A10),
-                floatArrayOf(0f, 0.65f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), scrim)
-
-        val posterTop = 48f
-        val posterBottom = 672f
-        val posterRight = 1216f
-        val maxPosterH = posterBottom - posterTop
-        val maxPosterW = 460f
-        val aspect = src.width.toFloat() / src.height.toFloat()
-        var drawW = maxPosterH * aspect
-        var drawH = maxPosterH
-        if (drawW > maxPosterW) {
-            drawW = maxPosterW
-            drawH = drawW / aspect
-        }
-        val posterLeft = posterRight - drawW
-        val adjustedTop = posterTop + (maxPosterH - drawH) * 0.5f
-        val posterRect = RectF(posterLeft, adjustedTop, posterRight, adjustedTop + drawH)
-        val radius = 20f
-
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x66000000
-        }
-        val shadowRect = RectF(posterRect).apply { offset(0f, 8f) }
-        canvas.drawRoundRect(shadowRect, radius, radius, shadowPaint)
-
-        canvas.save()
-        val clipPath = Path().apply {
-            addRoundRect(posterRect, radius, radius, Path.Direction.CW)
-        }
-        canvas.clipPath(clipPath)
-        val posterPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(src, null, posterRect, posterPaint)
-        canvas.restore()
-
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = 0x33FFFFFF
-        }
-        canvas.drawRoundRect(posterRect, radius, radius, borderPaint)
+        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), 150f, topVignette)
     }
 
     private fun drawContainedBadgeLayout(canvas: Canvas, src: Bitmap?, isSports: Boolean) {
@@ -504,19 +464,20 @@ object TvLauncherCardRenderer {
         }
         canvas.drawRect(760f, 0f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), glowPaint)
 
-        val glassRect = RectF(940f, 150f, 1210f, 420f)
-        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x22FFFFFF }
+        val glassRect = RectF(1044f, 44f, 1224f, 134f)
+        val glassFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x26FFFFFF }
         val glassStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 2f
             color = 0x38FFFFFF
         }
-        canvas.drawRoundRect(glassRect, 28f, 28f, glassFill)
-        canvas.drawRoundRect(glassRect, 28f, 28f, glassStroke)
+        canvas.drawRoundRect(glassRect, 20f, 20f, glassFill)
+        canvas.drawRoundRect(glassRect, 20f, 20f, glassStroke)
 
         if (src != null && src.width > 0 && src.height > 0) {
-            val maxLogo = 230f
-            val scale = min(maxLogo / src.width, maxLogo / src.height)
+            val maxLogoW = 150f
+            val maxLogoH = 68f
+            val scale = min(maxLogoW / src.width, maxLogoH / src.height)
             val drawW = src.width * scale
             val drawH = src.height * scale
             val cx = glassRect.centerX()
@@ -528,7 +489,7 @@ object TvLauncherCardRenderer {
             val fallbackLabel = if (isSports) "LIVE" else "TV"
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = 0xCCFFFFFF.toInt()
-                textSize = 54f
+                textSize = 34f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                 textAlign = Paint.Align.CENTER
             }
@@ -546,11 +507,11 @@ object TvLauncherCardRenderer {
         isLive: Boolean,
         isContinuing: Boolean
     ) {
-        val pillHeight = 42f
-        val padH = 18f
+        val pillHeight = 48f
+        val padH = 22f
         val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 21f
+            textSize = 26f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             letterSpacing = 0.04f
         }
@@ -564,7 +525,7 @@ object TvLauncherCardRenderer {
                 else -> 0xCC161B26.toInt()
             }
         }
-        canvas.drawRoundRect(badgeRect, 21f, 21f, badgeBg)
+        canvas.drawRoundRect(badgeRect, 24f, 24f, badgeBg)
 
         if (!isLive && !isContinuing) {
             val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -572,7 +533,7 @@ object TvLauncherCardRenderer {
                 strokeWidth = 1.5f
                 color = 0x44FFFFFF
             }
-            canvas.drawRoundRect(badgeRect, 21f, 21f, border)
+            canvas.drawRoundRect(badgeRect, 24f, 24f, border)
         }
 
         val fm = badgeTextPaint.fontMetrics
@@ -581,25 +542,44 @@ object TvLauncherCardRenderer {
 
         if (copy.yearRatingChip.isNotEmpty()) {
             val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xE6FFFFFF.toInt()
-                textSize = 20f
+                color = 0xEEFFFFFF.toInt()
+                textSize = 24f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val chipW = chipPaint.measureText(copy.yearRatingChip)
-            val chipLeft = badgeRect.right + 12f
-            val chipRect = RectF(chipLeft, topY, chipLeft + chipW + 28f, topY + pillHeight)
-            val chipBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xAA11151F.toInt() }
+            val chipLeft = badgeRect.right + 14f
+            val chipRect = RectF(chipLeft, topY, chipLeft + chipW + 32f, topY + pillHeight)
+            val chipBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xBB11151F.toInt() }
             val chipBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 1.5f
                 color = 0x33FFFFFF
             }
-            canvas.drawRoundRect(chipRect, 21f, 21f, chipBg)
-            canvas.drawRoundRect(chipRect, 21f, 21f, chipBorder)
+            canvas.drawRoundRect(chipRect, 24f, 24f, chipBg)
+            canvas.drawRoundRect(chipRect, 24f, 24f, chipBorder)
             val cfm = chipPaint.fontMetrics
             val cBaseline = chipRect.centerY() - (cfm.ascent + cfm.descent) * 0.5f
-            canvas.drawText(copy.yearRatingChip, chipRect.left + 14f, cBaseline, chipPaint)
+            canvas.drawText(copy.yearRatingChip, chipRect.left + 16f, cBaseline, chipPaint)
         }
+    }
+
+    private fun drawCrestCircle(canvas: Canvas, bitmap: Bitmap, cx: Float, cy: Float, diameter: Float) {
+        val radius = diameter * 0.5f
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x990C1018.toInt() }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2.5f
+            color = 0x55FFFFFF
+        }
+        canvas.drawCircle(cx, cy, radius, bgPaint)
+        val innerMax = diameter * 0.72f
+        val scale = min(innerMax / bitmap.width.coerceAtLeast(1), innerMax / bitmap.height.coerceAtLeast(1))
+        val drawW = bitmap.width * scale
+        val drawH = bitmap.height * scale
+        val dst = RectF(cx - drawW * 0.5f, cy - drawH * 0.5f, cx + drawW * 0.5f, cy + drawH * 0.5f)
+        val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmap, null, dst, logoPaint)
+        canvas.drawCircle(cx, cy, radius, borderPaint)
     }
 
     private fun drawBottomCopy(
@@ -608,16 +588,19 @@ object TvLauncherCardRenderer {
         bottomAnchorY: Float,
         maxTextWidth: Int,
         copy: CardOverlayCopy,
-        isSports: Boolean
+        isSports: Boolean,
+        homeLogoBitmap: Bitmap? = null,
+        awayLogoBitmap: Bitmap? = null,
+        compLogoBitmap: Bitmap? = null
     ) {
         val synopsisLayout = if (copy.synopsisLine.isNotEmpty()) {
             val synopsisPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#D8E0EC")
-                textSize = 21f
+                color = Color.parseColor("#E8EEF6")
+                textSize = 27f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-                setShadowLayer(4f, 0f, 1.5f, 0xCC000000.toInt())
+                setShadowLayer(6f, 0f, 2f, 0xDD000000.toInt())
             }
-            buildStaticLayout(copy.synopsisLine, synopsisPaint, maxTextWidth, maxLines = 2, lineSpacingMult = 1.22f)
+            buildStaticLayout(copy.synopsisLine, synopsisPaint, maxTextWidth, maxLines = 2, lineSpacingMult = 1.18f)
         } else {
             null
         }
@@ -625,36 +608,82 @@ object TvLauncherCardRenderer {
         val metaLayout = if (copy.metaLine.isNotEmpty()) {
             val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = if (isSports) Color.parseColor("#6EE7B7") else Color.parseColor("#7DD3FC")
-                textSize = 25f
+                textSize = 31f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                setShadowLayer(4f, 0f, 1.5f, 0xCC000000.toInt())
+                setShadowLayer(6f, 0f, 2f, 0xDD000000.toInt())
             }
-            buildStaticLayout(copy.metaLine, metaPaint, maxTextWidth, maxLines = 1, lineSpacingMult = 1.15f)
+            buildStaticLayout(copy.metaLine, metaPaint, maxTextWidth, maxLines = 1, lineSpacingMult = 1.12f)
         } else {
             null
         }
 
         val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 44f
+            textSize = 58f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setShadowLayer(6f, 0f, 2f, 0xDD000000.toInt())
+            setShadowLayer(8f, 0f, 2.5f, 0xEE000000.toInt())
         }
-        val titleLayout = buildStaticLayout(copy.title, titlePaint, maxTextWidth, maxLines = 2, lineSpacingMult = 1.08f)
+        val titleLayout = buildStaticLayout(copy.title, titlePaint, maxTextWidth, maxLines = 2, lineSpacingMult = 1.06f)
 
         var cursorY = bottomAnchorY
         if (synopsisLayout != null) {
             cursorY -= synopsisLayout.height
             drawLayoutAt(canvas, synopsisLayout, leftX, cursorY)
-            cursorY -= 12f
+            cursorY -= 14f
         }
         if (metaLayout != null) {
             cursorY -= metaLayout.height
             drawLayoutAt(canvas, metaLayout, leftX, cursorY)
-            cursorY -= 10f
+            cursorY -= 12f
         }
         cursorY -= titleLayout.height
         drawLayoutAt(canvas, titleLayout, leftX, cursorY)
+
+        if (isSports && (homeLogoBitmap != null || awayLogoBitmap != null || compLogoBitmap != null)) {
+            val crestSize = 86f
+            val cy = cursorY - 18f - crestSize * 0.5f
+            if (homeLogoBitmap != null || awayLogoBitmap != null) {
+                var cx = leftX + crestSize * 0.5f
+                if (homeLogoBitmap != null) {
+                    drawCrestCircle(canvas, homeLogoBitmap, cx, cy, crestSize)
+                    cx += crestSize * 0.5f + 18f
+                }
+                if (homeLogoBitmap != null && awayLogoBitmap != null) {
+                    val vsPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = 0xE6FFFFFF.toInt()
+                        textSize = 26f
+                        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                        setShadowLayer(6f, 0f, 2f, 0xDD000000.toInt())
+                    }
+                    val vfm = vsPaint.fontMetrics
+                    val vBaseline = cy - (vfm.ascent + vfm.descent) * 0.5f
+                    val vsW = vsPaint.measureText("VS")
+                    canvas.drawText("VS", cx + vsW * 0.5f, vBaseline, vsPaint)
+                    cx += vsW + 18f + crestSize * 0.5f
+                } else if (homeLogoBitmap == null) {
+                    cx = leftX + crestSize * 0.5f
+                }
+                if (awayLogoBitmap != null) {
+                    drawCrestCircle(canvas, awayLogoBitmap, cx, cy, crestSize)
+                }
+            } else if (compLogoBitmap != null) {
+                drawCrestCircle(canvas, compLogoBitmap, leftX + crestSize * 0.5f, cy, crestSize)
+            }
+        }
+    }
+
+    private fun loadAssetBitmap(context: Context, assetName: String): Bitmap? {
+        return try {
+            context.assets.open(assetName).use { input ->
+                val opts = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeStream(input, null, opts)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun buildStaticLayout(

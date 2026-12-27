@@ -17,17 +17,22 @@ import {
 } from '../../data/spotlightCarousel'
 import type { TasteProfile } from '../../data/personalization'
 import {
-  orderGenreBucketsByPreference,
   rankAdaptiveForYouTitles,
   rankLatestAndPopular,
   rankTitlesByTaste,
 } from '../../data/personalization'
+import {
+  buildUniqueGenreShelves,
+  buildViuCuratedShelves,
+  SERIES_GENRE_SHELVES,
+  takeUniqueShelfItems,
+} from '../../data/shelfBuilder'
 import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import type { ApiMediaItem } from '../../data/apiClient'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
-import { AdaptiveGenreCarouselSection, ScrollableRow, type AdaptiveGenreBucket } from './ScrollableRow'
+import { ScrollableRow } from './ScrollableRow'
 
 interface SeriesViewProps {
   catalog: TitleItem[]
@@ -70,97 +75,62 @@ export default function SeriesView({
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
+  const seen = new Set<string>()
 
-  const latestPopularSeries = rotateWindowSlice(
-    rankLatestAndPopular(rawSeries, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const latestPopularSeries = takeUniqueShelfItems(
+    rotateWindowSlice(rankLatestAndPopular(rawSeries, profile), epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
-  const forYouSeries = rotateWindowSlice(
-    rankAdaptiveForYouTitles(rawSeries, profile, likedAndListed),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const forYouSeries = takeUniqueShelfItems(
+    rotateWindowSlice(rankAdaptiveForYouTitles(rawSeries, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+    seen,
+    18,
+  )
 
   const globalTopKeys = new Set<string>(latestPopularSeries.slice(0, 5).map((i) => `series:${i.title.toLowerCase()}`))
-  const localSeries = rotateWindowSlice(
-    selectAfricanItemsForHome(rawSeries, 24, globalTopKeys, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    24,
-  ).slice(0, 18)
+  const localSeries = takeUniqueShelfItems(
+    rotateWindowSlice(selectAfricanItemsForHome(rawSeries, 36, globalTopKeys, profile), epoch, adaptivePinFirst, 3, 36),
+    seen,
+    18,
+  )
 
-  const netflixTopSeries = rotateWindowSlice(
-    selectNetflixTopRatedForHome(rawSeries, 24, profile),
-    epoch,
-    adaptivePinFirst,
-    3,
-    24,
-  ).slice(0, 18)
+  const netflixTopSeries = takeUniqueShelfItems(
+    rotateWindowSlice(selectNetflixTopRatedForHome(rawSeries, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    seen,
+    18,
+  )
 
-  const internationalSeries = rotateWindowSlice(
-    rankLatestAndPopular(
-      rawSeries.filter((i) => !isAfricanSpotlightItem(i)),
-      profile,
-    ),
-    epoch,
-    adaptivePinFirst,
-    3,
-    28,
-  ).slice(0, 18)
+  const internationalSeries =
+    netflixTopSeries.length > 0
+      ? []
+      : takeUniqueShelfItems(
+          rotateWindowSlice(
+            rankLatestAndPopular(
+              rawSeries.filter((i) => !isAfricanSpotlightItem(i)),
+              profile,
+            ),
+            epoch,
+            adaptivePinFirst,
+            3,
+            36,
+          ),
+          seen,
+          18,
+        )
 
-  const matchGenre = (item: TitleItem, keywords: string[]) => {
-    const hay = `${(item.genres ?? []).join(' ')} ${item.badge ?? ''} ${item.desc ?? ''}`.toLowerCase()
-    return keywords.some((kw) => hay.includes(kw))
-  }
-
-  const rawGenreBuckets: AdaptiveGenreBucket<ApiMediaItem>[] = [
-    {
-      label: 'Drama & Crime',
-      keywords: ['drama', 'crime', 'mystery', 'legal'],
-      items: rankAdaptiveForYouTitles(
-        rawSeries.filter((i) => matchGenre(i, ['drama', 'crime', 'mystery', 'thriller'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Action & Sci-Fi',
-      keywords: ['action', 'sci-fi', 'fantasy', 'adventure'],
-      items: rankAdaptiveForYouTitles(
-        rawSeries.filter((i) => matchGenre(i, ['action', 'sci-fi', 'adventure', 'fantasy'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Comedy',
-      keywords: ['comedy', 'sitcom'],
-      items: rankAdaptiveForYouTitles(
-        rawSeries.filter((i) => matchGenre(i, ['comedy', 'sitcom'])),
-        profile,
-        likedAndListed,
-      ).slice(0, 18),
-    },
-    {
-      label: 'Local & Regional Series',
-      keywords: ['kenya', 'africa', 'south africa', 'nollywood'],
-      items: localSeries,
-    },
-    {
-      label: 'Limited & Critically Acclaimed',
-      keywords: ['limited', 'documentary', 'history'],
-      items: internationalSeries,
-    },
-  ].filter((b) => b.items.length > 0)
-
-  const orderedGenreBuckets = orderGenreBucketsByPreference(rawGenreBuckets, profile)
+  const viuSeriesShelves = buildViuCuratedShelves(rawSeries, seen, {
+    maxShelves: 4,
+    maxItems: 18,
+    minItems: 4,
+  })
+  const genreShelves = buildUniqueGenreShelves(
+    rankAdaptiveForYouTitles(rawSeries, profile, likedAndListed),
+    SERIES_GENRE_SHELVES,
+    seen,
+    { maxItems: 18, minItems: 4 },
+  )
 
   const africanSeries = allSeries.filter(isAfricanSpotlightItem)
   const featuredPool = buildRotatingSpotlightPool(
@@ -329,13 +299,35 @@ export default function SeriesView({
         </section>
       )}
 
-      {/* 5. Explore Series by Genre (Auto-ordered by user preferences) */}
-      <AdaptiveGenreCarouselSection
-        title="Explore Series by Genre"
-        eyebrow={profile.topGenres.length > 0 ? 'AUTO-ORDERED BY YOUR WATCHLIST & LIKES' : 'BROWSE SERIES BY GENRE'}
-        buckets={orderedGenreBuckets}
-        renderItem={(item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'wide', showSeriesOverlay: true })}
-      />
+      {/* 5. Viu Curated Series Collections (unique titles) */}
+      {viuSeriesShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'wide', showSeriesOverlay: true }))}
+          </ScrollableRow>
+        </section>
+      ))}
+
+      {/* 6. Unique Series Genre Shelves (no title repeats across sections) */}
+      {genreShelves.map((shelf) => (
+        <section key={shelf.key} class="content-section">
+          <div class="section-header">
+            <div>
+              <div class="eyebrow-tag">{shelf.eyebrow}</div>
+              <h2 class="section-title">{shelf.title}</h2>
+            </div>
+          </div>
+          <ScrollableRow label={shelf.title}>
+            {shelf.items.map((item) => renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'wide', showSeriesOverlay: true }))}
+          </ScrollableRow>
+        </section>
+      ))}
     </div>
   )
 }

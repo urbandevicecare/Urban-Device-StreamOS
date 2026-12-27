@@ -32,6 +32,8 @@ import {
 import {
   classifyLiveChannelTabCategory,
   deduplicateCatalogItems,
+  selectAfricanItemsForHome,
+  selectNetflixTopRatedForHome,
   selectRealMoviesForView,
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
@@ -39,12 +41,35 @@ import {
   computeTasteProfile,
   emptyWatchPrefs,
   loadWatchPrefs,
+  rankAdaptiveForYouTitles,
+  rankLatestAndPopular,
   recordChannelWatch,
   recordLeagueWatch,
   recordTitleWatch,
   saveWatchPrefs,
   type WatchPrefs,
 } from '../data/personalization'
+import {
+  ANIME_GENRE_SHELVES,
+  buildLiveTvDiscoveryShelves,
+  buildMyListUpcomingOnLiveTv,
+  buildUniqueGenreShelves,
+  buildViuCuratedShelves,
+  HOME_GENRE_SHELVES,
+  HOME_SECTIONS_EVENT,
+  HOME_SECTIONS_STORAGE_KEY,
+  loadHomeSectionPrefs,
+  MOVIE_GENRE_SHELVES,
+  normalizeShelfTitleKey,
+  selectCriticallyAcclaimed,
+  selectNewMovieArrivals,
+  selectRecentlyAddedMovies,
+  selectRecentEpisodesSeries,
+  selectViuSpotlightRow,
+  SERIES_GENRE_SHELVES,
+  takeUniqueShelfItems,
+  type HomeSectionPrefs,
+} from '../data/shelfBuilder'
 import {
   buildBalancedLiveTvAndFootballRow,
   buildHomeOnNowStrip,
@@ -60,6 +85,7 @@ import {
 } from '../data/qualityPreference'
 import { cleanChannelDisplayName, isDedicatedSportsChannel } from '../data/sportsSearch'
 import { switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
+import { resolveTvBackAction } from '../data/tvBackNav'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import {
@@ -474,11 +500,14 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [traktOAuthEnabled, setTraktOAuthEnabled] = useState<boolean>(false)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
+  const [homeSectionPrefs, setHomeSectionPrefs] = useState<HomeSectionPrefs>({ showAnimeOnHome: false })
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [searchLoading, setSearchLoading] = useState<boolean>(false)
   const [remoteSearchItems, setRemoteSearchItems] = useState<ApiMediaItem[]>([])
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
+  const [tvMenuOpen, setTvMenuOpen] = useState<boolean>(false)
+  const [exitToastVisible, setExitToastVisible] = useState<boolean>(false)
 
   const [AccountComp, setAccountComp] = useState<AccountViewComp | null>(null)
   const [WatchComp, setWatchComp] = useState<WatchPlayerViewComp | null>(null)
@@ -496,6 +525,13 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const myListRef = useRef<string[]>([])
   const favoritesRef = useRef<string[]>([])
   const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
+  const lastFocusedBeforeMenuRef = useRef<HTMLElement | null>(null)
+  const tvRailRef = useRef<HTMLElement | null>(null)
+  const navRef = useRef<BrowseNavTab>(nav)
+  const navHistoryRef = useRef<BrowseNavTab[]>([])
+  const poppingHistoryRef = useRef<boolean>(false)
+  const exitToastTimerRef = useRef<number | null>(null)
+  const exitConfirmPendingRef = useRef<boolean>(false)
   const focusArtTimerRef = useRef<number | null>(null)
   const idleWarmTimerRef = useRef<number | null>(null)
   const idleChunkTimerRef = useRef<number | null>(null)
@@ -506,6 +542,60 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   activeWatchRef.current = activeWatch
   myListRef.current = myList
   favoritesRef.current = favorites
+  navRef.current = nav
+
+  const clearExitConfirm = () => {
+    if (exitToastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(exitToastTimerRef.current)
+      exitToastTimerRef.current = null
+    }
+    exitConfirmPendingRef.current = false
+    setExitToastVisible(false)
+  }
+
+  const openTvMenu = (): boolean => {
+    if (activeWatchRef.current) return false
+    clearExitConfirm()
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !active.closest('.tv-side-rail')
+      ) {
+        lastFocusedBeforeMenuRef.current = active
+      }
+    }
+    setTvMenuOpen(true)
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const rail = tvRailRef.current
+        if (!rail) return
+        const target =
+          (rail.querySelector('.tv-rail-item.active') as HTMLElement | null) ??
+          (rail.querySelector('.tv-rail-item') as HTMLElement | null)
+        target?.focus({ preventScroll: true })
+      })
+    }
+    return true
+  }
+
+  const closeTvMenu = (restoreFocus = true): boolean => {
+    clearExitConfirm()
+    setTvMenuOpen(false)
+    if (restoreFocus && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const prev = lastFocusedBeforeMenuRef.current
+        if (prev && prev.isConnected && !prev.closest('.tv-side-rail')) {
+          prev.focus({ preventScroll: true })
+        } else {
+          focusInitialTvTarget()
+        }
+      })
+    }
+    return true
+  }
 
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const isLoggedIn = Boolean(currentUser)
@@ -722,16 +812,25 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
   const switchNav = (nextNav: BrowseNavTab) => {
     stopAllActivePlayback()
+    clearExitConfirm()
+    setTvMenuOpen(false)
     setActiveWatch(null)
     setSearchOpen(false)
     setSearchQuery('')
+    const currentNav = navRef.current
     if (nextNav === 'mylist' && !isLoggedIn) {
+      if (currentNav !== 'account' && navHistoryRef.current.at(-1) !== currentNav) {
+        navHistoryRef.current = [...navHistoryRef.current.slice(-19), currentNav]
+      }
       setNav('account')
       loadAccountChunk()
       if (typeof window !== 'undefined') {
         window.history.pushState({ nav: 'account' }, '', '/account?next=%2Fmy-list')
       }
       return
+    }
+    if (nextNav !== currentNav && navHistoryRef.current.at(-1) !== currentNav) {
+      navHistoryRef.current = [...navHistoryRef.current.slice(-19), currentNav]
     }
     setNav(nextNav)
     if (nextNav === 'account') loadAccountChunk()
@@ -743,10 +842,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       void ensureTvTabDataWarm(nextNav, false)
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
       window.requestAnimationFrame(() => {
-        const active = document.activeElement
-        if (!active || active === document.body || active === document.documentElement) {
-          focusInitialTvTarget()
-        }
+        focusInitialTvTarget()
       })
     }
   }
@@ -921,6 +1017,24 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
   useEffect(() => {
     setWatchPrefs(loadWatchPrefs())
+    setHomeSectionPrefs(loadHomeSectionPrefs())
+    const onHomeSectionsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<HomeSectionPrefs>).detail
+      if (detail && typeof detail.showAnimeOnHome === 'boolean') {
+        setHomeSectionPrefs({ showAnimeOnHome: detail.showAnimeOnHome })
+      } else {
+        setHomeSectionPrefs(loadHomeSectionPrefs())
+      }
+    }
+    const onHomeSectionsStorage = (ev: StorageEvent) => {
+      if (!ev.key || ev.key === HOME_SECTIONS_STORAGE_KEY) {
+        setHomeSectionPrefs(loadHomeSectionPrefs())
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener(HOME_SECTIONS_EVENT, onHomeSectionsChanged)
+      window.addEventListener('storage', onHomeSectionsStorage)
+    }
     setContinueWatching(listLocalContinueWatching())
     if (typeof window !== 'undefined') {
       if (window.AndroidHub) setInAndroidHub(true)
@@ -1010,10 +1124,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
     const onPopState = () => {
       stopAllActivePlayback()
+      clearExitConfirm()
+      setTvMenuOpen(false)
       setActiveWatch(null)
       setSearchOpen(false)
       setSearchQuery('')
-      setNav(navFromPath(window.location.pathname))
+      const nextNav = navFromPath(window.location.pathname)
+      if (poppingHistoryRef.current) {
+        poppingHistoryRef.current = false
+      } else if (navHistoryRef.current.at(-1) === nextNav) {
+        navHistoryRef.current.pop()
+      }
+      setNav(nextNav)
+      void ensureTvTabDataWarm(nextNav, false)
+      window.scrollTo({ top: 0, behavior: 'auto' })
+      window.requestAnimationFrame(() => {
+        focusInitialTvTarget()
+      })
     }
 
     const onTvLinkClick = (ev: MouseEvent) => {
@@ -1039,12 +1166,33 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     document.addEventListener('click', onTvLinkClick, true)
     return () => {
       window.removeEventListener('popstate', onPopState)
+      window.removeEventListener(HOME_SECTIONS_EVENT, onHomeSectionsChanged)
+      window.removeEventListener('storage', onHomeSectionsStorage)
       document.removeEventListener('click', onTvLinkClick, true)
       if (focusArtTimerRef.current !== null) window.clearTimeout(focusArtTimerRef.current)
       if (idleWarmTimerRef.current !== null) window.clearTimeout(idleWarmTimerRef.current)
       if (idleChunkTimerRef.current !== null) window.clearTimeout(idleChunkTimerRef.current)
+      if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    const rail = tvRailRef.current
+    if (!rail) return
+    rail.inert = !tvMenuOpen
+  }, [tvMenuOpen, activeWatch])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    window.__streamos_openTvMenu = () => openTvMenu()
+    window.__streamos_closeTvMenu = (restoreFocus = true) => closeTvMenu(restoreFocus)
+    window.__streamos_toggleTvMenu = () => (tvMenuOpen ? closeTvMenu(true) : openTvMenu())
+    return () => {
+      delete window.__streamos_openTvMenu
+      delete window.__streamos_closeTvMenu
+      delete window.__streamos_toggleTvMenu
+    }
+  }, [tvMenuOpen])
 
   useEffect(() => {
     if (typeof window === 'undefined' || window.AndroidHub) return
@@ -1084,21 +1232,84 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
   useEffect(() => {
     window.handleBack = () => {
-      if (activeWatch) {
-        closeActiveWatch()
-        return true
+      const openDialog =
+        typeof document !== 'undefined' ? (document.querySelector('dialog[open]') as HTMLDialogElement | null) : null
+      const decision = resolveTvBackAction({
+        hasOpenDialog: Boolean(openDialog),
+        hasActiveWatch: Boolean(activeWatch),
+        searchOpen,
+        menuOpen: tvMenuOpen,
+        nav,
+        hasTabHistory: navHistoryRef.current.length > 0,
+        scrollY: typeof window !== 'undefined' ? window.scrollY || 0 : 0,
+        exitConfirmPending: exitConfirmPendingRef.current,
+      })
+
+      switch (decision) {
+        case 'close_dialog':
+          openDialog?.close()
+          return true
+        case 'close_watch':
+          closeActiveWatch()
+          return true
+        case 'close_search':
+          setSearchOpen(false)
+          setSearchQuery('')
+          window.requestAnimationFrame(() => focusInitialTvTarget())
+          return true
+        case 'open_menu':
+          return openTvMenu()
+        case 'close_menu':
+          return closeTvMenu(true)
+        case 'pop_history': {
+          clearExitConfirm()
+          setTvMenuOpen(false)
+          const prevTab = navHistoryRef.current.pop()
+          if (typeof window !== 'undefined' && window.history.length > 1) {
+            poppingHistoryRef.current = true
+            window.history.back()
+          } else if (prevTab) {
+            setNav(prevTab)
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({ nav: prevTab }, '', NAV_PATHS[prevTab])
+              window.scrollTo({ top: 0, behavior: 'auto' })
+              window.requestAnimationFrame(() => focusInitialTvTarget())
+            }
+          }
+          return true
+        }
+        case 'go_home':
+          clearExitConfirm()
+          setTvMenuOpen(false)
+          navHistoryRef.current = []
+          setNav('all')
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({ nav: 'all' }, '', '/')
+            window.scrollTo({ top: 0, behavior: 'auto' })
+            window.requestAnimationFrame(() => focusInitialTvTarget())
+          }
+          return true
+        case 'confirm_exit':
+          exitConfirmPendingRef.current = true
+          setExitToastVisible(true)
+          if (exitToastTimerRef.current !== null) window.clearTimeout(exitToastTimerRef.current)
+          exitToastTimerRef.current = window.setTimeout(() => {
+            clearExitConfirm()
+          }, 2500)
+          return true
+        case 'exit_app':
+          clearExitConfirm()
+          if (typeof window !== 'undefined' && window.AndroidHub?.exitApp) {
+            window.AndroidHub.exitApp()
+            return true
+          }
+          return false
       }
-      if (searchOpen) {
-        setSearchOpen(false)
-        setSearchQuery('')
-        return true
-      }
-      return false
     }
     return () => {
       delete window.handleBack
     }
-  }, [activeWatch, searchOpen])
+  }, [activeWatch, searchOpen, tvMenuOpen, nav])
 
   useEffect(() => {
     if (!searchOpen) return
@@ -1287,13 +1498,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     [effectiveCatalog, watchHistoryMap, inProgressIdSet],
   )
   const homePinnedChannels = useMemo(() => {
-    if (pinnedChannelIds.length > 0) {
-      const pinned = pinnedChannelIds
-        .map((id) => mergedLiveChannels.find((c) => c.id === id))
-        .filter((c): c is LiveChannelDTO => Boolean(c))
-      if (pinned.length > 0) return pinned.slice(0, MAX_TV_ROW_ITEMS)
-    }
-    return mergedLiveChannels.slice(0, 14)
+    const pinned = pinnedChannelIds
+      .map((id) => mergedLiveChannels.find((c) => c.id === id))
+      .filter((c): c is LiveChannelDTO => Boolean(c))
+    const seen = new Set(pinned.map((c) => c.id))
+    const merged = [...pinned, ...mergedLiveChannels.filter((c) => !seen.has(c.id))]
+    return merged.slice(0, MAX_TV_ROW_ITEMS)
   }, [pinnedChannelIds, mergedLiveChannels])
 
   const homeOnNowItems = useMemo(
@@ -1494,13 +1704,98 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       .filter((p) => Boolean(p.channelId))
       .slice(0, MAX_TV_ROW_ITEMS)
 
+    const liveDiscovery = buildLiveTvDiscoveryShelves({
+      channels: mergedLiveChannels,
+      epgRows: mergedEpgRows,
+      popularUpcoming: livePopularUpcoming,
+      maxPerRow: MAX_TV_ROW_ITEMS,
+    })
+
     return (
       <main class="view-container">
         <TvCssHeroCarousel slides={heroSlides} />
 
-        {allFx.length > 0 && (
-          <TvShelf title="Live & Upcoming Matches" eyebrow="FOOTBALL">
-            {allFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => {
+        {liveDiscovery.onNowMoviesSeries.length > 0 && (
+          <TvShelf title="On Now — Movies & Series" eyebrow="AIRING RIGHT NOW">
+            {liveDiscovery.onNowMoviesSeries.map((card, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`tv-onnow-${card.id}`}
+                  wide={false}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone="live"
+                  rightBadge={card.category.slice(0, 10).toUpperCase()}
+                  coverUrl={card.backdrop}
+                  fallbackCoverUrl=""
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                  }}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        {liveDiscovery.startingNext2h.length > 0 && (
+          <TvShelf title="Starting Next (Next 2 Hours)" eyebrow="COMING UP SHORTLY">
+            {liveDiscovery.startingNext2h.map((card, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`tv-next2h-${card.id}`}
+                  wide={false}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone="upcoming"
+                  rightBadge={card.category.slice(0, 10).toUpperCase()}
+                  coverUrl={card.backdrop}
+                  fallbackCoverUrl=""
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                  }}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        {liveDiscovery.tonightPrimetime.length > 0 && (
+          <TvShelf title="Tonight's Primetime" eyebrow="NEXT 2–8 HOURS">
+            {liveDiscovery.tonightPrimetime.map((card, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`tv-prime-${card.id}`}
+                  wide={false}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone="upcoming"
+                  rightBadge={card.category.slice(0, 10).toUpperCase()}
+                  coverUrl={card.backdrop}
+                  fallbackCoverUrl=""
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-nba', 'sport-f1', 'sport-cl', 'sport-pl'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                  }}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        {(allFx.length > 0 || liveDiscovery.ppvChannels.length > 0) && (
+          <TvShelf title="Live Sports & PPV Events" eyebrow="FOOTBALL & PPV">
+            {allFx.slice(0, Math.max(4, MAX_TV_ROW_ITEMS - 6)).map((fx, idx) => {
               const mc = fx.matchedChannels?.[0]
               return (
                 <MatchPosterCard
@@ -1520,10 +1815,24 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 />
               )
             })}
+            {liveDiscovery.ppvChannels.slice(0, 6).map((ch, idx) => (
+              <MatchPosterCard
+                key={`tv-lv-ppv-${ch.id}`}
+                wide={false}
+                title={cleanChannelDisplayName(ch.name)}
+                subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event'}
+                statusText={ch.nowPlaying ? '● LIVE' : 'PPV'}
+                statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
+                rightBadge="PPV"
+                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
+                onClick={() => launchLiveChannelQuick(ch)}
+              />
+            ))}
           </TvShelf>
         )}
 
-        {filteredPop.length > 0 && (
+        {filteredPop.length > 0 && liveDiscovery.onNowMoviesSeries.length === 0 && (
           <TvShelf title="On Now & Popular TV" eyebrow="LIVE BROADCAST">
             {filteredPop.map((item, idx) => {
               const ch = mergedLiveChannels.find((c) => c.id === item.channelId)
@@ -1668,12 +1977,19 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       })
     }
 
+    const sportDiscovery = buildLiveTvDiscoveryShelves({
+      channels: mergedLiveChannels,
+      epgRows: mergedEpgRows,
+      popularUpcoming: livePopularUpcoming,
+      maxPerRow: MAX_TV_ROW_ITEMS,
+    })
+
     return (
       <main class="view-container">
         <TvCssHeroCarousel slides={heroSlides} />
 
-        {activeFx.length > 0 && (
-          <TvShelf title="Live & Kickoff Soon" eyebrow="LIVE FOOTBALL">
+        {(activeFx.length > 0 || sportDiscovery.liveSportsOnNow.length > 0) && (
+          <TvShelf title="Live Now" eyebrow="LIVE FOOTBALL & SPORTS">
             {activeFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
               <MatchPosterCard
                 key={`tv-sp-fx-${fx.id}`}
@@ -1691,11 +2007,31 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 onClick={() => launchFixtureQuick(fx)}
               />
             ))}
+            {sportDiscovery.liveSportsOnNow.slice(0, Math.max(4, MAX_TV_ROW_ITEMS - activeFx.length)).map((card, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`tv-sp-now-${card.id}`}
+                  wide={false}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone="live"
+                  rightBadge="LIVE"
+                  coverUrl={card.backdrop || '/static/football-poster.jpg'}
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                  }}
+                />
+              )
+            })}
           </TvShelf>
         )}
 
-        {upcomingFx.length > 0 && (
-          <TvShelf title="Upcoming Matchweek" eyebrow="SCHEDULE">
+        {(upcomingFx.length > 0 || sportDiscovery.upcomingSports24h.length > 0) && (
+          <TvShelf title="Starting Soon & Today's Schedule" eyebrow="NEXT 24 HOURS">
             {upcomingFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
               <MatchPosterCard
                 key={`tv-sp-up-${fx.id}`}
@@ -1711,6 +2047,45 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 competitionLogo={fx.competitionLogo}
                 variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
                 onClick={() => launchFixtureQuick(fx)}
+              />
+            ))}
+            {sportDiscovery.upcomingSports24h.slice(0, 10).map((card, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+              return (
+                <MatchPosterCard
+                  key={`tv-sp-soon-${card.id}`}
+                  wide={false}
+                  title={card.title}
+                  subtitle={`${card.channelName} • ${card.description}`}
+                  statusText={card.badge}
+                  statusTone="upcoming"
+                  rightBadge="SOON"
+                  coverUrl={card.backdrop || '/static/football-poster.jpg'}
+                  competitionLogo={card.channelLogo}
+                  variantClass={['sport-f1', 'sport-nba', 'sport-cl', 'sport-pl'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                  }}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        {sportDiscovery.ppvChannels.length > 0 && (
+          <TvShelf title="PPV & Live Events" eyebrow="UFC • BOXING • F1 • TENNIS">
+            {sportDiscovery.ppvChannels.map((ch, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-ppv-${ch.id}`}
+                wide={false}
+                title={cleanChannelDisplayName(ch.name)}
+                subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event'}
+                statusText={ch.nowPlaying ? '● LIVE' : 'PPV'}
+                statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
+                rightBadge="PPV"
+                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
+                onClick={() => launchLiveChannelQuick(ch)}
               />
             ))}
           </TvShelf>
@@ -2143,45 +2518,157 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               })}
             </TvShelf>
           )}
-          {moviesPool.length > 0 && (
-            <TvShelf title="Trending Movies" eyebrow="MOVIES">
-              {moviesPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
-                <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
-              ))}
-            </TvShelf>
-          )}
-          {seriesPool.length > 0 && (
-            <TvShelf title="Popular Series" eyebrow="SERIES">
-              {seriesPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
-                <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
-              ))}
-            </TvShelf>
-          )}
-          {animePool.length > 0 && (
-            <TvShelf title="Latest Anime & Donghua" eyebrow="ANIME">
-              {animePool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
-                <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
-              ))}
-            </TvShelf>
-          )}
+          {(() => {
+            const homeSeen = new Set<string>()
+            const nonAnimeVod = [...moviesPool, ...seriesPool]
+            const viuSpotlight = selectViuSpotlightRow(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
+            const newMovieArrivals = selectNewMovieArrivals(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
+            const recentlyAddedMovies = selectRecentlyAddedMovies(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
+            const recentEpisodes = selectRecentEpisodesSeries(seriesPool, homeSeen, MAX_TV_ROW_ITEMS)
+            const criticallyAcclaimed = selectCriticallyAcclaimed(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
+            const exploreGenreShelves = buildUniqueGenreShelves(nonAnimeVod, HOME_GENRE_SHELVES, homeSeen, {
+              maxShelves: 4,
+              maxItems: MAX_TV_ROW_ITEMS,
+              minItems: 4,
+            })
+            const animeRow = homeSectionPrefs.showAnimeOnHome
+              ? takeUniqueShelfItems(animePool, homeSeen, MAX_TV_ROW_ITEMS)
+              : []
+            return (
+              <>
+                {viuSpotlight && viuSpotlight.items.length > 0 && (
+                  <TvShelf title={viuSpotlight.title} eyebrow={viuSpotlight.eyebrow}>
+                    {viuSpotlight.items.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {newMovieArrivals.length > 0 && (
+                  <TvShelf title="New Movie Arrivals" eyebrow="FRESH RELEASES">
+                    {newMovieArrivals.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {recentlyAddedMovies.length > 0 && (
+                  <TvShelf title="Recently Added Movies" eyebrow="JUST ADDED">
+                    {recentlyAddedMovies.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {recentEpisodes.length > 0 && (
+                  <TvShelf title="Recent Episodes" eyebrow="NEW EPISODES">
+                    {recentEpisodes.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {criticallyAcclaimed.length > 0 && (
+                  <TvShelf title="Critically Acclaimed" eyebrow="TOP RATED">
+                    {criticallyAcclaimed.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {exploreGenreShelves.map((shelf) => (
+                  <TvShelf key={shelf.key} title={shelf.title} eyebrow={shelf.eyebrow}>
+                    {shelf.items.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                ))}
+                {animeRow.length > 0 && (
+                  <TvShelf title="Latest Anime & Donghua" eyebrow="ANIME">
+                    {animeRow.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+              </>
+            )
+          })()}
         </main>
       )
     }
 
     if (nav === 'mylist') {
+      const savedSeen = new Set<string>()
+      const combinedSaved = [...savedPool, ...favoritesPool].filter((it) => {
+        const key = normalizeShelfTitleKey(it)
+        if (savedSeen.has(key)) return false
+        savedSeen.add(key)
+        return true
+      })
+      const savedMovies = combinedSaved.filter((it) => it.format === 'movie' && it.category !== 'anime')
+      const savedSeriesAnime = combinedSaved.filter((it) => it.format !== 'movie' || it.category === 'anime')
+      const pinnedChannels = pinnedChannelIds
+        .map((id) => mergedLiveChannels.find((ch) => ch.id === id))
+        .filter((ch): ch is LiveChannelDTO => Boolean(ch))
+      const upcomingOnLive = buildMyListUpcomingOnLiveTv({
+        savedItems: combinedSaved,
+        pinnedChannelIds,
+        channels: mergedLiveChannels,
+        epgRows: mergedEpgRows,
+        popularUpcoming: livePopularUpcoming,
+        limit: MAX_TV_ROW_ITEMS,
+      })
+
       return (
         <main class="view-container">
           {renderHero(undefined)}
-          <TvShelf title={`Saved Queue (${savedPool.length})`} eyebrow="MY LIST">
-            {savedPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
+          <TvShelf title={`Saved Movies (${savedMovies.length})`} eyebrow="MY LIST">
+            {savedMovies.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
-          {favoritesPool.length > 0 && (
-            <TvShelf title={`Favorites (${favoritesPool.length})`} eyebrow="LIKED">
-              {favoritesPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
+          {savedSeriesAnime.length > 0 && (
+            <TvShelf title={`Saved Series & Anime (${savedSeriesAnime.length})`} eyebrow="SHOWS & ANIMATION">
+              {savedSeriesAnime.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
                 <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
               ))}
+            </TvShelf>
+          )}
+          {pinnedChannels.length > 0 && (
+            <TvShelf title={`Pinned Live Channels (${pinnedChannels.length})`} eyebrow="QUICK TUNE">
+              {pinnedChannels.map((ch) => (
+                <button key={`tv-ml-pin-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
+                  <div class="channel-box">
+                    <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                    {ch.logoUrl ? (
+                      <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                    ) : (
+                      <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                    )}
+                  </div>
+                  <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+                </button>
+              ))}
+            </TvShelf>
+          )}
+          {upcomingOnLive.length > 0 && (
+            <TvShelf title="Upcoming on Live TV (From Your List)" eyebrow="LIVE & UPCOMING">
+              {upcomingOnLive.map((card, idx) => {
+                const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
+                return (
+                  <MatchPosterCard
+                    key={`tv-ml-up-${card.id}`}
+                    wide={false}
+                    title={card.title}
+                    subtitle={`${card.channelName} • ${card.description}`}
+                    statusText={card.badge}
+                    statusTone={card.isLiveNow ? 'live' : 'upcoming'}
+                    rightBadge={card.category.slice(0, 10).toUpperCase()}
+                    coverUrl={card.backdrop}
+                    fallbackCoverUrl=""
+                    competitionLogo={card.channelLogo}
+                    variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                    onClick={() => {
+                      if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
+                    }}
+                  />
+                )
+              })}
             </TvShelf>
           )}
         </main>
@@ -2189,30 +2676,87 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
 
     const sectionLabel = nav === 'movies' ? 'Movies' : nav === 'series' ? 'Series' : 'Anime & Donghua'
+    const catSeen = new Set<string>()
+    const likedSet = new Set<string>([...myList, ...favorites])
+    const catLatestPopular = takeUniqueShelfItems(
+      rankLatestAndPopular(activeCategoryPool, tasteProfile),
+      catSeen,
+      MAX_TV_ROW_ITEMS,
+    )
+    const catRecommended = takeUniqueShelfItems(
+      rankAdaptiveForYouTitles(activeCategoryPool, tasteProfile, likedSet),
+      catSeen,
+      MAX_TV_ROW_ITEMS,
+    )
+    const catNearYou = takeUniqueShelfItems(
+      selectAfricanItemsForHome(activeCategoryPool, 36, new Set<string>(), tasteProfile),
+      catSeen,
+      MAX_TV_ROW_ITEMS,
+    )
+    const catGlobalTop = takeUniqueShelfItems(
+      selectNetflixTopRatedForHome(activeCategoryPool, 36, tasteProfile),
+      catSeen,
+      MAX_TV_ROW_ITEMS,
+    )
+    const catGlobalFallback =
+      catGlobalTop.length > 0 ? catGlobalTop : selectCriticallyAcclaimed(activeCategoryPool, catSeen, MAX_TV_ROW_ITEMS)
+    const catViuShelves = buildViuCuratedShelves(activeCategoryPool, catSeen, {
+      maxShelves: 4,
+      maxItems: MAX_TV_ROW_ITEMS,
+      minItems: 4,
+    })
+    const catGenreSpecs =
+      nav === 'movies' ? MOVIE_GENRE_SHELVES : nav === 'series' ? SERIES_GENRE_SHELVES : ANIME_GENRE_SHELVES
+    const catGenreShelves = buildUniqueGenreShelves(activeCategoryPool, catGenreSpecs, catSeen, {
+      maxItems: MAX_TV_ROW_ITEMS,
+      minItems: 4,
+    })
+
     return (
       <main class="view-container">
         {renderHero(undefined)}
-        {activeCategoryPool.length > 0 && (
-          <TvShelf title={`Featured & Trending ${sectionLabel}`} eyebrow="TRENDING">
-            {activeCategoryPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
+        {catLatestPopular.length > 0 && (
+          <TvShelf title={`Latest & Popular ${sectionLabel}`} eyebrow="NEW & TRENDING">
+            {catLatestPopular.map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
         )}
-        {activeCategoryPool.length > MAX_TV_ROW_ITEMS && (
-          <TvShelf title="Top Rated">
-            {activeCategoryPool.slice(MAX_TV_ROW_ITEMS, MAX_TV_ROW_ITEMS * 2).map((item) => (
+        {catRecommended.length > 0 && (
+          <TvShelf title="Recommended" eyebrow="FOR YOU">
+            {catRecommended.map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
         )}
-        {activeCategoryPool.length > MAX_TV_ROW_ITEMS * 2 && (
-          <TvShelf title="More to Explore">
-            {activeCategoryPool.slice(MAX_TV_ROW_ITEMS * 2, MAX_TV_ROW_ITEMS * 3).map((item) => (
+        {catNearYou.length > 0 && (
+          <TvShelf title="Trending Near You" eyebrow="LOCAL PULSE">
+            {catNearYou.map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
         )}
+        {catGlobalFallback.length > 0 && (
+          <TvShelf title="Global Top Rated & Netflix Hits" eyebrow="CRITICALLY ACCLAIMED">
+            {catGlobalFallback.map((item) => (
+              <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+            ))}
+          </TvShelf>
+        )}
+        {catViuShelves.map((shelf) => (
+          <TvShelf key={shelf.key} title={shelf.title} eyebrow={shelf.eyebrow}>
+            {shelf.items.map((item) => (
+              <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+            ))}
+          </TvShelf>
+        ))}
+        {catGenreShelves.map((shelf) => (
+          <TvShelf key={shelf.key} title={shelf.title} eyebrow={shelf.eyebrow}>
+            {shelf.items.map((item) => (
+              <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+            ))}
+          </TvShelf>
+        ))}
       </main>
     )
   }
@@ -2221,15 +2765,38 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     <>
       {!activeWatch && (
         <>
-          <nav class="tv-side-rail" aria-label="TV navigation">
+          <div
+            class={`tv-side-rail-backdrop${tvMenuOpen ? ' is-open' : ''}`}
+            aria-hidden="true"
+            onClick={() => closeTvMenu(true)}
+          />
+          <nav
+            ref={tvRailRef}
+            class={`tv-side-rail${tvMenuOpen ? ' is-open' : ''}`}
+            role={tvMenuOpen ? 'dialog' : undefined}
+            aria-modal={tvMenuOpen ? 'true' : undefined}
+            aria-hidden={!tvMenuOpen ? 'true' : undefined}
+            aria-label="TV navigation"
+            onKeyDown={(ev: KeyboardEvent) => {
+              if (
+                exitConfirmPendingRef.current &&
+                (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')
+              ) {
+                clearExitConfirm()
+              }
+            }}
+          >
             <button
               type="button"
               class={`tv-rail-item${searchOpen ? ' active' : ''}`}
               aria-label="Search"
               onClick={() => {
-                if (searchOpen) setSearchQuery('')
-                setSearchOpen(!searchOpen)
-                if (!searchOpen) {
+                const nextOpen = !searchOpen
+                clearExitConfirm()
+                setTvMenuOpen(false)
+                if (!nextOpen) setSearchQuery('')
+                setSearchOpen(nextOpen)
+                if (nextOpen) {
                   window.requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }))
                 }
               }}
@@ -2296,6 +2863,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 {currentUser ? currentUser.displayName || currentUser.email.split('@')[0] : 'Sign In'}
               </span>
             </button>
+            <div class="tv-rail-hint">
+              {nav === 'all' && navHistoryRef.current.length === 0 ? '→ Hide • Back Exit' : '→ Hide • Back Return'}
+            </div>
           </nav>
           {searchOpen && (
             <div class="tv-floating-search">
@@ -2307,6 +2877,11 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 value={searchQuery}
                 onInput={(e: Event) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
               />
+            </div>
+          )}
+          {exitToastVisible && (
+            <div class="tv-exit-toast" role="status" aria-live="polite">
+              Press Back again to exit
             </div>
           )}
         </>

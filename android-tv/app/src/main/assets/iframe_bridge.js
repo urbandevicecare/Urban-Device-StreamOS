@@ -184,6 +184,7 @@
     '.vjs-control-bar,.jw-controls,.jw-controlbar,.plyr__controls,' +
     '.art-bottom,.art-mask,.art-control,.shaka-controls-container,[data-media-controls],' +
     '.dmp_Controls,.dmp_TopBar,.audio_player_controls,' +
+    '.controls_vod,.controls_layer_1,.controls_bottom_left,.controls_bottom_center,.controls_bottom_right,.seek_bar,.button_play,.player_banner,' +
     '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
     '.vjs-big-play-button,.jw-display,.plyr__control--overlaid,.dmp_StartScreen,.shaka-play-button{opacity:0!important;}' +
     'body,html{cursor:none!important;}';
@@ -394,11 +395,31 @@
     return found;
   }
 
+  function isAdVideoElement(el) {
+    if (!el || el.tagName !== 'VIDEO') return true;
+    try {
+      const title = String(el.title || (typeof el.getAttribute === 'function' ? el.getAttribute('title') : '') || '');
+      if (/advertisement/i.test(title)) return true;
+      if (typeof el.closest === 'function' && el.closest('.ima_slot, [class*="ima_"], .video-ads, .ad-container, .dmp_Ad')) {
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function isVideoUnloaded(v) {
+    if (!v) return true;
+    return !v.currentSrc && !v.src && (v.readyState || 0) === 0;
+  }
+
   let startOverlayAttempts = 0;
   let sentNeedTapForMissingVideo = false;
   function tryClickStartOverlay() {
-    if (startOverlayAttempts >= 3 || !autoStartActive || typeof document === 'undefined') return false;
+    if (startOverlayAttempts >= 6 || !autoStartActive || typeof document === 'undefined') return false;
     const selectors = [
+      'button.button_play',
+      '.video_button_action',
+      '.controls_play_button',
       '.dmp_StartScreen button',
       '.dmp_StartScreen',
       '.dmp_PlaybackButton',
@@ -441,7 +462,7 @@
           typeof btn.click === 'function'
         ) {
           startOverlayAttempts += 1;
-          clickedStartOverlay = startOverlayAttempts >= 3;
+          clickedStartOverlay = startOverlayAttempts >= 6;
           btn.click();
           return true;
         }
@@ -482,9 +503,17 @@
   }
 
   function bindMediaElement(el) {
-    if (!el || el.tagName !== 'VIDEO' || trackedVideos.has(el)) return;
+    if (isAdVideoElement(el) || trackedVideos.has(el)) return;
     trackedVideos.add(el);
-    activeVideo = el;
+    if (
+      !activeVideo ||
+      activeVideo.isConnected === false ||
+      isAdVideoElement(activeVideo) ||
+      (!el.paused && activeVideo.paused) ||
+      ((el.currentSrc || el.src) && !(activeVideo.currentSrc || activeVideo.src))
+    ) {
+      activeVideo = el;
+    }
 
     const immediateEvents = [
       'loadedmetadata',
@@ -504,7 +533,10 @@
       el.addEventListener(
         evName,
         function () {
-          activeVideo = el;
+          if (isAdVideoElement(el)) return;
+          if (el.currentSrc || el.src || el.readyState >= 1) {
+            activeVideo = el;
+          }
           if (autoStartActive && !userMuted) {
             if (evName === 'play' || evName === 'playing') {
               ensureUnmuted(el);
@@ -521,7 +553,10 @@
     el.addEventListener(
       'timeupdate',
       function () {
-        activeVideo = el;
+        if (isAdVideoElement(el)) return;
+        if (el.currentSrc || el.src || el.readyState >= 1) {
+          activeVideo = el;
+        }
         const now = Date.now();
         if (now - lastTimeUpdateTelemetryAt >= 500) {
           lastTimeUpdateTelemetryAt = now;
@@ -575,16 +610,24 @@
 
   function pickBestVideo() {
     scanForVideos();
-    if (activeVideo && activeVideo.isConnected !== false) {
-      return activeVideo;
-    }
     let best = null;
     let bestScore = -1;
     trackedVideos.forEach(function (v) {
+      if (!v || v.isConnected === false || isAdVideoElement(v)) return;
       let score = 0;
-      if (!v.paused) score += 100;
-      if (Number.isFinite(v.duration) && v.duration > 10) score += 50;
+      if (!v.paused) score += 200;
+      if (v.currentSrc || v.src || (v.readyState || 0) >= 1) score += 120;
+      if (Number.isFinite(v.duration) && v.duration > 10) score += 80;
+      if (typeof v.getBoundingClientRect === 'function') {
+        try {
+          const rect = v.getBoundingClientRect();
+          if (rect && rect.width > 0 && rect.height > 0) {
+            score += 60 + Math.min(50, (rect.width * rect.height) / 20000);
+          }
+        } catch (_) {}
+      }
       score += ((v.videoWidth || 0) * (v.videoHeight || 0)) / 10000;
+      if (v.id === 'video') score += 25;
       if (score > bestScore) {
         bestScore = score;
         best = v;
@@ -648,7 +691,7 @@
     }
 
     const v = pickBestVideo();
-    if (!v) {
+    if (!v || (isVideoUnloaded(v) && (cmdObj.cmd === 'play' || cmdObj.cmd === 'toggle'))) {
       if (cmdObj.cmd === 'play' || cmdObj.cmd === 'toggle') {
         autoStartActive = true;
         pendingPlayCmd = true;
@@ -800,8 +843,64 @@
   );
 
   let idleSweepCount = 0;
+  let startupObserver = null;
+  function runAutoStartTick() {
+    const v = pickBestVideo();
+    if (v && !v.paused && !v.ended && (v.currentTime || 0) > 0.2) {
+      if (startupObserver) {
+        try {
+          startupObserver.disconnect();
+        } catch (_) {}
+        startupObserver = null;
+      }
+      return;
+    }
+    if (!autoStartActive) return;
+    if (v && !isVideoUnloaded(v) && v.paused && !v.ended) {
+      safePlay(v, '', false);
+    }
+    if (isVideoUnloaded(v) || (v && v.paused && !clickedStartOverlay)) {
+      tryVendorPlayerPlay();
+      tryClickStartOverlay();
+    }
+  }
+  const fastStartupDelays = [250, 650, 1300, 2200];
+  for (let i = 0; i < fastStartupDelays.length; i++) {
+    setTimeout(runAutoStartTick, fastStartupDelays[i]);
+  }
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    try {
+      startupObserver = new MutationObserver(function () {
+        scanForVideos();
+        if (autoStartActive) {
+          const cur = pickBestVideo();
+          if (isVideoUnloaded(cur)) {
+            tryClickStartOverlay();
+          } else if (cur && !cur.paused && !cur.ended) {
+            try {
+              startupObserver.disconnect();
+            } catch (_) {}
+            startupObserver = null;
+          }
+        }
+      });
+      const rootNode = document.documentElement || document.body;
+      if (rootNode) {
+        startupObserver.observe(rootNode, { childList: true, subtree: true });
+        setTimeout(function () {
+          if (startupObserver) {
+            try {
+              startupObserver.disconnect();
+            } catch (_) {}
+            startupObserver = null;
+          }
+        }, 12000);
+      }
+    } catch (_) {}
+  }
+
   const scanTimer = setInterval(function () {
-    const playingSteadily = !!(activeVideo && !activeVideo.paused && !activeVideo.ended && (activeVideo.currentTime || 0) > 1.5);
+    const playingSteadily = !!(activeVideo && !isAdVideoElement(activeVideo) && !activeVideo.paused && !activeVideo.ended && (activeVideo.currentTime || 0) > 1.5);
     if (!playingSteadily || idleSweepCount < 3) {
       stripSubframeAdsAndOverlays();
       idleSweepCount++;
@@ -822,17 +921,17 @@
       } catch (_) {}
     }
     if (autoStartActive) {
-      if (v && v.paused && !v.ended && (v.readyState >= 1 || v.currentSrc || v.src)) {
+      if (v && !isVideoUnloaded(v) && v.paused && !v.ended) {
         safePlay(v, '', false);
       }
-      if (!v || (v.paused && !clickedStartOverlay)) {
-        if (!v && idleSweepCount <= 4) {
+      if (isVideoUnloaded(v) || (v.paused && !clickedStartOverlay)) {
+        if (isVideoUnloaded(v) && idleSweepCount <= 4) {
           startOverlayAttempts = 0;
           clickedStartOverlay = false;
           tryVendorPlayerPlay();
         }
         const clicked = tryClickStartOverlay();
-        if (!v && !clicked && !sentNeedTapForMissingVideo) {
+        if (isVideoUnloaded(v) && !clicked && !sentNeedTapForMissingVideo) {
           sentNeedTapForMissingVideo = true;
           try {
             window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
@@ -840,7 +939,7 @@
         }
       }
     }
-    if (v) {
+    if (v && !isVideoUnloaded(v)) {
       emitTelemetry(v, '', false);
     }
   }, 1500);
@@ -849,6 +948,12 @@
     'unload',
     function () {
       clearInterval(scanTimer);
+      if (startupObserver) {
+        try {
+          startupObserver.disconnect();
+        } catch (_) {}
+        startupObserver = null;
+      }
     },
     { once: true }
   );

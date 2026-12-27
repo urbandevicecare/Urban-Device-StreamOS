@@ -46,7 +46,7 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    private const val CARD_RENDER_SCHEMA_VERSION = 2
+    private const val CARD_RENDER_SCHEMA_VERSION = 3
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -68,7 +68,10 @@ object TvLauncherManager {
         val rating: String,
         val isLive: Boolean,
         val startTimeMs: Long = 0L,
-        val endTimeMs: Long = 0L
+        val endTimeMs: Long = 0L,
+        val homeLogo: String = "",
+        val awayLogo: String = "",
+        val competitionLogo: String = ""
     )
 
     data class LauncherFeedPayload(
@@ -137,6 +140,9 @@ object TvLauncherManager {
             val rawImage = obj.optString("imageUrl", "").ifBlank { obj.optString("posterUrl", "") }.trim()
             val imageUrl = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawImage)
             if (id.isEmpty() || title.isEmpty() || !imageUrl.startsWith("http")) continue
+            val rawHomeLogo = obj.optString("homeLogo", "").trim()
+            val rawAwayLogo = obj.optString("awayLogo", "").trim()
+            val rawCompLogo = obj.optString("competitionLogo", "").trim()
             val rawPath = obj.optString("deepLinkPath", "/").trim()
             val safePath = if (rawPath.startsWith("/") && !rawPath.startsWith("//")) rawPath else "/"
             list.add(
@@ -152,7 +158,10 @@ object TvLauncherManager {
                     rating = obj.optString("rating", "").trim(),
                     isLive = obj.optBoolean("isLive", false),
                     startTimeMs = obj.optLong("startTimeMs", 0L),
-                    endTimeMs = obj.optLong("endTimeMs", 0L)
+                    endTimeMs = obj.optLong("endTimeMs", 0L),
+                    homeLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawHomeLogo),
+                    awayLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawAwayLogo),
+                    competitionLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawCompLogo)
                 )
             )
         }
@@ -391,7 +400,10 @@ object TvLauncherManager {
                             kind = card.kind,
                             rating = card.rating,
                             year = card.year,
-                            isLive = card.isLive
+                            isLive = card.isLive,
+                            homeLogo = card.homeLogo,
+                            awayLogo = card.awayLogo,
+                            competitionLogo = card.competitionLogo
                         )
                         val builder = PreviewProgram.Builder()
                             .setChannelId(channelId)
@@ -601,7 +613,10 @@ object TvLauncherManager {
             kind = card.kind,
             rating = card.rating,
             year = card.year,
-            isLive = card.isLive
+            isLive = card.isLive,
+            homeLogo = card.homeLogo,
+            awayLogo = card.awayLogo,
+            competitionLogo = card.competitionLogo
         )
         val builder = WatchNextProgram.Builder()
             .setType(progType)

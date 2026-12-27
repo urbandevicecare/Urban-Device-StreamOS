@@ -580,5 +580,182 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'ping', hideNativeUi: false } } })
     assert.equal(nodesById.has('__streamos_clean_embed'), false, 'HIDE_CONTROLS_CSS must be removed when hideNativeUi is false')
     assert.ok(nodesById.has('__streamos_ad_only'), 'AD_ONLY_CSS must stay active when showing native controls')
+
+    // Android TV APK (hasAndroidHubBridge = true) uses custom YouTube HUD even on Dailymotion
+    assert.equal(
+      shouldUseNativeIframeControlsOnTv('https://geo.dailymotion.com/player/xdcdz.html?video=k2gpWxpS4cCAgOO5Gay', true),
+      false,
+    )
+    assert.equal(
+      shouldUseNativeIframeControlsOnTv('https://geo.dailymotion.com/player/xdcdz.html?video=k2gpWxpS4cCAgOO5Gay', false),
+      true,
+    )
+    assert.ok(
+      enhanceIframeEmbedUrl('https://geo.dailymotion.com/player/xdcdz.html?video=k2gpWxpS4cCAgOO5Gay', true, 0, '', true).includes('controls=0'),
+      'Android TV APK must request controls=0 on Dailymotion',
+    )
+    assert.equal(
+      enhanceIframeEmbedUrl('https://geo.dailymotion.com/player/xdcdz.html?video=k2gpWxpS4cCAgOO5Gay', true, 0, '', false).includes('controls=0'),
+      false,
+      'VIDAA / browser without AndroidHub must keep Dailymotion native controls',
+    )
+  })
+
+  it('ignores Dailymotion IMA ad videos, auto-clicks button.button_play, and binds real <video id="video">', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const bridgePath = path.resolve(testDir, '../../../android-tv/app/src/main/assets/iframe_bridge.js')
+    const bridgeCode = fs.readFileSync(bridgePath, 'utf8')
+
+    let realPlayCalls = 0
+    let realPauseCalls = 0
+    let adPlayCalls = 0
+    let playButtonClicked = 0
+    const posted: unknown[] = []
+    const listeners: Array<(ev: { data: unknown }) => void> = []
+    const timeouts: Array<() => void> = []
+
+    const realVideo = {
+      tagName: 'VIDEO',
+      id: 'video',
+      title: '',
+      src: '',
+      currentSrc: '',
+      paused: true,
+      ended: false,
+      muted: false,
+      volume: 1,
+      readyState: 0,
+      duration: 0,
+      currentTime: 0,
+      buffered: { length: 0, end: () => 0 },
+      videoWidth: 0,
+      videoHeight: 0,
+      isConnected: true,
+      getAttribute: (k: string) => (k === 'title' ? '' : null),
+      closest: () => null,
+      getBoundingClientRect: () => ({ width: 1280, height: 720 }),
+      addEventListener() {},
+      play() {
+        realPlayCalls += 1
+        realVideo.paused = false
+        return Promise.resolve()
+      },
+      pause() {
+        realPauseCalls += 1
+        realVideo.paused = true
+      },
+    }
+
+    const makeAdVideo = () => ({
+      tagName: 'VIDEO',
+      id: '',
+      title: 'Advertisement',
+      src: '',
+      currentSrc: '',
+      paused: true,
+      ended: false,
+      muted: false,
+      volume: 1,
+      readyState: 0,
+      duration: 0,
+      currentTime: 0,
+      buffered: { length: 0, end: () => 0 },
+      videoWidth: 0,
+      videoHeight: 0,
+      isConnected: true,
+      getAttribute: (k: string) => (k === 'title' ? 'Advertisement' : null),
+      closest: (sel: string) => (sel.includes('ima_slot') ? {} : null),
+      getBoundingClientRect: () => ({ width: 0, height: 0 }),
+      addEventListener() {},
+      play() {
+        adPlayCalls += 1
+        return Promise.resolve()
+      },
+      pause() {},
+    })
+
+    const adVideo1 = makeAdVideo()
+    const adVideo2 = makeAdVideo()
+    const startBtn = {
+      tagName: 'BUTTON',
+      className: 'button_play video_button_action',
+      closest: () => null,
+      click() {
+        playButtonClicked += 1
+        realVideo.src = 'blob:https://geo.dailymotion.com/ep115'
+        realVideo.currentSrc = realVideo.src
+        realVideo.readyState = 4
+        realVideo.duration = 996
+        realVideo.videoWidth = 1280
+        realVideo.videoHeight = 720
+        realVideo.paused = false
+      },
+    }
+
+    const head = { appendChild() {}, removeChild() {} }
+    class FakeEl {
+      attachShadow() {
+        return { querySelectorAll: () => [], appendChild() {} }
+      }
+    }
+    class FakeMedia {
+      play() { return Promise.resolve() }
+      load() {}
+    }
+    const ctx = vm.createContext({
+      window: {
+        frames: [],
+        innerWidth: 1280,
+        innerHeight: 720,
+        location: { hostname: 'geo.dailymotion.com' },
+        addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+          if (type === 'message') listeners.push(fn)
+        },
+        top: {
+          location: { hostname: 'streamos.urbandevicecare.co.uk' },
+          postMessage(msg: unknown) {
+            posted.push(msg)
+          },
+        },
+      },
+      Element: FakeEl,
+      HTMLMediaElement: FakeMedia,
+      document: {
+        readyState: 'complete',
+        head,
+        documentElement: head,
+        getElementById: () => null,
+        createElement: () => ({ id: '', textContent: '' }),
+        querySelectorAll: (sel: string) => (sel === 'video' ? [realVideo, adVideo1, adVideo2] : []),
+        querySelector: (sel: string) => (sel === 'button.button_play' ? startBtn : null),
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: (fn: () => void) => {
+        timeouts.push(fn)
+        return timeouts.length
+      },
+      Date, Math, Number, Boolean, Set, Object, Array,
+    })
+    vm.runInContext(bridgeCode, ctx)
+
+    // Trigger first fast startup tick (250ms) -> must click button.button_play to load stream
+    if (timeouts[0]) timeouts[0]()
+    assert.equal(playButtonClicked, 1, 'Expected iframe_bridge.js to click Dailymotion button.button_play')
+    assert.equal(adPlayCalls, 0, 'Expected IMA advertisement videos never to be played')
+
+    // Send parent HUD seek/pause/play commands -> must drive real <video id="video">
+    for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'seekTo', value: 120, hideNativeUi: true } } })
+    assert.equal(realVideo.currentTime, 120)
+    for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'pause', hideNativeUi: true } } })
+    assert.equal(realPauseCalls, 1)
+    assert.equal(realVideo.paused, true)
+    for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'play', hideNativeUi: true } } })
+    assert.equal(realPlayCalls, 1)
+    assert.equal(realVideo.paused, false)
+    assert.ok(
+      posted.some((m) => (m as { __streamos_iframe_telemetry?: { duration?: number } }).__streamos_iframe_telemetry?.duration === 996),
+      'Expected real telemetry duration=996 from <video id="video">',
+    )
   })
 })

@@ -27,6 +27,8 @@ import {
   orderMirrorsForQualityPreference,
 } from '../../data/qualityPreference'
 import MatchPosterCard from './MatchPosterCard'
+import { ScrollableRow } from './ScrollableRow'
+import { buildLiveTvDiscoveryShelves } from '../../data/shelfBuilder'
 
 export interface PlayerLaunchPayload {
   title: string
@@ -866,7 +868,54 @@ export default function LiveTvView({
         </section>
       )}
 
-      {/* 2. Hulu-Style Underline Category Tabs Bar + Timeline Pager */}
+      {/* 2. Minimalist Live & Upcoming Discovery Shelves (Movies, Series & Primetime) */}
+      {(() => {
+        const discovery = buildLiveTvDiscoveryShelves({
+          channels: effectiveChannels,
+          epgRows: mergedEpgInput,
+          popularUpcoming: popularUpcomingItems,
+          maxPerRow: 20,
+        })
+        const renderDiscoveryRow = (title: string, eyebrow: string, cards: typeof discovery.onNowMoviesSeries) => {
+          if (cards.length === 0) return null
+          return (
+            <section class="content-section">
+              <div class="section-header">
+                <div>
+                  <div class="eyebrow-tag">{eyebrow}</div>
+                  <h2 class="section-title">{title}</h2>
+                </div>
+              </div>
+              <ScrollableRow label={title}>
+                {cards.map((card, idx) => (
+                  <MatchPosterCard
+                    key={card.id}
+                    title={card.title}
+                    subtitle={`${card.channelName} • ${card.description}`}
+                    statusText={card.badge}
+                    statusTone={card.isLiveNow ? 'live' : 'upcoming'}
+                    rightBadge={card.category.slice(0, 10).toUpperCase()}
+                    coverUrl={card.backdrop}
+                    fallbackCoverUrl=""
+                    competitionLogo={card.channelLogo}
+                    variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
+                    onClick={() => openStation(card.channelId, card.channelName, card.title, card.backdrop)}
+                  />
+                ))}
+              </ScrollableRow>
+            </section>
+          )
+        }
+        return (
+          <>
+            {renderDiscoveryRow('On Now — Movies & Series', 'AIRING RIGHT NOW', discovery.onNowMoviesSeries)}
+            {renderDiscoveryRow('Starting Next (Next 2 Hours)', 'COMING UP SHORTLY', discovery.startingNext2h)}
+            {renderDiscoveryRow("Tonight's Primetime", 'NEXT 2–8 HOURS', discovery.tonightPrimetime)}
+          </>
+        )
+      })()}
+
+      {/* 3. Hulu-Style Underline Category Tabs Bar + Timeline Pager */}
       <section class="content-section hulu-guide-section">
         <div class="hulu-tabs-bar">
           <div class="hulu-tabs-scroll" role="tablist" aria-label="Filter Live TV Channels">
