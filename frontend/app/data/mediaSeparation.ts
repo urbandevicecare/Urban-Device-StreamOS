@@ -11,7 +11,7 @@ type CatalogItemLike = TitleItem & {
 
 export function isAnimeItem(item: TitleItem): boolean {
   const prov = ((item as CatalogItemLike).provider ?? '').toLowerCase()
-  return item.origin === 'anime' || prov === 'ah' || prov === 'ha' || prov === 'ld'
+  return item.origin === 'anime' || prov === 'ah' || prov === 'ha' || prov === 'ld' || prov === 'ax'
 }
 
 export function isPrivateAccountItem(item: TitleItem): boolean {
@@ -363,7 +363,7 @@ export function sourceBucketKey(item: TitleItem): string {
   if (prov === 'iptv' || item.id.startsWith('iptv_') || item.id.startsWith('viu_')) return 'iptv'
   if (prov === 'ah') return 'ah'
   if (prov === 'ha') return 'ha'
-  if (prov === 'ld') return 'ld'
+  if (prov === 'ld' || prov === 'ax') return 'ld'
   if (!isAnimeItem(item)) return 'trakt_real'
   return prov || 'other'
 }

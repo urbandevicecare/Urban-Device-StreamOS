@@ -138,7 +138,7 @@ func effectiveSeriesClusterKey(title string, knownBaseCompacts map[string]bool) 
 
 func providerPreferenceRank(provider string) int {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case animeengine.ProviderAH:
+	case animeengine.ProviderAH, animeengine.ProviderAX:
 		return 3
 	case animeengine.ProviderLD:
 		return 2
@@ -480,6 +480,10 @@ func (s *Server) upsertVerifiedAnimeShow(ctx context.Context, item animeengine.C
 	genres := []string{"Anime", "Action"}
 	studio := "AnimeHeaven"
 	switch item.Provider {
+	case animeengine.ProviderAX:
+		itemType = "Donghua"
+		genres = []string{"Donghua", "Fantasy", "Action"}
+		studio = "AnimeXin"
 	case animeengine.ProviderLD:
 		itemType = "Donghua"
 		genres = []string{"Donghua", "Fantasy", "Action"}
@@ -663,7 +667,7 @@ func (s *Server) ensureFranchiseSiblingsIndexed(ctx context.Context, current Med
 	if s.AnimeEngine == nil || s.Pool == nil || s.Cache == nil {
 		return
 	}
-	if current.Provider != animeengine.ProviderAH && current.Provider != animeengine.ProviderHA && current.Provider != animeengine.ProviderLD {
+	if current.Provider != animeengine.ProviderAH && current.Provider != animeengine.ProviderHA && current.Provider != animeengine.ProviderLD && current.Provider != animeengine.ProviderAX {
 		return
 	}
 	franchiseKey := animeengine.FranchiseKey(current.Title)
@@ -1061,7 +1065,7 @@ func (s *Server) AuditAndRepairCatalogItems(ctx context.Context) (fixedMovies in
 			SELECT id, provider, detail_url
 			FROM media_items
 			WHERE is_active = TRUE AND admin_disabled = FALSE
-			  AND provider IN ('ah', 'ha', 'ld')
+			  AND provider IN ('ah', 'ha', 'ld', 'ax')
 			  AND episodes_count <= 0
 			  AND detail_url <> ''
 			LIMIT 15

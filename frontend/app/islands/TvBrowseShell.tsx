@@ -2978,7 +2978,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           relatedItems={effectiveCatalog.slice(0, 12)}
           isLoggedIn={isLoggedIn}
           inMyList={Boolean(activeWatch.mediaItemId && myList.includes(activeWatch.mediaItemId))}
-          isAdmin={currentUser?.role === 'admin'}
+          isAdmin={false}
           onToggleMyList={(id) => void toggleMyList(id)}
           onSelectChannel={(ch) =>
             openPlayer({

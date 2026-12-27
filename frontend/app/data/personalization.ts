@@ -190,10 +190,10 @@ export function resolveAdaptiveAnimeCadence(donghuaAffinity?: number | null): Re
 export function resolveAnimeProviderBucket(item: { provider?: string; studio?: string }): 'ah' | 'ld' | null {
   const p = (item.provider ?? '').trim().toLowerCase()
   if (p === 'ah' || p === 'ha') return 'ah'
-  if (p === 'ld') return 'ld'
+  if (p === 'ld' || p === 'ax') return 'ld'
   const studio = (item.studio ?? '').trim().toLowerCase()
   if (studio === 'animeheaven' || studio === 'hianime') return 'ah'
-  if (studio === 'luciferdonghua') return 'ld'
+  if (studio === 'luciferdonghua' || studio === 'animexin') return 'ld'
   return null
 }
 

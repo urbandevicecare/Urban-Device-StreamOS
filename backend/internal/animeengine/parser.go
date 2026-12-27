@@ -93,6 +93,8 @@ func IsValidDetailURL(provider, rawURL string) bool {
 		return strings.HasPrefix(rawURL, AHBase) && strings.Contains(rawURL, "anime.php?")
 	case ProviderLD:
 		return strings.HasPrefix(rawURL, LDBase+"anime/")
+	case ProviderAX:
+		return strings.HasPrefix(rawURL, AXBase) && extractAnimeXinSlug(rawURL) != ""
 	case ProviderHA:
 		return ExtractHiAnimeShowSlug(rawURL) != ""
 	default:
@@ -106,6 +108,8 @@ func IsValidEpisodeTarget(provider, target string) bool {
 		return ahHashRe.MatchString(target)
 	case ProviderLD:
 		return strings.HasPrefix(target, LDBase) && !strings.Contains(target, " ")
+	case ProviderAX:
+		return strings.HasPrefix(target, AXBase) && !strings.Contains(target, " ")
 	case ProviderHA:
 		return ExtractHiAnimeWatchSlug(target) != ""
 	default:
@@ -132,6 +136,7 @@ func IsAllowedEmbedHost(rawURL string) bool {
 		return false
 	}
 	blocked := []string{
+		"animexin.dev",
 		"luciferdonghua.in",
 		"t.co/",
 		"blogspot.com",

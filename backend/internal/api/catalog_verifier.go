@@ -115,7 +115,7 @@ func (s *Server) SweepCatalogHealth(ctx context.Context, limit int) CatalogSweep
 		FROM media_items
 		WHERE is_active = TRUE
 		  AND admin_disabled = FALSE
-		  AND provider IN ('ah', 'ha', 'ld')
+		  AND provider IN ('ah', 'ha', 'ld', 'ax')
 		  AND detail_url <> ''
 		ORDER BY last_checked_at ASC NULLS FIRST, trending_score ASC
 		LIMIT $1

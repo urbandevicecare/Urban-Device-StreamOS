@@ -671,13 +671,13 @@ func animeProviderBucket(it MediaItemDTO) string {
 	switch strings.ToLower(strings.TrimSpace(it.Provider)) {
 	case "ah", "ha":
 		return "ah"
-	case "ld":
+	case "ld", "ax":
 		return "ld"
 	}
 	switch strings.ToLower(strings.TrimSpace(it.Studio)) {
 	case "animeheaven", "hianime":
 		return "ah"
-	case "luciferdonghua":
+	case "luciferdonghua", "animexin":
 		return "ld"
 	}
 	return ""

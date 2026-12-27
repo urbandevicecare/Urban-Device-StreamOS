@@ -400,7 +400,7 @@ func (e *Engine) resolveLuciferCrossSearch(ctx context.Context, showTitle string
 			}
 		}
 		if chosen == nil {
-			chosen = &details.Episodes[0]
+			continue
 		}
 		if res := e.resolveLuciferWithMirrors(ctx, chosen.Target, proxySecret); res != nil && len(res.URLs) > 0 {
 			return res

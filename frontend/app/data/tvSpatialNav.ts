@@ -830,6 +830,37 @@ function findActiveTvPlayerTarget(): HTMLElement | null {
   return null
 }
 
+function syncFocusToVisibleHeroSlide(active: HTMLElement | null): HTMLElement | null {
+  if (!active || !active.closest('.tv-css-carousel-copy') || isElementFocusableVisible(active, false)) {
+    return active
+  }
+  const hero = active.closest('.tv-css-hero')
+  if (!hero) return active
+  const preferGhost = active.classList.contains('btn-ghost')
+  const slides = Array.from(hero.querySelectorAll<HTMLElement>('.tv-css-carousel-copy'))
+  let nextBtn: HTMLElement | null = null
+  for (const slide of slides) {
+    if (!isElementFocusableVisible(slide, false)) continue
+    const preferred = slide.querySelector<HTMLElement>(preferGhost ? '.btn-ghost' : '.btn-primary')
+    if (preferred && isElementFocusableVisible(preferred, false)) {
+      nextBtn = preferred
+      break
+    }
+    const fallback = slide.querySelector<HTMLElement>('.btn-primary')
+    if (fallback && isElementFocusableVisible(fallback, false)) {
+      nextBtn = fallback
+      break
+    }
+  }
+  if (!nextBtn) return active
+  nextBtn.focus({ preventScroll: true })
+  rememberFocusedRect(nextBtn)
+  if (window.scrollY > 0) {
+    window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+  return nextBtn
+}
+
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const active = document.activeElement as HTMLElement | null
   if (dir === 'right' && active?.closest('.tv-side-rail.is-open')) {
@@ -947,11 +978,11 @@ export function installTvSpatialNav(): void {
     })
   })
 
-  // Focus watchdog: a third-party embed can re-grab focus at any time (autofocus, window.focus()
-  // inside the frame). Key events are routed to the top document by KeyHandler.kt, so focus
-  // sitting inside an iframe means a dead remote. Check cheaply and pull it back.
+  // Focus watchdog: keep hero carousel focus aligned to the currently visible slide and pull focus back
+  // if a third-party embed re-grabs it (Key events route to the top document via KeyHandler.kt).
   window.setInterval(() => {
     const active = document.activeElement as HTMLElement | null
+    syncFocusToVisibleHeroSlide(active)
     if (!active || active.tagName !== 'IFRAME') return
     if (document.querySelector('.player-passthrough-exit, .player-iframe-native-passthrough')) return
     releaseIframeFocus()
@@ -1016,7 +1047,7 @@ export function installTvSpatialNav(): void {
   }
 
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
-    let active = document.activeElement as HTMLElement | null
+    let active = syncFocusToVisibleHeroSlide(document.activeElement as HTMLElement | null)
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
     const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
     const playerTarget = findActiveTvPlayerTarget()
@@ -1061,7 +1092,7 @@ export function installTvSpatialNav(): void {
 
   window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
     releaseIframeFocus()
-    let active = document.activeElement as HTMLElement | null
+    let active = syncFocusToVisibleHeroSlide(document.activeElement as HTMLElement | null)
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
     const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
     const playerTarget = findActiveTvPlayerTarget()

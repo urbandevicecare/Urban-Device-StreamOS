@@ -16,14 +16,14 @@ import {
 
 function makeAnimeTitle(
   id: string,
-  provider: 'ah' | 'ld' | 'tmdb',
+  provider: 'ah' | 'ld' | 'ax' | 'tmdb',
   trendingScore: number,
   priorityTags: string[] = [],
 ): TitleItem & { provider: string; trendingScore: number; priorityTags: string[] } {
   return {
     id,
     title: id,
-    type: provider === 'ld' ? 'Donghua' : provider === 'ah' ? 'Anime' : 'Series',
+    type: provider === 'ld' || provider === 'ax' ? 'Donghua' : provider === 'ah' ? 'Anime' : 'Series',
     category: 'anime',
     format: 'series',
     origin: provider === 'tmdb' ? 'real' : 'anime',
@@ -32,7 +32,14 @@ function makeAnimeTitle(
     rating: 'TV-14',
     year: 2025,
     episodesCount: 12,
-    studio: provider === 'ah' ? 'AnimeHeaven' : provider === 'ld' ? 'LuciferDonghua' : 'HBO',
+    studio:
+      provider === 'ah'
+        ? 'AnimeHeaven'
+        : provider === 'ax'
+          ? 'AnimeXin'
+          : provider === 'ld'
+            ? 'LuciferDonghua'
+            : 'HBO',
     quality: 'HD',
     desc: '',
     poster: '',
@@ -43,6 +50,22 @@ function makeAnimeTitle(
     priorityTags,
   }
 }
+
+test('balanceAnimeProviders maps AnimeXin (ax) into the donghua bucket cleanly', () => {
+  const input = [
+    makeAnimeTitle('ax_1', 'ax', 155),
+    makeAnimeTitle('ah_1', 'ah', 147),
+    makeAnimeTitle('ah_2', 'ah', 146),
+    makeAnimeTitle('ah_3', 'ah', 145),
+    makeAnimeTitle('ah_4', 'ah', 144),
+  ]
+
+  const balanced = balanceAnimeProviders(input)
+  assert.deepEqual(
+    balanced.map((x) => x.id),
+    ['ah_1', 'ah_2', 'ah_3', 'ax_1', 'ah_4'],
+  )
+})
 
 test('balanceAnimeProviders interleaves AnimeHeaven and LuciferDonghua at a 75/25 ratio', () => {
   const input = [

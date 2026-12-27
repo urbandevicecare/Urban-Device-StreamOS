@@ -281,7 +281,11 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.ok(stylesSrc.includes('@keyframes tvCarouselCopyFade2'))
     assert.ok(stylesSrc.includes('@keyframes tvCarouselCopyFade3'))
     assert.ok(stylesSrc.includes('@keyframes tvCarouselCopyFade4'))
-    assert.ok(stylesSrc.includes('.tv-css-hero:focus-within .tv-css-carousel-copy'))
+    assert.equal(
+      stylesSrc.includes('.tv-css-hero:focus-within .tv-css-carousel-copy'),
+      false,
+      'TV hero carousel must keep rotating even when hovered or focused',
+    )
     assert.ok(stylesSrc.includes('ellipse 74% 128% at -6% 108%'), 'PC hero must render curved bottom-left scrim')
     assert.ok(stylesSrc.includes('html.tv-mode .hero::after'), 'TV hero must render curved bottom-left scrim')
 
@@ -294,8 +298,8 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     )
     assert.ok(
       stylesSrc.includes('html.tv-mode .tv-side-rail.is-open') &&
-        stylesSrc.includes('backdrop-filter: blur(18px)'),
-      'TV rail must slide in/out as a floating translucent blurred drawer',
+        stylesSrc.includes('backdrop-filter: blur(14px)'),
+      'TV rail must slide in/out as a floating translucent blurred vertical pill dock',
     )
     assert.ok(
       stylesSrc.includes('padding: 0 0 52px 0 !important;'),

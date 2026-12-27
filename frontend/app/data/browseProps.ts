@@ -72,6 +72,7 @@ export function slimCatalogItemForSsr(item: ApiMediaItem): ApiMediaItem {
       item.provider === 'trakt_preview' ||
       item.provider === 'ah' ||
       item.provider === 'ld' ||
+      item.provider === 'ax' ||
       item.provider === 'ha',
   )
   const desc =

@@ -266,7 +266,7 @@ export default function DetailApp({
         .catch(() => {})
     }
 
-    if ((item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && item.detailUrl) {
+    if ((item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ax' || item.provider === 'ha') && item.detailUrl) {
       void ApiClient.getAnimeDetails(item.provider, item.detailUrl)
         .then((res) => {
           if (!res.details) return
@@ -367,7 +367,7 @@ export default function DetailApp({
       return
     }
     if (group.episodes.length > 0) return
-    if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld' && group.provider !== 'ha')) return
+    if (!group.detailUrl || (group.provider !== 'ah' && group.provider !== 'ld' && group.provider !== 'ax' && group.provider !== 'ha')) return
     setLoadingSeasonKey(group.key)
     try {
       const res = await ApiClient.getAnimeDetails(group.provider, group.detailUrl)
@@ -588,7 +588,7 @@ export default function DetailApp({
     const epDetailUrl = ep?.detailUrl ?? activeGroup?.detailUrl ?? item.detailUrl
     const epShowTitle = activeGroup?.showTitle || item.title
 
-    if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha') && epDetailUrl) {
+    if (activeEps.length === 0 && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ax' || epProvider === 'ha') && epDetailUrl) {
       setResolving(true)
       setPlayerError('')
       setPlayerState({
@@ -659,7 +659,7 @@ export default function DetailApp({
     )
     setResolving(
       !preloaded &&
-        (hasLazySource || Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha'))),
+        (hasLazySource || Boolean(targetEp?.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ax' || epProvider === 'ha'))),
     )
     setPlayerState({
       ...data,
@@ -758,7 +758,7 @@ export default function DetailApp({
     // When clicking general PLAY and Ep 1 has only dead embeds, fall back to latest episode or synced sources
     if (!ep && (!outcome.ok || outcome.urls.length === 0)) {
       const latestEp = activeEps[0]
-      if (latestEp && latestEp.ep !== epNum && latestEp.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ha')) {
+      if (latestEp && latestEp.ep !== epNum && latestEp.target && (epProvider === 'ah' || epProvider === 'ld' || epProvider === 'ax' || epProvider === 'ha')) {
         const latestOutcome = await resolveEpisodePlayback({
           provider: epProvider,
           target: latestEp.target,
@@ -828,7 +828,7 @@ export default function DetailApp({
 
   useEffect(() => {
     if (!autoplayPendingRef.current || playerState || isItemComingSoon(item)) return
-    const needsRemoteEps = (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ha') && Boolean(item.detailUrl)
+    const needsRemoteEps = (item.provider === 'ah' || item.provider === 'ld' || item.provider === 'ax' || item.provider === 'ha') && Boolean(item.detailUrl)
     if (needsRemoteEps && episodesState.length === 0) return
 
     autoplayPendingRef.current = false

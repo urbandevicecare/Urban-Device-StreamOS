@@ -4,8 +4,10 @@ const (
 	ProviderAH     = "ah"
 	ProviderLD     = "ld"
 	ProviderHA     = "ha"
+	ProviderAX     = "ax"
 	AHBase         = "https://animeheaven.me/"
 	LDBase         = "https://luciferdonghua.in/"
+	AXBase         = "https://animexin.dev/"
 	HiAnimeBase    = "https://hianimes.se/"
 	HiAnimeAPIBase = "https://animehot.cc/api"
 	MegaPlayBase   = "https://megaplay.buzz"
@@ -36,6 +38,7 @@ type SyncResult struct {
 	TotalSynced         int `json:"totalSynced"`
 	AHCount             int `json:"ahCount"`
 	LDCount             int `json:"ldCount"`
+	AXCount             int `json:"axCount,omitempty"`
 	HACount             int `json:"haCount,omitempty"`
 	NewEpisodesDetected int `json:"newEpisodesDetected"`
 	SourcesUpdated      int `json:"sourcesUpdated"`

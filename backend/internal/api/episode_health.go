@@ -655,7 +655,7 @@ func (s *Server) probeEpisodeResolution(ctx context.Context, mediaItemID string,
 	if err := s.Pool.QueryRow(ctx, `SELECT provider, detail_url, title FROM media_items WHERE id = $1`, mediaItemID).Scan(&provider, &detailURL, &showTitle); err != nil {
 		return false, true
 	}
-	if provider != "ah" && provider != "ha" && provider != "ld" {
+	if provider != "ah" && provider != "ha" && provider != "ld" && provider != "ax" {
 		return false, true
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
@@ -940,7 +940,7 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		if ctx.Err() != nil {
 			break
 		}
-		if r.target != "" && (r.provider == "ah" || r.provider == "ld" || r.provider == "ha") {
+		if r.target != "" && (r.provider == "ah" || r.provider == "ld" || r.provider == "ha" || r.provider == "ax") {
 			probeCtx, cancel := context.WithTimeout(ctx, 65*time.Second)
 			stream, resolveErr := s.AnimeEngine.ResolveEpisodeStreamDetailed(
 				probeCtx, r.provider, r.target, r.detailURL, r.showTitle, r.season, r.episode, r.epTitle, "",
@@ -998,7 +998,7 @@ func (s *Server) VerifyTrackedEpisodes(ctx context.Context) (EpisodeVerifySummar
 		SELECT id, provider, detail_url
 		FROM media_items
 		WHERE is_active = TRUE AND admin_disabled = FALSE AND format <> 'movie'
-		  AND provider IN ('ah', 'ld', 'ha') AND detail_url <> ''
+		  AND provider IN ('ah', 'ld', 'ha', 'ax') AND detail_url <> ''
 		ORDER BY trending_score DESC, updated_at DESC
 		LIMIT 2
 	`)
@@ -1086,7 +1086,7 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 		       m.provider, m.detail_url, COALESCE(eh.last_error, '')
 		FROM episode_health eh
 		JOIN media_items m ON m.id = eh.media_item_id
-		WHERE m.provider IN ('ah', 'ha', 'ld')
+		WHERE m.provider IN ('ah', 'ha', 'ld', 'ax')
 		  AND eh.admin_disabled = FALSE
 		  AND (eh.is_hidden = TRUE OR eh.health_status IN ('offline', 'deleted') OR eh.deleted_at IS NOT NULL)
 		ORDER BY eh.last_checked_at DESC
@@ -1150,7 +1150,7 @@ func (s *Server) RecoverHiddenAnimeEpisodes(ctx context.Context) (checked int, r
 	sRows, sErr := s.Pool.Query(ctx, `
 		SELECT id, title, provider, detail_url
 		FROM media_items
-		WHERE provider IN ('ah', 'ha', 'ld')
+		WHERE provider IN ('ah', 'ha', 'ld', 'ax')
 		  AND admin_disabled = FALSE
 		  AND (is_active = FALSE OR health_status IN ('offline', 'deleted'))
 		  AND detail_url <> ''

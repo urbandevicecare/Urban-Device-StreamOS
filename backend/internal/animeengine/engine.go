@@ -245,7 +245,7 @@ func (e *Engine) safeFetch(ctx context.Context, targetURL string, headers map[st
 }
 
 func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResponse {
-	const cacheKey = "animeengine:catalog:v1"
+	const cacheKey = "animeengine:catalog:v2"
 	if !forceRefresh {
 		if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 			var cached CatalogResponse
@@ -284,9 +284,9 @@ func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResp
 	fetchInto(&ahPopularHTML, AHBase+"popular.php", nil)
 	fetchInto(&ahNewHTML, AHBase+"new.php", nil)
 	fetchInto(&ahMoviesHTML, AHBase+"tags.php?tag=Movie", nil)
-	fetchInto(&ldRecentHTML, LDBase+"anime/?status=&type=&order=update", nil)
-	fetchInto(&ldPopularHTML, LDBase+"anime/?status=&type=&order=popular", nil)
-	fetchInto(&ldMoviesHTML, LDBase+"anime/?status=&type=Movie&order=popular", nil)
+	fetchInto(&ldRecentHTML, AXBase+"anime/?status=&type=&order=update", nil)
+	fetchInto(&ldPopularHTML, AXBase+"anime/?status=&type=&order=popular", nil)
+	fetchInto(&ldMoviesHTML, AXBase+"anime/?status=&type=Movie&order=update", nil)
 	fetchInto(&haHomeJSON, HiAnimeAPIBase+"/home", hiAnimeHeaders())
 	wg.Wait()
 
@@ -308,8 +308,8 @@ func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResp
 		ahCombined = DedupeByID(InterleaveTwo(ahCombined, haSeries))
 	}
 
-	ldRecentList := ParseLuciferListings(ldRecentHTML, "series", false)
-	ldPopularList := ParseLuciferListings(ldPopularHTML, "series", true)
+	ldRecentList := ParseAnimeXinListings(ldRecentHTML, "series", false)
+	ldPopularList := ParseAnimeXinListings(ldPopularHTML, "series", true)
 	ldCombined := DedupeByID(InterleaveTwo(ldRecentList, ldPopularList))
 
 	series := MergeAndInterleave(ahCombined, ldCombined, 45)
@@ -318,7 +318,7 @@ func (e *Engine) LoadCatalog(ctx context.Context, forceRefresh bool) CatalogResp
 	if len(haMovies) > 0 {
 		ahMovies = DedupeByID(InterleaveTwo(ahMovies, haMovies))
 	}
-	ldMovies := ParseLuciferListings(ldMoviesHTML, "movie", true)
+	ldMovies := ParseAnimeXinListings(ldMoviesHTML, "movie", true)
 	movies := MergeAndInterleave(ahMovies, ldMovies, 30)
 
 	if len(series) == 0 && len(movies) == 0 {
@@ -354,8 +354,8 @@ func (e *Engine) SearchCatalog(ctx context.Context, query string) SearchResponse
 		defer wg.Done()
 		fCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		if htmlBody := e.safeFetch(fCtx, LDBase+"?s="+encoded, nil); htmlBody != "" {
-			ldItems = ParseLuciferListings(htmlBody, "auto", false)
+		if htmlBody := e.safeFetch(fCtx, AXBase+"?s="+encoded, map[string]string{"Referer": AXBase}); htmlBody != "" {
+			ldItems = ParseAnimeXinListings(htmlBody, "auto", false)
 		}
 	}()
 	go func() {
@@ -378,7 +378,7 @@ func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string
 	if !IsValidDetailURL(provider, detailURL) {
 		return nil, fmt.Errorf("invalid show detail URL")
 	}
-	cacheKey := fmt.Sprintf("animeengine:details:v3:%s|%s", provider, detailURL)
+	cacheKey := fmt.Sprintf("animeengine:details:v4:%s|%s", provider, detailURL)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
 		var d ShowDetails
 		if json.Unmarshal([]byte(raw), &d) == nil && d.ID != "" {
@@ -408,6 +408,8 @@ func (e *Engine) LoadShowDetails(ctx context.Context, provider, detailURL string
 		details = ParseAnimeHeavenDetails(detailURL, htmlBody)
 	case ProviderLD:
 		details = ParseLuciferDetails(detailURL, htmlBody)
+	case ProviderAX:
+		details = ParseAnimeXinDetails(detailURL, htmlBody)
 	default:
 		return nil, fmt.Errorf("unsupported provider")
 	}
@@ -432,9 +434,9 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 	if !IsValidEpisodeTarget(provider, episodeTarget) {
 		return nil, fmt.Errorf("invalid episode target")
 	}
-	cachePrefix := "animeengine:stream:v7:"
+	cachePrefix := "animeengine:stream:v8:"
 	if proxySecret == "" {
-		cachePrefix = "animeengine:stream:v7_raw:"
+		cachePrefix = "animeengine:stream:v8_raw:"
 	}
 	cacheKey := fmt.Sprintf("%s%s|%s", cachePrefix, provider, episodeTarget)
 	if raw, ok := e.cache.Get(ctx, cacheKey); ok {
@@ -498,12 +500,40 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 					res = e.resolveAniListFallback(ctx, titleQuery, jpTitle, seasonNum, resolvedEp, proxySecret)
 				}
 				if res == nil || len(res.URLs) == 0 {
+					res = e.resolveAnimeXinCrossSearch(ctx, titleQuery, resolvedEp, proxySecret)
+				}
+				if res == nil || len(res.URLs) == 0 {
 					res = e.resolveLuciferCrossSearch(ctx, titleQuery, resolvedEp, proxySecret)
 				}
 			}
 		}
 	case ProviderHA:
 		res = e.resolveHiAnimeEpisodeURLs(ctx, episodeTarget, showTitle, seasonNum, epNum, proxySecret)
+	case ProviderAX:
+		res = e.resolveAnimeXinWithMirrors(ctx, episodeTarget, proxySecret)
+		if (res == nil || len(res.URLs) == 0) && strings.TrimSpace(showTitle) != "" {
+			resolvedEp := epNum
+			if resolvedEp <= 0 && epTitle != "" {
+				resolvedEp = parseFirstInt(epTitle, 1)
+			}
+			if resolvedEp <= 0 {
+				resolvedEp = 1
+			}
+			resolvedSeason := seasonNum
+			if resolvedSeason <= 0 {
+				resolvedSeason = InferSeasonInfo(showTitle, epTitle, 1).Season
+			}
+			res = e.resolveLuciferCrossSearch(ctx, showTitle, resolvedEp, proxySecret)
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveHiAnimeFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			}
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveAniListFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			}
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveAnimeGGFallback(ctx, showTitle, resolvedSeason, resolvedEp, proxySecret)
+			}
+		}
 	case ProviderLD:
 		res = e.resolveLuciferWithMirrors(ctx, episodeTarget, proxySecret)
 		if (res == nil || len(res.URLs) == 0) && strings.TrimSpace(showTitle) != "" {
@@ -518,7 +548,10 @@ func (e *Engine) ResolveEpisodeStreamDetailed(ctx context.Context, provider, epi
 			if resolvedSeason <= 0 {
 				resolvedSeason = InferSeasonInfo(showTitle, epTitle, 1).Season
 			}
-			res = e.resolveHiAnimeFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			res = e.resolveAnimeXinCrossSearch(ctx, showTitle, resolvedEp, proxySecret)
+			if res == nil || len(res.URLs) == 0 {
+				res = e.resolveHiAnimeFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
+			}
 			if res == nil || len(res.URLs) == 0 {
 				res = e.resolveAniListFallback(ctx, showTitle, "", resolvedSeason, resolvedEp, proxySecret)
 			}
@@ -725,6 +758,8 @@ func ScoreCatalogItem(item CatalogItem, rank int) float64 {
 	switch item.Provider {
 	case ProviderAH:
 		score += 12.0
+	case ProviderAX:
+		score += 11.0
 	case ProviderHA:
 		score += 10.0
 	}
@@ -799,15 +834,15 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 	fetchWithHeaders(&haPage1JSON, HiAnimeAPIBase+"/anime?page=1", hiAnimeHeaders())
 	fetchWithHeaders(&haPage2JSON, HiAnimeAPIBase+"/anime?page=2", hiAnimeHeaders())
 
-	fetchInto(&ldHomeHTML, LDBase)
-	fetchInto(&ldUpd1, LDBase+"anime/?status=&type=&order=update")
-	fetchInto(&ldUpd2, LDBase+"anime/?page=2&order=update")
-	fetchInto(&ldUpd3, LDBase+"anime/?page=3&order=update")
-	fetchInto(&ldPop1, LDBase+"anime/?status=&type=&order=popular")
-	fetchInto(&ldPop2, LDBase+"anime/?page=2&order=popular")
-	fetchInto(&ldPop3, LDBase+"anime/?page=3&order=popular")
-	fetchInto(&ldMovUpd, LDBase+"anime/?status=&type=Movie&order=update")
-	fetchInto(&ldMovPop, LDBase+"anime/?status=&type=Movie&order=popular")
+	fetchWithHeaders(&ldHomeHTML, AXBase, map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldUpd1, AXBase+"anime/?status=&type=&order=update", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldUpd2, AXBase+"anime/?page=2&status=&type=&order=update", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldUpd3, AXBase+"anime/?page=3&status=&type=&order=update", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldPop1, AXBase+"anime/?status=&type=&order=popular", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldPop2, AXBase+"anime/?page=2&status=&type=&order=popular", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldPop3, AXBase+"anime/?page=3&status=&type=&order=popular", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldMovUpd, AXBase+"anime/?status=&type=Movie&order=update", map[string]string{"Referer": AXBase})
+	fetchWithHeaders(&ldMovPop, AXBase+"anime/?status=&type=Movie&order=popular", map[string]string{"Referer": AXBase})
 	wg.Wait()
 
 	ahBanners := make(map[string]string)
@@ -905,14 +940,14 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 	mergeSlice(filterUniqueHA(haP1), "", 0, 0, "")
 	mergeSlice(filterUniqueHA(haP2), "", 0, 0, "")
 
-	ldUpd1List := ParseLuciferListings(ldUpd1, "series", false)
-	ldUpd2List := ParseLuciferListings(ldUpd2, "series", false)
-	ldUpd3List := ParseLuciferListings(ldUpd3, "series", false)
-	ldPop1List := ParseLuciferListings(ldPop1, "series", true)
-	ldPop2List := ParseLuciferListings(ldPop2, "series", true)
-	ldPop3List := ParseLuciferListings(ldPop3, "series", true)
-	ldMovUpdList := ParseLuciferListings(ldMovUpd, "movie", false)
-	ldMovPopList := ParseLuciferListings(ldMovPop, "movie", true)
+	ldUpd1List := ParseAnimeXinListings(ldUpd1, "series", false)
+	ldUpd2List := ParseAnimeXinListings(ldUpd2, "series", false)
+	ldUpd3List := ParseAnimeXinListings(ldUpd3, "series", false)
+	ldPop1List := ParseAnimeXinListings(ldPop1, "series", true)
+	ldPop2List := ParseAnimeXinListings(ldPop2, "series", true)
+	ldPop3List := ParseAnimeXinListings(ldPop3, "series", true)
+	ldMovUpdList := ParseAnimeXinListings(ldMovUpd, "movie", false)
+	ldMovPopList := ParseAnimeXinListings(ldMovPop, "movie", true)
 
 	mergeSlice(ldUpd1List, "latest_release", 0, 0, "")
 	mergeSlice(ldUpd1List, "new_series", 0, 0, "")
@@ -924,12 +959,12 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 	mergeSlice(ldMovUpdList, "top_movies", 10, 10, "latest_release")
 	mergeSlice(ldMovPopList, "top_movies", 0, 0, "")
 
-	// Overlay exact homepage "Popular Today" and "Latest Release" episode hits from LuciferDonghua
-	popHits, latestHits := ParseLuciferHomepageSections(ldHomeHTML)
+	// Overlay exact homepage "Popular Today" and "Latest Release" episode hits from AnimeXin
+	popHits, latestHits := ParseAnimeXinHomepageSections(ldHomeHTML)
 	ldByNorm := make(map[string]string)
 	for _, id := range order {
 		it := byID[id]
-		if it.Provider == ProviderLD {
+		if it.Provider == ProviderAX || it.Provider == ProviderLD {
 			if n := NormalizeTitle(it.Title); n != "" {
 				ldByNorm[n] = id
 			}
@@ -990,7 +1025,7 @@ func (e *Engine) harvestDeepCatalog(ctx context.Context) ([]CatalogItem, int, in
 		}
 		if it.Provider == ProviderAH {
 			ahCount++
-		} else if it.Provider == ProviderLD {
+		} else if it.Provider == ProviderAX || it.Provider == ProviderLD {
 			ldCount++
 		}
 		out = append(out, it)
@@ -1005,7 +1040,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		e.cache.DeletePrefix(ctx, "animeengine:catalog:")
 	}
 
-	all, ahCount, ldCount, err := e.harvestDeepCatalog(ctx)
+	all, ahCount, _, err := e.harvestDeepCatalog(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1014,7 +1049,12 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		UPDATE media_items
 		SET priority_tags = '{}',
 		    trending_score = LEAST(trending_score, 82)
-		WHERE provider IN ('ah', 'ld', 'ha')
+		WHERE provider IN ('ah', 'ld', 'ha', 'ax')
+	`)
+	_, _ = pool.Exec(ctx, `
+		UPDATE media_items
+		SET trending_score = LEAST(trending_score, 60)
+		WHERE provider = 'ld'
 	`)
 
 	// Read previous latest_episode to detect newly released episodes
@@ -1050,7 +1090,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		isNew := false
 		if prev, seen := prevEps[it.ID]; !seen || epNow > prev {
 			isNew = true
-			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:v3:%s|%s", it.Provider, it.DetailURL))
+			e.cache.DeletePrefix(ctx, fmt.Sprintf("animeengine:details:v4:%s|%s", it.Provider, it.DetailURL))
 		}
 		ranked = append(ranked, indexedItem{item: it, score: sc, isNew: isNew})
 	}
@@ -1060,7 +1100,8 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 
 	result := &SyncResult{
 		AHCount: ahCount,
-		LDCount: ldCount,
+		LDCount: providerIdx[ProviderLD],
+		AXCount: providerIdx[ProviderAX],
 		HACount: providerIdx[ProviderHA],
 	}
 	var sourceTargets []CatalogItem
@@ -1070,7 +1111,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		category := "anime"
 		format := "series"
 		itemType := "Anime"
-		if strings.Contains(strings.ToLower(item.Genre), "donghua") || item.Provider == ProviderLD {
+		if strings.Contains(strings.ToLower(item.Genre), "donghua") || item.Provider == ProviderLD || item.Provider == ProviderAX {
 			itemType = "Donghua"
 		}
 		if item.Type == "movie" || LooksLikeMovieTitle(item.Title) {
@@ -1085,6 +1126,8 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 		}
 		studioName := "AnimeHeaven"
 		switch item.Provider {
+		case ProviderAX:
+			studioName = "AnimeXin"
 		case ProviderLD:
 			studioName = "LuciferDonghua"
 		case ProviderHA:
@@ -1127,7 +1170,7 @@ func (e *Engine) SyncCatalogDeep(ctx context.Context, pool *pgxpool.Pool, forceR
 				seasons_count = GREATEST(media_items.seasons_count, EXCLUDED.seasons_count),
 				episodes_count = CASE
 					WHEN EXCLUDED.format = 'movie' THEN 1
-					WHEN EXCLUDED.provider IN ('ah', 'ld', 'ha') AND EXCLUDED.episodes_count > 1 THEN EXCLUDED.episodes_count
+					WHEN EXCLUDED.provider IN ('ah', 'ld', 'ha', 'ax') AND EXCLUDED.episodes_count > 1 THEN EXCLUDED.episodes_count
 					ELSE GREATEST(media_items.episodes_count, EXCLUDED.episodes_count)
 				END,
 				latest_episode = CASE WHEN EXCLUDED.format = 'movie' THEN 1 ELSE GREATEST(media_items.latest_episode, EXCLUDED.latest_episode) END,
@@ -1246,8 +1289,8 @@ func (e *Engine) SyncLatestEpisodeSources(ctx context.Context, pool *pgxpool.Poo
 				var stream *StreamResolution
 				var err error
 
-				if it.Provider == ProviderLD && it.LatestEpisodeURL != "" && IsValidEpisodeTarget(ProviderLD, it.LatestEpisodeURL) {
-					stream, err = e.ResolveEpisodeStream(ctx, ProviderLD, it.LatestEpisodeURL, it.DetailURL)
+				if (it.Provider == ProviderLD || it.Provider == ProviderAX) && it.LatestEpisodeURL != "" && IsValidEpisodeTarget(it.Provider, it.LatestEpisodeURL) {
+					stream, err = e.ResolveEpisodeStream(ctx, it.Provider, it.LatestEpisodeURL, it.DetailURL)
 				} else if it.DetailURL != "" {
 					details, dErr := e.LoadShowDetails(ctx, it.Provider, it.DetailURL)
 					if dErr == nil && details != nil && len(details.Episodes) > 0 {
@@ -1340,6 +1383,12 @@ func DetailURLFromMediaID(id string) (string, string, bool) {
 			return "", "", false
 		}
 		return ProviderHA, HiAnimeBase + "anime/" + slug, true
+	case strings.HasPrefix(trimmed, "ax_"):
+		slug := strings.Trim(strings.TrimPrefix(trimmed, "ax_"), "/")
+		if slug == "" || strings.ContainsAny(slug, " \t\r\n/?#") {
+			return "", "", false
+		}
+		return ProviderAX, AXBase + slug + "/", true
 	case strings.HasPrefix(trimmed, "ld_"):
 		slug := strings.Trim(strings.TrimPrefix(trimmed, "ld_"), "/")
 		if slug == "" || strings.ContainsAny(slug, " \t\r\n?#") {

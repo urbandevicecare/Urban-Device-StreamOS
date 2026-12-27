@@ -668,19 +668,25 @@ func (e *Engine) resolveHiAnimeEpisodeURLs(ctx context.Context, episodeTarget, s
 		seasonNum = InferSeasonInfo(title, "", 1).Season
 	}
 
-	var ggRes *StreamResolution
+	var ggRes, axRes *StreamResolution
 	var subOK, dubOK bool
 	subURL := BuildMegaPlayURL(malID, epNum, "sub")
 	dubURL := BuildMegaPlayURL(malID, epNum, "dub")
 
 	var wg sync.WaitGroup
 	if title != "" {
-		wg.Add(1)
+		wg.Add(2)
 		go func() {
 			defer wg.Done()
 			ggCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			ggRes = e.resolveAnimeGGFallback(ggCtx, title, max(1, seasonNum), epNum, proxySecret)
+		}()
+		go func() {
+			defer wg.Done()
+			axCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			defer cancel()
+			axRes = e.resolveAnimeXinCrossSearch(axCtx, title, epNum, proxySecret)
 		}()
 	}
 	if subURL != "" {
@@ -694,9 +700,13 @@ func (e *Engine) resolveHiAnimeEpisodeURLs(ctx context.Context, episodeTarget, s
 	}
 	wg.Wait()
 
-	// Prefer direct ad-free MP4 from AnimeGG when available, keeping verified MegaPlay sub/dub cleanly as fallback.
+	// Prefer direct ad-free MP4 from AnimeGG, then AnimeXin English Dailymotion/Ok.ru/Rumble,
+	// keeping verified MegaPlay sub/dub cleanly as fallback.
 	if ggRes != nil && len(ggRes.URLs) > 0 {
 		return ggRes
+	}
+	if axRes != nil && len(axRes.URLs) > 0 {
+		return axRes
 	}
 	if subOK && subURL != "" {
 		return &StreamResolution{

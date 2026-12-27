@@ -89,6 +89,9 @@ func TestParsersAndEngine(t *testing.T) {
 		if strings.Contains(targetURL, "animeheaven.me") {
 			return sampleAHChartHTML, nil
 		}
+		if strings.Contains(targetURL, "animexin.dev") {
+			return sampleAXListHTML, nil
+		}
 		return sampleLDHTML, nil
 	})
 	cat := eng.LoadCatalog(context.Background(), true)
