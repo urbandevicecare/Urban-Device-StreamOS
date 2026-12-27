@@ -139,6 +139,15 @@ export function isTvApkUserAgent(ua: string | null | undefined): boolean {
   return Boolean(ua && /StreamOSTV\//i.test(ua))
 }
 
+export function shouldServeDedicatedTvShell(
+  ua: string | null | undefined,
+  tvQuery?: string | null,
+): boolean {
+  if (tvQuery === '0') return false
+  if (tvQuery === '1') return true
+  return isTvApkUserAgent(ua)
+}
+
 export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
   const base = getBrowseProps()
   // TV APK (StreamOSTV) receives an instant App-Shell HTML without blocking on Go VPS SSR calls.

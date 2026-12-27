@@ -9,6 +9,7 @@ import {
   loadBrowseProps,
   selectSsrEndpointsForNav,
   shouldApplyFixedTopbarOffset,
+  shouldServeDedicatedTvShell,
   slimCatalogItemForSsr,
 } from './browseProps.ts'
 
@@ -207,5 +208,28 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     } finally {
       globalThis.fetch = origFetch
     }
+  })
+
+  it('routes StreamOSTV and ?tv=1 to dedicated code-split TvBrowseShell island', () => {
+    const tvUa = 'Mozilla/5.0 (Linux; Android 13; Android TV) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.0'
+    const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+    assert.equal(shouldServeDedicatedTvShell(tvUa), true)
+    assert.equal(shouldServeDedicatedTvShell(desktopUa, '1'), true)
+    assert.equal(shouldServeDedicatedTvShell(tvUa, '0'), false)
+    assert.equal(shouldServeDedicatedTvShell(desktopUa), false)
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const tvShellSrc = fs.readFileSync(path.resolve(testDir, '../islands/TvBrowseShell.tsx'), 'utf8')
+    const tvRouteSrc = fs.readFileSync(path.resolve(testDir, '../routes/tv.tsx'), 'utf8')
+    assert.ok(tvRouteSrc.includes('TvBrowseShell'), 'routes/tv.tsx must render TvBrowseShell')
+    assert.ok(tvShellSrc.includes("import('./WatchPlayerView')"), 'TvBrowseShell must lazy-load WatchPlayerView')
+    assert.ok(tvShellSrc.includes("import('./views/AccountView')"), 'TvBrowseShell must lazy-load AccountView')
+    assert.ok(tvShellSrc.includes("import('./views/LiveTvView')"), 'TvBrowseShell must lazy-load LiveTvView')
+    assert.ok(tvShellSrc.includes("import('./views/SportsView')"), 'TvBrowseShell must lazy-load SportsView')
+    assert.ok(!tvShellSrc.includes("from './WatchPlayerView'"), 'TvBrowseShell must not statically import WatchPlayerView')
+    assert.ok(!tvShellSrc.includes("'hls.js'"), 'TvBrowseShell must not statically import hls.js')
+    assert.ok(!tvShellSrc.includes('class="topbar"'), 'TvBrowseShell must omit desktop topbar')
+    assert.ok(!tvShellSrc.includes('netflix-expand-overlay'), 'TvBrowseShell must omit desktop hover overlay')
+    assert.ok(!tvShellSrc.includes('SpotlightDots'), 'TvBrowseShell must omit SpotlightDots')
   })
 })

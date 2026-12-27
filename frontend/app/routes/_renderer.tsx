@@ -27,7 +27,8 @@ export default jsxRenderer(({ children, title }, c) => {
   c.header('Vary', 'Cookie')
   const ua = c.req.header('user-agent') ?? ''
   const tvQuery = c.req.query('tv')
-  const isServerTv = tvQuery === '1' || (tvQuery !== '0' && isTvUserAgent(ua))
+  const isTvPath = c.req.path === '/tv' || c.req.path.startsWith('/tv/')
+  const isServerTv = isTvPath || tvQuery === '1' || (tvQuery !== '0' && isTvUserAgent(ua))
   const cssHref = resolveBuildCssHref()
 
   return (
@@ -45,7 +46,7 @@ export default jsxRenderer(({ children, title }, c) => {
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var p=new URLSearchParams(window.location.search||'').get('tv');if(p==='0'){document.documentElement.classList.remove('tv-mode');return;}var ua=(navigator.userAgent||'').toLowerCase();if(p==='1'||window.AndroidHub||/streamostv|android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player/.test(ua)){document.documentElement.classList.add('tv-mode');}}catch(e){}})();",
+              "(function(){try{var p=new URLSearchParams(window.location.search||'').get('tv');if(p==='0'){document.documentElement.classList.remove('tv-mode');return;}var path=window.location.pathname||'';var ua=(navigator.userAgent||'').toLowerCase();if(path==='/tv'||path.indexOf('/tv/')===0||p==='1'||window.AndroidHub||/streamostv|android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player/.test(ua)){document.documentElement.classList.add('tv-mode');}}catch(e){}})();",
           }}
         />
         <link rel="stylesheet" href={cssHref} />

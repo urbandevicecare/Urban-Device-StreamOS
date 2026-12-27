@@ -1,10 +1,4 @@
 import { createRoute } from 'honox/factory'
-import { loadBrowseProps } from '../data/browseProps'
-import BrowseApp from '../islands/BrowseApp'
+import { renderBrowseOrTvRoute } from '../data/browseRoute'
 
-export default createRoute(async (c) => {
-  const props = await loadBrowseProps(c, 'sports')
-  return c.render(<BrowseApp {...props} initialNav="sports" />, {
-    title: 'Sports — StreamOS',
-  })
-})
+export default createRoute((c) => renderBrowseOrTvRoute(c, 'sports', 'Sports — StreamOS'))
