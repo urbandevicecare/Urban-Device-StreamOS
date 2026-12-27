@@ -2521,21 +2521,41 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           {(() => {
             const homeSeen = new Set<string>()
             const nonAnimeVod = [...moviesPool, ...seriesPool]
+            const myFavorites = isLoggedIn ? favoritesPool.slice(0, MAX_TV_ROW_ITEMS) : []
             const viuSpotlight = selectViuSpotlightRow(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
             const newMovieArrivals = selectNewMovieArrivals(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
             const recentlyAddedMovies = selectRecentlyAddedMovies(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
             const recentEpisodes = selectRecentEpisodesSeries(seriesPool, homeSeen, MAX_TV_ROW_ITEMS)
             const criticallyAcclaimed = selectCriticallyAcclaimed(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
-            const exploreGenreShelves = buildUniqueGenreShelves(nonAnimeVod, HOME_GENRE_SHELVES, homeSeen, {
-              maxShelves: 4,
-              maxItems: MAX_TV_ROW_ITEMS,
-              minItems: 4,
-            })
+            const trendingNearYou = takeUniqueShelfItems(
+              selectAfricanItemsForHome(nonAnimeVod, 30, new Set<string>(), tasteProfile) as ApiMediaItem[],
+              homeSeen,
+              MAX_TV_ROW_ITEMS,
+            )
+            const netflixTopRated = takeUniqueShelfItems(
+              selectNetflixTopRatedForHome(nonAnimeVod, 24, tasteProfile) as ApiMediaItem[],
+              homeSeen,
+              MAX_TV_ROW_ITEMS,
+            )
+            const homeSeriesRow = takeUniqueShelfItems(seriesPool, homeSeen, MAX_TV_ROW_ITEMS)
+            const homeMoviesRow = takeUniqueShelfItems(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
             const animeRow = homeSectionPrefs.showAnimeOnHome
               ? takeUniqueShelfItems(animePool, homeSeen, MAX_TV_ROW_ITEMS)
               : []
+            const exploreGenreShelves = buildUniqueGenreShelves(nonAnimeVod, HOME_GENRE_SHELVES, homeSeen, {
+              maxShelves: 6,
+              maxItems: MAX_TV_ROW_ITEMS,
+              minItems: 4,
+            })
             return (
               <>
+                {myFavorites.length > 0 && (
+                  <TvShelf title="My Favorites" eyebrow="SAVED">
+                    {myFavorites.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
                 {viuSpotlight && viuSpotlight.items.length > 0 && (
                   <TvShelf title={viuSpotlight.title} eyebrow={viuSpotlight.eyebrow}>
                     {viuSpotlight.items.map((item) => (
@@ -2571,6 +2591,41 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     ))}
                   </TvShelf>
                 )}
+                {trendingNearYou.length > 0 && (
+                  <TvShelf title="Trending Near You" eyebrow="LOCAL PULSE • POPULAR IN YOUR REGION">
+                    {trendingNearYou.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {netflixTopRated.length > 0 && (
+                  <TvShelf title="Netflix Top Rated" eyebrow="NETFLIX • TOP RATED & POPULAR">
+                    {netflixTopRated.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {homeSeriesRow.length > 0 && (
+                  <TvShelf title="Series" eyebrow="POPULAR SERIES">
+                    {homeSeriesRow.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {homeMoviesRow.length > 0 && (
+                  <TvShelf title="Movies" eyebrow="FEATURE FILMS">
+                    {homeMoviesRow.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
+                {animeRow.length > 0 && (
+                  <TvShelf title="Trending Anime & Donghua" eyebrow="ANIME">
+                    {animeRow.map((item) => (
+                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                    ))}
+                  </TvShelf>
+                )}
                 {exploreGenreShelves.map((shelf) => (
                   <TvShelf key={shelf.key} title={shelf.title} eyebrow={shelf.eyebrow}>
                     {shelf.items.map((item) => (
@@ -2578,13 +2633,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     ))}
                   </TvShelf>
                 ))}
-                {animeRow.length > 0 && (
-                  <TvShelf title="Latest Anime & Donghua" eyebrow="ANIME">
-                    {animeRow.map((item) => (
-                      <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
-                    ))}
-                  </TvShelf>
-                )}
               </>
             )
           })()}
