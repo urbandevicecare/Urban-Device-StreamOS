@@ -12,7 +12,7 @@ import {
   resolveAnimeProviderBucket,
   type TasteProfile,
 } from '../../data/personalization'
-import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import {
   buildRotatingSpotlightPool,
@@ -213,7 +213,7 @@ export default function AnimeView({
               {spotlight.format === 'series' && spotlightEp > 1 ? `Episode ${spotlightEp} • ` : ''}
               {spotlight.quality}
             </div>
-            {!isPlaceholderDescription(spotlight.desc) && <p class="hero-desc">{spotlight.desc}</p>}
+            <p class="hero-desc">{buildHeroDescription(spotlight)}</p>
             <div class="hero-actions">
               <button
                 type="button"

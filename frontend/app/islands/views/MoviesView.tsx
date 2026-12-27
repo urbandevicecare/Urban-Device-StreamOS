@@ -22,7 +22,7 @@ import {
   rankLatestAndPopular,
   rankTitlesByTaste,
 } from '../../data/personalization'
-import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import type { ApiMediaItem } from '../../data/apiClient'
 import SpotlightDots from '../SpotlightDots'
@@ -222,7 +222,7 @@ export default function MoviesView({
               {marquee.year} &nbsp;•&nbsp; {marquee.rating} &nbsp;•&nbsp; {marquee.duration ?? '2h+'} &nbsp;•&nbsp;{' '}
               {marquee.studio}
             </div>
-            {!isPlaceholderDescription(marquee.desc) && <p class="hero-desc">{marquee.desc}</p>}
+            <p class="hero-desc">{buildHeroDescription(marquee)}</p>
             <div class="hero-actions">
               <button
                 type="button"

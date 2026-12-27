@@ -378,3 +378,46 @@ export function decideHudAutoHideAction(input: HudAutoHideCheckInput): HudAutoHi
   return 'retry'
 }
 
+export interface HeroDescriptionLike {
+  title?: string
+  desc?: string
+  genres?: readonly string[]
+  format?: string
+  type?: string
+  studio?: string
+  year?: number
+  seasonsCount?: number
+  episodesCount?: number
+  quality?: string
+  rating?: string
+}
+
+/**
+ * Guarantees every hero carousel slide displays a readable description,
+ * returning the real synopsis when present or a concise fallback summary.
+ */
+export function buildHeroDescription(item: HeroDescriptionLike): string {
+  if (!isPlaceholderDescription(item.desc)) {
+    return (item.desc ?? '').trim()
+  }
+  const title = (item.title ?? '').trim() || 'this title'
+  const genres = (item.genres ?? [])
+    .map((g) => g.trim())
+    .filter((g) => g.length > 0 && !/^(iptv|real|vod|live|movie|series|movies|noteworthy)$/i.test(g))
+    .slice(0, 2)
+  const genrePhrase = genres.length > 0 ? `${genres.join(' & ')} ` : ''
+  const quality = (item.quality ?? '').trim() || 'HD'
+  const studio = (item.studio ?? '').trim()
+  const studioPhrase = studio && !/^(my iptv|iptv|free)$/i.test(studio) ? ` from ${studio}` : ''
+  const isSeries =
+    (item.format ?? '').toLowerCase() === 'series' ||
+    (item.type ?? '').toLowerCase() === 'series' ||
+    (item.type ?? '').toLowerCase() === 'anime'
+  if (isSeries) {
+    const epCount = typeof item.episodesCount === 'number' && item.episodesCount > 1 ? ` (${item.episodesCount} episodes)` : ''
+    return `Stream ${title} in ${quality} — ${genrePhrase}series${epCount}${studioPhrase} with instant episode playback.`
+  }
+  const yearPhrase = typeof item.year === 'number' && item.year > 1900 ? ` (${item.year})` : ''
+  return `Watch ${title}${yearPhrase} in ${quality} — ${genrePhrase}feature film${studioPhrase}, ready to stream on demand.`
+}
+

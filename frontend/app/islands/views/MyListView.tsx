@@ -4,7 +4,7 @@ import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
 import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
-import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import SpotlightDots from '../SpotlightDots'
@@ -107,7 +107,7 @@ export default function MyListView({
                 ? heroItem.duration || heroItem.quality || 'HD'
                 : `${heroItem.seasonsCount ?? 1} Season${(heroItem.seasonsCount ?? 1) > 1 ? 's' : ''}`}
             </div>
-            {!isPlaceholderDescription(heroItem.desc) && <p class="hero-desc">{heroItem.desc}</p>}
+            <p class="hero-desc">{buildHeroDescription(heroItem)}</p>
             <div class="hero-actions">
               <button
                 type="button"

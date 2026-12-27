@@ -46,7 +46,7 @@ import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, 
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
-import { isPlaceholderDescription } from '../data/playerMeta'
+import { buildHeroDescription, isPlaceholderDescription } from '../data/playerMeta'
 import {
   clearDismissedProviderAlerts,
   dismissProviderAlert,
@@ -3188,7 +3188,7 @@ export default function BrowseApp({
                     ? `${heroItem.rating} • ${heroItem.year} • ${heroItem.duration || heroItem.quality || 'HD'}`
                     : `${heroItem.rating} • ${heroItem.year} • ${heroItem.seasonsCount ?? 1} Season${(heroItem.seasonsCount ?? 1) > 1 ? 's' : ''} • ${heroItem.episodesCount} Episode${heroItem.episodesCount === 1 ? '' : 's'}`}
                 </div>
-                {resolveItemDesc(heroItem) && <p class="hero-desc">{resolveItemDesc(heroItem)}</p>}
+                <p class="hero-desc">{resolveItemDesc(heroItem) || buildHeroDescription(heroItem)}</p>
                 <div class="hero-actions">
                   {isItemComingSoon(heroItem) ? (
                     <a href={buildTitleDetailUrl(heroItem as ApiMediaItem)} class="btn-primary">

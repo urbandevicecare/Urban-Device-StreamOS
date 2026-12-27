@@ -3,7 +3,7 @@ import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChanne
 import { cleanChannelDisplayName, findMatchingChannelsForQuery, isViuChannel, prioritizeViuChannels } from '../../data/sportsSearch'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
-import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, resolveLiveBackdropArt } from '../../data/playerMeta'
+import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, isPlaceholderDescription, resolveLiveBackdropArt } from '../../data/playerMeta'
 import {
   classifyLiveChannelFamily,
   classifyLiveChannelTabCategory,
@@ -798,7 +798,11 @@ export default function LiveTvView({
             </div>
             <h1 class="hero-title hulu-hero-title">{displaySlide.title}</h1>
             <div class="hero-meta hulu-hero-meta">{displaySlide.metaLine}</div>
-            <p class="hero-desc hulu-hero-desc">{displaySlide.description}</p>
+            <p class="hero-desc hulu-hero-desc">
+              {!isPlaceholderDescription(displaySlide.description)
+                ? displaySlide.description
+                : `Live broadcast on ${displaySlide.channelName} — click Watch Live to tune in.`}
+            </p>
 
             <div class="hulu-hero-progress-track" aria-hidden="true">
               <div

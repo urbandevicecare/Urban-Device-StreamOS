@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildHeroDescription,
   decideHudAutoHideAction,
   formatLiveTimeWindowLabel,
   formatMinutesLeftLabel,
@@ -211,4 +212,40 @@ test('decideHudAutoHideAction hides playing streams, retries while buffering/opa
     decideHudAutoHideAction({ ...base, sourceType: 'hls', videoPlaying: true, menuBusy: true }),
     'retry',
   )
+})
+
+test('buildHeroDescription preserves real synopses and synthesizes readable fallbacks for missing/placeholder text', () => {
+  assert.equal(
+    buildHeroDescription({
+      title: 'Dune',
+      desc: '  A noble family becomes embroiled in a war for control over the galaxy.  ',
+    }),
+    'A noble family becomes embroiled in a war for control over the galaxy.',
+  )
+
+  const movieFallback = buildHeroDescription({
+    title: 'Ghost Soldier',
+    desc: 'No description available.',
+    genres: ['Action', 'Thriller', 'IPTV'],
+    format: 'movie',
+    year: 2025,
+    quality: '4K',
+    studio: 'Viu',
+  })
+  assert.ok(movieFallback.includes('Ghost Soldier (2025)'))
+  assert.ok(movieFallback.includes('Action & Thriller'))
+  assert.ok(movieFallback.includes('4K'))
+  assert.ok(movieFallback.includes('Viu'))
+
+  const seriesFallback = buildHeroDescription({
+    title: 'Tales of Herding Gods',
+    desc: '',
+    genres: ['Fantasy', 'Anime'],
+    format: 'series',
+    episodesCount: 115,
+    studio: 'LuciferDonghua',
+  })
+  assert.ok(seriesFallback.includes('Tales of Herding Gods'))
+  assert.ok(seriesFallback.includes('115 episodes'))
+  assert.ok(seriesFallback.includes('LuciferDonghua'))
 })

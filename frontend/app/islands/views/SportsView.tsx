@@ -395,7 +395,9 @@ export default function SportsView({
               {featuredFixture.scoreText && <span class="badge-genre">SCORE {featuredFixture.scoreText}</span>}
             </div>
             <h1 class="hero-title sports-hero-title">{featuredFixture.title}</h1>
-            <p class="hero-desc sports-hero-sub">{featuredFixture.competition} • {featuredFixture.statusText} • Multiple HD Streams</p>
+            <p class="hero-desc sports-hero-sub">
+              {[featuredFixture.competition, featuredFixture.statusText, 'Multiple HD Streams'].filter(Boolean).join(' • ')}
+            </p>
             <div class="hero-actions">
               <button type="button" class="btn-primary" onClick={() => launchFixture(featuredFixture, true)}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

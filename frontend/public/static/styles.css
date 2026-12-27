@@ -452,6 +452,36 @@ input:focus-visible,
   mask-composite: intersect;
 }
 
+.hero::after,
+.detail-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(
+      ellipse 72% 96% at 0% 100%,
+      rgba(7, 8, 13, 0.96) 0%,
+      rgba(7, 8, 13, 0.88) 42%,
+      rgba(7, 8, 13, 0.56) 66%,
+      rgba(7, 8, 13, 0) 100%
+    ),
+    linear-gradient(
+      90deg,
+      rgba(7, 8, 13, 0.94) 0%,
+      rgba(7, 8, 13, 0.78) 34%,
+      rgba(7, 8, 13, 0.34) 56%,
+      rgba(7, 8, 13, 0) 76%
+    ),
+    linear-gradient(
+      to top,
+      rgba(7, 8, 13, 0.92) 0%,
+      rgba(7, 8, 13, 0.42) 24%,
+      rgba(7, 8, 13, 0) 52%
+    );
+}
+
 .hero-content {
   position: relative;
   z-index: 2;
@@ -5317,6 +5347,35 @@ html.tv-mode .hero {
   display: flex !important;
   align-items: flex-end !important;
   overflow: hidden;
+}
+
+html.tv-mode .hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(
+      ellipse 78% 102% at 0% 100%,
+      rgba(7, 8, 13, 0.97) 0%,
+      rgba(7, 8, 13, 0.89) 44%,
+      rgba(7, 8, 13, 0.58) 68%,
+      rgba(7, 8, 13, 0) 100%
+    ),
+    linear-gradient(
+      90deg,
+      rgba(7, 8, 13, 0.95) 0%,
+      rgba(7, 8, 13, 0.8) 38%,
+      rgba(7, 8, 13, 0.36) 60%,
+      rgba(7, 8, 13, 0) 80%
+    ),
+    linear-gradient(
+      to top,
+      rgba(7, 8, 13, 0.94) 0%,
+      rgba(7, 8, 13, 0.48) 26%,
+      rgba(7, 8, 13, 0) 54%
+    );
 }
 
 html.tv-mode .hero-art,

@@ -52,7 +52,7 @@ import {
   formatLocalClockTime,
   formatLocalScheduleLabel,
 } from '../data/homeSpotlight'
-import { isPlaceholderDescription } from '../data/playerMeta'
+import { buildHeroDescription, isPlaceholderDescription } from '../data/playerMeta'
 import { isProviderAlertDismissed } from '../data/providerAlerts'
 import {
   getNavigatorDownlinkMbps,
@@ -161,15 +161,6 @@ interface TvHeroSlide {
   primaryLabel: string
   onPrimary: () => void
   detailsHref?: string
-}
-
-function synthesizeHeroDesc(item: ApiMediaItem): string {
-  if (!isPlaceholderDescription(item.desc)) return item.desc.trim()
-  const parts: string[] = []
-  if ((item.genres ?? []).length > 0) parts.push((item.genres ?? []).slice(0, 3).join(' · '))
-  parts.push(item.format === 'series' ? 'Series' : item.type || 'Movie')
-  if (item.studio) parts.push(item.studio)
-  return parts.join(' • ')
 }
 
 function TvCssHeroCarousel({ slides }: { slides: TvHeroSlide[] }) {
@@ -1415,6 +1406,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       const aHasWide = a.backdrop && a.backdrop !== a.poster ? 1 : 0
       const bHasWide = b.backdrop && b.backdrop !== b.poster ? 1 : 0
       if (aHasWide !== bHasWide) return bHasWide - aHasWide
+      const aHasDesc = !isPlaceholderDescription(a.desc) ? 1 : 0
+      const bHasDesc = !isPlaceholderDescription(b.desc) ? 1 : 0
+      if (aHasDesc !== bHasDesc) return bHasDesc - aHasDesc
       const aTmdb = (a.backdrop || '').includes('image.tmdb.org') ? 1 : 0
       const bTmdb = (b.backdrop || '').includes('image.tmdb.org') ? 1 : 0
       return bTmdb - aTmdb
@@ -1427,7 +1421,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: (it.genres ?? []).slice(0, 3).join(' • ').toUpperCase(),
         title: it.title,
         meta: `${it.year > 1900 ? `${it.year} • ` : ''}${it.rating || it.quality || 'HD'}`,
-        desc: synthesizeHeroDesc(it),
+        desc: buildHeroDescription(it),
         art,
         primaryLabel: '▶ Play',
         detailsHref: buildTitleDetailUrl(it),
@@ -1523,7 +1517,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: (pop.category || 'LIVE TV').toUpperCase(),
         title: pop.title,
         meta: cleanChannelDisplayName(pop.channelName),
-        desc: pop.description || `Streaming on ${cleanChannelDisplayName(pop.channelName)}.`,
+        desc: !isPlaceholderDescription(pop.description)
+          ? pop.description!.trim()
+          : `Streaming on ${cleanChannelDisplayName(pop.channelName)} — tune in live in HD.`,
         art: pop.backdrop || pop.posterUrl || ch.nowIcon || ch.logoUrl || '',
         primaryLabel: '▶ Watch Live',
         onPrimary: () => launchLiveChannelQuick(ch, pop.title, pop.backdrop || pop.posterUrl),

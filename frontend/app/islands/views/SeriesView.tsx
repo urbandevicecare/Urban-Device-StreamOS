@@ -22,7 +22,7 @@ import {
   rankLatestAndPopular,
   rankTitlesByTaste,
 } from '../../data/personalization'
-import { isPlaceholderDescription } from '../../data/playerMeta'
+import { buildHeroDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import type { ApiMediaItem } from '../../data/apiClient'
 import SpotlightDots from '../SpotlightDots'
@@ -213,7 +213,7 @@ export default function SeriesView({
               {featured.seasonsCount ?? 1} Season{(featured.seasonsCount ?? 1) > 1 ? 's' : ''} &nbsp;•&nbsp;{' '}
               {featured.episodesCount} Episodes &nbsp;•&nbsp; {featured.studio}
             </div>
-            {!isPlaceholderDescription(featured.desc) && <p class="hero-desc">{featured.desc}</p>}
+            <p class="hero-desc">{buildHeroDescription(featured)}</p>
             <div class="hero-actions">
               <button
                 type="button"
