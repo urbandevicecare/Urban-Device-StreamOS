@@ -3813,9 +3813,10 @@ export default function BrowseApp({
                       statusText={localSchedule}
                       statusTone={sh.isLiveNow ? 'live' : 'upcoming'}
                       rightBadge={sh.category?.slice(0, 12).toUpperCase() || 'TV'}
-                      coverUrl={realCover}
+                      coverUrl={realCover && realCover !== ch?.logoUrl ? realCover : ''}
                       fallbackCoverUrl=""
-                      competitionLogo={ch?.logoUrl}
+                      channelLogo={ch?.logoUrl}
+                      programCategory={sh.category || ''}
                       variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                       onClick={() => {
                         if (!ch?.streamUrl) {

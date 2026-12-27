@@ -2514,6 +2514,59 @@ img.mini-logo {
   padding: 2px;
 }
 
+.match-poster-fallback-bg {
+  background:
+    radial-gradient(ellipse 80% 80% at 85% 20%, rgba(56, 189, 248, 0.24) 0%, rgba(15, 23, 42, 0) 60%),
+    linear-gradient(145deg, #162038 0%, #0d1324 52%, #07090f 100%) !important;
+}
+
+.match-channel-live-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px 4px 6px;
+  border-radius: 10px;
+  background: rgba(8, 10, 16, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  max-width: calc(100% - 62px);
+}
+
+.match-channel-logo-sm {
+  height: 22px;
+  max-width: 48px;
+  width: auto;
+  object-fit: contain;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px;
+  flex-shrink: 0;
+}
+
+.match-live-green-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.match-live-green-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.9);
+  flex-shrink: 0;
+}
+
+.match-live-green-label {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #86efac;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
 .match-crest-vs {
   font-size: 10px;
   font-weight: 800;
@@ -5576,18 +5629,18 @@ html.tv-mode .tv-css-carousel-copy {
 }
 
 @keyframes tvCarouselCopyFade2 {
-  0%, 45% { opacity: 1; visibility: visible; pointer-events: auto; }
-  49%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  0%, 49.9% { opacity: 1; visibility: visible; pointer-events: auto; }
+  50%, 99.9% { opacity: 0; visibility: hidden; pointer-events: none; }
   100% { opacity: 1; visibility: visible; pointer-events: auto; }
 }
 @keyframes tvCarouselCopyFade3 {
-  0%, 30% { opacity: 1; visibility: visible; pointer-events: auto; }
-  33.3%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  0%, 33.2% { opacity: 1; visibility: visible; pointer-events: auto; }
+  33.3%, 99.9% { opacity: 0; visibility: hidden; pointer-events: none; }
   100% { opacity: 1; visibility: visible; pointer-events: auto; }
 }
 @keyframes tvCarouselCopyFade4 {
-  0%, 22% { opacity: 1; visibility: visible; pointer-events: auto; }
-  25%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  0%, 24.9% { opacity: 1; visibility: visible; pointer-events: auto; }
+  25%, 99.9% { opacity: 0; visibility: hidden; pointer-events: none; }
   100% { opacity: 1; visibility: visible; pointer-events: auto; }
 }
 
@@ -8312,11 +8365,11 @@ html.tv-mode .hero-section,
 html.tv-mode .hero-banner {
   width: 100% !important;
   margin: 0 0 4px 0 !important;
-  min-height: 290px !important;
-  height: 310px !important;
-  max-height: 320px !important;
-  align-items: flex-start !important;
-  padding: 26px clamp(28px, 3.2vw, 48px) 12px clamp(28px, 3.2vw, 48px) !important;
+  min-height: 360px !important;
+  height: 380px !important;
+  max-height: 400px !important;
+  align-items: flex-end !important;
+  padding: 24px clamp(28px, 3.2vw, 48px) 22px clamp(28px, 3.2vw, 48px) !important;
 }
 html.tv-mode .hero-content,
 html.tv-mode .hulu-live-hero-copy {
@@ -8334,7 +8387,7 @@ html.tv-mode .hulu-hero-desc {
 html.tv-mode .hulu-guide-section,
 html.tv-mode .hero + .content-section,
 html.tv-mode .hulu-live-hero + .content-section {
-  margin-top: -12px !important;
+  margin-top: 8px !important;
 }
 
 

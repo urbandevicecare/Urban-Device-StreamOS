@@ -840,9 +840,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         window.history.pushState({ nav: nextNav }, '', targetPath)
       }
       void ensureTvTabDataWarm(nextNav, false)
-      window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
+      window.scrollTo({ top: 0, behavior: 'auto' })
       window.requestAnimationFrame(() => {
-        focusInitialTvTarget()
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'auto' })
+          focusInitialTvTarget()
+        })
       })
     }
   }
@@ -1139,7 +1142,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       void ensureTvTabDataWarm(nextNav, false)
       window.scrollTo({ top: 0, behavior: 'auto' })
       window.requestAnimationFrame(() => {
-        focusInitialTvTarget()
+        window.requestAnimationFrame(() => {
+          window.scrollTo({ top: 0, behavior: 'auto' })
+          focusInitialTvTarget()
+        })
       })
     }
 
@@ -1273,7 +1279,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
             if (typeof window !== 'undefined') {
               window.history.replaceState({ nav: prevTab }, '', NAV_PATHS[prevTab])
               window.scrollTo({ top: 0, behavior: 'auto' })
-              window.requestAnimationFrame(() => focusInitialTvTarget())
+              window.requestAnimationFrame(() => {
+                window.requestAnimationFrame(() => {
+                  window.scrollTo({ top: 0, behavior: 'auto' })
+                  focusInitialTvTarget()
+                })
+              })
             }
           }
           return true
@@ -1286,7 +1297,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           if (typeof window !== 'undefined') {
             window.history.replaceState({ nav: 'all' }, '', '/')
             window.scrollTo({ top: 0, behavior: 'auto' })
-            window.requestAnimationFrame(() => focusInitialTvTarget())
+            window.requestAnimationFrame(() => {
+              window.requestAnimationFrame(() => {
+                window.scrollTo({ top: 0, behavior: 'auto' })
+                focusInitialTvTarget()
+              })
+            })
           }
           return true
         case 'confirm_exit':
@@ -1713,7 +1729,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
     return (
       <main class="view-container">
-        <TvCssHeroCarousel slides={heroSlides} />
+        <TvCssHeroCarousel key={`tv-hero-${nav}`} slides={heroSlides} />
 
         {liveDiscovery.onNowMoviesSeries.length > 0 && (
           <TvShelf title="On Now — Movies & Series" eyebrow="AIRING RIGHT NOW">
@@ -1728,9 +1744,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={card.badge}
                   statusTone="live"
                   rightBadge={card.category.slice(0, 10).toUpperCase()}
-                  coverUrl={card.backdrop}
+                  coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
                   fallbackCoverUrl=""
-                  competitionLogo={card.channelLogo}
+                  channelLogo={card.channelLogo || ch?.logoUrl}
+                  programCategory={card.category}
                   variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
@@ -1754,9 +1771,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={card.badge}
                   statusTone="upcoming"
                   rightBadge={card.category.slice(0, 10).toUpperCase()}
-                  coverUrl={card.backdrop}
+                  coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
                   fallbackCoverUrl=""
-                  competitionLogo={card.channelLogo}
+                  channelLogo={card.channelLogo || ch?.logoUrl}
+                  programCategory={card.category}
                   variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
@@ -1780,9 +1798,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={card.badge}
                   statusTone="upcoming"
                   rightBadge={card.category.slice(0, 10).toUpperCase()}
-                  coverUrl={card.backdrop}
+                  coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
                   fallbackCoverUrl=""
-                  competitionLogo={card.channelLogo}
+                  channelLogo={card.channelLogo || ch?.logoUrl}
+                  programCategory={card.category}
                   variantClass={['sport-nba', 'sport-f1', 'sport-cl', 'sport-pl'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
@@ -1819,12 +1838,15 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               <MatchPosterCard
                 key={`tv-lv-ppv-${ch.id}`}
                 wide={false}
-                title={cleanChannelDisplayName(ch.name)}
-                subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event'}
+                title={ch.nowPlaying || cleanChannelDisplayName(ch.name)}
+                subtitle={cleanChannelDisplayName(ch.name)}
                 statusText={ch.nowPlaying ? '● LIVE' : 'PPV'}
                 statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
                 rightBadge="PPV"
-                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                coverUrl={ch.nowIcon && ch.nowIcon !== ch.logoUrl ? ch.nowIcon : ''}
+                fallbackCoverUrl="/static/football-poster.jpg"
+                channelLogo={ch.logoUrl}
+                programCategory="Sports"
                 variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
                 onClick={() => launchLiveChannelQuick(ch)}
               />
@@ -1847,9 +1869,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={item.isLiveNow ? '● ON NOW' : item.timeLabel || 'UPCOMING'}
                   statusTone={item.isLiveNow ? 'live' : 'upcoming'}
                   rightBadge={item.category?.slice(0, 10).toUpperCase() || 'TV'}
-                  coverUrl={art}
+                  coverUrl={art && art !== ch?.logoUrl ? art : ''}
                   fallbackCoverUrl=""
-                  competitionLogo={ch?.logoUrl}
+                  channelLogo={ch?.logoUrl}
+                  programCategory={item.category || ''}
                   variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, item.title, art)
@@ -1986,7 +2009,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
     return (
       <main class="view-container">
-        <TvCssHeroCarousel slides={heroSlides} />
+        <TvCssHeroCarousel key={`tv-hero-${nav}`} slides={heroSlides} />
 
         {(activeFx.length > 0 || sportDiscovery.liveSportsOnNow.length > 0) && (
           <TvShelf title="Live Now" eyebrow="LIVE FOOTBALL & SPORTS">
@@ -2018,8 +2041,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={card.badge}
                   statusTone="live"
                   rightBadge="LIVE"
-                  coverUrl={card.backdrop || '/static/football-poster.jpg'}
-                  competitionLogo={card.channelLogo}
+                  coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
+                  fallbackCoverUrl="/static/football-poster.jpg"
+                  channelLogo={card.channelLogo || ch?.logoUrl}
+                  programCategory={card.category || 'Sports'}
                   variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
@@ -2060,8 +2085,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   statusText={card.badge}
                   statusTone="upcoming"
                   rightBadge="SOON"
-                  coverUrl={card.backdrop || '/static/football-poster.jpg'}
-                  competitionLogo={card.channelLogo}
+                  coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
+                  fallbackCoverUrl="/static/football-poster.jpg"
+                  channelLogo={card.channelLogo || ch?.logoUrl}
+                  programCategory={card.category || 'Sports'}
                   variantClass={['sport-f1', 'sport-nba', 'sport-cl', 'sport-pl'][idx % 4]}
                   onClick={() => {
                     if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)
@@ -2078,12 +2105,15 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               <MatchPosterCard
                 key={`tv-sp-ppv-${ch.id}`}
                 wide={false}
-                title={cleanChannelDisplayName(ch.name)}
-                subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event'}
+                title={ch.nowPlaying || cleanChannelDisplayName(ch.name)}
+                subtitle={cleanChannelDisplayName(ch.name)}
                 statusText={ch.nowPlaying ? '● LIVE' : 'PPV'}
                 statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
                 rightBadge="PPV"
-                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                coverUrl={ch.nowIcon && ch.nowIcon !== ch.logoUrl ? ch.nowIcon : ''}
+                fallbackCoverUrl="/static/football-poster.jpg"
+                channelLogo={ch.logoUrl}
+                programCategory="Sports"
                 variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
                 onClick={() => launchLiveChannelQuick(ch)}
               />
@@ -2165,12 +2195,15 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               <MatchPosterCard
                 key={`tv-sp-lch-${ch.id}`}
                 wide={false}
-                title={cleanChannelDisplayName(ch.name)}
-                subtitle={ch.nowPlaying || 'Live Sports Broadcast'}
+                title={ch.nowPlaying || cleanChannelDisplayName(ch.name)}
+                subtitle={cleanChannelDisplayName(ch.name)}
                 statusText="● LIVE"
                 statusTone="live"
                 rightBadge={`CH ${ch.number ?? 101 + idx}`}
-                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                coverUrl={ch.nowIcon && ch.nowIcon !== ch.logoUrl ? ch.nowIcon : ''}
+                fallbackCoverUrl="/static/football-poster.jpg"
+                channelLogo={ch.logoUrl}
+                programCategory="Sports"
                 variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
                 onClick={() => launchLiveChannelQuick(ch)}
               />
@@ -2209,7 +2242,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   }
 
   const renderHero = (_item: ApiMediaItem | undefined) => {
-    return <TvCssHeroCarousel slides={makeMediaHeroSlides(heroCandidates)} />
+    return <TvCssHeroCarousel key={`tv-hero-${nav}`} slides={makeMediaHeroSlides(heroCandidates)} />
   }
 
   const renderSearchResults = () => (
@@ -2326,7 +2359,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     if (nav === 'all') {
       return (
         <main class="view-container">
-          <TvCssHeroCarousel slides={makeMediaHeroSlides(heroCandidates)} />
+          <TvCssHeroCarousel key={`tv-hero-${nav}`} slides={makeMediaHeroSlides(heroCandidates)} />
           {homePinnedChannels.length > 0 && (
             <section class="content-section">
               <div class="section-header">
@@ -2443,9 +2476,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                       statusText={localSchedule}
                       statusTone={sh.isLiveNow ? 'live' : 'upcoming'}
                       rightBadge={sh.category?.slice(0, 10).toUpperCase() || 'TV'}
-                      coverUrl={realCover}
+                      coverUrl={realCover && realCover !== ch?.logoUrl ? realCover : ''}
                       fallbackCoverUrl=""
-                      competitionLogo={ch?.logoUrl}
+                      channelLogo={ch?.logoUrl}
+                      programCategory={sh.category || ''}
                       variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                       onClick={() => {
                         if (ch) launchLiveChannelQuick(ch, sh.title, realCover)
@@ -2707,9 +2741,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     statusText={card.badge}
                     statusTone={card.isLiveNow ? 'live' : 'upcoming'}
                     rightBadge={card.category.slice(0, 10).toUpperCase()}
-                    coverUrl={card.backdrop}
+                    coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
                     fallbackCoverUrl=""
-                    competitionLogo={card.channelLogo}
+                    channelLogo={card.channelLogo || ch?.logoUrl}
+                    programCategory={card.category}
                     variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
                     onClick={() => {
                       if (ch) launchLiveChannelQuick(ch, card.title, card.backdrop)

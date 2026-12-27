@@ -46,7 +46,7 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    private const val CARD_RENDER_SCHEMA_VERSION = 3
+    private const val CARD_RENDER_SCHEMA_VERSION = 4
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -71,7 +71,8 @@ object TvLauncherManager {
         val endTimeMs: Long = 0L,
         val homeLogo: String = "",
         val awayLogo: String = "",
-        val competitionLogo: String = ""
+        val competitionLogo: String = "",
+        val channelLogo: String = ""
     )
 
     data class LauncherFeedPayload(
@@ -143,6 +144,7 @@ object TvLauncherManager {
             val rawHomeLogo = obj.optString("homeLogo", "").trim()
             val rawAwayLogo = obj.optString("awayLogo", "").trim()
             val rawCompLogo = obj.optString("competitionLogo", "").trim()
+            val rawChannelLogo = obj.optString("channelLogo", "").trim()
             val rawPath = obj.optString("deepLinkPath", "/").trim()
             val safePath = if (rawPath.startsWith("/") && !rawPath.startsWith("//")) rawPath else "/"
             list.add(
@@ -161,7 +163,8 @@ object TvLauncherManager {
                     endTimeMs = obj.optLong("endTimeMs", 0L),
                     homeLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawHomeLogo),
                     awayLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawAwayLogo),
-                    competitionLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawCompLogo)
+                    competitionLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawCompLogo),
+                    channelLogo = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawChannelLogo)
                 )
             )
         }
@@ -362,6 +365,13 @@ object TvLauncherManager {
     @SuppressLint("RestrictedApi")
     fun syncDefaultTrendingChannel(context: Context, configuredBaseUrl: String): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val renderVersion = prefs.getInt(KEY_CARD_RENDER_VERSION, 0)
+        val forceReRender = renderVersion < CARD_RENDER_SCHEMA_VERSION
+        if (forceReRender) {
+            TvLauncherCardRenderer.clearLegacyCachedCards(context)
+        }
+
         val rawBody = fetchTrendingFeed(configuredBaseUrl)
             ?: if (!configuredBaseUrl.equals(DEFAULT_PROD_STREAMOS_URL, ignoreCase = true)) {
                 fetchTrendingFeed(DEFAULT_PROD_STREAMOS_URL)
@@ -403,7 +413,8 @@ object TvLauncherManager {
                             isLive = card.isLive,
                             homeLogo = card.homeLogo,
                             awayLogo = card.awayLogo,
-                            competitionLogo = card.competitionLogo
+                            competitionLogo = card.competitionLogo,
+                            channelLogo = card.channelLogo
                         )
                         val builder = PreviewProgram.Builder()
                             .setChannelId(channelId)
@@ -442,9 +453,8 @@ object TvLauncherManager {
         }
 
         // Also keep Watch Next populated with My List + Trending Shows
-        syncWatchNextFeed(context, payload.watchNextMyList, payload.watchNextTrending)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
+        syncWatchNextFeed(context, payload.watchNextMyList, payload.watchNextTrending, forceReRender)
+        prefs.edit()
             .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis())
             .putInt(KEY_CARD_RENDER_VERSION, CARD_RENDER_SCHEMA_VERSION)
             .apply()
@@ -455,7 +465,8 @@ object TvLauncherManager {
     private fun syncWatchNextFeed(
         context: Context,
         myListCards: List<LauncherCard>,
-        trendingCards: List<LauncherCard>
+        trendingCards: List<LauncherCard>,
+        forceReRender: Boolean = false
     ) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
@@ -489,7 +500,12 @@ object TvLauncherManager {
                     engagementTimeMs = now - (idx * 1000L)
                 )
                 if (row != null) {
-                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    if (forceReRender) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                    } else {
+                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    }
                 } else {
                     resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
@@ -509,7 +525,12 @@ object TvLauncherManager {
                     engagementTimeMs = trendingBaseTime - (idx * 1000L)
                 )
                 if (row != null) {
-                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    if (forceReRender) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                    } else {
+                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    }
                 } else {
                     resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
@@ -616,7 +637,8 @@ object TvLauncherManager {
             isLive = card.isLive,
             homeLogo = card.homeLogo,
             awayLogo = card.awayLogo,
-            competitionLogo = card.competitionLogo
+            competitionLogo = card.competitionLogo,
+            channelLogo = card.channelLogo
         )
         val builder = WatchNextProgram.Builder()
             .setType(progType)

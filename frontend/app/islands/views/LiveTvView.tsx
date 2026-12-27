@@ -895,9 +895,10 @@ export default function LiveTvView({
                     statusText={card.badge}
                     statusTone={card.isLiveNow ? 'live' : 'upcoming'}
                     rightBadge={card.category.slice(0, 10).toUpperCase()}
-                    coverUrl={card.backdrop}
+                    coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
                     fallbackCoverUrl=""
-                    competitionLogo={card.channelLogo}
+                    channelLogo={card.channelLogo}
+                    programCategory={card.category}
                     variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                     onClick={() => openStation(card.channelId, card.channelName, card.title, card.backdrop)}
                   />

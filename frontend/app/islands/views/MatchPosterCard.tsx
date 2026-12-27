@@ -1,4 +1,6 @@
+import { useEffect, useState } from 'hono/jsx'
 import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
+import { resolveProgramArtworkCached, shouldResolveProgramArtwork } from '../../data/showArtCache'
 
 interface MatchPosterCardProps {
   title: string
@@ -12,11 +14,22 @@ interface MatchPosterCardProps {
   homeLogo?: string
   awayLogo?: string
   competitionLogo?: string
+  channelLogo?: string
+  channelName?: string
+  programCategory?: string
+  isChannelCard?: boolean
   variantClass?: string
   wide?: boolean
   onClick: () => void
   onHover?: () => void
   onLeave?: () => void
+}
+
+function sameAssetUrl(a?: string, b?: string): boolean {
+  if (!a || !b) return false
+  const na = a.trim().split('#')[0].split('?')[0].toLowerCase()
+  const nb = b.trim().split('#')[0].split('?')[0].toLowerCase()
+  return Boolean(na && nb && na === nb)
 }
 
 export default function MatchPosterCard({
@@ -30,6 +43,8 @@ export default function MatchPosterCard({
   homeLogo,
   awayLogo,
   competitionLogo,
+  channelLogo,
+  programCategory = '',
   variantClass = 'sport-pl',
   wide = true,
   fallbackCoverUrl = '/static/football-poster.jpg',
@@ -38,13 +53,44 @@ export default function MatchPosterCard({
   onLeave,
 }: MatchPosterCardProps) {
   const hasCrests = Boolean(homeLogo || awayLogo)
-  const resolvedCover = coverUrl ? (wide ? upgradeHeroImageUrl(coverUrl) : sanitizeImageUrl(coverUrl)) : fallbackCoverUrl
+  const effectiveLogo = channelLogo || competitionLogo
+  const coverIsStationLogo = Boolean(coverUrl && effectiveLogo && sameAssetUrl(coverUrl, effectiveLogo))
+  const usableInitialCover = coverUrl && !coverIsStationLogo ? coverUrl : ''
+  const [resolvedShowCover, setResolvedShowCover] = useState<string>('')
+
+  const needsArtworkLookup = shouldResolveProgramArtwork({
+    title,
+    coverUrl: usableInitialCover,
+    channelLogo: effectiveLogo,
+    hasTeamCrests: hasCrests,
+  })
+
+  useEffect(() => {
+    setResolvedShowCover('')
+    if (!needsArtworkLookup) return
+    let cancelled = false
+    void resolveProgramArtworkCached(title, programCategory).then((art) => {
+      if (cancelled || !art) return
+      const nextUrl = art.backdropUrl || art.posterUrl || ''
+      if (nextUrl) setResolvedShowCover(nextUrl)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [title, programCategory, needsArtworkLookup])
+
+  const primaryCover = resolvedShowCover || usableInitialCover
+  const rawDisplayCover = primaryCover || (fallbackCoverUrl && !sameAssetUrl(fallbackCoverUrl, effectiveLogo) ? fallbackCoverUrl : '')
+  const resolvedCover = rawDisplayCover
+    ? (wide || resolvedShowCover ? upgradeHeroImageUrl(rawDisplayCover) : sanitizeImageUrl(rawDisplayCover))
+    : ''
+  const showChannelLiveBadge = Boolean(channelLogo)
 
   return (
     <button
       type="button"
       tabIndex={0}
-      class={`sport-card ${wide ? 'wide-sport-card ' : ''}match-poster-card interactive-card ${variantClass}`}
+      class={`sport-card ${wide ? 'wide-sport-card ' : ''}match-poster-card interactive-card ${variantClass}${resolvedCover ? '' : ' match-poster-fallback-bg'}`}
       onMouseEnter={onHover}
       onMouseLeave={onLeave}
       onFocus={onHover}
@@ -60,8 +106,8 @@ export default function MatchPosterCard({
           onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
           onError={(e: Event) => {
             const img = e.currentTarget as HTMLImageElement
-            if (wide && coverUrl && !img.dataset.hdFallback) {
-              fallbackToOriginalImageOnError(img, coverUrl)
+            if (primaryCover && !img.dataset.hdFallback) {
+              fallbackToOriginalImageOnError(img, primaryCover)
               return
             }
             if (fallbackCoverUrl && !img.src.endsWith(fallbackCoverUrl)) {
@@ -76,14 +122,37 @@ export default function MatchPosterCard({
 
       <div class="match-poster-content">
         <div class="sport-card-top-row">
-          <span class={`sport-status-pill ${statusTone}`}>
-            {statusText}
-          </span>
+          {showChannelLiveBadge ? (
+            <span class="match-channel-live-badge">
+              <img
+                src={sanitizeImageUrl(channelLogo || '')}
+                alt=""
+                class="match-channel-logo-sm"
+                loading="lazy"
+                decoding="async"
+                onError={(e: Event) => {
+                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+                }}
+              />
+              {statusTone === 'live' ? (
+                <span class="match-live-green-indicator">
+                  <span class="match-live-green-dot" aria-hidden="true" />
+                  <span class="match-live-green-label">LIVE</span>
+                </span>
+              ) : (
+                <span class={`sport-status-pill ${statusTone}`}>{statusText}</span>
+              )}
+            </span>
+          ) : (
+            <span class={`sport-status-pill ${statusTone}`}>
+              {statusText}
+            </span>
+          )}
           {rightBadge && <span class="sport-score-chip">{rightBadge}</span>}
         </div>
 
         <div class="match-poster-bottom">
-          {(hasCrests || competitionLogo) && (
+          {(hasCrests || (!showChannelLiveBadge && competitionLogo)) && (
             <div class="match-crest-stage" aria-hidden="true">
               {homeLogo ? (
                 <img

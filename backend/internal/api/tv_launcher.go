@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v4"
+	tvLauncherCacheKey       = "tv:launcher:trending:v5"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
@@ -32,6 +32,7 @@ type TvLauncherItemDTO struct {
 	Subtitle        string `json:"subtitle,omitempty"`
 	Description     string `json:"description,omitempty"`
 	ImageURL        string `json:"imageUrl"`
+	ChannelLogo     string `json:"channelLogo,omitempty"`
 	HomeLogo        string `json:"homeLogo,omitempty"`
 	AwayLogo        string `json:"awayLogo,omitempty"`
 	CompetitionLogo string `json:"competitionLogo,omitempty"`
@@ -401,10 +402,15 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 	snap := iptv.GetChartsAndSportsSnapshot(ctx)
 	now := time.Now().UTC()
 	upcoming := iptv.MatchChartsAndSportsToChannels(candidates, snap, nil, now)
-	out := make([]TvLauncherItemDTO, 0, len(upcoming))
+	if len(upcoming) > 0 {
+		iptv.EnrichPopularUpcomingArtwork(ctx, upcoming, s.EffectiveConfig().TMDBAPIKey)
+	}
+	withRealArt := make([]TvLauncherItemDTO, 0, len(upcoming))
+	withoutRealArt := make([]TvLauncherItemDTO, 0, len(upcoming))
 	for _, it := range upcoming {
-		if len(out) >= 8 {
-			break
+		titleLow := strings.ToLower(strings.TrimSpace(it.Title))
+		if strings.Contains(titleLow, "full match replay") || strings.Contains(titleLow, "match replay") || strings.Contains(titleLow, "highlights") {
+			continue
 		}
 		var startMs, endMs int64
 		if rawStart := strings.TrimSpace(it.StartTime); rawStart != "" {
@@ -420,7 +426,17 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 				endMs = t.UnixMilli()
 			}
 		}
-		img := firstNonEmptyString(it.Backdrop, it.PosterURL, it.ChannelLogoURL)
+		chLogo := strings.TrimSpace(it.ChannelLogoURL)
+		realArt := ""
+		if b := strings.TrimSpace(it.Backdrop); strings.HasPrefix(b, "http") && b != chLogo {
+			realArt = b
+		} else if p := strings.TrimSpace(it.PosterURL); strings.HasPrefix(p, "http") && p != chLogo {
+			realArt = p
+		}
+		img := realArt
+		if img == "" {
+			img = chLogo
+		}
 		if !strings.HasPrefix(img, "http") || it.Title == "" {
 			continue
 		}
@@ -438,19 +454,38 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 		} else if badge == "" {
 			badge = "UPCOMING TV"
 		}
-		out = append(out, TvLauncherItemDTO{
+		dto := TvLauncherItemDTO{
 			ID:           "livetv:" + it.ID,
 			Kind:         "live_tv",
 			Title:        it.Title,
 			Subtitle:     sub,
 			Description:  firstNonEmptyString(it.Description, it.Subtitle, sub),
 			ImageURL:     img,
+			ChannelLogo:  chLogo,
 			DeepLinkPath: buildLiveTvDeepLink(it.ChannelID, it.ChannelName, it.Title),
 			Rating:       badge,
 			IsLive:       it.IsLiveNow,
 			StartTimeMs:  startMs,
 			EndTimeMs:    endMs,
-		})
+		}
+		if realArt != "" {
+			withRealArt = append(withRealArt, dto)
+		} else {
+			withoutRealArt = append(withoutRealArt, dto)
+		}
+	}
+	out := make([]TvLauncherItemDTO, 0, 8)
+	for _, it := range withRealArt {
+		if len(out) >= 8 {
+			break
+		}
+		out = append(out, it)
+	}
+	for _, it := range withoutRealArt {
+		if len(out) >= 4 || len(out) >= 8 {
+			break
+		}
+		out = append(out, it)
 	}
 	return out
 }

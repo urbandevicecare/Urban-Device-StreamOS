@@ -785,8 +785,10 @@ export default function SportsView({
                         statusText={card.badge}
                         statusTone="live"
                         rightBadge={card.category.slice(0, 10).toUpperCase()}
-                        coverUrl={card.backdrop}
-                        competitionLogo={card.channelLogo}
+                        coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
+                        fallbackCoverUrl="/static/football-poster.jpg"
+                        channelLogo={card.channelLogo || ch?.logoUrl}
+                        programCategory={card.category || 'Sports'}
                         variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
                         onClick={() => {
                           if (ch) launchChannel(ch)
@@ -817,8 +819,10 @@ export default function SportsView({
                         statusText={card.badge}
                         statusTone="upcoming"
                         rightBadge={card.category.slice(0, 10).toUpperCase()}
-                        coverUrl={card.backdrop}
-                        competitionLogo={card.channelLogo}
+                        coverUrl={card.backdrop && card.backdrop !== card.channelLogo ? card.backdrop : ''}
+                        fallbackCoverUrl="/static/football-poster.jpg"
+                        channelLogo={card.channelLogo || ch?.logoUrl}
+                        programCategory={card.category || 'Sports'}
                         variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
                         onClick={() => {
                           if (ch) launchChannel(ch)
@@ -842,12 +846,15 @@ export default function SportsView({
                   {sportDiscovery.ppvChannels.map((ch, idx) => (
                     <MatchPosterCard
                       key={`sp-ppv-${ch.id}`}
-                      title={ch.name}
-                      subtitle={ch.nowPlaying || 'Pay-Per-View & Live Event Feed'}
+                      title={ch.nowPlaying || ch.name}
+                      subtitle={ch.name}
                       statusText={ch.nowPlaying ? '● LIVE' : 'EVENT'}
                       statusTone={ch.nowPlaying ? 'live' : 'upcoming'}
                       rightBadge="PPV"
-                      coverUrl={ch.nowIcon || ch.logoUrl}
+                      coverUrl={ch.nowIcon && ch.nowIcon !== ch.logoUrl ? ch.nowIcon : ''}
+                      fallbackCoverUrl="/static/football-poster.jpg"
+                      channelLogo={ch.logoUrl}
+                      programCategory="Sports"
                       variantClass={['sport-cl', 'sport-f1', 'sport-pl', 'sport-nba'][idx % 4]}
                       onClick={() => launchChannel(ch)}
                     />
@@ -883,13 +890,16 @@ export default function SportsView({
             filteredLiveChannels.slice(0, 24).map((ch, idx) => (
               <MatchPosterCard
                 key={ch.id}
-                title={ch.name}
-                subtitle={ch.nowPlaying || 'Live Sports Broadcast'}
+                title={ch.nowPlaying || ch.name}
+                subtitle={ch.name}
                 statusText="● LIVE"
                 statusTone="live"
                 rightBadge={`CH ${ch.number ?? 101 + idx}`}
                 footerText={ch.nextUp ? `Next: ${ch.nextUp}` : undefined}
-                coverUrl={ch.nowIcon || ch.logoUrl}
+                coverUrl={ch.nowIcon && ch.nowIcon !== ch.logoUrl ? ch.nowIcon : ''}
+                fallbackCoverUrl="/static/football-poster.jpg"
+                channelLogo={ch.logoUrl}
+                programCategory="Sports"
                 variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
                 onClick={() => launchChannel(ch)}
               />

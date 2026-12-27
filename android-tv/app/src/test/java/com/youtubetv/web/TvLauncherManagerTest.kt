@@ -34,6 +34,7 @@ class TvLauncherManagerTest {
                   "title": "Severance",
                   "subtitle": "Sky Atlantic • 21:00",
                   "imageUrl": "https://cdn.example.com/tv.jpg",
+                  "channelLogo": "https://cdn.example.com/sky.png",
                   "deepLinkPath": "/live-tv?autoplay=1&channelId=ch_1"
                 },
                 {
@@ -76,6 +77,7 @@ class TvLauncherManagerTest {
         assertEquals("https://cdn.example.com/che.png", payload.previewItems[0].awayLogo)
         assertEquals("https://cdn.example.com/epl.png", payload.previewItems[0].competitionLogo)
         assertEquals("live_tv", payload.previewItems[1].kind)
+        assertEquals("https://cdn.example.com/sky.png", payload.previewItems[1].channelLogo)
         assertEquals(1, payload.watchNextTrending.size)
         assertEquals("tmdb_movie_278", payload.watchNextTrending[0].id)
         assertEquals(1, payload.watchNextMyList.size)

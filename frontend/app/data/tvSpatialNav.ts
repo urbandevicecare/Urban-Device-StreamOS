@@ -411,6 +411,7 @@ interface FocusMeta {
   trackKind?: 'carousel' | 'epg'
   columnContainerId: string | null
   columnKind?: 'rail'
+  dynamicVisibility?: boolean
 }
 
 // Per-element static metadata (visibility, track/column membership) is expensive to derive
@@ -442,7 +443,8 @@ function buildFocusMeta(scopeRoot: Document | Element): FocusMeta[] {
   const raw = Array.from(scopeRoot.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))
   const metas: FocusMeta[] = []
   for (const el of raw) {
-    if (!isElementFocusableVisible(el, false)) continue
+    const inCssCarouselCopy = Boolean(el.closest('.tv-css-carousel-copy'))
+    if (!inCssCarouselCopy && !isElementFocusableVisible(el, false)) continue
     const rowTrackId = getContainerTag(
       el,
       '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row',
@@ -460,6 +462,7 @@ function buildFocusMeta(scopeRoot: Document | Element): FocusMeta[] {
         persistentColMap,
       ),
       columnKind: el.closest('.tv-side-rail') ? 'rail' : undefined,
+      dynamicVisibility: inCssCarouselCopy || undefined,
     })
   }
   return metas
@@ -480,6 +483,7 @@ function collectFocusableNodes(scopeRoot: Document | Element): SpatialNode<HTMLE
   const nodes: SpatialNode<HTMLElement>[] = []
   for (const m of metas) {
     if (!m.el.isConnected) continue
+    if (m.dynamicVisibility && !isElementFocusableVisible(m.el, false)) continue
     const r = m.el.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) continue
     nodes.push({
@@ -500,6 +504,19 @@ export function shouldKeepTopScrollVisible(
   viewportHeight: number,
 ): boolean {
   return rectBottom + Math.max(0, currentScrollY) <= Math.max(0, viewportHeight - 12)
+}
+
+export function resolveHeroFocusScrollTop(
+  isInTopHero: boolean,
+  rectBottom: number,
+  currentScrollY: number,
+  viewportHeight: number,
+): number | null {
+  if (!isInTopHero) return null
+  void rectBottom
+  void currentScrollY
+  void viewportHeight
+  return 0
 }
 
 export function computeCenteredScrollTarget(
@@ -567,13 +584,21 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
 
   const cardContainer = (target.closest('.cw-card, .poster-card, .channel-tile, .saved-card-wrap') as HTMLElement | null) ?? target
   const rect = cardContainer.getBoundingClientRect()
-  if (
-    target.closest('.hero, .series-showcase-banner, .sports-hero-banner, .anime-spotlight-split, .cinema-marquee, .hulu-live-hero, .provider-notif-banner') &&
-    shouldKeepTopScrollVisible(rect.bottom, window.scrollY, window.innerHeight)
-  ) {
-    if (window.scrollY > 0) {
-      window.scrollTo({ top: 0, behavior: 'auto' })
+  const inTopHero = Boolean(
+    target.closest(
+      '.hero, .tv-css-hero, .series-showcase-banner, .sports-hero-banner, .anime-spotlight-split, .cinema-marquee, .hulu-live-hero, .provider-notif-banner',
+    ),
+  )
+  const heroTop = resolveHeroFocusScrollTop(inTopHero, rect.bottom, window.scrollY, window.innerHeight)
+  if (heroTop !== null) {
+    if (window.scrollY > heroTop) {
+      window.scrollTo({ top: heroTop, behavior: 'auto' })
     }
+    window.requestAnimationFrame(() => {
+      if (document.activeElement === target && window.scrollY > heroTop) {
+        window.scrollTo({ top: heroTop, behavior: 'auto' })
+      }
+    })
     return
   }
   const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
@@ -607,8 +632,13 @@ function getActiveTvFocusScopeRoot(): Document | Element {
 export function focusInitialTvTarget(): boolean {
   if (typeof document === 'undefined') return false
   const scope = getActiveTvFocusScopeRoot()
+  const primaryCandidates = Array.from(
+    scope.querySelectorAll<HTMLElement>(
+      'main .hero .btn-primary, main .tv-css-hero .btn-primary, main .btn-primary, main .poster-card, main .channel-tile, main .sport-card, main .epg-channel-cell',
+    ),
+  )
   const preferred =
-    (scope.querySelector('main .btn-primary, main .poster-card, main .channel-tile, main .sport-card, main .epg-channel-cell') as HTMLElement | null) ??
+    primaryCandidates.find((el) => isElementFocusableVisible(el)) ??
     (scope.querySelector('.player-tv-scrubber, .player-stage[tabindex], .cinema-back-btn') as HTMLElement | null) ??
     (scope.querySelector('.nav-pill') as HTMLElement | null)
 

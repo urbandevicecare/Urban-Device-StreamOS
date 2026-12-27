@@ -8,6 +8,7 @@ import {
   computeHorizontalCenterScrollLeft,
   findNextSpatialTarget,
   isTvFocusPrefetchHref,
+  resolveHeroFocusScrollTop,
   resolveTvRemoteAction,
   shouldBlockBackgroundClickInFullscreen,
   shouldKeepTopScrollVisible,
@@ -180,6 +181,13 @@ test('shouldKeepTopScrollVisible keeps scrollY=0 when initial hero Play target f
   assert.equal(shouldKeepTopScrollVisible(480, 0, 720), true)
   assert.equal(shouldKeepTopScrollVisible(380, 120, 720), true)
   assert.equal(shouldKeepTopScrollVisible(760, 0, 720), false)
+})
+
+test('resolveHeroFocusScrollTop always pins top hero controls to scrollY=0 and ignores non-hero controls', () => {
+  assert.equal(resolveHeroFocusScrollTop(true, 480, 0, 720), 0)
+  assert.equal(resolveHeroFocusScrollTop(true, 535, 0, 540), 0)
+  assert.equal(resolveHeroFocusScrollTop(true, -120, 620, 720), 0)
+  assert.equal(resolveHeroFocusScrollTop(false, 480, 0, 720), null)
 })
 
 test('Netflix-style TV side rail accepts Left from carousels/hero, steps Up/Down inside rail, and returns Right', () => {
