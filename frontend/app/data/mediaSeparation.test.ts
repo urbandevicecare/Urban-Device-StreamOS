@@ -297,6 +297,67 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     )
   })
 
+  it('selectNetflixTopRatedForHome balances live-action movies & series, excludes anime, and caps animation', () => {
+    const pool = [
+      ...Array.from({ length: 6 }, (_, i) => ({
+        ...mkItem({
+          id: `nf_anim_${i}`,
+          title: `Netflix Toon ${i}`,
+          format: 'series',
+          genres: ['Animation', 'Comedy'],
+          provider: 'iptv',
+          trendingScore: 150 - i,
+        }),
+        isNetflixTopRated: true,
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...mkItem({
+          id: `nf_anime_${i}`,
+          title: `Netflix Anime ${i}`,
+          format: 'series',
+          origin: 'anime',
+          category: 'anime',
+          genres: ['Anime', 'Action'],
+          provider: 'iptv',
+          trendingScore: 160 - i,
+        }),
+        isNetflixTopRated: true,
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...mkItem({
+          id: `nf_live_m_${i}`,
+          title: `Live Movie ${i}`,
+          format: 'movie',
+          genres: ['Thriller', 'Drama'],
+          provider: 'iptv',
+          trendingScore: 90 - i,
+        }),
+        isNetflixTopRated: true,
+      })),
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...mkItem({
+          id: `nf_live_s_${i}`,
+          title: `Live Series ${i}`,
+          format: 'series',
+          genres: ['Crime', 'Drama'],
+          provider: 'iptv',
+          trendingScore: 95 - i,
+        }),
+        isNetflixTopRated: true,
+      })),
+    ]
+
+    const picked = selectNetflixTopRatedForHome(pool, 10)
+    assert.equal(picked.length, 10)
+    assert.equal(picked.some((it) => it.id.startsWith('nf_anime_')), false, 'Pure anime must be excluded from Netflix Top Rated')
+    const animCount = picked.filter((it) => it.id.startsWith('nf_anim_')).length
+    assert.equal(animCount, 2, 'Animation must be capped at 20% (2 of 10)')
+    assert.deepEqual(
+      picked.slice(0, 8).map((it) => it.id),
+      ['nf_live_s_0', 'nf_live_m_0', 'nf_live_s_1', 'nf_live_m_1', 'nf_live_s_2', 'nf_live_m_2', 'nf_live_s_3', 'nf_live_m_3'],
+    )
+  })
+
   it('enriches connected Viu and SkyCast items with Trakt reference descriptions and genres', () => {
     const traktHit = mkItem({
       id: 'trakt_dune',

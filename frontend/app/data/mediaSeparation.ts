@@ -483,9 +483,41 @@ export function selectAfricanItemsForHome(
 }
 
 const NETFLIX_TEXT_RE = /\bnetflix\b/i
+const NETFLIX_ANIME_RE = /\b(?:anime|donghua)\b/i
+const NETFLIX_ANIMATION_RE = /\banimation\b/i
+
+function isPureAnimeForNetflix(item: ApiMediaItem): boolean {
+  if (item.category === 'anime' || item.origin === 'anime') return true
+  const text = `${item.type ?? ''} ${item.badge ?? ''} ${(item.genres ?? []).join(' ')}`
+  return NETFLIX_ANIME_RE.test(text)
+}
+
+function isAnimationTitle(item: ApiMediaItem): boolean {
+  const text = `${item.type ?? ''} ${item.badge ?? ''} ${(item.genres ?? []).join(' ')}`
+  return NETFLIX_ANIMATION_RE.test(text)
+}
+
+function interleaveByRank<T>(
+  first: readonly T[],
+  second: readonly T[],
+  rankOf: (item: T) => number,
+): T[] {
+  const startWithSecond = first.length > 0 && second.length > 0 && rankOf(second[0]) < rankOf(first[0])
+  const a = startWithSecond ? second : first
+  const b = startWithSecond ? first : second
+  const out: T[] = []
+  const maxLen = Math.max(a.length, b.length)
+  for (let i = 0; i < maxLen; i++) {
+    if (i < a.length) out.push(a[i])
+    if (i < b.length) out.push(b[i])
+  }
+  return out
+}
 
 /**
  * Identifies top-rated Netflix titles and Netflix hits across metadata + connected VOD.
+ * Prioritizes live-action movies & series (balanced) and excludes pure anime/donghua;
+ * non-anime Animation is capped at ≤20% (max 3 of 20) after live-action VOD.
  */
 export function selectNetflixTopRatedForHome(
   catalog: TitleItem[],
@@ -506,6 +538,7 @@ export function selectNetflixTopRatedForHome(
   }
 
   const matched = deduped.filter((item) => {
+    if (isPureAnimeForNetflix(item)) return false
     const badgeGenres = `${item.badge ?? ''} ${item.studio ?? ''} ${(item.genres ?? []).join(' ')}`
     if (item.isNetflixTopRated || item.isNetflix || NETFLIX_TEXT_RE.test(badgeGenres)) {
       return true
@@ -514,21 +547,55 @@ export function selectNetflixTopRatedForHome(
     return Boolean(key && netflixKeys.has(key))
   })
 
-  return matched
-    .sort((a, b) => {
-      const aPlay = a.provider === 'trakt_preview' ? 0 : 1
-      const bPlay = b.provider === 'trakt_preview' ? 0 : 1
-      if (bPlay !== aPlay) return bPlay - aPlay
+  const sorted = matched.sort((a, b) => {
+    const aPlay = a.provider === 'trakt_preview' ? 0 : 1
+    const bPlay = b.provider === 'trakt_preview' ? 0 : 1
+    if (bPlay !== aPlay) return bPlay - aPlay
 
-      const aTopRated = (a.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(a.title))) ? 1 : 0
-      const bTopRated = (b.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(b.title))) ? 1 : 0
-      if (bTopRated !== aTopRated) return bTopRated - aTopRated
+    const aTopRated = (a.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(a.title))) ? 1 : 0
+    const bTopRated = (b.isNetflixTopRated || netflixKeys.get(normalizeCatalogTitle(b.title))) ? 1 : 0
+    if (bTopRated !== aTopRated) return bTopRated - aTopRated
 
-      const aScore = (a.trendingScore ?? 0) + computePersonalTasteBonus(a, tasteProfile) * 0.25
-      const bScore = (b.trendingScore ?? 0) + computePersonalTasteBonus(b, tasteProfile) * 0.25
-      return bScore - aScore
-    })
-    .slice(0, maxItems)
+    const aScore = (a.trendingScore ?? 0) + computePersonalTasteBonus(a, tasteProfile) * 0.25
+    const bScore = (b.trendingScore ?? 0) + computePersonalTasteBonus(b, tasteProfile) * 0.25
+    return bScore - aScore
+  })
+
+  const rankIndex = new Map<ApiMediaItem, number>()
+  sorted.forEach((item, idx) => rankIndex.set(item, idx))
+  const rankOf = (item: ApiMediaItem) => rankIndex.get(item) ?? Number.MAX_SAFE_INTEGER
+
+  const playableLiveSeries: ApiMediaItem[] = []
+  const playableLiveMovies: ApiMediaItem[] = []
+  const previewLiveSeries: ApiMediaItem[] = []
+  const previewLiveMovies: ApiMediaItem[] = []
+  const animated: ApiMediaItem[] = []
+
+  for (const item of sorted) {
+    if (isAnimationTitle(item)) {
+      animated.push(item)
+      continue
+    }
+    const isPlayable = item.provider !== 'trakt_preview'
+    const isSeries = item.format === 'series'
+    if (isPlayable) {
+      if (isSeries) playableLiveSeries.push(item)
+      else playableLiveMovies.push(item)
+    } else if (isSeries) {
+      previewLiveSeries.push(item)
+    } else {
+      previewLiveMovies.push(item)
+    }
+  }
+
+  const maxAnimated = Math.min(3, Math.max(1, Math.floor(maxItems * 0.2)))
+  const ordered: ApiMediaItem[] = [
+    ...interleaveByRank(playableLiveSeries, playableLiveMovies, rankOf),
+    ...interleaveByRank(previewLiveSeries, previewLiveMovies, rankOf),
+    ...animated.slice(0, maxAnimated),
+  ]
+
+  return ordered.slice(0, maxItems)
 }
 
 /**
