@@ -1,5 +1,5 @@
 import { useState } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import {
   isExcludedFootballText,
   isFixtureLiveOrStartingSoon,
@@ -382,10 +382,11 @@ export default function SportsView({
         >
           <div key={`fx-art-${featuredFixture.id}`} class="hero-art spotlight-fade-stage">
             <img
-              src={sanitizeImageUrl(featuredFixture.coverUrl || '/static/football-poster.jpg')}
+              src={upgradeHeroImageUrl(featuredFixture.coverUrl || '/static/football-poster.jpg')}
               alt={featuredFixture.title}
               decoding="async"
               fetchPriority="high"
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, featuredFixture.coverUrl || '/static/football-poster.jpg')}
             />
           </div>
           <div key={`fx-hero-${featuredFixture.id}`} class="hero-content sports-hero-inner spotlight-fade-stage">

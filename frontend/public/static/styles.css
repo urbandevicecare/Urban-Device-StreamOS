@@ -5404,6 +5404,32 @@ html.tv-mode .tv-css-carousel-slide {
   object-fit: cover !important;
   object-position: center 20% !important;
   opacity: 0;
+  transform: translateZ(0);
+  will-change: opacity;
+  animation-iteration-count: infinite !important;
+  animation-timing-function: ease-in-out !important;
+}
+
+html.tv-mode .tv-css-hero-copy-stack {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 620px;
+  min-height: 220px;
+}
+
+html.tv-mode .tv-css-hero-copy-static {
+  position: relative !important;
+}
+
+html.tv-mode .tv-css-carousel-copy {
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
   animation-iteration-count: infinite !important;
   animation-timing-function: ease-in-out !important;
 }
@@ -5424,6 +5450,22 @@ html.tv-mode .tv-css-carousel-slide {
   100% { opacity: 1; }
 }
 
+@keyframes tvCarouselCopyFade2 {
+  0%, 45% { opacity: 1; visibility: visible; pointer-events: auto; }
+  49%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  100% { opacity: 1; visibility: visible; pointer-events: auto; }
+}
+@keyframes tvCarouselCopyFade3 {
+  0%, 30% { opacity: 1; visibility: visible; pointer-events: auto; }
+  33.3%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  100% { opacity: 1; visibility: visible; pointer-events: auto; }
+}
+@keyframes tvCarouselCopyFade4 {
+  0%, 22% { opacity: 1; visibility: visible; pointer-events: auto; }
+  25%, 99% { opacity: 0; visibility: hidden; pointer-events: none; }
+  100% { opacity: 1; visibility: visible; pointer-events: auto; }
+}
+
 html.tv-mode .slide-2-0 { animation-name: tvCarouselFade2 !important; animation-duration: 14s !important; animation-delay: 0s !important; }
 html.tv-mode .slide-2-1 { animation-name: tvCarouselFade2 !important; animation-duration: 14s !important; animation-delay: -7s !important; }
 html.tv-mode .slide-3-0 { animation-name: tvCarouselFade3 !important; animation-duration: 21s !important; animation-delay: 0s !important; }
@@ -5433,6 +5475,21 @@ html.tv-mode .slide-4-0 { animation-name: tvCarouselFade4 !important; animation-
 html.tv-mode .slide-4-1 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -21s !important; }
 html.tv-mode .slide-4-2 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -14s !important; }
 html.tv-mode .slide-4-3 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -7s !important; }
+
+html.tv-mode .copy-slide-2-0 { animation-name: tvCarouselCopyFade2 !important; animation-duration: 14s !important; animation-delay: 0s !important; }
+html.tv-mode .copy-slide-2-1 { animation-name: tvCarouselCopyFade2 !important; animation-duration: 14s !important; animation-delay: -7s !important; }
+html.tv-mode .copy-slide-3-0 { animation-name: tvCarouselCopyFade3 !important; animation-duration: 21s !important; animation-delay: 0s !important; }
+html.tv-mode .copy-slide-3-1 { animation-name: tvCarouselCopyFade3 !important; animation-duration: 21s !important; animation-delay: -14s !important; }
+html.tv-mode .copy-slide-3-2 { animation-name: tvCarouselCopyFade3 !important; animation-duration: 21s !important; animation-delay: -7s !important; }
+html.tv-mode .copy-slide-4-0 { animation-name: tvCarouselCopyFade4 !important; animation-duration: 28s !important; animation-delay: 0s !important; }
+html.tv-mode .copy-slide-4-1 { animation-name: tvCarouselCopyFade4 !important; animation-duration: 28s !important; animation-delay: -21s !important; }
+html.tv-mode .copy-slide-4-2 { animation-name: tvCarouselCopyFade4 !important; animation-duration: 28s !important; animation-delay: -14s !important; }
+html.tv-mode .copy-slide-4-3 { animation-name: tvCarouselCopyFade4 !important; animation-duration: 28s !important; animation-delay: -7s !important; }
+
+html.tv-mode .tv-css-hero:focus-within .tv-css-carousel-slide,
+html.tv-mode .tv-css-hero:focus-within .tv-css-carousel-copy {
+  animation-play-state: paused !important;
+}
 
 /* Uniform shelf height & spacing */
 html.tv-mode .content-section {

@@ -98,7 +98,8 @@ describe('Catalog & Row Visibility Rules', () => {
     const dmTv = enhanceIframeEmbedUrl(dmRaw, true)
     assert.ok(dmTv.includes('autoplay=1'))
     assert.ok(dmTv.includes('mute=0'))
-    assert.ok(dmTv.includes('controls=0'))
+    assert.ok(!dmTv.includes('controls=0'))
+    assert.ok(dmTv.includes('queue-enable=false'))
     assert.ok(dmTv.includes('api=postMessage'))
 
     const parsedBridge = parseIframeMessage({

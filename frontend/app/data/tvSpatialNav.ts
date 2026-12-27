@@ -890,6 +890,7 @@ export function installTvSpatialNav(): void {
 
   document.addEventListener('focusout', () => {
     window.requestAnimationFrame(() => {
+      if (document.querySelector('.player-iframe-native-passthrough')) return
       const active = document.activeElement
       const isTrappedIframe =
         active?.tagName === 'IFRAME' &&
@@ -907,7 +908,7 @@ export function installTvSpatialNav(): void {
   window.setInterval(() => {
     const active = document.activeElement as HTMLElement | null
     if (!active || active.tagName !== 'IFRAME') return
-    if (document.querySelector('.player-passthrough-exit')) return
+    if (document.querySelector('.player-passthrough-exit, .player-iframe-native-passthrough')) return
     releaseIframeFocus()
     const scrubber = findActiveTvPlayerScrubber()
     if (scrubber) {
@@ -1096,6 +1097,12 @@ export function installTvSpatialNav(): void {
         isEditableTarget,
       })
       if (!action) return
+
+      // Let native iframe players (Dailymotion, Rumble, OK.ru, etc.) receive Arrow/Enter keys
+      // directly on Smart TV browsers while keeping Back to exit the player cleanly.
+      if (!window.AndroidHub && action.kind !== 'back' && document.querySelector('.player-iframe-native-passthrough')) {
+        return
+      }
 
       if (action.kind === 'arrow') {
         if (isEditableTarget && (action.dir === 'left' || action.dir === 'right')) return

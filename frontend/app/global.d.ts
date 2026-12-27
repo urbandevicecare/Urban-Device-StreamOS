@@ -15,6 +15,7 @@ export interface AndroidHubBridge {
   openSwitcher?: () => void
   tapPlayerCenter?: () => void
   tapPlayerAt?: (xRatio: number, yRatio: number) => void
+  setIframePassthrough?: (enabled: boolean) => void
   getStreamOsUrl?: () => string
   configureStreamOsUrl?: () => void
   resolveSportsReplayStream?: (rawUrl: string) => string

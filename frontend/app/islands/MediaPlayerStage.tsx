@@ -9,6 +9,7 @@ import {
   parseIframeMessage,
   resolveLatchedIframeResumeSeconds,
   shouldSandboxIframeEmbed,
+  shouldUseNativeIframeControlsOnTv,
   type IframeCommandType,
   type IframeTelemetry,
 } from '../data/iframeBridge'
@@ -32,7 +33,7 @@ import {
   teardownMediaElement,
   type StoppableHlsLike,
 } from '../data/activePlayback'
-import { sanitizeImageUrl } from '../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import {
   resolvePlaybackWatchdogTimeouts,
   shouldDeferStallSwitch,
@@ -330,6 +331,24 @@ export default function MediaPlayerStage({
   }
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
+  const isDefaultNativeIframe = Boolean(
+    tvMode &&
+      playerData?.sourceType === 'iframe' &&
+      playerData?.streamUrl &&
+      shouldUseNativeIframeControlsOnTv(playerData.streamUrl),
+  )
+
+  useEffect(() => {
+    setPassthroughMode(isDefaultNativeIframe)
+  }, [isDefaultNativeIframe, playerData?.streamUrl, playerData?.sourceType])
+
+  useEffect(() => {
+    const active = Boolean(tvMode && playerData?.sourceType === 'iframe' && passthroughMode)
+    window.AndroidHub?.setIframePassthrough?.(active)
+    return () => {
+      window.AndroidHub?.setIframePassthrough?.(false)
+    }
+  }, [tvMode, playerData?.sourceType, passthroughMode])
 
   // Keep any embedded VOD iframe non-focusable on TV unless Passthrough Mode is explicitly toggled
   useEffect(() => {
@@ -344,10 +363,10 @@ export default function MediaPlayerStage({
     }
   }, [tvMode, passthroughMode, playerData?.streamUrl, playerData?.sourceType])
 
-  // Close settings overlay or passthrough mode first when TV Back button is pressed
+  // Close settings overlay or temporary passthrough mode first when TV Back button is pressed
   useEffect(() => {
     if (typeof window === 'undefined' || !tvMode) return
-    if (!settingsOpen && !passthroughMode) return
+    if (!settingsOpen && (!passthroughMode || isDefaultNativeIframe)) return
     const prevHandleBack = window.handleBack
     window.handleBack = () => {
       if (settingsOpenRef.current) {
@@ -355,7 +374,7 @@ export default function MediaPlayerStage({
         window.requestAnimationFrame(() => settingsBtnRef.current?.focus({ preventScroll: true }))
         return true
       }
-      if (passthroughMode) {
+      if (passthroughMode && !isDefaultNativeIframe) {
         setPassthroughMode(false)
         window.requestAnimationFrame(() => {
           const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
@@ -368,7 +387,7 @@ export default function MediaPlayerStage({
     return () => {
       window.handleBack = prevHandleBack
     }
-  }, [tvMode, settingsOpen, passthroughMode])
+  }, [tvMode, settingsOpen, passthroughMode, isDefaultNativeIframe])
 
   const clearStallWatchdog = () => {
     if (stallWatchdogRef.current !== null) {
@@ -1989,7 +2008,16 @@ export default function MediaPlayerStage({
         tabIndex={tvMode ? 0 : undefined}
         class="player-stage player-stage-theater"
       >
-        {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" loading="lazy" decoding="async" />}
+        {playerData.backdrop && (
+          <img
+            src={upgradeHeroImageUrl(playerData.backdrop)}
+            alt=""
+            class="player-bg-dim"
+            loading="lazy"
+            decoding="async"
+            onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, playerData.backdrop)}
+          />
+        )}
         <div class="player-status-overlay">
           <div class="player-spinner" />
           <span>{abrSwitching ? 'Transcoding stream for browser playback…' : 'Resolving live stream…'}</span>
@@ -2782,13 +2810,22 @@ export default function MediaPlayerStage({
           ref={iframeRef}
           src={effectiveIframeUrl}
           title={playerData.title}
-          tabIndex={lockIframeSurface ? -1 : undefined}
-          class={lockIframeSurface ? 'player-iframe player-iframe-tv-locked' : 'player-iframe'}
+          tabIndex={lockIframeSurface ? -1 : 0}
+          class={
+            tvMode && passthroughMode
+              ? 'player-iframe player-iframe-native-passthrough'
+              : lockIframeSurface
+                ? 'player-iframe player-iframe-tv-locked'
+                : 'player-iframe'
+          }
           allow="autoplay; fullscreen; encrypted-media; picture-in-picture; screen-wake-lock"
           sandbox={shouldSandbox ? 'allow-scripts allow-same-origin allow-presentation' : undefined}
           referrerPolicy={shouldSandbox ? 'origin' : undefined}
           onLoad={() => {
             bumpTvHud(true)
+            if (isDefaultNativeIframe) {
+              iframeRef.current?.focus({ preventScroll: true })
+            }
             if (!isCineSrc) {
               reportOkOnce(rawIframeUrl)
             }
@@ -2867,7 +2904,7 @@ export default function MediaPlayerStage({
             flashCustomToast(label === 'Skip Outro' ? 'Skipped Outro' : 'Skipped Intro')
           })}
 
-        {passthroughMode && (tvMode || isCineHd || bridgeReady) && (
+        {passthroughMode && !isDefaultNativeIframe && (tvMode || isCineHd || bridgeReady) && (
           <button
             type="button"
             class="player-tv-btn primary player-passthrough-exit"
@@ -3094,7 +3131,16 @@ export default function MediaPlayerStage({
 
   return (
     <div class="player-stage player-stage-theater">
-      {playerData.backdrop && <img src={sanitizeImageUrl(playerData.backdrop)} alt="" class="player-bg-dim" loading="lazy" decoding="async" />}
+      {playerData.backdrop && (
+        <img
+          src={upgradeHeroImageUrl(playerData.backdrop)}
+          alt=""
+          class="player-bg-dim"
+          loading="lazy"
+          decoding="async"
+          onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, playerData.backdrop)}
+        />
+      )}
       <div class="player-status-overlay">
         <span>{combinedErr || 'No playable source attached to this title yet. Master Admin can add a stream URL in Account.'}</span>
         {actionLabel && onAction && (

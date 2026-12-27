@@ -51,6 +51,21 @@ export function isCineHdEmbedHost(rawUrl: string): boolean {
 }
 
 /**
+ * Returns true for third-party iframe hosts (Dailymotion, Rumble, OK.ru, Lulustream/luplaylu,
+ * AnimeGG, etc.) that should keep their default native controls visible & D-Pad-operable on TV
+ * while ads and popups remain stripped by `iframe_bridge.js`.
+ * CineHD (`cinesrc.st`, `vidcore.net`, `vidlink.pro`, `cinemaos.tech`, `play.xpass.top`) and
+ * YouTube embeds continue using StreamOS's custom YouTube-style TV HUD.
+ */
+export function shouldUseNativeIframeControlsOnTv(rawUrl: string): boolean {
+  const trimmed = (rawUrl ?? '').trim()
+  if (!trimmed) return false
+  if (isCineHdEmbedHost(trimmed)) return false
+  if (/youtube(?:-nocookie)?\.com\/embed\//i.test(trimmed)) return false
+  return true
+}
+
+/**
  * Latches an iframe resume timestamp per mountKey so live playback `timeupdate` re-renders
  * never mutate `&t=` on `<iframe src>` and reload the embed mid-playback.
  */
@@ -131,15 +146,21 @@ export function enhanceIframeEmbedUrl(
   try {
     const parsed = new URL(rawUrl)
     const host = parsed.hostname.toLowerCase()
+    const keepNativeControls = tvMode && shouldUseNativeIframeControlsOnTv(rawUrl)
     if (host.includes('dailymotion.com')) {
       parsed.searchParams.set('autoplay', '1')
       parsed.searchParams.set('mute', '0')
       parsed.searchParams.set('api', 'postMessage')
-      if (tvMode) {
+      parsed.searchParams.set('queue-enable', 'false')
+      parsed.searchParams.set('sharing-enable', 'false')
+      parsed.searchParams.set('ui-start-screen-info', 'false')
+      if (tvMode && !keepNativeControls) {
         parsed.searchParams.set('controls', '0')
         if (!parsed.searchParams.has('ui-highlight')) {
           parsed.searchParams.set('ui-highlight', 'ffffff')
         }
+      } else if (!parsed.searchParams.has('ui-highlight')) {
+        parsed.searchParams.set('ui-highlight', 'ffffff')
       }
       return parsed.toString()
     }
@@ -172,7 +193,7 @@ export function enhanceIframeEmbedUrl(
       parsed.searchParams.set('api', '1')
       parsed.searchParams.set('autoplay', '1')
       parsed.searchParams.set('muted', '0')
-      if (tvMode) {
+      if (tvMode && !keepNativeControls) {
         parsed.searchParams.set('controls', '0')
       }
       return parsed.toString()

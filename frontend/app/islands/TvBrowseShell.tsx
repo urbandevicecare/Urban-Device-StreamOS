@@ -21,7 +21,7 @@ import { stopAllActivePlayback } from '../data/activePlayback'
 import type { BrowseNavTab } from '../data/browseProps'
 import type { ContinueWatchingItem, SportGame, TitleItem } from '../data/catalog'
 import { buildTitleDetailUrl } from '../data/freeStreams'
-import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import {
   findDeepLinkChannel,
   findDeepLinkFixture,
@@ -175,7 +175,6 @@ function synthesizeHeroDesc(item: ApiMediaItem): string {
 function TvCssHeroCarousel({ slides }: { slides: TvHeroSlide[] }) {
   if (slides.length === 0) return null
   const shown = slides.slice(0, 4)
-  const lead = shown[0]
   const count = shown.length
   return (
     <section class="hero tv-css-hero" aria-label="Featured">
@@ -184,40 +183,48 @@ function TvCssHeroCarousel({ slides }: { slides: TvHeroSlide[] }) {
           slide.art ? (
             <img
               key={slide.id}
-              src={sanitizeImageUrl(slide.art)}
+              src={upgradeHeroImageUrl(slide.art)}
               alt=""
               class={count > 1 ? `tv-css-carousel-slide slide-${count}-${idx}` : 'tv-css-carousel-static'}
               decoding="async"
               fetchPriority={idx === 0 ? 'high' : 'low'}
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, slide.art)}
             />
           ) : null,
         )}
       </div>
-      <div class="hero-content">
-        <div class="hero-badge-row">
-          {lead.badge && <span class="badge-tag">{lead.badge}</span>}
-          {lead.genre && <span class="badge-genre">{lead.genre}</span>}
-        </div>
-        <h1 class="hero-title">{lead.title}</h1>
-        {lead.meta && <div class="hero-meta">{lead.meta}</div>}
-        {lead.desc && <p class="hero-desc">{lead.desc}</p>}
-        <div class="hero-actions">
-          <button type="button" class="btn-primary" onClick={lead.onPrimary}>
-            {lead.primaryLabel}
-          </button>
-          {lead.detailsHref && (
-            <a href={lead.detailsHref} class="btn-ghost">
-              Details
-            </a>
-          )}
-        </div>
+      <div class="tv-css-hero-copy-stack">
+        {shown.map((slide, idx) => (
+          <div
+            key={`copy-${slide.id}`}
+            class={count > 1 ? `hero-content tv-css-carousel-copy copy-slide-${count}-${idx}` : 'hero-content tv-css-hero-copy-static'}
+          >
+            <div class="hero-badge-row">
+              {slide.badge && <span class="badge-tag">{slide.badge}</span>}
+              {slide.genre && <span class="badge-genre">{slide.genre}</span>}
+            </div>
+            <h1 class="hero-title">{slide.title}</h1>
+            {slide.meta && <div class="hero-meta">{slide.meta}</div>}
+            {slide.desc && <p class="hero-desc">{slide.desc}</p>}
+            <div class="hero-actions">
+              <button type="button" class="btn-primary" onClick={slide.onPrimary}>
+                {slide.primaryLabel}
+              </button>
+              {slide.detailsHref && (
+                <a href={slide.detailsHref} class="btn-ghost">
+                  Details
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
     </section>
   )
 }
 
 function navFromPath(pathname: string): BrowseNavTab {
-  if (pathname === '/tv' || pathname === '/tv/') return 'all'
+  if (pathname === '/tv' || pathname === '/tv/' || pathname === '/vidaa' || pathname === '/vidaa/') return 'all'
   const entry = (Object.entries(NAV_PATHS) as Array<[BrowseNavTab, string]>).find(([, p]) => p === pathname)
   return entry ? entry[0] : 'all'
 }
@@ -1403,8 +1410,16 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     [activeCategoryPool],
   )
 
-  const makeMediaHeroSlides = (items: ApiMediaItem[]): TvHeroSlide[] =>
-    items.slice(0, 4).map((it) => {
+  const makeMediaHeroSlides = (items: ApiMediaItem[]): TvHeroSlide[] => {
+    const ranked = [...items].sort((a, b) => {
+      const aHasWide = a.backdrop && a.backdrop !== a.poster ? 1 : 0
+      const bHasWide = b.backdrop && b.backdrop !== b.poster ? 1 : 0
+      if (aHasWide !== bHasWide) return bHasWide - aHasWide
+      const aTmdb = (a.backdrop || '').includes('image.tmdb.org') ? 1 : 0
+      const bTmdb = (b.backdrop || '').includes('image.tmdb.org') ? 1 : 0
+      return bTmdb - aTmdb
+    })
+    return ranked.slice(0, 4).map((it) => {
       const art = it.backdrop || it.poster
       return {
         id: `hero-${it.id}`,
@@ -1429,6 +1444,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           ),
       }
     })
+  }
 
   const launchFixtureQuick = (fx: MatchFixtureDTO) => {
     const mc = fx.matchedChannels?.[0]

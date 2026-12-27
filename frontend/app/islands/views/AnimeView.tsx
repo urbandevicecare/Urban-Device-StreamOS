@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems } from '../../data/mediaSeparation'
@@ -195,10 +195,11 @@ export default function AnimeView({
         >
           <div key={`an-art-${spotlight.id}`} class="hero-art spotlight-fade-stage">
             <img
-              src={sanitizeImageUrl(spotlight.backdrop || spotlight.poster)}
+              src={upgradeHeroImageUrl(spotlight.backdrop || spotlight.poster)}
               alt={spotlight.title}
               decoding="async"
               fetchPriority="high"
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, spotlight.backdrop || spotlight.poster)}
             />
           </div>
           <div key={`an-info-${spotlight.id}`} class="hero-content spotlight-fade-stage">

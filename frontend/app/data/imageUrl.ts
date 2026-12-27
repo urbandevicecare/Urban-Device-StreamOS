@@ -1,4 +1,9 @@
 const PROXY_IMAGE_HOST_RE = /(?:^|\.)(?:fetchtv\.com\.au|tvguide\.com)$/i
+const TMDB_SMALL_SIZE_RE = /\/t\/p\/w(?:92|154|185|300|342|500|780)\//i
+const YT_THUMB_RE = /\/(?:default|mqdefault|hqdefault|sddefault)\.jpg$/i
+const TVMAZE_MEDIUM_RE = /\/uploads\/images\/medium_(?:portrait|landscape)\//i
+const MAL_SMALL_THUMB_RE = /(\d+)(?:t|m)\.(jpg|jpeg|webp)$/i
+const WP_DIM_SUFFIX_RE = /-(\d{2,4})x(\d{2,4})(?=\.(?:jpe?g|png|webp)$)/i
 
 /**
  * Normalizes image URLs for HTTPS pages so insecure http:// logos/icons/posters
@@ -24,6 +29,81 @@ export function sanitizeImageUrl(rawUrl?: string | null): string {
     return `/api/v1/image/proxy?url=${encodeURIComponent(trimmed)}`
   }
   return trimmed
+}
+
+/**
+ * Upgrades small thumbnail URLs (TMDB, YouTube, TVMaze, MyAnimeList, WordPress/CDN thumbs)
+ * to crisp HD variants for hero carousels, backdrops, and large featured covers.
+ */
+export function upgradeHeroImageUrl(rawUrl?: string | null): string {
+  const trimmed = (rawUrl ?? '').trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('/') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return sanitizeImageUrl(trimmed)
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (host === 'image.tmdb.org' || host.endsWith('.tmdb.org')) {
+    parsed.pathname = parsed.pathname.replace(TMDB_SMALL_SIZE_RE, '/t/p/w1280/')
+  } else if (host === 'i.ytimg.com' || host === 'img.youtube.com') {
+    parsed.pathname = parsed.pathname.replace(YT_THUMB_RE, '/hq720.jpg')
+  } else if (host === 'static.tvmaze.com') {
+    parsed.pathname = parsed.pathname.replace(TVMAZE_MEDIUM_RE, '/uploads/images/original_untouched/')
+  } else if (host === 'cdn.myanimelist.net') {
+    parsed.pathname = parsed.pathname.replace(MAL_SMALL_THUMB_RE, '$1l.$2')
+  } else {
+    const dimMatch = parsed.pathname.match(WP_DIM_SUFFIX_RE)
+    if (dimMatch) {
+      const w = Number.parseInt(dimMatch[1], 10)
+      const h = Number.parseInt(dimMatch[2], 10)
+      if ((Number.isFinite(w) && w < 900) || (Number.isFinite(h) && h < 900)) {
+        parsed.pathname = parsed.pathname.replace(WP_DIM_SUFFIX_RE, '')
+      }
+    }
+    for (const key of ['w', 'width']) {
+      const val = parsed.searchParams.get(key)
+      if (val && /^\d+$/.test(val)) {
+        const n = Number.parseInt(val, 10)
+        if (n > 0 && n <= 640) {
+          parsed.searchParams.set(key, '1280')
+        }
+      }
+    }
+    const resizeVal = parsed.searchParams.get('resize')
+    if (resizeVal) {
+      const parts = resizeVal.split(',').map((p) => Number.parseInt(p.trim(), 10))
+      if (parts.length >= 1 && Number.isFinite(parts[0]) && parts[0] > 0 && parts[0] <= 640) {
+        parsed.searchParams.delete('resize')
+      }
+    }
+  }
+  return sanitizeImageUrl(parsed.toString())
+}
+
+/**
+ * Falls back once to the original sanitized URL if an upgraded HD image returns 404.
+ */
+export function fallbackToOriginalImageOnError(
+  img: HTMLImageElement,
+  rawUrl?: string | null,
+  hideOnSecondError = false,
+): void {
+  if (!img.dataset.hdFallback) {
+    img.dataset.hdFallback = '1'
+    const fallback = sanitizeImageUrl(rawUrl)
+    if (fallback && img.src !== fallback) {
+      img.src = fallback
+      return
+    }
+  }
+  if (hideOnSecondError) {
+    img.style.display = 'none'
+  }
 }
 
 /**

@@ -13,7 +13,7 @@ import {
 } from '../data/playerMeta'
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import { isTvEnvironment, sortEpisodesAscending, tvScrollBehavior } from '../data/tvEnv'
-import { sanitizeImageUrl } from '../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import { shouldIncludePrivateProxyFallback } from '../data/viuShared'
 import { stopAllActivePlayback } from '../data/activePlayback'
 import {
@@ -1283,7 +1283,14 @@ export default function WatchPlayerView({
           {waitingRoom ? (
             <div class="kickoff-wait-stage" role="status" aria-live="polite">
               {playerState.backdrop && (
-                <img src={sanitizeImageUrl(playerState.backdrop)} alt="" class="kickoff-wait-backdrop" loading="lazy" decoding="async" />
+                <img
+                  src={upgradeHeroImageUrl(playerState.backdrop)}
+                  alt=""
+                  class="kickoff-wait-backdrop"
+                  loading="lazy"
+                  decoding="async"
+                  onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, playerState.backdrop)}
+                />
               )}
               <div class="kickoff-wait-card">
                 <div class="kickoff-ball-bounce" aria-hidden="true">⚽</div>

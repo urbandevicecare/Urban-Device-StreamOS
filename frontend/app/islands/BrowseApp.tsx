@@ -42,7 +42,7 @@ import {
   switchToYouTubeTvApp,
   tvScrollBehavior,
 } from '../data/tvEnv'
-import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
@@ -3063,18 +3063,23 @@ export default function BrowseApp({
             }}
           >
             <div key={`art-${activeHeroSlide.id}`} class="hero-art spotlight-fade-stage">
-              <img
-                src={sanitizeImageUrl(
+              {(() => {
+                const rawHeroArt =
                   activeHeroSlide.kind === 'live_match'
                     ? activeHeroSlide.backdrop
                     : activeHeroSlide.kind === 'mylist_live_tv'
                       ? activeHeroSlide.backdrop || activeHeroSlide.item.backdrop || activeHeroSlide.item.poster
-                      : activeHeroSlide.item.backdrop || activeHeroSlide.item.poster,
-                )}
-                alt={activeHeroSlide.kind === 'vod' ? activeHeroSlide.item.title : activeHeroSlide.kind === 'live_match' ? activeHeroSlide.title : activeHeroSlide.slotTitle}
-                decoding="async"
-                fetchPriority="high"
-              />
+                      : activeHeroSlide.item.backdrop || activeHeroSlide.item.poster
+                return (
+                  <img
+                    src={upgradeHeroImageUrl(rawHeroArt)}
+                    alt={activeHeroSlide.kind === 'vod' ? activeHeroSlide.item.title : activeHeroSlide.kind === 'live_match' ? activeHeroSlide.title : activeHeroSlide.slotTitle}
+                    decoding="async"
+                    fetchPriority="high"
+                    onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, rawHeroArt)}
+                  />
+                )
+              })()}
             </div>
             {activeHeroSlide.kind === 'live_match' ? (
               <div key={`content-${activeHeroSlide.id}`} class="hero-content spotlight-fade-stage">

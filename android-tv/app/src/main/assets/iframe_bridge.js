@@ -164,21 +164,26 @@
   const trackedVideos = new Set();
   const shadowRoots = new Set();
   const styledShadowRoots = new Set();
+  const adStyledShadowRoots = new Set();
   let activeVideo = null;
   let lastEmitTs = 0;
   let nativeUiHidden = false;
+  let adOnlyCssInjected = false;
   let autoStartActive = true;
   let userMuted = false;
   let clickedStartOverlay = false;
   let pendingPlayCmd = false;
 
-  const CLEAN_EMBED_CSS =
+  const AD_ONLY_CSS =
+    '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
+    '.ytp-ad-preview-container,.ytp-ad-skip-button-container,.dmp_Ad,' +
+    'ins.adsbygoogle,[class*="popunder"],[id*="popunder"],[class*="ad-overlay"],[class*="ad-banner"],' +
+    'a[target="_blank"][style*="fixed"],a[target="_blank"][style*="absolute"]{opacity:0!important;pointer-events:none!important;}';
+
+  const HIDE_CONTROLS_CSS =
     '.vjs-control-bar,.jw-controls,.jw-controlbar,.plyr__controls,' +
     '.art-bottom,.art-mask,.art-control,.shaka-controls-container,[data-media-controls],' +
     '.dmp_Controls,.dmp_TopBar,.audio_player_controls,' +
-    '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
-    '.ytp-ad-preview-container,.ytp-ad-skip-button-container,' +
-    'ins.adsbygoogle,[class*="popunder"],[id*="popunder"],a[target="_blank"][style*="fixed"],a[target="_blank"][style*="absolute"],' +
     '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
     '.vjs-big-play-button,.jw-display,.plyr__control--overlaid,.dmp_StartScreen,.shaka-play-button{opacity:0!important;}' +
     'body,html{cursor:none!important;}';
@@ -201,7 +206,7 @@
       }
       // Remove invisible click-hijack popunder overlay traps & ad banners injected by video hosts
       const traps = document.querySelectorAll(
-        'body > div[style*="214748364"], body > a[style*="214748364"], a[target="_blank"], .adsbox, ins.adsbygoogle, .player-msg, [class*="ad-overlay"], [class*="popunder"], [id*="popunder"], [id*="ads"]'
+        'body > div[style*="214748364"], body > a[style*="214748364"], a[target="_blank"], .adsbox, ins.adsbygoogle, .player-msg, .dmp_Ad, [class*="ad-overlay"], [class*="ad-banner"], [class*="popunder"], [id*="popunder"], [id^="ad_"], [id^="ads_"], [id*="-ad-"]'
       );
       for (let i = 0; i < traps.length; i++) {
         const el = traps[i];
@@ -220,11 +225,39 @@
     } catch (_) {}
   }
 
+  function injectAdStyleIntoRoot(root) {
+    if (!root || adStyledShadowRoots.has(root)) return;
+    try {
+      const style = document.createElement('style');
+      style.id = '__streamos_ad_only';
+      style.textContent = AD_ONLY_CSS;
+      root.appendChild(style);
+      adStyledShadowRoots.add(root);
+    } catch (_) {}
+  }
+
+  function injectAdOnlyStyleOnce() {
+    if (!adOnlyCssInjected) {
+      const target = document.head || document.documentElement;
+      if (target) {
+        adOnlyCssInjected = true;
+        try {
+          const style = document.createElement('style');
+          style.id = '__streamos_ad_only';
+          style.textContent = AD_ONLY_CSS;
+          target.appendChild(style);
+        } catch (_) {}
+      }
+    }
+    shadowRoots.forEach(injectAdStyleIntoRoot);
+  }
+
   function injectCleanStyleIntoRoot(root) {
     if (!root || styledShadowRoots.has(root)) return;
     try {
       const style = document.createElement('style');
-      style.textContent = CLEAN_EMBED_CSS;
+      style.id = '__streamos_clean_embed';
+      style.textContent = HIDE_CONTROLS_CSS;
       root.appendChild(style);
       styledShadowRoots.add(root);
     } catch (_) {}
@@ -236,6 +269,7 @@
     Element.prototype.attachShadow = function (init) {
       const root = origAttachShadow.call(this, init);
       shadowRoots.add(root);
+      injectAdStyleIntoRoot(root);
       if (nativeUiHidden) {
         injectCleanStyleIntoRoot(root);
       }
@@ -244,6 +278,7 @@
   }
 
   function hideEmbedChromeOnce() {
+    injectAdOnlyStyleOnce();
     if (!nativeUiHidden) {
       const target = document.head || document.documentElement;
       if (target) {
@@ -251,12 +286,31 @@
         try {
           const style = document.createElement('style');
           style.id = '__streamos_clean_embed';
-          style.textContent = CLEAN_EMBED_CSS;
+          style.textContent = HIDE_CONTROLS_CSS;
           target.appendChild(style);
         } catch (_) {}
       }
     }
     shadowRoots.forEach(injectCleanStyleIntoRoot);
+  }
+
+  function showEmbedChromeAgain() {
+    nativeUiHidden = false;
+    try {
+      const existing = document.getElementById('__streamos_clean_embed');
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+    } catch (_) {}
+    shadowRoots.forEach(function (root) {
+      try {
+        const s = typeof root.getElementById === 'function'
+          ? root.getElementById('__streamos_clean_embed')
+          : (typeof root.querySelector === 'function' ? root.querySelector('#__streamos_clean_embed') : null);
+        if (s && s.parentNode) s.parentNode.removeChild(s);
+        styledShadowRoots.delete(root);
+      } catch (_) {}
+    });
   }
 
   function emitTelemetry(v, reqId, force) {
@@ -346,10 +400,14 @@
     if (startOverlayAttempts >= 3 || !autoStartActive || typeof document === 'undefined') return false;
     const selectors = [
       '.dmp_StartScreen button',
+      '.dmp_StartScreen',
+      '.dmp_PlaybackButton',
       'button[aria-label*="Play" i]',
+      'button[aria-label*="Start" i]',
       'button[title*="Play" i]',
       '[data-testid="play-button"]',
       '[data-player-play]',
+      '.video-play-btn',
       '.vjs-big-play-button',
       '.vjs-poster',
       '.jw-icon-playback',
@@ -500,6 +558,7 @@
 
   function scanForVideos() {
     if (typeof document === 'undefined') return;
+    injectAdOnlyStyleOnce();
     const docVideos = document.querySelectorAll('video');
     for (let i = 0; i < docVideos.length; i++) {
       bindMediaElement(docVideos[i]);
@@ -582,8 +641,10 @@
     if (!cmdObj || typeof cmdObj.cmd !== 'string') return;
     relayToChildFrames(cmdObj);
 
-    if (cmdObj.hideNativeUi) {
+    if (cmdObj.hideNativeUi === true) {
       hideEmbedChromeOnce();
+    } else if (cmdObj.hideNativeUi === false) {
+      showEmbedChromeAgain();
     }
 
     const v = pickBestVideo();

@@ -3,7 +3,7 @@ import type { ApiMediaItem, TraktCustomListDTO } from '../../data/apiClient'
 import type { ContinueWatchingItem, TitleItem } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { rankTitlesByTaste } from '../../data/personalization'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import { isPlaceholderDescription } from '../../data/playerMeta'
 import { buildTitleDetailUrl } from '../../data/freeStreams'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
@@ -82,10 +82,11 @@ export default function MyListView({
         >
           <div key={`ml-art-${heroItem.id}`} class="hero-art spotlight-fade-stage">
             <img
-              src={sanitizeImageUrl(heroItem.backdrop || heroItem.poster)}
+              src={upgradeHeroImageUrl(heroItem.backdrop || heroItem.poster)}
               alt={heroItem.title}
               decoding="async"
               fetchPriority="high"
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, heroItem.backdrop || heroItem.poster)}
             />
           </div>
           <div key={`ml-info-${heroItem.id}`} class="hero-content spotlight-fade-stage">

@@ -25,7 +25,7 @@ import {
   sortEpisodesAscending,
   tvScrollBehavior,
 } from '../data/tvEnv'
-import { sanitizeImageUrl } from '../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import { formatAiringDate, isEpisodeComingSoon, isItemComingSoon } from '../data/comingSoon'
 import {
   formatTimestampShort,
@@ -1130,10 +1130,11 @@ export default function DetailApp({
           <div class="detail-hero">
             <div class="detail-backdrop">
               <img
-                src={sanitizeImageUrl(item.backdrop || item.poster)}
+                src={upgradeHeroImageUrl(item.backdrop || item.poster)}
                 alt={item.title}
                 decoding="async"
                 fetchPriority="high"
+                onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, item.backdrop || item.poster)}
               />
             </div>
 

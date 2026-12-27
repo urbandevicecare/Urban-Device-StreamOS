@@ -326,4 +326,15 @@ class MediaAssetAndScriptTest {
             layoutText.contains("tv_drawer")
         )
     }
+
+    @Test
+    fun iframeBridgeSeparatesAdStrippingFromControlHiding() {
+        val assetsDir = resolveAssetsDir()
+        val bridgeSrc = File(assetsDir, "iframe_bridge.js").readText()
+        assertTrue(bridgeSrc.contains("const AD_ONLY_CSS ="))
+        assertTrue(bridgeSrc.contains("const HIDE_CONTROLS_CSS ="))
+        assertTrue(bridgeSrc.contains("function showEmbedChromeAgain()"))
+        assertTrue(bridgeSrc.contains("cmdObj.hideNativeUi === false"))
+        assertTrue(bridgeSrc.contains("__streamos_ad_only"))
+    }
 }

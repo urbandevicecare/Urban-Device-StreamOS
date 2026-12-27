@@ -20,6 +20,7 @@ class KeyHandler(
     var onBackIntercept: (() -> Boolean)? = null
     var isOfflineOverlayOpen: (() -> Boolean)? = null
     var isStreamOsActive: (() -> Boolean)? = null
+    var isIframePassthroughActive: (() -> Boolean)? = null
     var isMusicModeActive: (() -> Boolean)? = null
 
     fun updateWebView(newWebView: WebView) {
@@ -97,7 +98,7 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                if (isStreamOsActive?.invoke() == true) {
+                if (isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) {
                     return dispatchStreamOsActivate(action, event)
                 }
                 if (isMusicModeActive?.invoke() == true) {
@@ -152,7 +153,7 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                if (isStreamOsActive?.invoke() == true || isMusicModeActive?.invoke() == true) {
+                if ((isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) || isMusicModeActive?.invoke() == true) {
                     if (action == KeyEvent.ACTION_UP || event.isCanceled) {
                         if (lastDpadKeyCode == keyCode) {
                             lastDpadKeyCode = 0
@@ -192,7 +193,7 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                if (isStreamOsActive?.invoke() == true) {
+                if (isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) {
                     return dispatchStreamOsActivate(action, event)
                 }
                 if (isMusicModeActive?.invoke() == true) {

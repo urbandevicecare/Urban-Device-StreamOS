@@ -115,6 +115,8 @@ class MainActivity : Activity() {
     private var nativeHttpDataSourceFactory: DefaultHttpDataSource.Factory? = null
     private var nativeStreamActive = false
     private var nativeStreamIsLive = false
+    @Volatile
+    private var iframePassthroughActive = false
     private var nativeVideoWidth = 0
     private var nativeVideoHeight = 0
     private var nativeLastError: String? = null
@@ -803,6 +805,7 @@ class MainActivity : Activity() {
         }
         keyHandler.isOfflineOverlayOpen = { offlineOverlay.visibility == View.VISIBLE }
         keyHandler.isStreamOsActive = { isAnimeHubUrl(webView.url) }
+        keyHandler.isIframePassthroughActive = { iframePassthroughActive }
         keyHandler.isMusicModeActive = { isYouTubeMusicUrl(webView.url) }
         keyHandler.onBackIntercept = {
             if (customView != null) {
@@ -1065,6 +1068,7 @@ class MainActivity : Activity() {
 
     private fun switchToYouTube() {
         keyHandler.cancelPending()
+        iframePassthroughActive = false
         stopNativeStreamInternal()
         val wasOffline = offlineOverlay.visibility == View.VISIBLE
         hideOfflineOverlay()
@@ -1094,6 +1098,7 @@ class MainActivity : Activity() {
 
     private fun switchToAnimeHub(forceReload: Boolean = false) {
         keyHandler.cancelPending()
+        iframePassthroughActive = false
         hideOfflineOverlay()
         val targetUrl = resolveStreamOsUrl()
         if (webView !== streamOsWebView) {
@@ -1147,6 +1152,11 @@ class MainActivity : Activity() {
             runOnUiThread {
                 switchToAnimeHub()
             }
+        }
+
+        @JavascriptInterface
+        fun setIframePassthrough(enabled: Boolean) {
+            iframePassthroughActive = enabled
         }
 
         @JavascriptInterface
@@ -1878,6 +1888,7 @@ class MainActivity : Activity() {
         appUpdateManager.shutdown()
         BackgroundAudioService.stop(this)
         catalogExecutor.shutdownNow()
+        iframePassthroughActive = false
         nativeStreamActive = false
         exoPlayer?.release()
         exoPlayer = null

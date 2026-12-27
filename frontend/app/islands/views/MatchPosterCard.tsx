@@ -1,4 +1,4 @@
-import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 
 interface MatchPosterCardProps {
   title: string
@@ -38,7 +38,7 @@ export default function MatchPosterCard({
   onLeave,
 }: MatchPosterCardProps) {
   const hasCrests = Boolean(homeLogo || awayLogo)
-  const resolvedCover = coverUrl ? sanitizeImageUrl(coverUrl) : fallbackCoverUrl
+  const resolvedCover = coverUrl ? (wide ? upgradeHeroImageUrl(coverUrl) : sanitizeImageUrl(coverUrl)) : fallbackCoverUrl
 
   return (
     <button
@@ -60,6 +60,10 @@ export default function MatchPosterCard({
           onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
           onError={(e: Event) => {
             const img = e.currentTarget as HTMLImageElement
+            if (wide && coverUrl && !img.dataset.hdFallback) {
+              fallbackToOriginalImageOnError(img, coverUrl)
+              return
+            }
             if (fallbackCoverUrl && !img.src.endsWith(fallbackCoverUrl)) {
               img.src = fallbackCoverUrl
             } else {

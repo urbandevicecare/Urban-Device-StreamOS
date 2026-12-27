@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import {
   deduplicateCatalogItems,
@@ -205,10 +205,11 @@ export default function MoviesView({
         >
           <div key={`mq-art-${marquee.id}`} class="hero-art spotlight-fade-stage">
             <img
-              src={sanitizeImageUrl(marquee.backdrop || marquee.poster)}
+              src={upgradeHeroImageUrl(marquee.backdrop || marquee.poster)}
               alt={marquee.title}
               decoding="async"
               fetchPriority="high"
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, marquee.backdrop || marquee.poster)}
             />
           </div>
           <div key={`mq-info-${marquee.id}`} class="hero-content spotlight-fade-stage">

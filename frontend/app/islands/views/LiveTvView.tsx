@@ -20,7 +20,7 @@ import type { TasteProfile } from '../../data/personalization'
 import { rankProgramsByTaste } from '../../data/personalization'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import { isTvEnvironment, tvScrollBehavior } from '../../data/tvEnv'
-import { hideIfFallbackImage, sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import {
   getNavigatorDownlinkMbps,
   loadPreferredStreamQuality,
@@ -768,15 +768,13 @@ export default function LiveTvView({
           {displaySlide.backdrop && (
             <div key={`hulu-bg-${displaySlide.id}`} class="hero-art hulu-live-hero-art spotlight-fade-stage" aria-hidden="true">
               <img
-                src={sanitizeImageUrl(displaySlide.backdrop)}
+                src={upgradeHeroImageUrl(displaySlide.backdrop)}
                 alt=""
                 class={displaySlide.isLogoBackdrop ? 'is-station-logo-art' : ''}
                 decoding="async"
                 fetchPriority="high"
                 onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-                onError={(e: Event) => {
-                  ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-                }}
+                onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, displaySlide.backdrop, true)}
               />
             </div>
           )}

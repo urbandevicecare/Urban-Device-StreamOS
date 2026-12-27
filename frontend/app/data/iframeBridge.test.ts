@@ -12,6 +12,7 @@ import {
   parseIframeMessage,
   resolveLatchedIframeResumeSeconds,
   shouldSandboxIframeEmbed,
+  shouldUseNativeIframeControlsOnTv,
 } from './iframeBridge.ts'
 
 describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () => {
@@ -137,9 +138,10 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     for (const msg of buildIframeCommandMessages('ping', undefined, true, 0, false)) {
       for (const listener of messageListeners) listener({ data: msg })
     }
-    assert.equal(appendedHeadNodes.length, 1)
-    assert.ok(appendedHeadNodes[0].textContent?.includes('.dmp_Controls'))
-    assert.equal(appendedShadowNodes.length, 1)
+    assert.equal(appendedHeadNodes.length, 2)
+    assert.ok(appendedHeadNodes.some((n) => n.id === '__streamos_ad_only'))
+    assert.ok(appendedHeadNodes.some((n) => n.id === '__streamos_clean_embed' && n.textContent?.includes('.dmp_Controls')))
+    assert.equal(appendedShadowNodes.length, 2)
 
     // Now embed creates <video> asynchronously (initially paused + muted)
     fakeVideos.push(mockVideo)
@@ -199,11 +201,14 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     const finalTel = parseIframeMessage(postedToTop[postedToTop.length - 1])
     assert.equal(finalTel?.telemetry?.currentTime, 180)
 
-    // TV Dailymotion URL includes autoplay=1, mute=0, controls=0, api=postMessage
+    // TV Dailymotion URL preserves native controls while autoplaying unmuted and decluttering chrome
     const enhanced = enhanceIframeEmbedUrl('https://geo.dailymotion.com/player/xdcdz.html?video=k2jDdTG7KxVp4dNqK2i', true)
     assert.ok(enhanced.includes('autoplay=1'))
     assert.ok(enhanced.includes('mute=0'))
-    assert.ok(enhanced.includes('controls=0'))
+    assert.equal(enhanced.includes('controls=0'), false)
+    assert.ok(enhanced.includes('queue-enable=false'))
+    assert.ok(enhanced.includes('sharing-enable=false'))
+    assert.ok(enhanced.includes('ui-start-screen-info=false'))
     assert.ok(enhanced.includes('api=postMessage'))
 
     // LuciferDonghua mirrors (OK.ru, Rumble, VK) include autoplay hints
@@ -489,5 +494,91 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     }
     assert.equal(centerClicked, true)
     assert.equal(posted.some((m) => (m as { __streamos_iframe_need_tap?: boolean }).__streamos_iframe_need_tap === true), true)
+  })
+
+  it('uses native iframe controls on third-party TV embeds while keeping ads stripped and CineHD/YouTube on custom HUD', () => {
+    for (const nativeUrl of [
+      'https://geo.dailymotion.com/player/xdcdz.html?video=k2gpWxpS4cCAgOO5Gay',
+      'https://rumble.com/embed/v7ifjak/?pub=4pc9ma',
+      'https://ok.ru/videoembed/123456',
+      'https://luplaylu.com/e/enh6b1ibzkbt',
+      'https://www.animegg.org/embed/12345',
+    ]) {
+      assert.equal(shouldUseNativeIframeControlsOnTv(nativeUrl), true, `Expected native controls on ${nativeUrl}`)
+    }
+    for (const hudUrl of [
+      '',
+      'https://cinesrc.st/embed/movie/550',
+      'https://vidcore.net/embed/tv/1396/1/1',
+      'https://vidlink.pro/movie/550',
+      'https://cinemaos.tech/player/550',
+      'https://play.xpass.top/embed/550',
+      'https://www.youtube.com/embed/dQw4w9WgXcQ',
+      'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ',
+    ]) {
+      assert.equal(shouldUseNativeIframeControlsOnTv(hudUrl), false, `Expected custom TV HUD on ${hudUrl}`)
+    }
+
+    // Verify iframe_bridge.js removes HIDE_CONTROLS_CSS when hideNativeUi is false while keeping AD_ONLY_CSS
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const bridgePath = path.resolve(testDir, '../../../android-tv/app/src/main/assets/iframe_bridge.js')
+    const bridgeCode = fs.readFileSync(bridgePath, 'utf8')
+    const nodesById = new Map<string, { id: string; textContent: string; parentNode?: unknown }>()
+    const head = {
+      appendChild(el: { id: string; textContent: string; parentNode?: unknown }) {
+        el.parentNode = head
+        if (el.id) nodesById.set(el.id, el)
+      },
+      removeChild(el: { id: string }) {
+        if (el.id) nodesById.delete(el.id)
+      },
+    }
+    const listeners: Array<(ev: { data: unknown }) => void> = []
+    class FakeEl {
+      attachShadow() {
+        return { querySelectorAll: () => [], appendChild() {} }
+      }
+    }
+    class FakeMedia {
+      play() { return Promise.resolve() }
+      load() {}
+    }
+    const ctx = vm.createContext({
+      window: {
+        frames: [],
+        innerWidth: 1280,
+        innerHeight: 720,
+        location: { hostname: 'geo.dailymotion.com' },
+        addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+          if (type === 'message') listeners.push(fn)
+        },
+        top: { location: { hostname: 'streamos.urbandevicecare.co.uk' }, postMessage() {} },
+      },
+      Element: FakeEl,
+      HTMLMediaElement: FakeMedia,
+      document: {
+        readyState: 'complete',
+        head,
+        documentElement: head,
+        getElementById: (id: string) => nodesById.get(id) ?? null,
+        createElement: () => ({ id: '', textContent: '' }),
+        querySelectorAll: () => [],
+        querySelector: () => null,
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: () => 1,
+      Date, Math, Number, Boolean, Set, Object, Array,
+    })
+    vm.runInContext(bridgeCode, ctx)
+    assert.ok(nodesById.has('__streamos_ad_only'), 'AD_ONLY_CSS must be injected from frame 1')
+    assert.equal(nodesById.has('__streamos_clean_embed'), false, 'HIDE_CONTROLS_CSS must not hide controls by default')
+
+    for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'ping', hideNativeUi: true } } })
+    assert.ok(nodesById.has('__streamos_clean_embed'))
+
+    for (const l of listeners) l({ data: { __streamos_iframe_cmd: { cmd: 'ping', hideNativeUi: false } } })
+    assert.equal(nodesById.has('__streamos_clean_embed'), false, 'HIDE_CONTROLS_CSS must be removed when hideNativeUi is false')
+    assert.ok(nodesById.has('__streamos_ad_only'), 'AD_ONLY_CSS must stay active when showing native controls')
   })
 })

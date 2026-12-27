@@ -1,5 +1,5 @@
 import type { Child } from 'hono/jsx'
-import { sanitizeImageUrl } from '../../data/imageUrl'
+import { fallbackToOriginalImageOnError, sanitizeImageUrl, upgradeHeroImageUrl } from '../../data/imageUrl'
 import type { TitleItem } from '../../data/catalog'
 import {
   deduplicateCatalogItems,
@@ -196,10 +196,11 @@ export default function SeriesView({
         >
           <div key={`ser-bg-${featured.id}`} class="hero-art spotlight-fade-stage">
             <img
-              src={sanitizeImageUrl(featured.backdrop || featured.poster)}
+              src={upgradeHeroImageUrl(featured.backdrop || featured.poster)}
               alt={featured.title}
               decoding="async"
               fetchPriority="high"
+              onError={(e: Event) => fallbackToOriginalImageOnError(e.currentTarget as HTMLImageElement, featured.backdrop || featured.poster)}
             />
           </div>
           <div key={`ser-content-${featured.id}`} class="hero-content spotlight-fade-stage">
