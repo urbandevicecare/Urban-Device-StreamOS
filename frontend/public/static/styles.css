@@ -273,22 +273,22 @@ input:focus-visible,
   top: 0;
   bottom: 0;
   left: 0;
-  width: 68px;
+  width: 60px;
   z-index: 45;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
-  padding: 18px 10px;
+  gap: 2px;
+  padding: 14px 8px;
   background: linear-gradient(to right, rgba(9, 10, 13, 0.92) 0%, rgba(9, 10, 13, 0.68) 72%, transparent 100%);
-  transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1), background 0.22s ease;
+  transition: none;
   overflow: hidden;
 }
 
 .tv-side-rail:hover,
 .tv-side-rail:focus-within {
-  width: 224px;
-  padding: 18px 16px;
+  width: 184px;
+  padding: 14px 8px;
   background: linear-gradient(to right, rgba(9, 10, 13, 0.97) 0%, rgba(9, 10, 13, 0.88) 75%, transparent 100%);
 }
 
@@ -296,17 +296,20 @@ input:focus-visible,
   position: relative;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 11px;
   width: 100%;
-  min-height: 44px;
-  padding: 0 11px;
+  min-height: 36px;
+  padding: 0 10px;
   border-radius: 10px;
+  border: none;
+  outline: none;
+  box-shadow: none;
   color: rgba(255, 255, 255, 0.62);
-  font-size: 14.5px;
+  font-size: 13.5px;
   font-weight: 600;
   white-space: nowrap;
   text-align: left;
-  transition: color 0.18s ease, background 0.18s ease;
+  transition: none;
 }
 
 .tv-rail-item.active {
@@ -329,9 +332,10 @@ input:focus-visible,
 .tv-rail-item:focus-visible,
 .tv-rail-item:focus {
   color: #ffffff;
-  background: rgba(255, 255, 255, 0.18);
-  outline: 2px solid rgba(255, 255, 255, 0.85);
-  outline-offset: -2px;
+  background: rgba(255, 255, 255, 0.2);
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
 }
 
 .tv-rail-icon {
@@ -341,21 +345,24 @@ input:focus-visible,
   justify-content: center;
   width: 24px;
   height: 24px;
-  flex-shrink: 0;
+  flex: 0 0 24px;
+  transform: none;
+  transition: none;
 }
 
 .tv-rail-label {
   opacity: 0;
-  transform: translateX(-6px);
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transform: none;
+  transition: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.tv-side-rail:hover .tv-rail-label,
-.tv-side-rail:focus-within .tv-rail-label {
+.tv-rail-item:hover .tv-rail-label,
+.tv-rail-item:focus .tv-rail-label,
+.tv-rail-item:focus-visible .tv-rail-label {
   opacity: 1;
-  transform: translateX(0);
+  transform: none;
 }
 
 .tv-rail-account {
@@ -5573,23 +5580,35 @@ html.tv-mode .poster-card {
 html.tv-mode .tv-side-rail {
   width: 60px;
   gap: 2px;
-  padding: 14px 8px;
+  padding: 14px 8px !important;
+  transition: none !important;
 }
 
 html.tv-mode .tv-side-rail:hover,
 html.tv-mode .tv-side-rail:focus-within {
   width: 184px !important;
-  padding: 14px 12px;
+  padding: 14px 8px !important;
   background: linear-gradient(to right, rgba(9, 10, 13, 0.96) 0%, rgba(9, 10, 13, 0.84) 72%, transparent 100%);
+  transition: none !important;
 }
 
 html.tv-mode .tv-rail-item {
   min-height: 36px;
-  padding: 0 10px;
+  padding: 0 10px !important;
   gap: 11px;
   font-size: 13.5px;
   border: none !important;
   outline: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+html.tv-mode .tv-rail-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  transform: none !important;
+  transition: none !important;
 }
 
 html.tv-mode .tv-rail-item:hover,
@@ -5599,6 +5618,18 @@ html.tv-mode .tv-rail-item:focus-visible {
   color: #ffffff !important;
   outline: none !important;
   border: none !important;
+  box-shadow: none !important;
+}
+
+html.tv-mode .tv-side-rail:hover .tv-rail-label,
+html.tv-mode .tv-side-rail:focus-within .tv-rail-label {
+  opacity: 0;
+}
+
+html.tv-mode .tv-rail-item:hover .tv-rail-label,
+html.tv-mode .tv-rail-item:focus .tv-rail-label,
+html.tv-mode .tv-rail-item:focus-visible .tv-rail-label {
+  opacity: 1;
 }
 
 /* Bottom-quarter card info revealed cleanly on focus */
@@ -8109,8 +8140,6 @@ html.tv-mode .channel-tile-expandable:focus-visible {
   outline: 3px solid rgba(255, 255, 255, 0.96) !important;
   outline-offset: 2px;
 }
-html.tv-mode .tv-rail-item:focus,
-html.tv-mode .tv-rail-item:focus-visible,
 html.tv-mode .btn-primary:focus,
 html.tv-mode .btn-primary:focus-visible,
 html.tv-mode .btn-secondary:focus,

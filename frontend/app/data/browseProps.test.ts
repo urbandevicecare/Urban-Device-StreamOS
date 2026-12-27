@@ -284,5 +284,18 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.ok(stylesSrc.includes('.tv-css-hero:focus-within .tv-css-carousel-copy'))
     assert.ok(stylesSrc.includes('ellipse 72% 96% at 0% 100%'), 'PC hero must render curved bottom-left scrim')
     assert.ok(stylesSrc.includes('html.tv-mode .hero::after'), 'TV hero must render curved bottom-left scrim')
+
+    const railOutlineBlockIdx = stylesSrc.indexOf('outline: 3px solid rgba(255, 255, 255, 0.96) !important;')
+    const railOutlineWindow = stylesSrc.slice(Math.max(0, railOutlineBlockIdx - 420), railOutlineBlockIdx)
+    assert.equal(
+      railOutlineWindow.includes('.tv-rail-item:focus'),
+      false,
+      'TV rail items must not receive the 3px white focus outline',
+    )
+    assert.ok(
+      stylesSrc.includes('html.tv-mode .tv-side-rail:hover .tv-rail-label') &&
+        stylesSrc.includes('html.tv-mode .tv-rail-item:focus .tv-rail-label'),
+      'TV rail must reveal only the focused/hovered item label',
+    )
   })
 })
