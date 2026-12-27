@@ -320,18 +320,29 @@
     return found;
   }
 
+  let startOverlayAttempts = 0;
+  let sentNeedTapForMissingVideo = false;
   function tryClickStartOverlay() {
-    if (clickedStartOverlay || !autoStartActive || typeof document === 'undefined') return false;
+    if (startOverlayAttempts >= 3 || !autoStartActive || typeof document === 'undefined') return false;
     const selectors = [
       '.dmp_StartScreen button',
       'button[aria-label*="Play" i]',
       '[data-testid="play-button"]',
+      '[data-player-play]',
       '.vjs-big-play-button',
       '.jw-icon-display',
+      '.jw-display-icon-container',
       '.plyr__control--overlaid',
       '.art-state button',
       '.art-icon-state',
       '.shaka-play-button',
+      '.vp_video_stub',
+      '.vid-card_cnt',
+      '.vp-layer-stub',
+      '.bigPlayUI',
+      '[class*="bigPlay"]',
+      '.video_box_msg',
+      '.videoplayer_thumb',
     ];
     for (let i = 0; i < selectors.length; i++) {
       try {
@@ -342,7 +353,8 @@
           (typeof btn.closest !== 'function' || !btn.closest('a[href], [target="_blank"]')) &&
           typeof btn.click === 'function'
         ) {
-          clickedStartOverlay = true;
+          startOverlayAttempts += 1;
+          clickedStartOverlay = startOverlayAttempts >= 3;
           btn.click();
           return true;
         }
@@ -654,7 +666,13 @@
         safePlay(v, '', false);
       }
       if (!v || (v.paused && !clickedStartOverlay)) {
-        tryClickStartOverlay();
+        const clicked = tryClickStartOverlay();
+        if (!v && !clicked && !sentNeedTapForMissingVideo) {
+          sentNeedTapForMissingVideo = true;
+          try {
+            window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
+          } catch (_) {}
+        }
       }
     }
     if (v) {

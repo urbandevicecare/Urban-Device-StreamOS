@@ -25,6 +25,16 @@
         android:focusable="true"
         android:focusableInTouchMode="true" />
 
+    <com.youtubetv.web.TvWebView
+        android:id="@+id/streamos_web_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone"
+        android:overScrollMode="never"
+        android:scrollbars="none"
+        android:focusable="true"
+        android:focusableInTouchMode="true" />
+
     <FrameLayout
         android:id="@+id/fullscreen_custom_content"
         android:layout_width="match_parent"

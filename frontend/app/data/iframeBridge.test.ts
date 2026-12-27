@@ -206,6 +206,11 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(enhanced.includes('controls=0'))
     assert.ok(enhanced.includes('api=postMessage'))
 
+    // LuciferDonghua mirrors (OK.ru, Rumble, VK) include autoplay hints
+    assert.ok(enhanceIframeEmbedUrl('https://ok.ru/videoembed/123456', true).includes('autoplay=1'))
+    assert.ok(enhanceIframeEmbedUrl('https://rumble.com/embed/v7h6v16/?pub=4pc9ma', true).includes('autoplay=2'))
+    assert.ok(enhanceIframeEmbedUrl('https://vk.com/video_ext.php?oid=1&id=2', true).includes('autoplay=1'))
+
     // Popups attempted via window.open inside injected embeds remain permanently blocked
     assert.equal(typeof sandboxWindow.open, 'function')
     assert.equal((sandboxWindow.open as (url: string) => unknown)('https://ad.example/pop'), null)

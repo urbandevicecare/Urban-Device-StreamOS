@@ -91,6 +91,7 @@ export function AdaptiveGenreCarouselSection<T>({
         <div class="genre-filter-group">
           <button
             type="button"
+            tabIndex={-1}
             class="genre-cycle-btn"
             aria-label="Previous genre"
             onClick={() => {
@@ -125,6 +126,7 @@ export function AdaptiveGenreCarouselSection<T>({
           </div>
           <button
             type="button"
+            tabIndex={-1}
             class="genre-cycle-btn"
             aria-label="Next genre"
             onClick={() => {

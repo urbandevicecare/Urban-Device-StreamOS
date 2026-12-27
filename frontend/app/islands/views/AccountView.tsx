@@ -353,7 +353,7 @@ export default function AccountView({
     }
   }
 
-  const handleSocialLogin = (provider: 'google' | 'github') => {
+  const handleSocialLogin = async (provider: 'google' | 'github') => {
     if (!supabaseUrl) return
     const cleanBase = supabaseUrl.replace(/\/(?:rest|auth|storage)\/v1\/?$/i, '').replace(/\/+$/, '')
     if (inviteToken) {
@@ -363,6 +363,26 @@ export default function AccountView({
         // Ignore storage error
       }
     }
+    setBusy(true)
+    setAuthMsg('')
+    try {
+      const ctrl = new AbortController()
+      const timer = window.setTimeout(() => ctrl.abort(), 3500)
+      try {
+        await fetch(`${cleanBase}/auth/v1/health`, {
+          mode: 'no-cors',
+          cache: 'no-store',
+          signal: ctrl.signal,
+        })
+      } finally {
+        window.clearTimeout(timer)
+      }
+    } catch {
+      setBusy(false)
+      setAuthMsg('Google Sign-In is temporarily unavailable (auth project offline/paused). Please sign in with Email & Password or unpause the Supabase project.')
+      return
+    }
+    setBusy(false)
     const redirectTo = encodeURIComponent(`${window.location.origin}/account`)
     window.location.href = `${cleanBase}/auth/v1/authorize?provider=${provider}&redirect_to=${redirectTo}`
   }

@@ -134,6 +134,20 @@ export function enhanceIframeEmbedUrl(
       }
       return parsed.toString()
     }
+    if (host.includes('ok.ru')) {
+      parsed.searchParams.set('autoplay', '1')
+      return parsed.toString()
+    }
+    if (host.includes('rumble.com')) {
+      if (!parsed.searchParams.has('autoplay')) {
+        parsed.searchParams.set('autoplay', '2')
+      }
+      return parsed.toString()
+    }
+    if (host.includes('vk.com') || host.includes('vkvideo.ru')) {
+      parsed.searchParams.set('autoplay', '1')
+      return parsed.toString()
+    }
     if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
       if (parsed.pathname.includes('/embed/')) {
         parsed.searchParams.set('enablejsapi', '1')

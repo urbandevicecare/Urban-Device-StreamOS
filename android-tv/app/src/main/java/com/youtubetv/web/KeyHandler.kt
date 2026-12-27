@@ -241,15 +241,14 @@ class KeyHandler(
      * Back button logic (single IPC round-trip for instant response):
      * 1. If Anime Hub player or custom modal is open -> close it immediately.
      * 2. If in a YouTube TV sub-view or dialog -> send synthetic Escape to go back.
-     * 3. At root (home screen):
-     *    - 1st Back: moves YouTube focus to sidebar (unless already there/account picker).
-     *    - 2nd Back within 2000ms: opens YouTube's sidebar (or switches from StreamOS back to YouTube).
+     * 3. At root:
+     *    - On YouTube TV: focus left sidebar (no double-Back app switching; use the sidebar link).
+     *    - On StreamOS: focus left TV side rail (no double-Back app switching; use the rail link).
      */
     private fun handleBackPress() {
         val jsBack = """
             (function() {
                 if (typeof window.handleBack === 'function' && window.handleBack()) {
-                    window.__yt_root_back_ts = 0;
                     return 'handled';
                 }
                 const hash = window.location.hash || '';
@@ -260,7 +259,6 @@ class KeyHandler(
                     hash.includes('settings');
                 const hasDialog = !!document.querySelector('ytlr-dialog, ytlr-overlay-stage[open], [role="dialog"]');
                 if (isSubView || hasDialog) {
-                    window.__yt_root_back_ts = 0;
                     document.dispatchEvent(new KeyboardEvent('keydown', {
                         key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
                     }));
@@ -269,17 +267,8 @@ class KeyHandler(
                     }));
                     return 'handled';
                 }
-                const now = Date.now();
-                if (window.__yt_root_back_ts && (now - window.__yt_root_back_ts) < $DOUBLE_BACK_DELAY_MS) {
-                    window.__yt_root_back_ts = 0;
-                    return 'open_sidebar';
-                }
-                window.__yt_root_back_ts = now;
                 const isYoutubeHost = window.location.hostname.includes('youtube.com');
                 if (isYoutubeHost) {
-                    if (window.location.hostname.toLowerCase() === 'music.youtube.com') {
-                        return 'prime_music';
-                    }
                     const active = document.activeElement;
                     const inGuideOrPicker = !!(
                         document.querySelector('ytlr-guide-response:not(.jrEMd)') ||
@@ -294,59 +283,27 @@ class KeyHandler(
                         document.dispatchEvent(new KeyboardEvent('keyup', {
                             key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
                         }));
+                        return 'handled';
                     }
-                    return 'prime_youtube';
+                    return 'at_root';
                 }
-                return 'prime';
+                const rail = document.querySelector('.tv-side-rail');
+                if (rail && (!document.activeElement || !rail.contains(document.activeElement))) {
+                    const railTarget = rail.querySelector('.tv-rail-item.active, .tv-rail-item');
+                    if (railTarget && typeof railTarget.focus === 'function') {
+                        railTarget.focus({ preventScroll: true });
+                        return 'handled';
+                    }
+                }
+                return 'at_root';
             })();
         """.trimIndent()
 
         webView.evaluateJavascript(jsBack) { result ->
             when (result?.trim('"')) {
                 "handled" -> lastBackPressTime = 0L
-                "open_sidebar" -> {
-                    backToast?.cancel()
-                    lastBackPressTime = 0L
-                    onOpenSidebar?.invoke(false)
-                }
-                "prime_music" -> {
-                    val currentTime = SystemClock.elapsedRealtime()
-                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
-                        backToast?.cancel()
-                        lastBackPressTime = 0L
-                        onOpenSidebar?.invoke(false)
-                    } else {
-                        lastBackPressTime = currentTime
-                        backToast?.cancel()
-                        backToast = Toast.makeText(activity, "Press Back again for YouTube TV", Toast.LENGTH_SHORT)
-                        backToast?.show()
-                    }
-                }
-                "prime_youtube" -> {
-                    val currentTime = SystemClock.elapsedRealtime()
-                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
-                        backToast?.cancel()
-                        lastBackPressTime = 0L
-                        onOpenSidebar?.invoke(false)
-                    } else {
-                        lastBackPressTime = currentTime
-                        backToast?.cancel()
-                        backToast = Toast.makeText(activity, "Press Back again for Live TV & Entertainment", Toast.LENGTH_SHORT)
-                        backToast?.show()
-                    }
-                }
                 else -> {
-                    val currentTime = SystemClock.elapsedRealtime()
-                    if (currentTime - lastBackPressTime < DOUBLE_BACK_DELAY_MS) {
-                        backToast?.cancel()
-                        lastBackPressTime = 0L
-                        onOpenSidebar?.invoke(false)
-                    } else {
-                        lastBackPressTime = currentTime
-                        backToast?.cancel()
-                        backToast = Toast.makeText(activity, R.string.exit_prompt, Toast.LENGTH_SHORT)
-                        backToast?.show()
-                    }
+                    lastBackPressTime = 0L
                 }
             }
         }

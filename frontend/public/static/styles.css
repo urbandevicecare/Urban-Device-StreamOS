@@ -7743,13 +7743,73 @@ html.tv-mode *::before,
 html.tv-mode *::after {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+  transition: none !important;
+  animation: none !important;
 }
+html.tv-mode .spotlight-controls,
+html.tv-mode .hulu-hero-switcher,
+html.tv-mode .row-arrow,
+html.tv-mode .saved-remove-pill,
+html.tv-mode .cw-remove-btn,
+html.tv-mode .channel-remove-btn,
+html.tv-mode .genre-cycle-btn {
+  display: none !important;
+}
+html.tv-mode .poster-card:focus .card-frame,
 html.tv-mode .poster-card:focus-visible .card-frame,
 html.tv-mode .poster-card:hover .card-frame,
+html.tv-mode .channel-tile-expandable:focus,
 html.tv-mode .channel-tile-expandable:focus-visible {
   box-shadow: none !important;
-  outline: 3px solid rgba(255, 255, 255, 0.92);
+  outline: 3px solid rgba(255, 255, 255, 0.96) !important;
   outline-offset: 2px;
+}
+html.tv-mode .tv-rail-item:focus,
+html.tv-mode .tv-rail-item:focus-visible,
+html.tv-mode .btn-primary:focus,
+html.tv-mode .btn-primary:focus-visible,
+html.tv-mode .btn-secondary:focus,
+html.tv-mode .btn-secondary:focus-visible,
+html.tv-mode .btn-ghost:focus,
+html.tv-mode .btn-ghost:focus-visible,
+html.tv-mode .hulu-cat-tab:focus,
+html.tv-mode .hulu-cat-tab:focus-visible,
+html.tv-mode .filter-btn:focus,
+html.tv-mode .filter-btn:focus-visible,
+html.tv-mode .epg-program-cell:focus,
+html.tv-mode .epg-program-cell:focus-visible {
+  outline: 3px solid rgba(255, 255, 255, 0.96) !important;
+  outline-offset: 2px;
+}
+/* Netflix-style compact TV hero so copy sits higher and the next row peeks in below */
+html.tv-mode .hero,
+html.tv-mode .hulu-live-hero,
+html.tv-mode .hero-section,
+html.tv-mode .hero-banner {
+  min-height: 290px !important;
+  height: 310px !important;
+  max-height: 320px !important;
+  align-items: flex-start !important;
+  padding-top: 26px !important;
+  padding-bottom: 12px !important;
+}
+html.tv-mode .hero-content,
+html.tv-mode .hulu-live-hero-copy {
+  margin-top: 0 !important;
+  padding-top: 0 !important;
+}
+html.tv-mode .hero-desc,
+html.tv-mode .hulu-hero-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: 3.1em;
+}
+html.tv-mode .hulu-guide-section,
+html.tv-mode .hero + .content-section,
+html.tv-mode .hulu-live-hero + .content-section {
+  margin-top: -12px !important;
 }
 
 

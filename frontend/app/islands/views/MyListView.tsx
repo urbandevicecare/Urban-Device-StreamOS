@@ -171,6 +171,7 @@ export default function MyListView({
                 {renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' })}
                 <button
                   type="button"
+                  tabIndex={-1}
                   class="saved-remove-pill"
                   onClick={() => onToggleMyList(item.id)}
                 >

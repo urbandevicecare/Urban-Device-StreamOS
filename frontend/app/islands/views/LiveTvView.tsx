@@ -819,7 +819,7 @@ export default function LiveTvView({
                 <span>WATCH LIVE</span>
               </button>
 
-              {heroSpotlight.total > 1 && (
+              {!isTvEnvironment() && heroSpotlight.total > 1 && (
                 <div class="hulu-hero-switcher" role="group" aria-label="Switch featured live show">
                   <button
                     type="button"

@@ -114,6 +114,8 @@ export function computeRemainingSpotlightDelayMs(
   return remaining > 120 ? remaining : 0
 }
 
+let tvMountVisitCounter = 0
+
 /**
  * Drives automatic rotation across a spotlight pool while pausing cleanly on hover/focus
  * and enforcing strict per-slide duration via chained `setTimeout` + monotonic timestamp guards.
@@ -137,6 +139,13 @@ export function useRotatingSpotlight<T>(
   const lastAdvanceAtRef = useRef<number>(Date.now())
   const total = items.length
   const safeIndex = total > 0 ? index % total : 0
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !isTvEnvironment() || total <= 1) return
+    const nextVisit = tvMountVisitCounter
+    tvMountVisitCounter = (tvMountVisitCounter + 1) % 10000
+    setIndex(nextVisit % total)
+  }, [total])
 
   useEffect(() => {
     if (index >= total && total > 0) {

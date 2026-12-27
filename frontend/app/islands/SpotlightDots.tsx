@@ -18,15 +18,14 @@ export default function SpotlightDots({
   onNext,
 }: SpotlightDotsProps) {
   if (total <= 1) return null
-  const inTv = isTvEnvironment()
-  const navTab = inTv ? -1 : 0
+  if (isTvEnvironment()) return null
 
   return (
     <div class="spotlight-controls" role="group" aria-label={label}>
       <button
         type="button"
         class="spotlight-step-btn"
-        tabIndex={navTab}
+        tabIndex={0}
         aria-label="Previous featured item"
         onClick={onPrev}
       >
@@ -37,7 +36,7 @@ export default function SpotlightDots({
           <button
             key={idx}
             type="button"
-            tabIndex={navTab}
+            tabIndex={0}
             class={`spotlight-dot${idx === activeIndex ? ' active' : ''}`}
             aria-label={`Slide ${idx + 1} of ${total}`}
             aria-pressed={idx === activeIndex}
@@ -51,7 +50,7 @@ export default function SpotlightDots({
       <button
         type="button"
         class="spotlight-step-btn"
-        tabIndex={navTab}
+        tabIndex={0}
         aria-label="Next featured item"
         onClick={onNext}
       >

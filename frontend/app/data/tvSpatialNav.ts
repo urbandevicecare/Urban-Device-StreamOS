@@ -296,12 +296,29 @@ function getContainerTag(el: HTMLElement, selector: string, prefix: string, map:
 
 function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean {
   if (el.getAttribute('tabindex') === '-1') return false
-  if (el.classList.contains('cw-remove-btn') || el.classList.contains('channel-remove-btn')) return false
+  if (
+    el.classList.contains('cw-remove-btn') ||
+    el.classList.contains('channel-remove-btn') ||
+    el.classList.contains('saved-remove-pill') ||
+    el.classList.contains('spotlight-step-btn') ||
+    el.classList.contains('spotlight-dot') ||
+    el.classList.contains('hulu-switch-arrow') ||
+    el.classList.contains('hulu-switch-dot') ||
+    el.classList.contains('genre-cycle-btn') ||
+    el.classList.contains('row-arrow')
+  ) {
+    return false
+  }
   if (el.closest('[aria-hidden="true"], [hidden], dialog:not([open]), .detail-player-drawer:not(.is-open)')) {
     return false
   }
   const style = window.getComputedStyle(el)
-  if (style.display === 'none' || style.visibility === 'hidden' || style.pointerEvents === 'none') {
+  if (
+    style.display === 'none' ||
+    style.visibility === 'hidden' ||
+    style.pointerEvents === 'none' ||
+    style.opacity === '0'
+  ) {
     return false
   }
   if (el.offsetParent === null && style.position !== 'fixed' && style.position !== 'sticky' && !el.closest('.watch-tv-fullscreen, dialog[open]')) {

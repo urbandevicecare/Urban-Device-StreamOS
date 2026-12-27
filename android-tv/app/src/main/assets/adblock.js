@@ -101,7 +101,7 @@
     const ALWAYS_BLOCKED_AUDIO_RE = /(?:^|[",\s;=])(ac-4(?:\.[^",\s;]+)?|dtsc|dtse|dtsx|dts|iamf|mlpa)(?:[",\s;]|$)/i;
     const NON_AAC_LC_AUDIO_RE = /(?:^|[",\s;=])(opus|vorbis|flac|alac|mp4a\.40\.5|mp4a\.40\.29|mp4a\.40\.42)(?:[",\s;]|$)/i;
     const AAC_LC_CODEC_RE = /mp4a\.40\.0?2(?![0-9])/i;
-    const SURROUND_AUDIO_ITAGS = new Set([256, 258, 325, 327, 328, 338, 380, 774]);
+    const SURROUND_AUDIO_ITAGS = new Set([256, 258, 325, 327, 328, 338, 380]);
     const COBALT_PARAM_KEYS_RE = /^(width|height|framerate|bitrate|eotf|cryptoblockformat|decode-to-texture|experimental|tunnelmode|spatialrendering|min_bitrate|max_bitrate)\s*=/i;
 
     // Tracks stereo non-Dolby fallback codecs ONLY when a stream has zero stereo AAC-LC tracks,

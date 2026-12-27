@@ -2195,10 +2195,14 @@ export default function BrowseApp({
         }}
         onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
         onFocus={() => {
+          if (isTvUi) return
           setAmbient(item.ambient)
           ensureItemDesc(item)
         }}
-        onBlur={() => setAmbient(DEFAULT_AMBIENT)}
+        onBlur={() => {
+          if (isTvUi) return
+          setAmbient(DEFAULT_AMBIENT)
+        }}
       >
         <div class={`card-frame ${frameCls}`}>
           {artSrc && (
