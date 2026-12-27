@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'hono/jsx'
 import {
   ApiClient,
+  isExcludedFootballText,
+  isFixtureLiveOrStartingSoon,
+  isMajorEuropeanLeagueName,
   type ApiMediaItem,
   type AuthUser,
   type EpgRowDTO,
@@ -43,6 +46,12 @@ import {
   saveWatchPrefs,
   type WatchPrefs,
 } from '../data/personalization'
+import {
+  buildBalancedLiveTvAndFootballRow,
+  buildHomeOnNowStrip,
+  formatLocalClockTime,
+  formatLocalScheduleLabel,
+} from '../data/homeSpotlight'
 import { isPlaceholderDescription } from '../data/playerMeta'
 import { isProviderAlertDismissed } from '../data/providerAlerts'
 import {
@@ -50,19 +59,22 @@ import {
   loadPreferredStreamQuality,
   orderMirrorsForQualityPreference,
 } from '../data/qualityPreference'
-import { useRotatingSpotlight } from '../data/spotlightCarousel'
+import { cleanChannelDisplayName, isDedicatedSportsChannel } from '../data/sportsSearch'
 import { switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import {
+  filterUnwatchedTimelineItems,
   getLocalShowRecord,
   getSavedEpisodeResumeSeconds,
   listLocalContinueWatching,
   mergeContinueWatchingLists,
+  readWatchHistoryMap,
   saveLocalEpisodeProgress,
 } from '../data/watchHistory'
 import type { ActivePlayerPayload } from './MediaPlayerStage'
 import type { PlayerLaunchPayload } from './views/LiveTvView'
+import MatchPosterCard from './views/MatchPosterCard'
 
 const MAX_TV_ROW_ITEMS = 20
 
@@ -96,6 +108,113 @@ const TV_GENRE_FILTERS: Array<{ label: string; keywords: readonly string[] }> = 
   { label: 'Thriller', keywords: ['thriller', 'crime', 'mystery', 'horror'] },
   { label: 'Fantasy', keywords: ['fantasy', 'cultivation', 'xianxia', 'magic'] },
 ]
+
+const TV_LIVE_CATS: Array<{ key: string; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'Sports', label: 'Sports' },
+  { key: 'Movies', label: 'Movies' },
+  { key: 'Entertainment', label: 'Entertainment' },
+  { key: 'News', label: 'News' },
+  { key: 'Kids', label: 'Kids' },
+  { key: 'Documentary', label: 'Docs' },
+]
+
+const TV_SPORTS_TABS: Array<{ key: string; label: string }> = [
+  { key: 'all', label: 'All' },
+  { key: 'epl', label: 'Premier League' },
+  { key: 'ucl', label: 'Champions League' },
+  { key: 'europa', label: 'Europa' },
+  { key: 'laliga', label: 'La Liga' },
+  { key: 'seriea', label: 'Serie A' },
+  { key: 'bundesliga', label: 'Bundesliga' },
+]
+
+function matchesTvSportsTab(tab: string, competition: string, title: string): boolean {
+  if (tab === 'all') return true
+  const hay = `${competition} ${title}`.toLowerCase()
+  switch (tab) {
+    case 'epl':
+      return hay.includes('premier league') || hay.includes('epl')
+    case 'ucl':
+      return hay.includes('champions league') || hay.includes('ucl')
+    case 'europa':
+      return hay.includes('europa')
+    case 'laliga':
+      return hay.includes('la liga') || hay.includes('laliga')
+    case 'seriea':
+      return hay.includes('serie a')
+    case 'bundesliga':
+      return hay.includes('bundesliga')
+    default:
+      return true
+  }
+}
+
+interface TvHeroSlide {
+  id: string
+  badge?: string
+  genre?: string
+  title: string
+  meta?: string
+  desc: string
+  art: string
+  primaryLabel: string
+  onPrimary: () => void
+  detailsHref?: string
+}
+
+function synthesizeHeroDesc(item: ApiMediaItem): string {
+  if (!isPlaceholderDescription(item.desc)) return item.desc.trim()
+  const parts: string[] = []
+  if ((item.genres ?? []).length > 0) parts.push((item.genres ?? []).slice(0, 3).join(' · '))
+  parts.push(item.format === 'series' ? 'Series' : item.type || 'Movie')
+  if (item.studio) parts.push(item.studio)
+  return parts.join(' • ')
+}
+
+function TvCssHeroCarousel({ slides }: { slides: TvHeroSlide[] }) {
+  if (slides.length === 0) return null
+  const shown = slides.slice(0, 4)
+  const lead = shown[0]
+  const count = shown.length
+  return (
+    <section class="hero tv-css-hero" aria-label="Featured">
+      <div class="hero-art tv-css-hero-slides" aria-hidden="true">
+        {shown.map((slide, idx) =>
+          slide.art ? (
+            <img
+              key={slide.id}
+              src={sanitizeImageUrl(slide.art)}
+              alt=""
+              class={count > 1 ? `tv-css-carousel-slide slide-${count}-${idx}` : 'tv-css-carousel-static'}
+              decoding="async"
+              fetchPriority={idx === 0 ? 'high' : 'low'}
+            />
+          ) : null,
+        )}
+      </div>
+      <div class="hero-content">
+        <div class="hero-badge-row">
+          {lead.badge && <span class="badge-tag">{lead.badge}</span>}
+          {lead.genre && <span class="badge-genre">{lead.genre}</span>}
+        </div>
+        <h1 class="hero-title">{lead.title}</h1>
+        {lead.meta && <div class="hero-meta">{lead.meta}</div>}
+        {lead.desc && <p class="hero-desc">{lead.desc}</p>}
+        <div class="hero-actions">
+          <button type="button" class="btn-primary" onClick={lead.onPrimary}>
+            {lead.primaryLabel}
+          </button>
+          {lead.detailsHref && (
+            <a href={lead.detailsHref} class="btn-ghost">
+              Details
+            </a>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
 
 function navFromPath(pathname: string): BrowseNavTab {
   if (pathname === '/tv' || pathname === '/tv/') return 'all'
@@ -301,6 +420,11 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
   const detailHref = isTraktPreview || apiItem.provider === 'cinehd' ? buildTitleDetailUrl(apiItem) : `/title/${item.id}`
   const artSrc = item.poster || item.backdrop
   const focusArt = item.backdrop || item.poster
+  const focusMetaParts: string[] = []
+  if (item.year > 1900) focusMetaParts.push(String(item.year))
+  if (item.rating && item.rating !== 'HD') focusMetaParts.push(item.rating)
+  else if ((item.genres ?? []).length > 0) focusMetaParts.push(item.genres[0])
+  const focusMetaText = focusMetaParts.join(' · ')
   return (
     <a
       href={onPrivateOpen ? '#' : detailHref}
@@ -332,6 +456,11 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
           />
         )}
         {item.badge && <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>}
+        {focusMetaText && (
+          <div class="tv-card-focus-meta" aria-hidden="true">
+            <span>{focusMetaText}</span>
+          </div>
+        )}
       </div>
       <div class="poster-name">{item.title}</div>
     </a>
@@ -355,8 +484,6 @@ function TvShelf({ title, eyebrow, children }: { title: string; eyebrow?: string
 }
 
 type AccountViewComp = typeof import('./views/AccountView').default
-type LiveTvViewComp = typeof import('./views/LiveTvView').default
-type SportsViewComp = typeof import('./views/SportsView').default
 type WatchPlayerViewComp = typeof import('./WatchPlayerView').default
 
 export interface TvBrowseShellProps {
@@ -395,6 +522,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [genreIdx, setGenreIdx] = useState<number>(0)
+  const [liveCat, setLiveCat] = useState<string>('all')
+  const [sportsTab, setSportsTab] = useState<string>('all')
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [searchLoading, setSearchLoading] = useState<boolean>(false)
@@ -402,8 +531,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [activeWatch, setActiveWatch] = useState<ActivePlayerPayload | null>(null)
 
   const [AccountComp, setAccountComp] = useState<AccountViewComp | null>(null)
-  const [LiveTvComp, setLiveTvComp] = useState<LiveTvViewComp | null>(null)
-  const [SportsComp, setSportsComp] = useState<SportsViewComp | null>(null)
   const [WatchComp, setWatchComp] = useState<WatchPlayerViewComp | null>(null)
 
   const catalogWarmAtRef = useRef<number>(0)
@@ -435,22 +562,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     if (AccountComp) return
     void import('./views/AccountView').then((mod) => setAccountComp(() => mod.default))
   }
-  const loadLiveTvChunk = () => {
-    if (LiveTvComp) return
-    void import('./views/LiveTvView').then((mod) => setLiveTvComp(() => mod.default))
-  }
-  const loadSportsChunk = () => {
-    if (SportsComp) return
-    void import('./views/SportsView').then((mod) => setSportsComp(() => mod.default))
-  }
   const loadWatchChunk = () => {
     if (WatchComp) return
     void import('./WatchPlayerView').then((mod) => setWatchComp(() => mod.default))
   }
 
   useEffect(() => {
-    if (nav === 'channels') loadLiveTvChunk()
-    if (nav === 'sports') loadSportsChunk()
     if (nav === 'account' || (authResolved && !isApproved)) loadAccountChunk()
   }, [nav, authResolved, isApproved])
 
@@ -666,8 +783,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       return
     }
     setNav(nextNav)
-    if (nextNav === 'channels') loadLiveTvChunk()
-    if (nextNav === 'sports') loadSportsChunk()
     if (nextNav === 'account') loadAccountChunk()
     if (typeof window !== 'undefined') {
       const targetPath = NAV_PATHS[nextNav]
@@ -900,8 +1015,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
       idleChunkTimerRef.current = window.setTimeout(() => {
         idleChunkTimerRef.current = null
-        loadLiveTvChunk()
-      }, 1500)
+        loadWatchChunk()
+      }, 1800)
 
       window.requestAnimationFrame(() => {
         const active = document.activeElement
@@ -1028,16 +1143,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     if (typeof window === 'undefined' || !window.AndroidHub?.syncWatchNextMyList) return
     const items = myList
       .map((id) => effectiveCatalog.find((x) => x.id === id))
-      .filter((it): it is ApiMediaItem => Boolean(it))
+      .filter((it): it is ApiMediaItem => Boolean(it && (it.backdrop || it.poster)))
       .slice(0, 12)
-      .map((it) => ({
-        id: it.id,
-        title: it.title,
-        subtitle: it.desc || it.type,
-        posterUrl: sanitizeImageUrl(it.backdrop || it.poster),
-        deepLinkPath: buildTitleDetailUrl(it, true),
-        year: it.year || 0,
-      }))
+      .map((it) => {
+        const rawImg = sanitizeImageUrl(it.backdrop || it.poster)
+        const absImg = rawImg.startsWith('/') ? `${window.location.origin}${rawImg}` : rawImg
+        return {
+          id: it.id,
+          kind: it.format === 'movie' ? 'movie' : 'series',
+          title: it.title,
+          subtitle: Array.isArray(it.genres) ? it.genres.slice(0, 3).join(' • ') : '',
+          description: it.desc || '',
+          rating: it.rating || 'MY LIST',
+          imageUrl: absImg,
+          deepLinkPath: buildTitleDetailUrl(it, true),
+          year: it.year || 0,
+        }
+      })
     try {
       window.AndroidHub.syncWatchNextMyList(JSON.stringify(items))
     } catch {
@@ -1135,18 +1257,35 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     () => computeTasteProfile(effectiveCatalog, watchPrefs, continueWatching, myList, favorites),
     [effectiveCatalog, watchPrefs, continueWatching, myList, favorites],
   )
+  const watchHistoryMap = useMemo(() => readWatchHistoryMap(), [continueWatching, activeWatch])
+  const inProgressIdSet = useMemo(() => new Set(continueWatching.map((c) => c.id)), [continueWatching])
   const hasConnectedPrivateVod = privateIptvVod.length > 0
   const moviesPool = useMemo(
-    () => selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile],
+    () =>
+      filterUnwatchedTimelineItems(
+        selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+        watchHistoryMap,
+        inProgressIdSet,
+      ),
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
   )
   const seriesPool = useMemo(
-    () => selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile],
+    () =>
+      filterUnwatchedTimelineItems(
+        selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+        watchHistoryMap,
+        inProgressIdSet,
+      ),
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
   )
   const animePool = useMemo(
-    () => effectiveCatalog.filter((i) => i.category === 'anime'),
-    [effectiveCatalog],
+    () =>
+      filterUnwatchedTimelineItems(
+        effectiveCatalog.filter((i) => i.category === 'anime'),
+        watchHistoryMap,
+        inProgressIdSet,
+      ),
+    [effectiveCatalog, watchHistoryMap, inProgressIdSet],
   )
   const savedPool = useMemo(
     () => myList.map((id) => effectiveCatalog.find((x) => x.id === id)).filter((x): x is ApiMediaItem => Boolean(x)),
@@ -1156,15 +1295,56 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     () => favorites.map((id) => effectiveCatalog.find((x) => x.id === id)).filter((x): x is ApiMediaItem => Boolean(x)),
     [favorites, effectiveCatalog],
   )
-  const sportsFromChannels = useMemo(() => deriveSportsFromChannels(mergedLiveChannels), [mergedLiveChannels])
+  const unwatchedCatalog = useMemo(
+    () => filterUnwatchedTimelineItems(effectiveCatalog, watchHistoryMap, inProgressIdSet),
+    [effectiveCatalog, watchHistoryMap, inProgressIdSet],
+  )
+  const homePinnedChannels = useMemo(() => {
+    if (pinnedChannelIds.length > 0) {
+      const pinned = pinnedChannelIds
+        .map((id) => mergedLiveChannels.find((c) => c.id === id))
+        .filter((c): c is LiveChannelDTO => Boolean(c))
+      if (pinned.length > 0) return pinned.slice(0, MAX_TV_ROW_ITEMS)
+    }
+    return mergedLiveChannels.slice(0, 14)
+  }, [pinnedChannelIds, mergedLiveChannels])
+
+  const homeOnNowItems = useMemo(
+    () =>
+      buildHomeOnNowStrip({
+        liveFixtures: matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
+        popularUpcoming: livePopularUpcoming,
+        epgRows: mergedEpgRows,
+        channels: mergedLiveChannels,
+        maxItems: 10,
+      }),
+    [matchFixtures, livePopularUpcoming, mergedEpgRows, mergedLiveChannels],
+  )
+
+  const homeCombinedTvFootballRow = useMemo(() => {
+    const footballEntries = [
+      ...matchReplays.slice(0, 10).map((rp) => ({ kind: 'replay' as const, id: `rp-${rp.id}`, item: rp })),
+      ...matchHighlights.slice(0, 10).map((hl) => ({ kind: 'highlight' as const, id: `hl-${hl.id}`, item: hl })),
+    ]
+    return buildBalancedLiveTvAndFootballRow({
+      liveFixtures: matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
+      upcomingFixtures,
+      popularUpcoming: livePopularUpcoming,
+      channels: mergedLiveChannels,
+      footballReplaysAndHighlights: footballEntries,
+      tasteProfile,
+      savedIds: new Set(myList),
+      maxCards: MAX_TV_ROW_ITEMS,
+    })
+  }, [matchFixtures, upcomingFixtures, livePopularUpcoming, mergedLiveChannels, matchReplays, matchHighlights, tasteProfile, myList])
 
   const activeCategoryPool: ApiMediaItem[] = useMemo(() => {
     if (nav === 'movies') return moviesPool
     if (nav === 'series') return seriesPool
     if (nav === 'anime') return animePool
     if (nav === 'mylist') return [...savedPool, ...favoritesPool]
-    return effectiveCatalog
-  }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, effectiveCatalog])
+    return unwatchedCatalog
+  }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, unwatchedCatalog])
 
   const filteredCategoryPool: ApiMediaItem[] = useMemo(() => {
     const gf = TV_GENRE_FILTERS[genreIdx % TV_GENRE_FILTERS.length]
@@ -1174,11 +1354,508 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   }, [activeCategoryPool, genreIdx])
 
   const heroCandidates: ApiMediaItem[] = useMemo(
-    () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 6),
+    () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 4),
     [activeCategoryPool],
   )
-  const spotlight = useRotatingSpotlight(heroCandidates, 0)
-  const heroItem = spotlight.activeItem
+
+  const makeMediaHeroSlides = (items: ApiMediaItem[]): TvHeroSlide[] =>
+    items.slice(0, 4).map((it) => {
+      const art = it.backdrop || it.poster
+      return {
+        id: `hero-${it.id}`,
+        badge: it.badge,
+        genre: (it.genres ?? []).slice(0, 3).join(' • ').toUpperCase(),
+        title: it.title,
+        meta: `${it.year > 1900 ? `${it.year} • ` : ''}${it.rating || it.quality || 'HD'}`,
+        desc: synthesizeHeroDesc(it),
+        art,
+        primaryLabel: '▶ Play',
+        detailsHref: buildTitleDetailUrl(it),
+        onPrimary: () =>
+          openPlayer(
+            {
+              title: it.title,
+              subtitle: it.format === 'series' ? 'Episode 1' : it.type,
+              backdrop: art,
+              progress: 0,
+              timeText: it.duration || 'HD',
+            },
+            it,
+          ),
+      }
+    })
+
+  const launchFixtureQuick = (fx: MatchFixtureDTO) => {
+    const mc = fx.matchedChannels?.[0]
+    if (mc?.streamUrl) {
+      openPlayer({
+        title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+        subtitle: `${fx.competition} • ${mc.channelName}`,
+        backdrop: fx.coverUrl || mc.logoUrl || '',
+        progress: 0,
+        timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+        channelId: mc.channelId,
+        league: fx.competition,
+        streamUrl: mc.streamUrl,
+        sourceType: (mc.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
+        mirrors: mc.mirrors?.map((m) => m.streamUrl).filter(Boolean),
+        mirrorLabels: mc.mirrors?.map((m) => m.label).filter(Boolean),
+        autoFullscreen: true,
+      })
+      return
+    }
+    openPlayer({
+      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+      subtitle: `${fx.competition} • ${fx.statusText}`,
+      backdrop: fx.coverUrl || fx.homeLogo || fx.competitionLogo || '',
+      progress: 0,
+      timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+      league: fx.competition,
+      sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
+        label: m.label,
+        url: m.url,
+        embedUrl: m.embedUrl,
+      })),
+      autoFullscreen: true,
+    })
+  }
+
+  const launchLiveChannelQuick = (ch: LiveChannelDTO, subtitle?: string, backdrop?: string) => {
+    openPlayer({
+      title: subtitle || ch.nowPlaying || ch.name,
+      subtitle: ch.name,
+      backdrop: backdrop || ch.nowIcon || ch.logoUrl || '',
+      progress: ch.nowProgressPct ?? 0,
+      timeText: 'LIVE',
+      channelId: ch.id,
+      streamUrl: ch.streamUrl,
+      sourceType: ch.sourceType ?? 'hls',
+      mirrors: ch.mirrors?.map((m) => m.streamUrl).filter(Boolean),
+      mirrorLabels: ch.mirrors?.map((m) => m.label).filter(Boolean),
+      autoFullscreen: true,
+    })
+  }
+
+  const renderTvLiveTvView = () => {
+    const activeFx = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
+    const allFx = [...activeFx, ...upcomingFixtures.filter((fx) => !fx.isLive)]
+    const heroSlides: TvHeroSlide[] = []
+    for (const fx of allFx.slice(0, 2)) {
+      heroSlides.push({
+        id: `lv-hero-fx-${fx.id}`,
+        badge: fx.isLive ? '● LIVE MATCH' : 'UPCOMING MATCH',
+        genre: fx.competition.toUpperCase(),
+        title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+        meta: `${fx.statusText || fx.timeLabel}`,
+        desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with automatic stream switching.`,
+        art: fx.coverUrl || '/static/football-poster.jpg',
+        primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
+        onPrimary: () => launchFixtureQuick(fx),
+      })
+    }
+    for (const pop of livePopularUpcoming.filter((p) => p.channelId).slice(0, 4 - heroSlides.length)) {
+      const ch = mergedLiveChannels.find((c) => c.id === pop.channelId)
+      if (!ch) continue
+      heroSlides.push({
+        id: `lv-hero-pop-${pop.id}`,
+        badge: pop.isLiveNow ? '● ON NOW' : pop.timeLabel || 'UPCOMING',
+        genre: (pop.category || 'LIVE TV').toUpperCase(),
+        title: pop.title,
+        meta: cleanChannelDisplayName(pop.channelName),
+        desc: pop.description || `Streaming on ${cleanChannelDisplayName(pop.channelName)}.`,
+        art: pop.backdrop || pop.posterUrl || ch.nowIcon || ch.logoUrl || '',
+        primaryLabel: '▶ Watch Live',
+        onPrimary: () => launchLiveChannelQuick(ch, pop.title, pop.backdrop || pop.posterUrl),
+      })
+    }
+    if (heroSlides.length === 0 && mergedLiveChannels[0]) {
+      const ch0 = mergedLiveChannels[0]
+      heroSlides.push({
+        id: `lv-hero-ch-${ch0.id}`,
+        badge: '● LIVE TV',
+        genre: (ch0.category || 'LIVE').toUpperCase(),
+        title: ch0.nowPlaying || ch0.name,
+        meta: cleanChannelDisplayName(ch0.name),
+        desc: ch0.nowDescription || `Live broadcast on ${cleanChannelDisplayName(ch0.name)}.`,
+        art: ch0.nowIcon || ch0.logoUrl || '',
+        primaryLabel: '▶ Watch Live',
+        onPrimary: () => launchLiveChannelQuick(ch0),
+      })
+    }
+
+    const filteredChannels =
+      liveCat === 'all'
+        ? mergedLiveChannels
+        : mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === liveCat)
+    const sportsChs = mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === 'Sports').slice(0, MAX_TV_ROW_ITEMS)
+    const entChs = mergedLiveChannels
+      .filter((ch) => {
+        const c = classifyLiveChannelTabCategory(ch)
+        return c === 'Movies' || c === 'Entertainment'
+      })
+      .slice(0, MAX_TV_ROW_ITEMS)
+    const newsDocChs = mergedLiveChannels
+      .filter((ch) => {
+        const c = classifyLiveChannelTabCategory(ch)
+        return c === 'News' || c === 'Documentary'
+      })
+      .slice(0, MAX_TV_ROW_ITEMS)
+    const filteredPop = livePopularUpcoming
+      .filter((p) => {
+        if (!p.channelId) return false
+        if (liveCat === 'all') return true
+        const ch = mergedLiveChannels.find((c) => c.id === p.channelId)
+        return classifyLiveChannelTabCategory({ name: p.channelName, category: ch?.category || p.category, trackGroup: ch?.trackGroup }) === liveCat
+      })
+      .slice(0, MAX_TV_ROW_ITEMS)
+
+    return (
+      <main class="view-container">
+        <TvCssHeroCarousel slides={heroSlides} />
+        <section class="content-section tv-filter-section">
+          <div class="genre-filter-group">
+            <div class="filter-pill" role="tablist" aria-label="Filter Live TV categories">
+              {TV_LIVE_CATS.map((cat) => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={liveCat === cat.key ? 'true' : 'false'}
+                  class={`filter-btn${liveCat === cat.key ? ' active' : ''}`}
+                  onClick={() => setLiveCat(cat.key)}
+                >
+                  {cat.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {(liveCat === 'all' || liveCat === 'Sports') && allFx.length > 0 && (
+          <TvShelf title="Live & Upcoming Matches" eyebrow="FOOTBALL">
+            {allFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => {
+              const mc = fx.matchedChannels?.[0]
+              return (
+                <MatchPosterCard
+                  key={`tv-lv-fx-${fx.id}`}
+                  wide={false}
+                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                  subtitle={`${fx.competition} • ${mc ? cleanChannelDisplayName(mc.channelName) : fx.dateLabel}`}
+                  statusText={fx.isLive ? fx.statusText || '● LIVE' : fx.timeLabel}
+                  statusTone={fx.isLive ? 'live' : 'upcoming'}
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                  coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                  homeLogo={fx.homeLogo}
+                  awayLogo={fx.awayLogo}
+                  competitionLogo={fx.competitionLogo}
+                  variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onClick={() => launchFixtureQuick(fx)}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        {filteredPop.length > 0 && (
+          <TvShelf title="On Now & Popular TV" eyebrow="LIVE BROADCAST">
+            {filteredPop.map((item, idx) => {
+              const ch = mergedLiveChannels.find((c) => c.id === item.channelId)
+              const cleanStation = cleanChannelDisplayName(item.channelName)
+              const art = item.backdrop || item.posterUrl || ch?.nowIcon || ch?.logoUrl || ''
+              return (
+                <MatchPosterCard
+                  key={`tv-lv-pop-${item.id}`}
+                  wide={false}
+                  title={item.title}
+                  subtitle={`${cleanStation}${item.description ? ` • ${item.description}` : ''}`}
+                  statusText={item.isLiveNow ? '● ON NOW' : item.timeLabel || 'UPCOMING'}
+                  statusTone={item.isLiveNow ? 'live' : 'upcoming'}
+                  rightBadge={item.category?.slice(0, 10).toUpperCase() || 'TV'}
+                  coverUrl={art}
+                  fallbackCoverUrl=""
+                  competitionLogo={ch?.logoUrl}
+                  variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
+                  onClick={() => {
+                    if (ch) launchLiveChannelQuick(ch, item.title, art)
+                  }}
+                />
+              )
+            })}
+          </TvShelf>
+        )}
+
+        <TvShelf title={liveCat === 'all' ? 'All Live Channels' : `${liveCat} Channels`} eyebrow="CHANNELS">
+          {filteredChannels.slice(0, MAX_TV_ROW_ITEMS).map((ch) => (
+            <button
+              key={`tv-lv-ch-${ch.id}`}
+              type="button"
+              class="channel-tile"
+              onClick={() => launchLiveChannelQuick(ch)}
+            >
+              <div class="channel-box">
+                <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                {ch.logoUrl ? (
+                  <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                ) : (
+                  <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                )}
+              </div>
+              <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+            </button>
+          ))}
+        </TvShelf>
+
+        {liveCat === 'all' && sportsChs.length > 0 && (
+          <TvShelf title="Sports Channels" eyebrow="SPORTS">
+            {sportsChs.map((ch) => (
+              <button key={`tv-sp-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
+                <div class="channel-box">
+                  <span class="live-dot" />
+                  {ch.logoUrl ? (
+                    <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                  ) : (
+                    <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                  )}
+                </div>
+                <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+              </button>
+            ))}
+          </TvShelf>
+        )}
+
+        {liveCat === 'all' && entChs.length > 0 && (
+          <TvShelf title="Movies & Entertainment" eyebrow="ENTERTAINMENT">
+            {entChs.map((ch) => (
+              <button key={`tv-ent-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
+                <div class="channel-box">
+                  <span class="live-dot" />
+                  {ch.logoUrl ? (
+                    <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                  ) : (
+                    <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                  )}
+                </div>
+                <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+              </button>
+            ))}
+          </TvShelf>
+        )}
+
+        {liveCat === 'all' && newsDocChs.length > 0 && (
+          <TvShelf title="News & Documentary" eyebrow="NEWS & DOCS">
+            {newsDocChs.map((ch) => (
+              <button key={`tv-nd-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
+                <div class="channel-box">
+                  <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                  {ch.logoUrl ? (
+                    <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                  ) : (
+                    <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                  )}
+                </div>
+                <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+              </button>
+            ))}
+          </TvShelf>
+        )}
+      </main>
+    )
+  }
+
+  const renderTvSportsView = () => {
+    const activeFx = matchFixtures
+      .filter((fx) => isFixtureLiveOrStartingSoon(fx) && matchesTvSportsTab(sportsTab, fx.competition, fx.title))
+    const upcomingFx = upcomingFixtures
+      .filter((fx) => !fx.isLive && !isExcludedFootballText(`${fx.title} ${fx.competition}`) && matchesTvSportsTab(sportsTab, fx.competition, fx.title))
+    const replaysPool = (matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league)).length > 0
+      ? matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league))
+      : matchReplays
+    ).filter((r) => !isExcludedFootballText(`${r.title} ${r.league}`) && matchesTvSportsTab(sportsTab, r.league, r.title))
+    const highlightsPool = matchHighlights.filter(
+      (hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`) && matchesTvSportsTab(sportsTab, hl.league, hl.title),
+    )
+    const sportsChs = mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch))
+
+    const heroSlides: TvHeroSlide[] = [...activeFx, ...upcomingFx].slice(0, 4).map((fx) => ({
+      id: `sp-hero-${fx.id}`,
+      badge: fx.isLive ? '● LIVE NOW' : 'UPCOMING',
+      genre: fx.competition.toUpperCase(),
+      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+      meta: `${fx.statusText || fx.timeLabel} • ${fx.dateLabel}`,
+      desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with multi-server failover.`,
+      art: fx.coverUrl || '/static/football-poster.jpg',
+      primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
+      onPrimary: () => launchFixtureQuick(fx),
+    }))
+    if (heroSlides.length === 0 && sportsChs[0]) {
+      heroSlides.push({
+        id: `sp-hero-ch-${sportsChs[0].id}`,
+        badge: '● LIVE SPORTS',
+        genre: 'SPORTS NETWORKS',
+        title: sportsChs[0].name,
+        meta: sportsChs[0].nowPlaying || 'Live Sports Broadcast',
+        desc: 'Stream live football, analysis, and sports coverage in HD.',
+        art: sportsChs[0].nowIcon || '/static/football-poster.jpg',
+        primaryLabel: '▶ Watch Live',
+        onPrimary: () => launchLiveChannelQuick(sportsChs[0]),
+      })
+    }
+
+    return (
+      <main class="view-container">
+        <TvCssHeroCarousel slides={heroSlides} />
+        <section class="content-section tv-filter-section">
+          <div class="genre-filter-group">
+            <div class="filter-pill" role="tablist" aria-label="Football competitions">
+              {TV_SPORTS_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={sportsTab === tab.key ? 'true' : 'false'}
+                  class={`filter-btn${sportsTab === tab.key ? ' active' : ''}`}
+                  onClick={() => setSportsTab(tab.key)}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {activeFx.length > 0 && (
+          <TvShelf title="Live & Kickoff Soon" eyebrow="LIVE FOOTBALL">
+            {activeFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-fx-${fx.id}`}
+                wide={false}
+                title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || fx.dateLabel}`}
+                statusText={fx.statusText || '● LIVE'}
+                statusTone={fx.isLive ? 'live' : 'upcoming'}
+                rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                homeLogo={fx.homeLogo}
+                awayLogo={fx.awayLogo}
+                competitionLogo={fx.competitionLogo}
+                variantClass={['sport-pl', 'sport-cl', 'sport-nba', 'sport-f1'][idx % 4]}
+                onClick={() => launchFixtureQuick(fx)}
+              />
+            ))}
+          </TvShelf>
+        )}
+
+        {upcomingFx.length > 0 && (
+          <TvShelf title="Upcoming Matchweek" eyebrow="SCHEDULE">
+            {upcomingFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-up-${fx.id}`}
+                wide={false}
+                title={fx.title}
+                subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || fx.broadcasters?.[0] || fx.dateLabel}`}
+                statusText={fx.statusText || fx.timeLabel}
+                statusTone="upcoming"
+                rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                homeLogo={fx.homeLogo}
+                awayLogo={fx.awayLogo}
+                competitionLogo={fx.competitionLogo}
+                variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
+                onClick={() => launchFixtureQuick(fx)}
+              />
+            ))}
+          </TvShelf>
+        )}
+
+        {replaysPool.length > 0 && (
+          <TvShelf title="Full Match Replays" eyebrow="REPLAYS">
+            {replaysPool.slice(0, MAX_TV_ROW_ITEMS).map((rp, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-rp-${rp.id}`}
+                wide={false}
+                title={rp.title}
+                subtitle={`${rp.league} • ${rp.dateLabel}`}
+                statusText={rp.daysAgo <= 0 ? 'TODAY' : rp.daysAgo === 1 ? 'YESTERDAY' : `${rp.daysAgo}D AGO`}
+                statusTone={rp.daysAgo <= 1 ? 'live' : 'ended'}
+                rightBadge={`${rp.mirrors.length} SRV`}
+                coverUrl={rp.coverUrl || '/static/football-poster.jpg'}
+                homeLogo={rp.homeLogo}
+                awayLogo={rp.awayLogo}
+                competitionLogo={rp.competitionLogo}
+                variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                onClick={() =>
+                  openPlayer({
+                    title: rp.title,
+                    subtitle: `${rp.league} • Full Match Replay`,
+                    backdrop: rp.coverUrl || rp.homeLogo || '',
+                    progress: 0,
+                    timeText: rp.dateLabel || 'REPLAY',
+                    league: rp.league,
+                    sportsReplayMirrors: rp.mirrors.map((m) => ({ label: m.label, url: m.url, embedUrl: m.embedUrl })),
+                    autoFullscreen: true,
+                  })
+                }
+              />
+            ))}
+          </TvShelf>
+        )}
+
+        {highlightsPool.length > 0 && (
+          <TvShelf title="Match Highlights" eyebrow="HIGHLIGHTS">
+            {highlightsPool.slice(0, MAX_TV_ROW_ITEMS).map((hl, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-hl-${hl.id}`}
+                wide={false}
+                title={hl.title}
+                subtitle={`${hl.league} • ${hl.channel}`}
+                statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                statusTone={hl.isExtended ? 'live' : 'upcoming'}
+                rightBadge={hl.dateLabel}
+                coverUrl={hl.thumbnail || '/static/football-poster.jpg'}
+                homeLogo={hl.homeLogo}
+                awayLogo={hl.awayLogo}
+                competitionLogo={hl.competitionLogo}
+                variantClass={['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                onClick={() =>
+                  openPlayer({
+                    title: hl.title,
+                    subtitle: `${hl.league} • ${hl.channel}`,
+                    backdrop: hl.thumbnail || '',
+                    progress: 0,
+                    timeText: hl.dateLabel,
+                    league: hl.league,
+                    sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
+                    sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
+                    sportsReplayMirrors: hl.mirrors?.map((m) => ({ label: m.label, url: m.url, embedUrl: m.embedUrl })),
+                    autoFullscreen: true,
+                  })
+                }
+              />
+            ))}
+          </TvShelf>
+        )}
+
+        {sportsChs.length > 0 && (
+          <TvShelf title="Live Sports Channels" eyebrow="CHANNELS">
+            {sportsChs.slice(0, MAX_TV_ROW_ITEMS).map((ch, idx) => (
+              <MatchPosterCard
+                key={`tv-sp-lch-${ch.id}`}
+                wide={false}
+                title={cleanChannelDisplayName(ch.name)}
+                subtitle={ch.nowPlaying || 'Live Sports Broadcast'}
+                statusText="● LIVE"
+                statusTone="live"
+                rightBadge={`CH ${ch.number ?? 101 + idx}`}
+                coverUrl={ch.nowIcon || ch.logoUrl || '/static/football-poster.jpg'}
+                variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                onClick={() => launchLiveChannelQuick(ch)}
+              />
+            ))}
+          </TvShelf>
+        )}
+      </main>
+    )
+  }
 
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -1207,54 +1884,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     })
   }
 
-  const renderHero = (item: ApiMediaItem | undefined) => {
-    if (!item) return null
-    const art = item.backdrop || item.poster
-    return (
-      <section class="hero">
-        {art && (
-          <div class="hero-art" aria-hidden="true">
-            <img src={sanitizeImageUrl(art)} alt={item.title} decoding="async" fetchPriority="high" />
-          </div>
-        )}
-        <div class="hero-content">
-          <div class="hero-badge-row">
-            {item.badge && <span class="badge-tag">{item.badge}</span>}
-            {(item.genres ?? []).length > 0 && (
-              <span class="badge-genre">{(item.genres ?? []).slice(0, 3).join(' • ').toUpperCase()}</span>
-            )}
-          </div>
-          <h1 class="hero-title">{item.title}</h1>
-          <div class="hero-meta">
-            {item.year} &nbsp;•&nbsp; {item.rating || item.quality || 'HD'}
-          </div>
-          {!isPlaceholderDescription(item.desc) && <p class="hero-desc">{item.desc}</p>}
-          <div class="hero-actions">
-            <button
-              type="button"
-              class="btn-primary"
-              onClick={() =>
-                openPlayer(
-                  {
-                    title: item.title,
-                    subtitle: item.format === 'series' ? 'Episode 1' : item.type,
-                    backdrop: art,
-                    progress: 0,
-                    timeText: item.duration || 'HD',
-                  },
-                  item,
-                )
-              }
-            >
-              ▶ PLAY
-            </button>
-            <a href={buildTitleDetailUrl(item)} class="btn-ghost">
-              Details
-            </a>
-          </div>
-        </div>
-      </section>
-    )
+  const renderHero = (_item: ApiMediaItem | undefined) => {
+    return <TvCssHeroCarousel slides={makeMediaHeroSlides(heroCandidates)} />
   }
 
   const renderSearchResults = () => (
@@ -1361,83 +1992,73 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
 
     if (nav === 'channels') {
-      if (!LiveTvComp) {
-        return (
-          <main class="view-container">
-            <section class="content-section">
-              <p class="hero-meta">Loading Live TV…</p>
-            </section>
-          </main>
-        )
-      }
-      return (
-        <main class="view-container">
-          <LiveTvComp
-            allChannels={[]}
-            liveChannels={mergedLiveChannels}
-            liveEpgRows={mergedEpgRows}
-            popularUpcomingItems={livePopularUpcoming}
-            pinnedChannelIds={pinnedChannelIds}
-            matchFixtures={matchFixtures}
-            upcomingFixtures={upcomingFixtures}
-            matchReminders={matchReminders}
-            onToggleMatchReminder={handleToggleMatchReminder}
-            guidePrograms={[]}
-            liveAndUpcomingSports={sportsFromChannels}
-            recentReplays={[]}
-            profile={tasteProfile}
-            onPlay={(payload) => openPlayer(payload)}
-            onTogglePinChannel={handleTogglePinChannel}
-            onManageChannels={() => switchNav('account')}
-            onHoverAmbient={() => {}}
-          />
-        </main>
-      )
+      return renderTvLiveTvView()
     }
 
     if (nav === 'sports') {
-      if (!SportsComp) {
-        return (
-          <main class="view-container">
-            <section class="content-section">
-              <p class="hero-meta">Loading Sports…</p>
-            </section>
-          </main>
-        )
-      }
-      return (
-        <main class="view-container">
-          <SportsComp
-            liveChannels={mergedLiveChannels}
-            liveEpgRows={mergedEpgRows}
-            liveAndUpcoming={sportsFromChannels}
-            replays={[]}
-            matchFixtures={matchFixtures}
-            upcomingFixtures={upcomingFixtures}
-            favoriteTeams={favoriteTeams}
-            matchReminders={matchReminders}
-            onToggleFavoriteTeam={handleToggleFavoriteTeam}
-            onToggleMatchReminder={handleToggleMatchReminder}
-            matchReplays={matchReplays}
-            matchHighlights={matchHighlights}
-            replayLeagues={replayLeagues}
-            replaysRefreshing={replaysRefreshing}
-            onRefreshReplays={() => {
-              setReplaysRefreshing(true)
-              void warmSportsSlice().finally(() => setReplaysRefreshing(false))
-            }}
-            profile={tasteProfile}
-            onPlay={(payload) => openPlayer(payload)}
-            onHoverAmbient={() => {}}
-          />
-        </main>
-      )
+      return renderTvSportsView()
     }
 
     if (nav === 'all') {
       return (
         <main class="view-container">
-          {renderHero(heroItem)}
+          <TvCssHeroCarousel slides={makeMediaHeroSlides(heroCandidates)} />
+          {homePinnedChannels.length > 0 && (
+            <section class="content-section">
+              <div class="section-header">
+                <h2 class="section-title">My Channels &amp; Live TV</h2>
+              </div>
+              <div class="row-carousel">
+                <div class="row-track channels-row">
+                  {homePinnedChannels.map((ch) => (
+                    <button
+                      key={`hm-ch-${ch.id}`}
+                      type="button"
+                      class="channel-tile"
+                      onClick={() => launchLiveChannelQuick(ch)}
+                    >
+                      <div class="channel-box">
+                        <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                        {ch.logoUrl ? (
+                          <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                        ) : (
+                          <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                        )}
+                      </div>
+                      <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {homeOnNowItems.length > 0 && (
+                <div class="home-guide-strip" aria-label="On Now Live TV Strip">
+                  {homeOnNowItems.map((prog) => (
+                    <button
+                      key={prog.id}
+                      type="button"
+                      class="home-guide-pill interactive-card"
+                      onClick={() => {
+                        if (prog.fixture) {
+                          launchFixtureQuick(prog.fixture)
+                          return
+                        }
+                        const ch = mergedLiveChannels.find((c) => c.id === prog.channelId)
+                        if (ch) launchLiveChannelQuick(ch, prog.title, prog.backdrop)
+                      }}
+                    >
+                      {prog.isLiveNow ? (
+                        <span class="guide-live-dot" aria-label="On Now" />
+                      ) : (
+                        <span class="guide-time-pill">{prog.timeSlot}</span>
+                      )}
+                      <span class="home-guide-title">{prog.title}</span>
+                      <span class="home-guide-ch">{cleanChannelDisplayName(prog.channelName)}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
           {continueWatching.length > 0 && (
             <TvShelf title="Continue Watching" eyebrow="PICK UP WHERE YOU LEFT OFF">
               {continueWatching.slice(0, MAX_TV_ROW_ITEMS).map((cw) => {
@@ -1447,38 +2068,130 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               })}
             </TvShelf>
           )}
-          {mergedLiveChannels.length > 0 && (
-            <TvShelf title="Live TV On Now" eyebrow="LIVE BROADCAST">
-              {mergedLiveChannels.slice(0, MAX_TV_ROW_ITEMS).map((ch) => (
-                <button
-                  key={ch.id}
-                  type="button"
-                  class="poster-card interactive-card channel-tile-expandable"
-                  onClick={() =>
-                    openPlayer({
-                      title: ch.nowPlaying || ch.name,
-                      subtitle: ch.name,
-                      backdrop: ch.nowIcon || ch.logoUrl || '',
-                      progress: 0,
-                      timeText: 'LIVE',
-                      channelId: ch.id,
-                      streamUrl: ch.streamUrl,
-                      sourceType: ch.sourceType,
-                      mirrors: ch.mirrors?.map((m) => m.streamUrl).filter(Boolean),
-                      mirrorLabels: ch.mirrors?.map((m) => m.label).filter(Boolean),
-                      autoFullscreen: true,
-                    })
-                  }
-                >
-                  <div class="card-frame poster-frame">
-                    {(ch.logoUrl || ch.nowIcon) && (
-                      <img src={sanitizeImageUrl(ch.logoUrl || ch.nowIcon || '')} alt={ch.name} loading="lazy" decoding="async" />
-                    )}
-                    <span class="poster-badge new">LIVE</span>
-                  </div>
-                  <div class="poster-name">{ch.nowPlaying || ch.name}</div>
-                </button>
-              ))}
+          {homeCombinedTvFootballRow.length > 0 && (
+            <TvShelf title="On TV & Football • Live, Upcoming & Replays" eyebrow="ON NOW • UPCOMING • FOOTBALL">
+              {homeCombinedTvFootballRow.map((card, idx) => {
+                if (card.kind === 'fixture') {
+                  const fx = card.fixture
+                  const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+                  const localStatus = fx.isLive
+                    ? fx.statusText || '● LIVE'
+                    : formatLocalScheduleLabel({
+                        iso: fx.kickoffIso,
+                        unixSec: fx.matchTime,
+                        isLive: false,
+                        fallback: fx.statusText,
+                      })
+                  return (
+                    <MatchPosterCard
+                      key={card.id}
+                      wide={false}
+                      title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                      subtitle={`${fx.competition} • ${fx.isLive ? 'Live' : localClock}`}
+                      statusText={localStatus}
+                      statusTone={fx.isLive ? 'live' : 'upcoming'}
+                      rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
+                      coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                      homeLogo={fx.homeLogo}
+                      awayLogo={fx.awayLogo}
+                      competitionLogo={fx.competitionLogo}
+                      variantClass={['sport-pl', 'sport-cl', 'sport-f1', 'sport-nba'][idx % 4]}
+                      onClick={() => launchFixtureQuick(fx)}
+                    />
+                  )
+                }
+                if (card.kind === 'live_show') {
+                  const sh = card.item
+                  const ch = card.channel
+                  const cleanStation = cleanChannelDisplayName(sh.channelName)
+                  const realCover = sh.backdrop || sh.posterUrl || ch?.nowIcon || ch?.logoUrl || ''
+                  const localSchedule = formatLocalScheduleLabel({
+                    iso: sh.startTime,
+                    isLive: sh.isLiveNow,
+                    fallback: sh.timeLabel || 'UPCOMING',
+                  })
+                  return (
+                    <MatchPosterCard
+                      key={card.id}
+                      wide={false}
+                      title={sh.title}
+                      subtitle={`${cleanStation}${sh.description ? ` • ${sh.description}` : ''}`}
+                      statusText={localSchedule}
+                      statusTone={sh.isLiveNow ? 'live' : 'upcoming'}
+                      rightBadge={sh.category?.slice(0, 10).toUpperCase() || 'TV'}
+                      coverUrl={realCover}
+                      fallbackCoverUrl=""
+                      competitionLogo={ch?.logoUrl}
+                      variantClass={['sport-cl', 'sport-nba', 'sport-pl', 'sport-f1'][idx % 4]}
+                      onClick={() => {
+                        if (ch) launchLiveChannelQuick(ch, sh.title, realCover)
+                      }}
+                    />
+                  )
+                }
+                if (card.entry.kind === 'replay') {
+                  const rp = card.entry.item as MatchReplayDTO
+                  return (
+                    <MatchPosterCard
+                      key={card.id}
+                      wide={false}
+                      title={rp.title}
+                      subtitle={`${rp.league} • ${rp.dateLabel}`}
+                      statusText="REPLAY"
+                      statusTone="ended"
+                      rightBadge={`${rp.mirrors.length} SRV`}
+                      coverUrl={rp.coverUrl || '/static/football-poster.jpg'}
+                      homeLogo={rp.homeLogo}
+                      awayLogo={rp.awayLogo}
+                      competitionLogo={rp.competitionLogo}
+                      variantClass={['sport-cl', 'sport-pl', 'sport-nba', 'sport-f1'][idx % 4]}
+                      onClick={() =>
+                        openPlayer({
+                          title: rp.title,
+                          subtitle: `${rp.league} • Full Match Replay`,
+                          backdrop: rp.coverUrl || rp.homeLogo || '',
+                          progress: 0,
+                          timeText: rp.dateLabel || 'REPLAY',
+                          league: rp.league,
+                          sportsReplayMirrors: rp.mirrors.map((m) => ({ label: m.label, url: m.url, embedUrl: m.embedUrl })),
+                          autoFullscreen: true,
+                        })
+                      }
+                    />
+                  )
+                }
+                const hl = card.entry.item as MatchHighlightDTO
+                return (
+                  <MatchPosterCard
+                    key={card.id}
+                    wide={false}
+                    title={hl.title}
+                    subtitle={`${hl.league} • ${hl.channel}`}
+                    statusText={hl.isExtended ? 'EXTENDED' : 'HIGHLIGHTS'}
+                    statusTone="upcoming"
+                    rightBadge={hl.dateLabel}
+                    coverUrl={hl.thumbnail || '/static/football-poster.jpg'}
+                    homeLogo={hl.homeLogo}
+                    awayLogo={hl.awayLogo}
+                    competitionLogo={hl.competitionLogo}
+                    variantClass={['sport-pl', 'sport-f1', 'sport-cl', 'sport-nba'][idx % 4]}
+                    onClick={() =>
+                      openPlayer({
+                        title: hl.title,
+                        subtitle: `${hl.league} • ${hl.channel}`,
+                        backdrop: hl.thumbnail || '',
+                        progress: 0,
+                        timeText: hl.dateLabel,
+                        league: hl.league,
+                        sportsHighlightVideoId: hl.mirrors?.length ? undefined : hl.videoId,
+                        sportsHighlightFallbackUrl: hl.mirrors?.length ? undefined : hl.embedUrl,
+                        sportsReplayMirrors: hl.mirrors?.map((m) => ({ label: m.label, url: m.url, embedUrl: m.embedUrl })),
+                        autoFullscreen: true,
+                      })
+                    }
+                  />
+                )
+              })}
             </TvShelf>
           )}
           {moviesPool.length > 0 && (
@@ -1509,7 +2222,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     if (nav === 'mylist') {
       return (
         <main class="view-container">
-          {renderHero(heroItem)}
+          {renderHero(undefined)}
           <TvShelf title={`Saved Queue (${savedPool.length})`} eyebrow="MY LIST">
             {savedPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
@@ -1529,8 +2242,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const sectionLabel = nav === 'movies' ? 'Movies' : nav === 'series' ? 'Series' : 'Anime & Donghua'
     return (
       <main class="view-container">
-        {renderHero(heroItem)}
-        <section class="content-section">
+        {renderHero(undefined)}
+        <section class="content-section tv-filter-section">
           <div class="genre-filter-group">
             <div class="filter-pill" role="tablist" aria-label={`Filter ${sectionLabel} by genre`}>
               {TV_GENRE_FILTERS.map((gf, idx) => (

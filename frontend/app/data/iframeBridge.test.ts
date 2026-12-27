@@ -402,4 +402,33 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(stageSrc.includes("iframe.removeAttribute('inert')"))
     assert.ok(stageSrc.includes("iframe.style.setProperty('pointer-events', 'auto', 'important')"))
   })
+
+  it('parses iframe subtitleTracks telemetry and generates setSubtitleTrack commands', () => {
+    const parsed = parseIframeMessage({
+      __streamos_iframe_telemetry: {
+        ready: true,
+        paused: false,
+        ended: false,
+        currentTime: 12,
+        duration: 600,
+        bufferedEnd: 40,
+        muted: false,
+        volume: 1,
+        subtitleTracks: [
+          { index: 0, label: 'English', language: 'en', active: true },
+          { index: 1, label: 'Spanish', language: 'es', active: false },
+        ],
+      },
+    })
+    assert.equal(parsed?.telemetry?.subtitleTracks?.length, 2)
+    assert.equal(parsed?.telemetry?.subtitleTracks?.[0].label, 'English')
+    assert.equal(parsed?.telemetry?.subtitleTracks?.[0].active, true)
+
+    const cmds = buildIframeCommandMessages('setSubtitleTrack', 1, true, 12, true, 'https://geo.dailymotion.com/player/x.html')
+    assert.equal((cmds[0] as { __streamos_iframe_cmd: { cmd: string; value: number } }).__streamos_iframe_cmd.cmd, 'setSubtitleTrack')
+    assert.equal((cmds[0] as { __streamos_iframe_cmd: { cmd: string; value: number } }).__streamos_iframe_cmd.value, 1)
+
+    const offCine = buildIframeCommandMessages('setSubtitleTrack', -1, true, 12, true, 'https://cinesrc.st/embed/movie/550')
+    assert.deepEqual(offCine[1], { type: 'cinesrc:command', command: 'disableSubtitles', args: [] })
+  })
 })

@@ -5,8 +5,10 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   computeResumeSeconds,
+  filterUnwatchedTimelineItems,
   formatTimestampShort,
   getSavedEpisodeResumeSeconds,
+  isFullyWatchedWithoutNewEpisodes,
   listLocalContinueWatching,
   mergeContinueWatchingLists,
   mergeShowProgressMaps,
@@ -153,5 +155,50 @@ describe('local watchHistory persistence (guest & synced)', () => {
       assert.ok(src.includes('info.season ??'), `${islandName} must use info.season from MediaPlayerStage session`)
       assert.ok(src.includes('info.episode ??'), `${islandName} must use info.episode from MediaPlayerStage session`)
     }
+  })
+
+  it('hides completed movies and series with no new episodes while keeping mid-episode or newly updated shows', () => {
+    const history = {
+      movie_done: {
+        mediaItemId: 'movie_done',
+        lastSeason: 1,
+        lastEpisode: 1,
+        updatedAt: 1,
+        episodes: { '1-1': { season: 1, episode: 1, progressSeconds: 0, durationSeconds: 5400, progressPct: 100, completed: true, updatedAt: 1 } },
+      },
+      series_caught_up: {
+        mediaItemId: 'series_caught_up',
+        lastSeason: 1,
+        lastEpisode: 12,
+        updatedAt: 2,
+        episodes: { '1-12': { season: 1, episode: 12, progressSeconds: 0, durationSeconds: 1400, progressPct: 100, completed: true, updatedAt: 2 } },
+      },
+      series_new_ep: {
+        mediaItemId: 'series_new_ep',
+        lastSeason: 1,
+        lastEpisode: 12,
+        updatedAt: 3,
+        episodes: { '1-12': { season: 1, episode: 12, progressSeconds: 0, durationSeconds: 1400, progressPct: 100, completed: true, updatedAt: 3 } },
+      },
+    }
+
+    assert.equal(isFullyWatchedWithoutNewEpisodes({ id: 'movie_done', format: 'movie' }, history), true)
+    assert.equal(isFullyWatchedWithoutNewEpisodes({ id: 'series_caught_up', format: 'series', episodesCount: 12 }, history), true)
+    assert.equal(isFullyWatchedWithoutNewEpisodes({ id: 'series_new_ep', format: 'series', episodesCount: 13, latestEpisode: 13 }, history), false)
+    assert.equal(isFullyWatchedWithoutNewEpisodes({ id: 'movie_done', format: 'movie' }, history, new Set(['movie_done'])), false)
+
+    const filtered = filterUnwatchedTimelineItems(
+      [
+        { id: 'movie_done', format: 'movie' },
+        { id: 'series_caught_up', format: 'series', episodesCount: 12 },
+        { id: 'series_new_ep', format: 'series', episodesCount: 13 },
+        { id: 'fresh_movie', format: 'movie' },
+      ],
+      history,
+    )
+    assert.deepEqual(
+      filtered.map((x) => x.id),
+      ['series_new_ep', 'fresh_movie'],
+    )
   })
 })

@@ -162,7 +162,10 @@ export function findNextSpatialTarget<T>(
     // 1. Inside a horizontal track/strip: step sequentially by visual left order (never skips off-screen cards)
     if (current.rowTrackId) {
       const sameTrack = candidates
-        .filter((c) => c.rowTrackId === current.rowTrackId && isSameVisualBand(c.rect, current.rect))
+        .filter((c) => {
+          if (c.rowTrackId !== current.rowTrackId) return false
+          return current.trackKind === 'epg' ? isSameVisualBand(c.rect, current.rect) : true
+        })
         .sort((a, b) => a.rect.left - b.rect.left)
       const idx = sameTrack.findIndex((c) => c.el === current.el)
       if (idx !== -1) {
@@ -305,7 +308,14 @@ function isElementFocusableVisible(el: HTMLElement, requireBox = true): boolean 
     el.classList.contains('hulu-switch-arrow') ||
     el.classList.contains('hulu-switch-dot') ||
     el.classList.contains('genre-cycle-btn') ||
-    el.classList.contains('row-arrow')
+    el.classList.contains('row-arrow') ||
+    (isTvEnvironment() &&
+      (el.classList.contains('remind-bell-btn') ||
+        el.classList.contains('fx-follow-btn') ||
+        el.classList.contains('pin-channels-action-btn') ||
+        el.classList.contains('livetv-search-input') ||
+        el.classList.contains('sports-search-input') ||
+        el.classList.contains('channel-pin-btn')))
   ) {
     return false
   }
@@ -501,6 +511,16 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
     return
   }
   const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+  const sectionEl = target.closest('.content-section') as HTMLElement | null
+  if (isTvEnvironment() && sectionEl && !target.closest('.hero')) {
+    const sRect = sectionEl.getBoundingClientRect()
+    const desiredTop = 24
+    const targetY = Math.round(Math.max(0, Math.min(maxScrollY, window.scrollY + sRect.top - desiredTop)))
+    if (Math.abs(targetY - window.scrollY) > 1) {
+      window.scrollTo({ top: targetY, behavior: 'auto' })
+    }
+    return
+  }
   const targetY = computeCenteredScrollTarget(rect, window.innerHeight, window.scrollY, maxScrollY)
   if (Math.abs(targetY - window.scrollY) > 1) {
     window.scrollTo({ top: targetY, behavior: 'auto' })

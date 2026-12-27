@@ -4895,6 +4895,34 @@ html.tv-mode .yt-fullscreen-btn:focus:not(:disabled) {
   color: #ffffff;
 }
 
+.yt-settings-chevron {
+  margin-left: 3px;
+  opacity: 0.7;
+}
+
+.yt-settings-back-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px 8px;
+  margin-bottom: 2px;
+  border: 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yt-settings-empty {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
 .yt-settings-item.active {
   background: rgba(255, 255, 255, 0.1);
   color: #ffffff;
@@ -5277,19 +5305,205 @@ html.tv-mode .desktop-only-topbar {
 }
 
 html.tv-mode .view-container {
-  padding: 0 clamp(24px, 3vw, 48px) 56px 84px !important;
+  padding: 0 clamp(22px, 2.8vw, 44px) 52px 76px !important;
 }
 
 html.tv-mode .hero {
-  height: 440px !important;
-  min-height: 440px !important;
-  padding: 24px 0 !important;
+  position: relative;
+  height: 390px !important;
+  min-height: 390px !important;
+  padding: 18px 0 8px !important;
+  margin-bottom: 4px !important;
+  display: flex !important;
+  align-items: flex-end !important;
+  overflow: hidden;
 }
 
 html.tv-mode .hero-art,
 html.tv-mode .page-hero-art {
+  position: absolute !important;
+  inset: 0 !important;
   top: 0 !important;
   height: 100% !important;
+  width: 100% !important;
+}
+
+html.tv-mode .hero-art img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center 20% !important;
+}
+
+html.tv-mode .hero-content {
+  position: relative;
+  z-index: 2;
+  max-width: 620px;
+  padding-bottom: 8px;
+}
+
+html.tv-mode .hero-title {
+  font-size: clamp(26px, 2.8vw, 38px) !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.02em !important;
+  line-height: 1.12 !important;
+  margin-bottom: 6px !important;
+}
+
+html.tv-mode .hero-meta {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, 0.72) !important;
+  margin-bottom: 6px !important;
+}
+
+html.tv-mode .hero-desc {
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  line-height: 1.45 !important;
+  color: rgba(255, 255, 255, 0.78) !important;
+  max-width: 560px !important;
+  margin: 0 0 12px !important;
+}
+
+html.tv-mode .hero-actions {
+  gap: 10px !important;
+  margin-top: 4px !important;
+}
+
+html.tv-mode .hero-actions .btn-primary,
+html.tv-mode .hero-actions .btn-ghost {
+  padding: 9px 20px !important;
+  min-height: 38px !important;
+  font-size: 13.5px !important;
+  font-weight: 600 !important;
+  border-radius: 8px !important;
+}
+
+/* Pure CSS-Only Hero Carousel (zero JS timers, GPU opacity crossfade) */
+.tv-css-hero-slides {
+  position: relative;
+}
+
+.tv-css-carousel-static {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+}
+
+html.tv-mode .tv-css-carousel-slide {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center 20% !important;
+  opacity: 0;
+  animation-iteration-count: infinite !important;
+  animation-timing-function: ease-in-out !important;
+}
+
+@keyframes tvCarouselFade2 {
+  0%, 44% { opacity: 1; }
+  50%, 94% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes tvCarouselFade3 {
+  0%, 29% { opacity: 1; }
+  34%, 95% { opacity: 0; }
+  100% { opacity: 1; }
+}
+@keyframes tvCarouselFade4 {
+  0%, 21% { opacity: 1; }
+  26%, 96% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+html.tv-mode .slide-2-0 { animation-name: tvCarouselFade2 !important; animation-duration: 14s !important; animation-delay: 0s !important; }
+html.tv-mode .slide-2-1 { animation-name: tvCarouselFade2 !important; animation-duration: 14s !important; animation-delay: -7s !important; }
+html.tv-mode .slide-3-0 { animation-name: tvCarouselFade3 !important; animation-duration: 21s !important; animation-delay: 0s !important; }
+html.tv-mode .slide-3-1 { animation-name: tvCarouselFade3 !important; animation-duration: 21s !important; animation-delay: -14s !important; }
+html.tv-mode .slide-3-2 { animation-name: tvCarouselFade3 !important; animation-duration: 21s !important; animation-delay: -7s !important; }
+html.tv-mode .slide-4-0 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: 0s !important; }
+html.tv-mode .slide-4-1 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -21s !important; }
+html.tv-mode .slide-4-2 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -14s !important; }
+html.tv-mode .slide-4-3 { animation-name: tvCarouselFade4 !important; animation-duration: 28s !important; animation-delay: -7s !important; }
+
+/* Uniform shelf height & spacing */
+html.tv-mode .content-section {
+  margin-bottom: 20px !important;
+  scroll-margin-top: 24px;
+}
+
+html.tv-mode .tv-filter-section {
+  margin-bottom: 14px !important;
+}
+
+html.tv-mode .section-header {
+  margin-bottom: 10px !important;
+}
+
+html.tv-mode .poster-card {
+  width: 158px !important;
+  flex: 0 0 158px !important;
+}
+
+/* Minimalist Left TV Side Rail */
+html.tv-mode .tv-side-rail {
+  width: 60px;
+  gap: 2px;
+  padding: 14px 8px;
+}
+
+html.tv-mode .tv-side-rail:hover,
+html.tv-mode .tv-side-rail:focus-within {
+  width: 184px !important;
+  padding: 14px 12px;
+  background: linear-gradient(to right, rgba(9, 10, 13, 0.96) 0%, rgba(9, 10, 13, 0.84) 72%, transparent 100%);
+}
+
+html.tv-mode .tv-rail-item {
+  min-height: 36px;
+  padding: 0 10px;
+  gap: 11px;
+  font-size: 13.5px;
+  border: none !important;
+  outline: none !important;
+}
+
+html.tv-mode .tv-rail-item:hover,
+html.tv-mode .tv-rail-item:focus,
+html.tv-mode .tv-rail-item:focus-visible {
+  background: rgba(255, 255, 255, 0.2) !important;
+  color: #ffffff !important;
+  outline: none !important;
+  border: none !important;
+}
+
+/* Bottom-quarter card info revealed cleanly on focus */
+.tv-card-focus-meta {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 18px 8px 6px;
+  background: linear-gradient(to top, rgba(6, 8, 12, 0.92) 0%, rgba(6, 8, 12, 0.58) 65%, transparent 100%);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html.tv-mode .poster-card:focus .tv-card-focus-meta,
+html.tv-mode .poster-card:focus-visible .tv-card-focus-meta {
+  opacity: 1;
 }
 
 html.tv-mode .detail-backdrop {
@@ -5411,24 +5625,49 @@ html.tv-mode .epg-program-block:focus-visible,
 html.tv-mode .epg-program-block:focus,
 html.tv-mode .cinema-queue-item:focus-visible,
 html.tv-mode .cinema-queue-item:focus {
-  border: 2px solid #ffffff !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
   background-color: rgba(255, 255, 255, 0.14) !important;
 }
 
+html.tv-mode .poster-card:focus,
+html.tv-mode .poster-card:focus-visible,
+html.tv-mode .channel-tile:focus,
+html.tv-mode .channel-tile:focus-visible {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  border-radius: 10px;
+}
+
 html.tv-mode .btn-primary {
-  background: rgba(255, 255, 255, 0.22) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
   color: #ffffff !important;
-  border: 2px solid rgba(255, 255, 255, 0.42) !important;
+  border: none !important;
 }
 
 html.tv-mode .btn-primary:focus-visible,
 html.tv-mode .btn-primary:focus {
-  background: #ffffff !important;
-  color: #090a0d !important;
-  border-color: #ffffff !important;
-  outline: 3px solid rgba(255, 255, 255, 0.9) !important;
-  outline-offset: 4px !important;
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0b0d12 !important;
+  border: none !important;
+  outline: none !important;
   transform: none !important;
+}
+
+html.tv-mode .btn-ghost:focus-visible,
+html.tv-mode .btn-ghost:focus,
+html.tv-mode .btn-secondary:focus-visible,
+html.tv-mode .btn-secondary:focus,
+html.tv-mode .filter-btn:focus-visible,
+html.tv-mode .filter-btn:focus {
+  background: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+  outline: none !important;
+}
+
+html.tv-mode .filter-btn.active:focus-visible,
+html.tv-mode .filter-btn.active:focus {
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #0b0d12 !important;
 }
 
 html.tv-mode .nav-pill:focus-visible,
@@ -5437,10 +5676,6 @@ html.tv-mode .icon-btn:focus-visible,
 html.tv-mode .icon-btn:focus,
 html.tv-mode .back-btn:focus-visible,
 html.tv-mode .back-btn:focus,
-html.tv-mode .btn-secondary:focus-visible,
-html.tv-mode .btn-secondary:focus,
-html.tv-mode .btn-ghost:focus-visible,
-html.tv-mode .btn-ghost:focus,
 html.tv-mode .tv-filter-select:focus-visible,
 html.tv-mode .tv-filter-select:focus,
 html.tv-mode .season-select:focus-visible,
@@ -5475,40 +5710,34 @@ html.tv-mode .skip-auto-chip:focus-visible,
 html.tv-mode .skip-auto-chip:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
-html.tv-mode .filter-btn:focus-visible,
-html.tv-mode .filter-btn:focus,
 html.tv-mode .saved-remove-pill:focus-visible,
 html.tv-mode .saved-remove-pill:focus,
 html.tv-mode .btn-icon-circle:focus-visible,
 html.tv-mode .btn-icon-circle:focus {
-  background: #ffffff !important;
-  color: #0f0f0f !important;
-  border-color: #ffffff !important;
-}
-
-html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-num,
-html.tv-mode .cinema-ep-btn:focus .cinema-ep-num,
-html.tv-mode .season-accordion-trigger:focus-visible *,
-html.tv-mode .season-accordion-trigger:focus *,
-html.tv-mode .cinema-ep-btn:focus-visible .cinema-ep-title,
-html.tv-mode .cinema-ep-btn:focus .cinema-ep-title,
-html.tv-mode .home-guide-pill:focus-visible *,
-html.tv-mode .home-guide-pill:focus *,
-html.tv-mode .cinema-server-item:focus-visible *,
-html.tv-mode .cinema-server-item:focus *,
-html.tv-mode .cinema-server-lock-btn:focus-visible *,
-html.tv-mode .cinema-server-lock-btn:focus * {
-  color: #0f0f0f !important;
+  background: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
 }
 
 html.tv-mode .match-poster-card:focus-visible .match-poster-scrim,
 html.tv-mode .match-poster-card:focus .match-poster-scrim {
-  background: rgba(255, 255, 255, 0.94);
+  background: linear-gradient(to top, rgba(6, 8, 12, 0.94) 0%, rgba(6, 8, 12, 0.62) 55%, rgba(255, 255, 255, 0.14) 100%) !important;
 }
 
-html.tv-mode .match-poster-card:focus-visible *,
-html.tv-mode .match-poster-card:focus * {
-  color: #0f0f0f !important;
+html.tv-mode .match-poster-card:focus-visible,
+html.tv-mode .match-poster-card:focus {
+  border: 1px solid rgba(255, 255, 255, 0.28) !important;
+  background-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html.tv-mode .player-tv-scrubber.yt-scrubber:focus-visible .player-tv-scrubber-track.yt-track,
+html.tv-mode .player-tv-scrubber.yt-scrubber:hover .player-tv-scrubber-track.yt-track {
+  height: 6px !important;
+}
+
+html.tv-mode .yt-scrubber-thumb {
+  width: 12px !important;
+  height: 12px !important;
 }
 
 /* Kickoff Friendly Waiting Stage + Auto-Poll Overlay */

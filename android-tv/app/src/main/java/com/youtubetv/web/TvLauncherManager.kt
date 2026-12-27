@@ -45,6 +45,8 @@ object TvLauncherManager {
     private const val KEY_DISMISSED_WATCH_NEXT_IDS = "tv_launcher_dismissed_watch_next_ids"
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
+    private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
+    private const val CARD_RENDER_SCHEMA_VERSION = 2
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -132,7 +134,8 @@ object TvLauncherManager {
             val obj = arr.optJSONObject(i) ?: continue
             val id = obj.optString("id", "").trim()
             val title = obj.optString("title", "").trim()
-            val imageUrl = obj.optString("imageUrl", "").trim()
+            val rawImage = obj.optString("imageUrl", "").ifBlank { obj.optString("posterUrl", "") }.trim()
+            val imageUrl = TvLauncherCardRenderer.upgradeToHdArtworkUrl(rawImage)
             if (id.isEmpty() || title.isEmpty() || !imageUrl.startsWith("http")) continue
             val rawPath = obj.optString("deepLinkPath", "/").trim()
             val safePath = if (rawPath.startsWith("/") && !rawPath.startsWith("//")) rawPath else "/"
@@ -311,11 +314,23 @@ object TvLauncherManager {
         )
     }
 
+    private fun buildFocusedDescription(card: LauncherCard): String {
+        val sub = card.subtitle.trim()
+        val desc = card.description.trim()
+        val combined = when {
+            sub.isNotEmpty() && desc.isNotEmpty() && !sub.equals(desc, ignoreCase = true) -> "$sub — $desc"
+            sub.isNotEmpty() -> sub
+            else -> desc
+        }
+        return combined.take(200)
+    }
+
     fun triggerThrottledSync(context: Context, minIntervalMs: Long = MIN_THROTTLED_SYNC_MS) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val renderVersion = prefs.getInt(KEY_CARD_RENDER_VERSION, 0)
         val lastSync = prefs.getLong(KEY_LAST_SYNC_TS, 0L)
-        if (System.currentTimeMillis() - lastSync >= minIntervalMs) {
+        if (renderVersion < CARD_RENDER_SCHEMA_VERSION || System.currentTimeMillis() - lastSync >= minIntervalMs) {
             triggerImmediateSync(context)
         }
     }
@@ -365,12 +380,24 @@ object TvLauncherManager {
                             "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
                             else -> TvContractCompat.PreviewPrograms.TYPE_MOVIE
                         }
-                        val desc = card.subtitle.ifBlank { card.description }
+                        val desc = buildFocusedDescription(card)
+                        val posterUri = TvLauncherCardRenderer.renderCardUri(
+                            context = context,
+                            cardId = card.id,
+                            rawImageUrl = card.imageUrl,
+                            title = card.title,
+                            subtitle = card.subtitle,
+                            description = card.description,
+                            kind = card.kind,
+                            rating = card.rating,
+                            year = card.year,
+                            isLive = card.isLive
+                        )
                         val builder = PreviewProgram.Builder()
                             .setChannelId(channelId)
                             .setType(programType)
                             .setTitle(card.title)
-                            .setPosterArtUri(Uri.parse(card.imageUrl))
+                            .setPosterArtUri(posterUri)
                             .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
                             .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
                             .setInternalProviderId(card.id)
@@ -378,7 +405,7 @@ object TvLauncherManager {
                             .setLive(card.isLive)
 
                         if (desc.isNotBlank()) {
-                            builder.setDescription(desc.take(180))
+                            builder.setDescription(desc)
                         }
                         if (card.kind == "sports") {
                             builder.setGenre("Football")
@@ -407,6 +434,7 @@ object TvLauncherManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putLong(KEY_LAST_SYNC_TS, System.currentTimeMillis())
+            .putInt(KEY_CARD_RENDER_VERSION, CARD_RENDER_SCHEMA_VERSION)
             .apply()
         return inserted
     }
@@ -443,6 +471,7 @@ object TvLauncherManager {
                     return@forEachIndexed
                 }
                 val values = buildWatchNextCardValues(
+                    context = context,
                     card = card,
                     watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
                     engagementTimeMs = now - (idx * 1000L)
@@ -462,6 +491,7 @@ object TvLauncherManager {
                     return@forEachIndexed
                 }
                 val values = buildWatchNextCardValues(
+                    context = context,
                     card = card,
                     watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW,
                     engagementTimeMs = trendingBaseTime - (idx * 1000L)
@@ -513,6 +543,7 @@ object TvLauncherManager {
                     return@forEachIndexed
                 }
                 val values = buildWatchNextCardValues(
+                    context = context,
                     card = card,
                     watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
                     engagementTimeMs = now - (idx * 1000L)
@@ -550,6 +581,7 @@ object TvLauncherManager {
 
     @SuppressLint("RestrictedApi")
     private fun buildWatchNextCardValues(
+        context: Context,
         card: LauncherCard,
         watchNextType: Int,
         engagementTimeMs: Long
@@ -559,18 +591,30 @@ object TvLauncherManager {
         } else {
             TvContractCompat.WatchNextPrograms.TYPE_TV_SERIES
         }
+        val posterUri = TvLauncherCardRenderer.renderCardUri(
+            context = context,
+            cardId = card.id,
+            rawImageUrl = card.imageUrl,
+            title = card.title,
+            subtitle = card.subtitle,
+            description = card.description,
+            kind = card.kind,
+            rating = card.rating,
+            year = card.year,
+            isLive = card.isLive
+        )
         val builder = WatchNextProgram.Builder()
             .setType(progType)
             .setWatchNextType(watchNextType)
             .setLastEngagementTimeUtcMillis(engagementTimeMs)
             .setTitle(card.title)
-            .setPosterArtUri(Uri.parse(card.imageUrl))
+            .setPosterArtUri(posterUri)
             .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9)
             .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
             .setInternalProviderId(card.id)
-        val desc = card.subtitle.ifBlank { card.description }
+        val desc = buildFocusedDescription(card)
         if (desc.isNotBlank()) {
-            builder.setDescription(desc.take(160))
+            builder.setDescription(desc)
         }
         if (card.year > 1900) {
             builder.setReleaseDate(card.year.toString())
@@ -615,6 +659,18 @@ object TvLauncherManager {
                 TvContractCompat.WatchNextPrograms.TYPE_TV_EPISODE
             }
             val safePath = if (deepLinkPath.startsWith("/") && !deepLinkPath.startsWith("//")) deepLinkPath else "/"
+            val progressRatio = (positionMs.toFloat() / durationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+            val minsLeft = if (durationMs >= 60_000L) {
+                ((durationMs - positionMs).coerceAtLeast(0L) / 60_000L).coerceAtLeast(1L)
+            } else {
+                0L
+            }
+            val cleanSub = subtitle.trim()
+            val enrichedSubtitle = if (minsLeft > 0L) {
+                if (cleanSub.isNotEmpty()) "$cleanSub • ${minsLeft}m left" else "${minsLeft}m left"
+            } else {
+                cleanSub
+            }
             val builder = WatchNextProgram.Builder()
                 .setType(progType)
                 .setWatchNextType(TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
@@ -626,11 +682,26 @@ object TvLauncherManager {
                 .setIntentUri(Uri.parse(buildDeepLinkUri(safePath)))
                 .setInternalProviderId(internalId)
 
-            if (subtitle.isNotBlank()) {
-                builder.setDescription(subtitle.take(160))
+            if (enrichedSubtitle.isNotBlank()) {
+                builder.setDescription(enrichedSubtitle.take(200))
             }
-            if (imageUrl.startsWith("http")) {
-                builder.setPosterArtUri(Uri.parse(imageUrl))
+            if (imageUrl.isNotBlank() || title.isNotBlank()) {
+                val posterUri = TvLauncherCardRenderer.renderCardUri(
+                    context = context,
+                    cardId = internalId,
+                    rawImageUrl = imageUrl,
+                    title = title,
+                    subtitle = enrichedSubtitle,
+                    description = "",
+                    kind = kind,
+                    rating = "",
+                    year = 0,
+                    isLive = false,
+                    progressRatio = progressRatio
+                )
+                if (posterUri != Uri.EMPTY) {
+                    builder.setPosterArtUri(posterUri)
+                }
             }
             val values = builder.build().toContentValues()
             if (existingRowId > 0L) {

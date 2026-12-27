@@ -222,10 +222,19 @@ export default function MediaPlayerStage({
   const [abrFallbackUrl, setAbrFallbackUrl] = useState<string>('')
   const [abrSwitching, setAbrSwitching] = useState<boolean>(false)
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false)
+  const [settingsView, setSettingsView] = useState<'main' | 'quality' | 'subtitles' | 'audio' | 'server' | 'playback'>('main')
   const [preferredQuality, setPreferredQuality] = useState<StreamQualityPreference>(() => loadPreferredStreamQuality())
   const [hlsLevels, setHlsLevels] = useState<Array<{ index: number; label: string }>>([])
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
   const [nativeAudioTracks, setNativeAudioTracks] = useState<NativePlayerAudioTrack[]>([])
+  const [subtitleTracks, setSubtitleTracks] = useState<Array<{ index: number; label: string; language?: string; selected: boolean }>>([])
+  const [ccPref, setCcPref] = useState<string>(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem('streamos_cc_pref_v1') || 'off' : 'off'
+    } catch {
+      return 'off'
+    }
+  })
   const [skipShieldActive, setSkipShieldActive] = useState<boolean>(false)
   const nativeActiveRef = useRef<boolean>(false)
   const nativeStateRef = useRef<NativePlayerState | null>(null)
@@ -234,8 +243,18 @@ export default function MediaPlayerStage({
   const settingsBtnRef = useRef<HTMLButtonElement | null>(null)
   const settingsOpenRef = useRef<boolean>(false)
   settingsOpenRef.current = settingsOpen
-  const hlsInstanceRef = useRef<{ currentLevel: number; levels?: Array<{ height?: number; bitrate?: number }> } | null>(null)
+  const settingsViewRef = useRef<'main' | 'quality' | 'subtitles' | 'audio' | 'server' | 'playback'>('main')
+  settingsViewRef.current = settingsView
+  const hlsInstanceRef = useRef<{
+    currentLevel: number
+    levels?: Array<{ height?: number; bitrate?: number }>
+    subtitleTrack?: number
+    subtitleDisplay?: boolean
+    subtitleTracks?: Array<{ name?: string; lang?: string }>
+  } | null>(null)
   const skipShieldTimerRef = useRef<number | null>(null)
+  const hudVisibleRef = useRef<boolean>(true)
+  const iframePlayCheckTimerRef = useRef<number | null>(null)
 
   const telemetryRef = useRef<IframeTelemetry | null>(null)
   const reportedRef = useRef<{ url: string; status: 'ok' | 'failed' } | null>(null)
@@ -417,9 +436,11 @@ export default function MediaPlayerStage({
   }
 
   const updateHudVisible = (visible: boolean) => {
+    hudVisibleRef.current = visible
     setHudVisible(visible)
     if (!visible) {
       setSettingsOpen(false)
+      setSettingsView('main')
     }
     onTvHudVisibilityChange?.(visible)
   }
@@ -681,12 +702,73 @@ export default function MediaPlayerStage({
     bumpTvHud(true)
     const wasPaused = telemetryRef.current ? telemetryRef.current.paused : true
     userPausedRef.current = !wasPaused
-    if (!telemetryRef.current?.ready) {
-      triggerNativeIframeTap()
+    if (iframePlayCheckTimerRef.current !== null) {
+      window.clearTimeout(iframePlayCheckTimerRef.current)
+      iframePlayCheckTimerRef.current = null
     }
-    sendIframeCommand(wasPaused ? 'play' : 'pause')
-    if (!telemetryRef.current?.ready && !/cinesrc\./i.test(playerData?.streamUrl ?? '')) {
-      sendIframeCommand('toggle')
+    if (wasPaused) {
+      if (!userMutedRef.current) sendIframeCommand('unmute')
+      sendIframeCommand('play')
+      if (!telemetryRef.current?.ready) {
+        triggerNativeIframeTap()
+        if (!/cinesrc\./i.test(playerData?.streamUrl ?? '')) {
+          sendIframeCommand('toggle')
+        }
+      } else {
+        iframePlayCheckTimerRef.current = window.setTimeout(() => {
+          iframePlayCheckTimerRef.current = null
+          if (!userPausedRef.current && (!telemetryRef.current?.ready || telemetryRef.current.paused)) {
+            triggerNativeIframeTap()
+            sendIframeCommand('play')
+          }
+        }, 450)
+      }
+    } else {
+      sendIframeCommand('pause')
+    }
+  }
+
+  const selectSubtitleTrack = (targetIdx: number, label = 'Off') => {
+    const nextPref = targetIdx < 0 ? 'off' : (subtitleTracks.find((t) => t.index === targetIdx)?.language || label || 'on').toLowerCase()
+    setCcPref(nextPref)
+    try {
+      window.localStorage.setItem('streamos_cc_pref_v1', nextPref)
+    } catch {
+      // ignore
+    }
+    if (nativeActiveRef.current) {
+      window.AndroidHub?.controlNativeStream?.('setSubtitleTrack', targetIdx)
+    } else if (playerData?.sourceType === 'iframe') {
+      sendIframeCommand('setSubtitleTrack', targetIdx)
+    } else if (hlsInstanceRef.current && Array.isArray(hlsInstanceRef.current.subtitleTracks) && hlsInstanceRef.current.subtitleTracks.length > 0) {
+      hlsInstanceRef.current.subtitleTrack = targetIdx
+      hlsInstanceRef.current.subtitleDisplay = targetIdx >= 0
+    } else if (videoRef.current?.textTracks) {
+      const tracks = videoRef.current.textTracks
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].mode = targetIdx >= 0 && i === targetIdx ? 'showing' : 'disabled'
+      }
+    }
+    setSubtitleTracks((prev) => prev.map((t) => ({ ...t, selected: t.index === targetIdx })))
+    flashCustomToast(targetIdx < 0 ? 'CC: Off' : `CC: ${label}`)
+  }
+
+  const syncHtml5TextTracks = () => {
+    const v = videoRef.current
+    if (!v || !v.textTracks || v.textTracks.length === 0) return
+    const next: Array<{ index: number; label: string; language?: string; selected: boolean }> = []
+    for (let i = 0; i < v.textTracks.length; i++) {
+      const t = v.textTracks[i]
+      if (!t || (t.kind && t.kind !== 'subtitles' && t.kind !== 'captions')) continue
+      next.push({
+        index: i,
+        label: t.label || t.language?.toUpperCase() || `CC ${i + 1}`,
+        language: t.language || '',
+        selected: t.mode === 'showing',
+      })
+    }
+    if (next.length > 0) {
+      setSubtitleTracks(next)
     }
   }
 
@@ -933,6 +1015,16 @@ export default function MediaPlayerStage({
         }
         telemetryRef.current = next
         setIframeTelemetry(next)
+        if (Array.isArray(patch.subtitleTracks)) {
+          setSubtitleTracks(
+            patch.subtitleTracks.map((t) => ({
+              index: t.index,
+              label: t.label,
+              language: t.language,
+              selected: Boolean(t.active),
+            })),
+          )
+        }
         recordPlaybackPosSample(next.currentTime, next.duration)
         reportOkOnce(url)
 
@@ -951,7 +1043,11 @@ export default function MediaPlayerStage({
           sendIframeCommand('unmute')
         }
         if (tvMode && prev?.paused !== next.paused) {
-          bumpTvHud(!next.paused)
+          if (next.paused && userPausedRef.current) {
+            bumpTvHud(false)
+          } else if (!next.paused && hudVisibleRef.current && hudTimerRef.current === null) {
+            scheduleHudHideCheck(3800)
+          }
         }
 
         if (next.ended) {
@@ -1104,6 +1200,10 @@ export default function MediaPlayerStage({
         window.clearTimeout(tapTimerRef.current)
         tapTimerRef.current = null
       }
+      if (iframePlayCheckTimerRef.current !== null) {
+        window.clearTimeout(iframePlayCheckTimerRef.current)
+        iframePlayCheckTimerRef.current = null
+      }
     }
   }, [playerData?.streamUrl, playerData?.sourceType, playerData?.activeSeasonNum, playerData?.activeEpNum, tvMode])
 
@@ -1113,6 +1213,7 @@ export default function MediaPlayerStage({
     const onPointerDown = (e: PointerEvent) => {
       if (settingsDropupRef.current && !settingsDropupRef.current.contains(e.target as Node)) {
         setSettingsOpen(false)
+        setSettingsView('main')
       }
     }
     document.addEventListener('pointerdown', onPointerDown)
@@ -1204,11 +1305,19 @@ export default function MediaPlayerStage({
         }
         if (active.closest('.yt-settings-glass-menu')) {
           bumpTvHud(true)
-          if (e.key === 'Escape') {
+          if (e.key === 'Escape' || (e.key === 'ArrowLeft' && settingsViewRef.current !== 'main')) {
             e.preventDefault()
             e.stopPropagation()
-            setSettingsOpen(false)
-            focusHudControl(settingsBtnRef.current)
+            if (settingsViewRef.current !== 'main') {
+              setSettingsView('main')
+              window.requestAnimationFrame(() => {
+                settingsDropupRef.current?.querySelector<HTMLButtonElement>('.yt-settings-item')?.focus({ preventScroll: true })
+              })
+            } else {
+              setSettingsOpen(false)
+              setSettingsView('main')
+              focusHudControl(settingsBtnRef.current)
+            }
           } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
             const menuItems = Array.from(
               settingsDropupRef.current?.querySelectorAll<HTMLElement>('.yt-settings-glass-menu button:not(:disabled)') ?? [],
@@ -1417,6 +1526,7 @@ export default function MediaPlayerStage({
     setHlsLevels([])
     setSelectedHlsLevel(-1)
     setNativeAudioTracks([])
+    setSubtitleTracks([])
     hlsInstanceRef.current = null
     nativeActiveRef.current = false
     nativeStateRef.current = null
@@ -1457,6 +1567,9 @@ export default function MediaPlayerStage({
         if (Array.isArray(state.audioTracks)) {
           setNativeAudioTracks(state.audioTracks)
         }
+        if (Array.isArray(state.subtitleTracks)) {
+          setSubtitleTracks(state.subtitleTracks)
+        }
         setVideoState({
           ready: Boolean(state.ready || dur > 0 || cur > 0 || state.isPlaying),
           paused: Boolean(state.paused),
@@ -1477,8 +1590,8 @@ export default function MediaPlayerStage({
           reportOkOnce(url)
           recordPlaybackPosSample(cur, dur)
           emitProgress('start', true, session)
-          if (state.isPlaying && hudTimerRef.current === null) {
-            bumpTvHud(true)
+          if (state.isPlaying && hudVisibleRef.current && hudTimerRef.current === null) {
+            scheduleHudHideCheck(3800)
           }
         }
         if (state.ended) {
@@ -1572,6 +1685,19 @@ export default function MediaPlayerStage({
             hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, () => {
               applyPreferredAudioTrack()
             })
+            if (Hls.Events.SUBTITLE_TRACKS_UPDATED) {
+              hls.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+                if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
+                const rawSubs = Array.isArray(hls.subtitleTracks) ? hls.subtitleTracks : []
+                const mapped = rawSubs.map((t: { name?: string; lang?: string }, idx: number) => ({
+                  index: idx,
+                  label: t.name || t.lang?.toUpperCase() || `CC ${idx + 1}`,
+                  language: t.lang || '',
+                  selected: hls.subtitleTrack === idx && Boolean(hls.subtitleDisplay),
+                }))
+                setSubtitleTracks(mapped)
+              })
+            }
             hls.on(Hls.Events.MANIFEST_PARSED, () => {
               if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
               applyPreferredAudioTrack()
@@ -1902,52 +2028,54 @@ export default function MediaPlayerStage({
             </span>
           </div>
 
-          <div
-            ref={tvScrubberRef}
-            class="player-tv-scrubber yt-scrubber"
-            role="slider"
-            tabIndex={0}
-            aria-label="Seek timeline"
-            aria-disabled={!canSeek}
-            aria-valuemin={0}
-            aria-valuemax={Math.round(opts.durSec)}
-            aria-valuenow={Math.round(opts.curSec)}
-            onClick={handleScrubberClick}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft') {
-                e.preventDefault()
-                e.stopPropagation()
-                opts.onSeekRelative(-10)
-              } else if (e.key === 'ArrowRight') {
-                e.preventDefault()
-                e.stopPropagation()
-                opts.onSeekRelative(10)
-              } else if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                e.stopPropagation()
-                opts.onTogglePlay()
-              } else if (e.key === 'ArrowDown') {
-                e.preventDefault()
-                e.stopPropagation()
-                focusHudControl(tvPlayBtnRef.current)
-              } else if (e.key === 'ArrowUp') {
-                e.preventDefault()
-                e.stopPropagation()
-                const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
-                const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
-                const topbarTarget =
-                  stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
-                  null
-                focusHudControl(skipBtn ?? topbarTarget)
-              }
-            }}
-          >
-            <div class="player-tv-scrubber-track yt-track">
-              <div class="player-tv-scrubber-buffered" style={`width: ${opts.bufPct}%`} />
-              <div class="player-tv-scrubber-fill yt-fill" style={`width: ${opts.fillPct}%`} />
+          {!opts.isLive && (
+            <div
+              ref={tvScrubberRef}
+              class="player-tv-scrubber yt-scrubber"
+              role="slider"
+              tabIndex={0}
+              aria-label="Seek timeline"
+              aria-disabled={!canSeek}
+              aria-valuemin={0}
+              aria-valuemax={Math.round(opts.durSec)}
+              aria-valuenow={Math.round(opts.curSec)}
+              onClick={handleScrubberClick}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  opts.onSeekRelative(-10)
+                } else if (e.key === 'ArrowRight') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  opts.onSeekRelative(10)
+                } else if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  opts.onTogglePlay()
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  focusHudControl(tvPlayBtnRef.current)
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
+                  const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+                  const topbarTarget =
+                    stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
+                    null
+                  focusHudControl(skipBtn ?? topbarTarget)
+                }
+              }}
+            >
+              <div class="player-tv-scrubber-track yt-track">
+                <div class="player-tv-scrubber-buffered" style={`width: ${opts.bufPct}%`} />
+                <div class="player-tv-scrubber-fill yt-fill" style={`width: ${opts.fillPct}%`} />
+              </div>
+              {canSeek && <div class="yt-scrubber-thumb" style={`left: ${opts.fillPct}%`} />}
             </div>
-            {canSeek && <div class="yt-scrubber-thumb" style={`left: ${opts.fillPct}%`} />}
-          </div>
+          )}
 
           <div
             ref={tvControlsRowRef}
@@ -1960,7 +2088,15 @@ export default function MediaPlayerStage({
               if (e.key === 'ArrowUp' && !settingsOpenRef.current) {
                 e.preventDefault()
                 e.stopPropagation()
-                tvScrubberRef.current?.focus()
+                if (!opts.isLive && tvScrubberRef.current) {
+                  tvScrubberRef.current.focus()
+                } else {
+                  const stageEl = tvControlsRowRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
+                  const topbarTarget =
+                    stageEl?.querySelector<HTMLElement>('.cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
+                    null
+                  focusHudControl(topbarTarget)
+                }
               }
             }}
           >
@@ -2045,23 +2181,47 @@ export default function MediaPlayerStage({
                 })
                 .filter((x) => x.height > 0)
               const hasMirrorQualities = qualityMirrorOptions.length > 1
+              const hasQualityOptions = hasHlsQuality || hasMirrorQualities || isCineSrcIframe
+              const hasSubtitleSection = !opts.isLive || subtitleTracks.length > 0
+              const hasAudioOptions = nativeAudioTracks.length > 1
+              const hasServerSection = Boolean(hasServers || onToggleLock || onReloadCurrent)
+              const hasPlaybackSection = Boolean(onToggleAutoSkip || opts.onEnterEmbedUi)
               const hasSettingsOptions = Boolean(
-                hasServers ||
-                hasHlsQuality ||
-                hasMirrorQualities ||
-                isCineSrcIframe ||
-                onToggleLock ||
-                onReloadCurrent ||
-                onToggleAutoSkip ||
-                opts.onEnterEmbedUi,
+                hasQualityOptions ||
+                hasSubtitleSection ||
+                hasAudioOptions ||
+                hasServerSection ||
+                hasPlaybackSection,
               )
               if (!hasSettingsOptions && !showFullscreenIcon) return null
               const activeQualityLabel =
                 selectedHlsLevel === -1
                   ? preferredQuality === 'auto'
                     ? 'Auto'
-                    : `${preferredQuality} (Sticky)`
+                    : `${preferredQuality}`
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
+              const activeSubTrack = subtitleTracks.find((t) => t.selected)
+              const activeSubLabel = activeSubTrack ? activeSubTrack.label : subtitleTracks.length > 0 ? 'Off' : 'None'
+              const activeAudioLabel = nativeAudioTracks.find((t) => t.selected)?.label || 'Default'
+              const serverSummary = serverLocked
+                ? `Pinned S${activeMirrorIdx + 1}`
+                : hasServers
+                  ? `S${activeMirrorIdx + 1}/${mirrors.length}`
+                  : 'Auto'
+              const focusFirstMenuBtn = () => {
+                if (typeof window === 'undefined') return
+                window.requestAnimationFrame(() => {
+                  const target = settingsDropupRef.current?.querySelector<HTMLButtonElement>(
+                    '.yt-settings-item.active, .yt-settings-item',
+                  )
+                  target?.focus({ preventScroll: true })
+                })
+              }
+              const goSettingsView = (next: 'main' | 'quality' | 'subtitles' | 'audio' | 'server' | 'playback') => {
+                bumpTvHud(true)
+                setSettingsView(next)
+                focusFirstMenuBtn()
+              }
               return (
                 <div class="yt-controls-right">
                   {showFullscreenIcon && onToggleFullscreen && (
@@ -2072,6 +2232,7 @@ export default function MediaPlayerStage({
                       title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
                       onClick={() => {
                         setSettingsOpen(false)
+                        setSettingsView('main')
                         bumpTvHud(true)
                         onToggleFullscreen()
                       }}
@@ -2101,278 +2262,375 @@ export default function MediaPlayerStage({
                         if (e.key === 'Escape') {
                           e.preventDefault()
                           e.stopPropagation()
-                          setSettingsOpen(false)
-                          focusHudControl(settingsBtnRef.current)
+                          if (settingsView !== 'main') {
+                            goSettingsView('main')
+                          } else {
+                            setSettingsOpen(false)
+                            setSettingsView('main')
+                            focusHudControl(settingsBtnRef.current)
+                          }
                         }
                       }}
                     >
                       {settingsOpen && (
                         <div class="yt-settings-glass-menu" role="menu" aria-label="Player settings">
-                          <div class="yt-settings-header">
-                            <span>Settings</span>
-                            {(hasServers || onToggleLock) && (
-                              <span class={`yt-settings-status${serverLocked ? ' is-locked' : ''}`}>
-                                {serverLocked
-                                  ? `Pinned${hasServers ? ` S${activeMirrorIdx + 1}` : ''}`
-                                  : hasServers
-                                    ? `Auto · S${activeMirrorIdx + 1}/${mirrors.length}`
-                                    : 'Auto'}
-                              </span>
-                            )}
-                          </div>
-
-                          {hasServers && onSelectMirror && (
-                            <div class="yt-settings-section">
-                              <div class="yt-settings-section-label">Server</div>
-                              <div class="yt-settings-list">
-                                {mirrors.map((_, idx) => {
-                                  const isActive = idx === activeMirrorIdx
-                                  const customLabel = mirrorLabels?.[idx]?.trim()
-                                  const display =
-                                    customLabel && !/^mirror\s*\d+$/i.test(customLabel) && !/^server\s*\d+$/i.test(customLabel)
-                                      ? `Server ${idx + 1} · ${customLabel}`
-                                      : `Server ${idx + 1}`
-                                  return (
-                                    <button
-                                      key={`srv-${idx}`}
-                                      type="button"
-                                      role="menuitemradio"
-                                      aria-checked={isActive}
-                                      class={`yt-settings-item${isActive ? ' active' : ''}`}
-                                      onClick={() => {
-                                        setSettingsOpen(false)
-                                        focusHudControl(settingsBtnRef.current)
-                                        onSelectMirror(idx)
-                                      }}
-                                    >
-                                      <span class="yt-settings-item-left">
-                                        <span class="yt-settings-dot" aria-hidden="true" />
-                                        <span class="yt-settings-item-label">{display}</span>
-                                      </span>
-                                      {isActive && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                    </button>
-                                  )
-                                })}
+                          {settingsView === 'main' ? (
+                            <>
+                              <div class="yt-settings-header">
+                                <span>Settings</span>
+                                {ccPref !== 'off' && activeSubTrack && <span class="yt-settings-status">CC</span>}
                               </div>
-                            </div>
-                          )}
-
-                          {(hasHlsQuality || hasMirrorQualities || isCineSrcIframe) && (
-                            <div class="yt-settings-section">
-                              <div class="yt-settings-section-label">Quality · {preferredQuality === 'auto' ? activeQualityLabel : `${preferredQuality} (Sticky)`}</div>
                               <div class="yt-settings-list">
-                                <button
-                                  type="button"
-                                  role="menuitemradio"
-                                  aria-checked={preferredQuality === 'auto' && selectedHlsLevel === -1}
-                                  class={`yt-settings-item${preferredQuality === 'auto' && selectedHlsLevel === -1 ? ' active' : ''}`}
-                                  onClick={() => {
-                                    savePreferredStreamQuality('auto')
-                                    setPreferredQuality('auto')
-                                    if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
-                                    setSelectedHlsLevel(-1)
-                                    setSettingsOpen(false)
-                                    flashCustomToast('Quality: Auto')
-                                    focusHudControl(settingsBtnRef.current)
-                                  }}
-                                >
-                                  <span class="yt-settings-item-left">
-                                    <span class="yt-settings-dot" aria-hidden="true" />
-                                    <span class="yt-settings-item-label">Auto (Network Speed)</span>
-                                  </span>
-                                  {preferredQuality === 'auto' && selectedHlsLevel === -1 && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                </button>
-                                {hasMirrorQualities && onSelectMirror
-                                  ? qualityMirrorOptions.map((qm) => {
-                                      const prefKey = normalizeStreamQualityPref(`${qm.height}`)
-                                      const isSelected = qm.idx === activeMirrorIdx || preferredQuality === prefKey
-                                      const tierName = qm.height >= 2160 ? '4K UHD' : `${qm.height}p`
-                                      return (
-                                        <button
-                                          key={`mq-${qm.idx}`}
-                                          type="button"
-                                          role="menuitemradio"
-                                          aria-checked={isSelected}
-                                          class={`yt-settings-item${isSelected ? ' active' : ''}`}
-                                          onClick={() => {
-                                            savePreferredStreamQuality(prefKey)
-                                            setPreferredQuality(prefKey)
-                                            setSettingsOpen(false)
-                                            flashCustomToast(`Quality locked: ${tierName}`)
-                                            focusHudControl(settingsBtnRef.current)
-                                            onSelectMirror(qm.idx)
-                                          }}
-                                        >
-                                          <span class="yt-settings-item-left">
-                                            <span class="yt-settings-dot" aria-hidden="true" />
-                                            <span class="yt-settings-item-label">{tierName}{qm.label ? ` · ${qm.label}` : ''}</span>
-                                          </span>
-                                          {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                        </button>
-                                      )
-                                    })
-                                  : isCineSrcIframe && !hasHlsQuality
-                                    ? STREAM_QUALITY_OPTIONS.filter((opt) => opt.key !== 'auto').map((opt) => {
-                                        const isSelected = preferredQuality === opt.key
-                                        return (
-                                          <button
-                                            key={`cq-${opt.key}`}
-                                            type="button"
-                                            role="menuitemradio"
-                                            aria-checked={isSelected}
-                                            class={`yt-settings-item${isSelected ? ' active' : ''}`}
-                                            onClick={() => {
-                                              savePreferredStreamQuality(opt.key)
-                                              setPreferredQuality(opt.key)
-                                              setSettingsOpen(false)
-                                              flashCustomToast(`Quality: ${opt.label}`)
-                                              focusHudControl(settingsBtnRef.current)
-                                            }}
-                                          >
-                                            <span class="yt-settings-item-left">
-                                              <span class="yt-settings-dot" aria-hidden="true" />
-                                              <span class="yt-settings-item-label">{opt.label}</span>
-                                            </span>
-                                            {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                          </button>
-                                        )
-                                      })
-                                  : hlsLevels.map((lvl) => {
-                                      const prefKey = normalizeStreamQualityPref(lvl.label)
-                                      const isSelected = selectedHlsLevel === lvl.index || (preferredQuality !== 'auto' && preferredQuality === prefKey)
-                                      return (
-                                        <button
-                                          key={`q-${lvl.index}`}
-                                          type="button"
-                                          role="menuitemradio"
-                                          aria-checked={isSelected}
-                                          class={`yt-settings-item${isSelected ? ' active' : ''}`}
-                                          onClick={() => {
-                                            savePreferredStreamQuality(prefKey)
-                                            setPreferredQuality(prefKey)
-                                            if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
-                                            setSelectedHlsLevel(lvl.index)
-                                            setSettingsOpen(false)
-                                            flashCustomToast(`Quality: ${lvl.label}`)
-                                            focusHudControl(settingsBtnRef.current)
-                                          }}
-                                        >
-                                          <span class="yt-settings-item-left">
-                                            <span class="yt-settings-dot" aria-hidden="true" />
-                                            <span class="yt-settings-item-label">{lvl.label}</span>
-                                          </span>
-                                          {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
-                                        </button>
-                                      )
-                                    })}
+                                {hasQualityOptions && (
+                                  <button type="button" role="menuitem" class="yt-settings-item" onClick={() => goSettingsView('quality')}>
+                                    <span class="yt-settings-item-label">Quality</span>
+                                    <span class="yt-settings-pill">{activeQualityLabel} <span class="yt-settings-chevron">›</span></span>
+                                  </button>
+                                )}
+                                {hasSubtitleSection && (
+                                  <button type="button" role="menuitem" class="yt-settings-item" onClick={() => goSettingsView('subtitles')}>
+                                    <span class="yt-settings-item-label">Subtitles / CC</span>
+                                    <span class="yt-settings-pill">{activeSubLabel} <span class="yt-settings-chevron">›</span></span>
+                                  </button>
+                                )}
+                                {hasAudioOptions && (
+                                  <button type="button" role="menuitem" class="yt-settings-item" onClick={() => goSettingsView('audio')}>
+                                    <span class="yt-settings-item-label">Audio Track</span>
+                                    <span class="yt-settings-pill">{activeAudioLabel} <span class="yt-settings-chevron">›</span></span>
+                                  </button>
+                                )}
+                                {hasServerSection && (
+                                  <button type="button" role="menuitem" class="yt-settings-item" onClick={() => goSettingsView('server')}>
+                                    <span class="yt-settings-item-label">Server &amp; Feed</span>
+                                    <span class={`yt-settings-pill${serverLocked ? ' is-on' : ''}`}>{serverSummary} <span class="yt-settings-chevron">›</span></span>
+                                  </button>
+                                )}
+                                {hasPlaybackSection && (
+                                  <button type="button" role="menuitem" class="yt-settings-item" onClick={() => goSettingsView('playback')}>
+                                    <span class="yt-settings-item-label">Playback</span>
+                                    <span class="yt-settings-pill">{autoSkipEnabled ? 'Auto-Skip' : 'More'} <span class="yt-settings-chevron">›</span></span>
+                                  </button>
+                                )}
                               </div>
-                            </div>
-                          )}
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" class="yt-settings-back-btn" onClick={() => goSettingsView('main')}>
+                                ‹ {settingsView === 'quality' ? 'Quality' : settingsView === 'subtitles' ? 'Subtitles / CC' : settingsView === 'audio' ? 'Audio Track' : settingsView === 'server' ? 'Server & Feed' : 'Playback'}
+                              </button>
 
-                          {nativeAudioTracks.length > 1 && (
-                            <div class="yt-settings-section">
-                              <div class="yt-settings-section-label">Audio Track</div>
-                              <div class="yt-settings-list">
-                                {nativeAudioTracks.map((track) => (
+                              {settingsView === 'quality' && hasQualityOptions && (
+                                <div class="yt-settings-list">
                                   <button
-                                    key={`aud-${track.index}`}
                                     type="button"
                                     role="menuitemradio"
-                                    aria-checked={track.selected}
-                                    class={`yt-settings-item${track.selected ? ' active' : ''}`}
+                                    aria-checked={preferredQuality === 'auto' && selectedHlsLevel === -1}
+                                    class={`yt-settings-item${preferredQuality === 'auto' && selectedHlsLevel === -1 ? ' active' : ''}`}
                                     onClick={() => {
-                                      window.AndroidHub?.controlNativeStream?.('setAudioTrack', track.index)
+                                      savePreferredStreamQuality('auto')
+                                      setPreferredQuality('auto')
+                                      if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = -1
+                                      setSelectedHlsLevel(-1)
                                       setSettingsOpen(false)
-                                      flashCustomToast(`Audio: ${track.label}`)
+                                      setSettingsView('main')
+                                      flashCustomToast('Quality: Auto')
                                       focusHudControl(settingsBtnRef.current)
                                     }}
                                   >
                                     <span class="yt-settings-item-left">
                                       <span class="yt-settings-dot" aria-hidden="true" />
-                                      <span class="yt-settings-item-label">
-                                        {track.label}
-                                        {track.channels > 2 ? ` (${track.channels - 1}.1)` : ''}
-                                      </span>
+                                      <span class="yt-settings-item-label">Auto (Network Speed)</span>
                                     </span>
-                                    {track.selected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                    {preferredQuality === 'auto' && selectedHlsLevel === -1 && <span class="yt-settings-check" aria-hidden="true">✓</span>}
                                   </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {(onToggleLock || onToggleAutoSkip || onReloadCurrent || opts.onEnterEmbedUi) && (
-                            <div class="yt-settings-section yt-settings-actions">
-                              {onToggleLock && (
-                                <button
-                                  type="button"
-                                  role="menuitemcheckbox"
-                                  aria-checked={serverLocked}
-                                  class={`yt-settings-item${serverLocked ? ' active' : ''}`}
-                                  onClick={() => {
-                                    bumpTvHud(true)
-                                    onToggleLock()
-                                  }}
-                                >
-                                  <span class="yt-settings-item-label">
-                                    {serverLocked ? 'Stay on this server' : 'Auto-switch if stalled'}
-                                  </span>
-                                  <span class={`yt-settings-pill${serverLocked ? ' is-on' : ''}`}>
-                                    {serverLocked ? 'Locked' : 'Auto'}
-                                  </span>
-                                </button>
+                                  {hasMirrorQualities && onSelectMirror
+                                    ? qualityMirrorOptions.map((qm) => {
+                                        const prefKey = normalizeStreamQualityPref(`${qm.height}`)
+                                        const isSelected = qm.idx === activeMirrorIdx || preferredQuality === prefKey
+                                        const tierName = qm.height >= 2160 ? '4K UHD' : `${qm.height}p`
+                                        return (
+                                          <button
+                                            key={`mq-${qm.idx}`}
+                                            type="button"
+                                            role="menuitemradio"
+                                            aria-checked={isSelected}
+                                            class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                            onClick={() => {
+                                              savePreferredStreamQuality(prefKey)
+                                              setPreferredQuality(prefKey)
+                                              setSettingsOpen(false)
+                                              setSettingsView('main')
+                                              flashCustomToast(`Quality locked: ${tierName}`)
+                                              focusHudControl(settingsBtnRef.current)
+                                              onSelectMirror(qm.idx)
+                                            }}
+                                          >
+                                            <span class="yt-settings-item-left">
+                                              <span class="yt-settings-dot" aria-hidden="true" />
+                                              <span class="yt-settings-item-label">{tierName}{qm.label ? ` · ${qm.label}` : ''}</span>
+                                            </span>
+                                            {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                          </button>
+                                        )
+                                      })
+                                    : isCineSrcIframe && !hasHlsQuality
+                                      ? STREAM_QUALITY_OPTIONS.filter((opt) => opt.key !== 'auto').map((opt) => {
+                                          const isSelected = preferredQuality === opt.key
+                                          return (
+                                            <button
+                                              key={`cq-${opt.key}`}
+                                              type="button"
+                                              role="menuitemradio"
+                                              aria-checked={isSelected}
+                                              class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                              onClick={() => {
+                                                savePreferredStreamQuality(opt.key)
+                                                setPreferredQuality(opt.key)
+                                                setSettingsOpen(false)
+                                                setSettingsView('main')
+                                                flashCustomToast(`Quality: ${opt.label}`)
+                                                focusHudControl(settingsBtnRef.current)
+                                              }}
+                                            >
+                                              <span class="yt-settings-item-left">
+                                                <span class="yt-settings-dot" aria-hidden="true" />
+                                                <span class="yt-settings-item-label">{opt.label}</span>
+                                              </span>
+                                              {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                            </button>
+                                          )
+                                        })
+                                      : hlsLevels.map((lvl) => {
+                                          const prefKey = normalizeStreamQualityPref(lvl.label)
+                                          const isSelected = selectedHlsLevel === lvl.index || (preferredQuality !== 'auto' && preferredQuality === prefKey)
+                                          return (
+                                            <button
+                                              key={`q-${lvl.index}`}
+                                              type="button"
+                                              role="menuitemradio"
+                                              aria-checked={isSelected}
+                                              class={`yt-settings-item${isSelected ? ' active' : ''}`}
+                                              onClick={() => {
+                                                savePreferredStreamQuality(prefKey)
+                                                setPreferredQuality(prefKey)
+                                                if (hlsInstanceRef.current) hlsInstanceRef.current.currentLevel = lvl.index
+                                                setSelectedHlsLevel(lvl.index)
+                                                setSettingsOpen(false)
+                                                setSettingsView('main')
+                                                flashCustomToast(`Quality: ${lvl.label}`)
+                                                focusHudControl(settingsBtnRef.current)
+                                              }}
+                                            >
+                                              <span class="yt-settings-item-left">
+                                                <span class="yt-settings-dot" aria-hidden="true" />
+                                                <span class="yt-settings-item-label">{lvl.label}</span>
+                                              </span>
+                                              {isSelected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                            </button>
+                                          )
+                                        })}
+                                </div>
                               )}
 
-
-                              {onToggleAutoSkip && (
-                                <button
-                                  type="button"
-                                  role="menuitemcheckbox"
-                                  aria-checked={autoSkipEnabled}
-                                  class={`yt-settings-item${autoSkipEnabled ? ' active' : ''}`}
-                                  onClick={() => {
-                                    bumpTvHud(true)
-                                    onToggleAutoSkip()
-                                  }}
-                                >
-                                  <span class="yt-settings-item-label">Auto-Skip Intro / Outro</span>
-                                  <span class={`yt-settings-pill${autoSkipEnabled ? ' is-on' : ''}`}>
-                                    {autoSkipEnabled ? 'ON' : 'OFF'}
-                                  </span>
-                                </button>
+                              {settingsView === 'subtitles' && (
+                                <div class="yt-settings-list">
+                                  <button
+                                    type="button"
+                                    role="menuitemradio"
+                                    aria-checked={!activeSubTrack}
+                                    class={`yt-settings-item${!activeSubTrack ? ' active' : ''}`}
+                                    onClick={() => {
+                                      selectSubtitleTrack(-1, 'Off')
+                                      setSettingsOpen(false)
+                                      setSettingsView('main')
+                                      focusHudControl(settingsBtnRef.current)
+                                    }}
+                                  >
+                                    <span class="yt-settings-item-left">
+                                      <span class="yt-settings-dot" aria-hidden="true" />
+                                      <span class="yt-settings-item-label">Off</span>
+                                    </span>
+                                    {!activeSubTrack && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                  </button>
+                                  {subtitleTracks.length === 0 ? (
+                                    <div class="yt-settings-empty">No embedded CC/subtitle tracks detected for this stream.</div>
+                                  ) : (
+                                    subtitleTracks.map((tr) => (
+                                      <button
+                                        key={`sub-${tr.index}`}
+                                        type="button"
+                                        role="menuitemradio"
+                                        aria-checked={tr.selected}
+                                        class={`yt-settings-item${tr.selected ? ' active' : ''}`}
+                                        onClick={() => {
+                                          selectSubtitleTrack(tr.index, tr.label)
+                                          setSettingsOpen(false)
+                                          setSettingsView('main')
+                                          focusHudControl(settingsBtnRef.current)
+                                        }}
+                                      >
+                                        <span class="yt-settings-item-left">
+                                          <span class="yt-settings-dot" aria-hidden="true" />
+                                          <span class="yt-settings-item-label">{tr.label}</span>
+                                        </span>
+                                        {tr.selected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                      </button>
+                                    ))
+                                  )}
+                                  {opts.onEnterEmbedUi && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      class="yt-settings-item"
+                                      onClick={() => {
+                                        setSettingsOpen(false)
+                                        setSettingsView('main')
+                                        opts.onEnterEmbedUi?.()
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-label">Open Embed CC Menu</span>
+                                      <span class="yt-settings-pill">↗</span>
+                                    </button>
+                                  )}
+                                </div>
                               )}
 
-                              {onReloadCurrent && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  class="yt-settings-item"
-                                  onClick={() => {
-                                    setSettingsOpen(false)
-                                    focusHudControl(settingsBtnRef.current)
-                                    onReloadCurrent()
-                                  }}
-                                >
-                                  <span class="yt-settings-item-label">Reload current feed</span>
-                                  <span class="yt-settings-pill">↻</span>
-                                </button>
+                              {settingsView === 'audio' && hasAudioOptions && (
+                                <div class="yt-settings-list">
+                                  {nativeAudioTracks.map((track) => (
+                                    <button
+                                      key={`aud-${track.index}`}
+                                      type="button"
+                                      role="menuitemradio"
+                                      aria-checked={track.selected}
+                                      class={`yt-settings-item${track.selected ? ' active' : ''}`}
+                                      onClick={() => {
+                                        window.AndroidHub?.controlNativeStream?.('setAudioTrack', track.index)
+                                        setSettingsOpen(false)
+                                        setSettingsView('main')
+                                        flashCustomToast(`Audio: ${track.label}`)
+                                        focusHudControl(settingsBtnRef.current)
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-left">
+                                        <span class="yt-settings-dot" aria-hidden="true" />
+                                        <span class="yt-settings-item-label">
+                                          {track.label}
+                                          {track.channels > 2 ? ` (${track.channels - 1}.1)` : ''}
+                                        </span>
+                                      </span>
+                                      {track.selected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                    </button>
+                                  ))}
+                                </div>
                               )}
 
-                              {opts.onEnterEmbedUi && (
-                                <button
-                                  type="button"
-                                  role="menuitem"
-                                  class="yt-settings-item"
-                                  onClick={() => {
-                                    setSettingsOpen(false)
-                                    opts.onEnterEmbedUi?.()
-                                  }}
-                                >
-                                  <span class="yt-settings-item-label">Embed Player UI</span>
-                                  <span class="yt-settings-pill">↗</span>
-                                </button>
+                              {settingsView === 'server' && hasServerSection && (
+                                <div class="yt-settings-list">
+                                  {hasServers && onSelectMirror && mirrors.map((_, idx) => {
+                                    const isActive = idx === activeMirrorIdx
+                                    const customLabel = mirrorLabels?.[idx]?.trim()
+                                    const display =
+                                      customLabel && !/^mirror\s*\d+$/i.test(customLabel) && !/^server\s*\d+$/i.test(customLabel)
+                                        ? `Server ${idx + 1} · ${customLabel}`
+                                        : `Server ${idx + 1}`
+                                    return (
+                                      <button
+                                        key={`srv-${idx}`}
+                                        type="button"
+                                        role="menuitemradio"
+                                        aria-checked={isActive}
+                                        class={`yt-settings-item${isActive ? ' active' : ''}`}
+                                        onClick={() => {
+                                          setSettingsOpen(false)
+                                          setSettingsView('main')
+                                          focusHudControl(settingsBtnRef.current)
+                                          onSelectMirror(idx)
+                                        }}
+                                      >
+                                        <span class="yt-settings-item-left">
+                                          <span class="yt-settings-dot" aria-hidden="true" />
+                                          <span class="yt-settings-item-label">{display}</span>
+                                        </span>
+                                        {isActive && <span class="yt-settings-check" aria-hidden="true">✓</span>}
+                                      </button>
+                                    )
+                                  })}
+                                  {onToggleLock && (
+                                    <button
+                                      type="button"
+                                      role="menuitemcheckbox"
+                                      aria-checked={serverLocked}
+                                      class={`yt-settings-item${serverLocked ? ' active' : ''}`}
+                                      onClick={() => {
+                                        bumpTvHud(true)
+                                        onToggleLock()
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-label">
+                                        {serverLocked ? 'Stay on this server' : 'Auto-switch if stalled'}
+                                      </span>
+                                      <span class={`yt-settings-pill${serverLocked ? ' is-on' : ''}`}>
+                                        {serverLocked ? 'Locked' : 'Auto'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {onReloadCurrent && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      class="yt-settings-item"
+                                      onClick={() => {
+                                        setSettingsOpen(false)
+                                        setSettingsView('main')
+                                        focusHudControl(settingsBtnRef.current)
+                                        onReloadCurrent()
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-label">Reload current feed</span>
+                                      <span class="yt-settings-pill">↻</span>
+                                    </button>
+                                  )}
+                                </div>
                               )}
-                            </div>
+
+                              {settingsView === 'playback' && hasPlaybackSection && (
+                                <div class="yt-settings-list">
+                                  {onToggleAutoSkip && (
+                                    <button
+                                      type="button"
+                                      role="menuitemcheckbox"
+                                      aria-checked={autoSkipEnabled}
+                                      class={`yt-settings-item${autoSkipEnabled ? ' active' : ''}`}
+                                      onClick={() => {
+                                        bumpTvHud(true)
+                                        onToggleAutoSkip()
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-label">Auto-Skip Intro / Outro</span>
+                                      <span class={`yt-settings-pill${autoSkipEnabled ? ' is-on' : ''}`}>
+                                        {autoSkipEnabled ? 'ON' : 'OFF'}
+                                      </span>
+                                    </button>
+                                  )}
+                                  {opts.onEnterEmbedUi && (
+                                    <button
+                                      type="button"
+                                      role="menuitem"
+                                      class="yt-settings-item"
+                                      onClick={() => {
+                                        setSettingsOpen(false)
+                                        setSettingsView('main')
+                                        opts.onEnterEmbedUi?.()
+                                      }}
+                                    >
+                                      <span class="yt-settings-item-label">Embed Player UI</span>
+                                      <span class="yt-settings-pill">↗</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                       )}
@@ -2385,6 +2643,7 @@ export default function MediaPlayerStage({
                         aria-label="Player settings"
                         title="Settings"
                         onClick={() => {
+                          setSettingsView('main')
                           setSettingsOpen((prev) => {
                             const next = !prev
                             bumpTvHud(true)
@@ -2640,11 +2899,15 @@ export default function MediaPlayerStage({
           autoPlay
           playsInline
           poster={playerData.backdrop || undefined}
-          onLoadedMetadata={() => syncVideoState(false)}
+          onLoadedMetadata={() => {
+            syncVideoState(false)
+            syncHtml5TextTracks()
+          }}
           onDurationChange={() => syncVideoState(false)}
           onLoadedData={() => {
             clearWatchdog()
             syncVideoState(false)
+            syncHtml5TextTracks()
           }}
           onCanPlay={() => {
             clearWatchdog()
@@ -2652,14 +2915,18 @@ export default function MediaPlayerStage({
           }}
           onPlay={() => {
             syncVideoState(false)
-            bumpTvHud(true)
+            if (hudVisibleRef.current && hudTimerRef.current === null) {
+              scheduleHudHideCheck(3800)
+            }
           }}
           onPlaying={() => {
             clearStallWatchdog()
             setStreamErr('')
             reportOkOnce(activeUrl)
             syncVideoState(false)
-            bumpTvHud(true)
+            if (hudVisibleRef.current && hudTimerRef.current === null) {
+              scheduleHudHideCheck(3800)
+            }
             emitProgress('start')
           }}
           onWaiting={() => {
@@ -2677,7 +2944,9 @@ export default function MediaPlayerStage({
           onPause={() => {
             clearStallWatchdog()
             syncVideoState()
-            bumpTvHud(false)
+            if (userPausedRef.current) {
+              bumpTvHud(false)
+            }
             emitProgress('pause')
           }}
           onEnded={() => {

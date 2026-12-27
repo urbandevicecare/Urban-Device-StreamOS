@@ -6,6 +6,13 @@ export interface NativePlayerAudioTrack {
   selected: boolean
 }
 
+export interface NativePlayerSubtitleTrack {
+  index: number
+  label: string
+  language: string
+  selected: boolean
+}
+
 export interface NativePlayerState {
   currentTime: number
   duration: number
@@ -18,6 +25,7 @@ export interface NativePlayerState {
   muted?: boolean
   volume?: number
   audioTracks?: NativePlayerAudioTrack[]
+  subtitleTracks?: NativePlayerSubtitleTrack[]
   videoWidth?: number
   videoHeight?: number
   error?: string | null

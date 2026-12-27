@@ -268,3 +268,15 @@ test('TV focus prefetch allowlist and iframe focus-trap detection helpers behave
   )
   assert.ok(stylesCss.includes('html.native-player-active .detail-section'))
 })
+
+test('findNextSpatialTarget steps smoothly across mixed-height carousel cards without sticking on item 0', () => {
+  const mixedRow: SpatialNode<string>[] = [
+    makeNode('mix-1', 48, 400, 260, 140, { rowTrackId: 'on-tv', trackKind: 'carousel' }),
+    makeNode('mix-2', 324, 340, 260, 260, { rowTrackId: 'on-tv', trackKind: 'carousel' }),
+    makeNode('mix-3', 600, 420, 260, 130, { rowTrackId: 'on-tv', trackKind: 'carousel' }),
+  ]
+  assert.equal(findNextSpatialTarget(mixedRow[0], mixedRow, 'right', 1280)?.el, 'mix-2')
+  assert.equal(findNextSpatialTarget(mixedRow[1], mixedRow, 'right', 1280)?.el, 'mix-3')
+  assert.equal(findNextSpatialTarget(mixedRow[2], mixedRow, 'left', 1280)?.el, 'mix-2')
+  assert.equal(findNextSpatialTarget(mixedRow[1], mixedRow, 'left', 1280)?.el, 'mix-1')
+})

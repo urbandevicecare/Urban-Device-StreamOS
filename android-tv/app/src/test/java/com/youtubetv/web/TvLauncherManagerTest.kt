@@ -128,5 +128,91 @@ class TvLauncherManagerTest {
         assertTrue(manifest.contains("android:scheme=\"streamos\""))
         assertTrue(manifest.contains("android:host=\"open\""))
         assertTrue(manifest.contains("android:host=\"play\""))
+        assertTrue(manifest.contains("android:name=\".TvLauncherCardProvider\""))
+        assertTrue(manifest.contains("android:authorities=\"\${applicationId}.tvcardprovider\""))
+        assertTrue(manifest.contains("android:exported=\"true\""))
+    }
+
+    @Test
+    fun parseLauncherFeedJsonAcceptsPosterUrlFallbackAndUpgradesToHd() {
+        val raw = """
+            {
+              "ok": true,
+              "items": [
+                {
+                  "id": "mv_1",
+                  "kind": "movie",
+                  "title": "Dune",
+                  "posterUrl": "https://image.tmdb.org/t/p/w500/dune.jpg",
+                  "deepLinkPath": "/title/mv_1"
+                }
+              ],
+              "watchNextTrending": [],
+              "watchNextMyList": []
+            }
+        """.trimIndent()
+        val payload = TvLauncherManager.parseLauncherFeedJson(raw)
+        assertEquals(1, payload.previewItems.size)
+        assertEquals("https://image.tmdb.org/t/p/w1280/dune.jpg", payload.previewItems[0].imageUrl)
+    }
+
+    @Test
+    fun cardRendererUpgradesArtworkUrlsClassifiesLayoutAndDedupsOverlayCopy() {
+        assertEquals(
+            "https://image.tmdb.org/t/p/w1280/abc.jpg",
+            TvLauncherCardRenderer.upgradeToHdArtworkUrl("https://image.tmdb.org/t/p/w342/abc.jpg")
+        )
+        assertEquals(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg",
+            TvLauncherCardRenderer.upgradeToHdArtworkUrl("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        )
+        assertEquals(
+            "https://streamos.urbandevicecare.co.uk/static/football-poster.jpg",
+            TvLauncherCardRenderer.upgradeToHdArtworkUrl("/static/football-poster.jpg")
+        )
+
+        assertEquals(
+            TvLauncherCardRenderer.ArtworkLayoutMode.LANDSCAPE_BLEED,
+            TvLauncherCardRenderer.classifyArtworkLayout(1280, 720, "movie")
+        )
+        assertEquals(
+            TvLauncherCardRenderer.ArtworkLayoutMode.PORTRAIT_POSTER,
+            TvLauncherCardRenderer.classifyArtworkLayout(500, 750, "movie")
+        )
+        assertEquals(
+            TvLauncherCardRenderer.ArtworkLayoutMode.CONTAINED_BADGE,
+            TvLauncherCardRenderer.classifyArtworkLayout(400, 400, "sports")
+        )
+        assertEquals(
+            TvLauncherCardRenderer.ArtworkLayoutMode.CONTAINED_BADGE,
+            TvLauncherCardRenderer.classifyArtworkLayout(0, 0, "live_tv")
+        )
+
+        val liveCopy = TvLauncherCardRenderer.buildCardOverlayCopy(
+            title = "Arsenal vs Chelsea",
+            subtitle = "Premier League • LIVE",
+            description = "Premier League • LIVE",
+            kind = "sports",
+            rating = "HD",
+            year = 2026,
+            isLive = true
+        )
+        assertEquals("LIVE FOOTBALL", liveCopy.badgeText)
+        assertEquals("", liveCopy.synopsisLine)
+        assertEquals("Premier League • LIVE • 2026", liveCopy.metaLine)
+
+        val cwCopy = TvLauncherCardRenderer.buildCardOverlayCopy(
+            title = "Severance",
+            subtitle = "Sci-Fi • Thriller",
+            description = "Mark leads a team of office workers whose memories have been surgically divided.",
+            kind = "series",
+            rating = "TV-MA",
+            year = 2022,
+            isLive = false,
+            progressRatio = 0.45f
+        )
+        assertEquals("CONTINUE WATCHING", cwCopy.badgeText)
+        assertEquals("2022 • TV-MA", cwCopy.yearRatingChip)
+        assertTrue(cwCopy.synopsisLine.startsWith("Mark leads"))
     }
 }

@@ -313,6 +313,42 @@ export function removeLocalContinueWatching(
   }
 }
 
+export interface WatchableEpisodeMeta {
+  id: string
+  format?: string
+  episodesCount?: number
+  latestEpisode?: number
+}
+
+/**
+ * Returns true when an item has been fully watched (movie completed, or series/anime
+ * watched through its latest known episode) and is not currently mid-episode.
+ */
+export function isFullyWatchedWithoutNewEpisodes(
+  item: WatchableEpisodeMeta,
+  historyMap: WatchHistoryStoreMap,
+  inProgressIds?: ReadonlySet<string>,
+): boolean {
+  if (inProgressIds?.has(item.id)) return false
+  const rec = historyMap[item.id]
+  if (!rec || !rec.episodes) return false
+  const completedEps = Object.values(rec.episodes).filter((ep) => ep.completed || ep.progressPct >= 95)
+  if (completedEps.length === 0) return false
+  if (item.format === 'movie') return true
+  const knownLatest = Math.max(item.latestEpisode || 0, item.episodesCount || 0)
+  if (knownLatest <= 0) return false
+  const maxWatchedEp = Math.max(...completedEps.map((ep) => ep.episode || 0))
+  return maxWatchedEp >= knownLatest
+}
+
+export function filterUnwatchedTimelineItems<T extends WatchableEpisodeMeta>(
+  items: readonly T[],
+  historyMap: WatchHistoryStoreMap,
+  inProgressIds?: ReadonlySet<string>,
+): T[] {
+  return items.filter((item) => !isFullyWatchedWithoutNewEpisodes(item, historyMap, inProgressIds))
+}
+
 export interface ServerProgressPayload {
   mediaItemId: string
   season: number

@@ -517,6 +517,7 @@ class MainActivity : Activity() {
         })
         exoPlayer = player
         nativePlayerView.player = player
+        nativePlayerView.subtitleView?.visibility = View.VISIBLE
     }
 
     @OptIn(UnstableApi::class)
@@ -597,6 +598,10 @@ class MainActivity : Activity() {
                 val requestedIdx = value.toInt()
                 selectNativeAudioTrack(player, requestedIdx)
             }
+            "setSubtitleTrack" -> {
+                val requestedIdx = value.toInt()
+                selectNativeSubtitleTrack(player, requestedIdx)
+            }
             "stop" -> {
                 stopNativeStreamInternal()
                 return
@@ -618,6 +623,36 @@ class MainActivity : Activity() {
                     val params = player.trackSelectionParameters
                         .buildUpon()
                         .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                        .addOverride(override)
+                        .build()
+                    player.trackSelectionParameters = params
+                    return
+                }
+                flatIdx += 1
+            }
+        }
+    }
+
+    private fun selectNativeSubtitleTrack(player: ExoPlayer, targetIndex: Int) {
+        if (targetIndex < 0) {
+            val params = player.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+            player.trackSelectionParameters = params
+            return
+        }
+        var flatIdx = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                if (flatIdx == targetIndex) {
+                    val override = TrackSelectionOverride(group.mediaTrackGroup, i)
+                    val params = player.trackSelectionParameters
+                        .buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                         .addOverride(override)
                         .build()
                     player.trackSelectionParameters = params
@@ -689,6 +724,29 @@ class MainActivity : Activity() {
                 flatIdx += 1
             }
         }
+        val subtitleTracksJson = JSONArray()
+        var subIdx = 0
+        for (group in player.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                val lang = fmt.language.orEmpty()
+                val rawLabel = fmt.label.orEmpty()
+                val label = when {
+                    rawLabel.isNotBlank() -> rawLabel
+                    lang.isNotBlank() -> lang.uppercase()
+                    else -> "CC ${subIdx + 1}"
+                }
+                val item = JSONObject().apply {
+                    put("index", subIdx)
+                    put("label", label)
+                    put("language", lang)
+                    put("selected", group.isTrackSelected(i))
+                }
+                subtitleTracksJson.put(item)
+                subIdx += 1
+            }
+        }
         val payload = JSONObject().apply {
             put("currentTime", currentTimeSec)
             put("duration", durationSec)
@@ -701,6 +759,7 @@ class MainActivity : Activity() {
             put("muted", player.volume <= 0.001f)
             put("volume", player.volume.toDouble())
             put("audioTracks", audioTracksJson)
+            put("subtitleTracks", subtitleTracksJson)
             put("videoWidth", nativeVideoWidth)
             put("videoHeight", nativeVideoHeight)
             put("error", nativeLastError ?: JSONObject.NULL)

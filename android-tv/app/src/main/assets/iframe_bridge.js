@@ -173,13 +173,14 @@
   let pendingPlayCmd = false;
 
   const CLEAN_EMBED_CSS =
-    '.vjs-control-bar,.vjs-big-play-button,.jw-controls,.jw-controlbar,.jw-display,.plyr__controls,.plyr__control--overlaid,' +
-    '.art-bottom,.art-mask,.art-control,.shaka-controls-container,.shaka-play-button,[data-media-controls],' +
-    '.dmp_Controls,.dmp_TopBar,.dmp_StartScreen,.audio_player_controls,' +
+    '.vjs-control-bar,.jw-controls,.jw-controlbar,.plyr__controls,' +
+    '.art-bottom,.art-mask,.art-control,.shaka-controls-container,[data-media-controls],' +
+    '.dmp_Controls,.dmp_TopBar,.audio_player_controls,' +
     '.ytp-ad-overlay-container,.ytp-ad-message-container,.video-ads,.ytp-ad-progress-list,' +
     '.ytp-ad-preview-container,.ytp-ad-skip-button-container,' +
     'ins.adsbygoogle,[class*="popunder"],[id*="popunder"],a[target="_blank"][style*="fixed"],a[target="_blank"][style*="absolute"],' +
     '[class*="control-bar"],[class*="ControlBar"],[class*="controls_"]{opacity:0!important;pointer-events:none!important;}' +
+    '.vjs-big-play-button,.jw-display,.plyr__control--overlaid,.dmp_StartScreen,.shaka-play-button{opacity:0!important;}' +
     'body,html{cursor:none!important;}';
 
   function stripSubframeAdsAndOverlays() {
@@ -273,6 +274,24 @@
       }
     } catch (_) {}
 
+    let subtitleTracks = [];
+    try {
+      if (v.textTracks && v.textTracks.length > 0) {
+        for (let i = 0; i < v.textTracks.length; i++) {
+          const t = v.textTracks[i];
+          if (!t) continue;
+          const kind = String(t.kind || '').toLowerCase();
+          if (kind && kind !== 'subtitles' && kind !== 'captions') continue;
+          subtitleTracks.push({
+            index: i,
+            label: t.label || t.language || 'Track ' + (i + 1),
+            language: t.language || '',
+            active: t.mode === 'showing',
+          });
+        }
+      }
+    } catch (_) {}
+
     try {
       window.top.postMessage(
         {
@@ -285,6 +304,7 @@
             bufferedEnd: bufferedEnd,
             muted: Boolean(v.muted),
             volume: Number.isFinite(v.volume) ? v.volume : 1,
+            subtitleTracks: subtitleTracks,
             reqId: reqId || '',
             ts: now,
           },
@@ -327,15 +347,24 @@
     const selectors = [
       '.dmp_StartScreen button',
       'button[aria-label*="Play" i]',
+      'button[title*="Play" i]',
       '[data-testid="play-button"]',
       '[data-player-play]',
       '.vjs-big-play-button',
+      '.vjs-poster',
+      '.jw-icon-playback',
       '.jw-icon-display',
       '.jw-display-icon-container',
       '.plyr__control--overlaid',
+      '.plyr__poster',
       '.art-state button',
       '.art-icon-state',
+      '.art-video-player',
       '.shaka-play-button',
+      '.play-btn',
+      '.play-button',
+      '[class*="play-btn" i]',
+      '[class*="playButton" i]',
       '.vp_video_stub',
       '.vid-card_cnt',
       '.vp-layer-stub',
@@ -544,8 +573,17 @@
         pendingPlayCmd = false;
         userMuted = false;
         safePlay(v, cmdObj.reqId, true);
-        if (v.paused && !clickedStartOverlay) {
+        if (v.paused) {
+          startOverlayAttempts = 0;
+          clickedStartOverlay = false;
           tryClickStartOverlay();
+          setTimeout(function () {
+            if (autoStartActive && v.paused && !v.ended) {
+              try {
+                window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
+              } catch (_) {}
+            }
+          }, 450);
         }
         break;
       case 'pause':
@@ -559,8 +597,17 @@
         if (v.paused || v.ended) {
           autoStartActive = true;
           safePlay(v, cmdObj.reqId, true);
-          if (v.paused && !clickedStartOverlay) {
+          if (v.paused) {
+            startOverlayAttempts = 0;
+            clickedStartOverlay = false;
             tryClickStartOverlay();
+            setTimeout(function () {
+              if (autoStartActive && v.paused && !v.ended) {
+                try {
+                  window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
+                } catch (_) {}
+              }
+            }, 450);
           }
         } else {
           autoStartActive = false;
@@ -596,6 +643,19 @@
         v.muted = false;
         if (v.volume === 0) v.volume = 1;
         break;
+      case 'setSubtitleTrack': {
+        const subIdx = Number(cmdObj.value);
+        try {
+          if (v.textTracks && v.textTracks.length > 0) {
+            for (let i = 0; i < v.textTracks.length; i++) {
+              const t = v.textTracks[i];
+              if (!t) continue;
+              t.mode = Number.isFinite(subIdx) && subIdx >= 0 && i === subIdx ? 'showing' : 'disabled';
+            }
+          }
+        } catch (_) {}
+        break;
+      }
       case 'ping':
         break;
       default:

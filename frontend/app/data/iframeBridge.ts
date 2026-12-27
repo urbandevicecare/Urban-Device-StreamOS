@@ -1,3 +1,10 @@
+export interface IframeSubtitleTrack {
+  index: number
+  label: string
+  language?: string
+  active: boolean
+}
+
 export interface IframeTelemetry {
   ready: boolean
   paused: boolean
@@ -7,6 +14,7 @@ export interface IframeTelemetry {
   bufferedEnd: number
   muted: boolean
   volume: number
+  subtitleTracks?: IframeSubtitleTrack[]
   reqId?: string
   ts: number
   source: 'webview-bridge' | 'embed-api'
@@ -20,6 +28,7 @@ export type IframeCommandType =
   | 'seekTo'
   | 'muteToggle'
   | 'unmute'
+  | 'setSubtitleTrack'
   | 'ping'
 
 export interface ParsedIframeMessage {
@@ -246,6 +255,24 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
 
   const bridge = asRecord(data.__streamos_iframe_telemetry)
   if (bridge && bridge.ready === true) {
+    const rawSubs = Array.isArray(bridge.subtitleTracks) ? bridge.subtitleTracks : undefined
+    const subtitleTracks: IframeSubtitleTrack[] | undefined = rawSubs
+      ? rawSubs
+          .map((item, fallbackIdx): IframeSubtitleTrack | null => {
+            const rec = asRecord(item)
+            if (!rec) return null
+            const idx = asNum(rec.index) ?? fallbackIdx
+            const label = typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : `Track ${idx + 1}`
+            const language = typeof rec.language === 'string' ? rec.language.trim() : ''
+            return {
+              index: Math.max(0, Math.floor(idx)),
+              label,
+              language,
+              active: Boolean(rec.active),
+            }
+          })
+          .filter((t): t is IframeSubtitleTrack => t !== null)
+      : undefined
     return {
       telemetry: {
         ready: true,
@@ -256,6 +283,7 @@ export function parseIframeMessage(rawData: unknown): ParsedIframeMessage | null
         bufferedEnd: Math.max(0, asNum(bridge.bufferedEnd) ?? 0),
         muted: Boolean(bridge.muted),
         volume: asNum(bridge.volume) ?? 1,
+        ...(subtitleTracks !== undefined ? { subtitleTracks } : {}),
         reqId: typeof bridge.reqId === 'string' ? bridge.reqId : undefined,
         ts: asNum(bridge.ts) ?? Date.now(),
         source: 'webview-bridge',
@@ -577,6 +605,12 @@ export function buildIframeCommandMessages(
       out.push({ type: 'cinesrc:command', command: 'seek', args: [Math.max(0, value)] })
     } else if (cmd === 'seekRelative' && typeof value === 'number') {
       out.push({ type: 'cinesrc:command', command: 'seek', args: [Math.max(0, currentTime + value)] })
+    } else if (cmd === 'setSubtitleTrack' && typeof value === 'number') {
+      out.push({
+        type: 'cinesrc:command',
+        command: value < 0 ? 'disableSubtitles' : 'setSubtitleTrack',
+        args: value < 0 ? [] : [value],
+      })
     } else if (cmd === 'ping') {
       out.push({ type: 'cinesrc:command', command: 'getCurrentTime', args: [] })
       out.push({ type: 'cinesrc:command', command: 'getDuration', args: [] })
@@ -615,6 +649,14 @@ export function buildIframeCommandMessages(
     out.push({ command: 'seek', parameters: [t] })
     out.push({ context: 'player.js', version: '0.0.12', method: 'setCurrentTime', value: t })
     out.push(JSON.stringify({ event: 'command', func: 'seekTo', args: [t, true] }))
+  } else if (cmd === 'setSubtitleTrack' && typeof value === 'number') {
+    if (value < 0) {
+      out.push({ command: 'subtitles', parameters: [''] })
+      out.push(JSON.stringify({ event: 'command', func: 'unloadModule', args: ['captions'] }))
+    } else {
+      out.push({ command: 'subtitles', parameters: [String(value)] })
+      out.push(JSON.stringify({ event: 'command', func: 'loadModule', args: ['captions'] }))
+    }
   }
   return out
 }
