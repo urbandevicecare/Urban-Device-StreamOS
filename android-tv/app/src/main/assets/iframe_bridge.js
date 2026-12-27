@@ -548,6 +548,36 @@
     }
   }
 
+  function tryVendorPlayerPlay() {
+    try {
+      if (typeof window.jwplayer === 'function') {
+        const jw = window.jwplayer();
+        if (jw && typeof jw.play === 'function') {
+          jw.play(true);
+          return true;
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function trySafeCenterClick() {
+    try {
+      if (typeof document === 'undefined' || typeof document.elementFromPoint !== 'function') return false;
+      const w = Number(window.innerWidth) || 0;
+      const h = Number(window.innerHeight) || 0;
+      if (w <= 0 || h <= 0) return false;
+      const el = document.elementFromPoint(w / 2, h / 2);
+      if (!el || el.tagName === 'A' || el.tagName === 'BODY' || el.tagName === 'HTML') return false;
+      if (typeof el.closest === 'function' && el.closest('a[href], [target="_blank"]')) return false;
+      if (typeof el.click === 'function') {
+        el.click();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function executeCommand(cmdObj) {
     if (!cmdObj || typeof cmdObj.cmd !== 'string') return;
     relayToChildFrames(cmdObj);
@@ -561,7 +591,16 @@
       if (cmdObj.cmd === 'play' || cmdObj.cmd === 'toggle') {
         autoStartActive = true;
         pendingPlayCmd = true;
-        tryClickStartOverlay();
+        startOverlayAttempts = 0;
+        clickedStartOverlay = false;
+        const jwStarted = tryVendorPlayerPlay();
+        const overlayClicked = tryClickStartOverlay();
+        if (!jwStarted && !overlayClicked) {
+          trySafeCenterClick();
+          try {
+            window.top.postMessage({ __streamos_iframe_need_tap: true }, '*');
+          } catch (_) {}
+        }
       }
       return;
     }
@@ -726,6 +765,11 @@
         safePlay(v, '', false);
       }
       if (!v || (v.paused && !clickedStartOverlay)) {
+        if (!v && idleSweepCount <= 4) {
+          startOverlayAttempts = 0;
+          clickedStartOverlay = false;
+          tryVendorPlayerPlay();
+        }
         const clicked = tryClickStartOverlay();
         if (!v && !clicked && !sentNeedTapForMissingVideo) {
           sentNeedTapForMissingVideo = true;

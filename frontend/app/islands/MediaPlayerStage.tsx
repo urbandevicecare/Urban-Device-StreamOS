@@ -210,6 +210,7 @@ export default function MediaPlayerStage({
   const tvScrubberRef = useRef<HTMLDivElement | null>(null)
   const tvPlayBtnRef = useRef<HTMLButtonElement | null>(null)
   const tvShieldRef = useRef<HTMLDivElement | null>(null)
+  const tvHudRef = useRef<HTMLDivElement | null>(null)
   const tvControlsRowRef = useRef<HTMLDivElement | null>(null)
   const loadingStageRef = useRef<HTMLDivElement | null>(null)
 
@@ -551,20 +552,32 @@ export default function MediaPlayerStage({
   }
 
   const triggerNativeIframeTap = () => {
-    if (!tvMode || !window.AndroidHub?.tapPlayerCenter) return
+    if (!tvMode || (!window.AndroidHub?.tapPlayerAt && !window.AndroidHub?.tapPlayerCenter)) return
     const shield = tvShieldRef.current
+    const hud = tvHudRef.current
     const iframe = iframeRef.current
     if (shield) shield.style.setProperty('pointer-events', 'none', 'important')
+    if (hud) hud.style.setProperty('pointer-events', 'none', 'important')
     if (iframe) {
       iframe.removeAttribute('inert')
       iframe.style.setProperty('pointer-events', 'auto', 'important')
     }
-    window.AndroidHub.tapPlayerCenter()
+    if (window.AndroidHub.tapPlayerAt && iframe) {
+      const r = iframe.getBoundingClientRect()
+      const vw = window.innerWidth || 1
+      const vh = window.innerHeight || 1
+      const xRatio = Math.max(0.05, Math.min(0.95, (r.left + r.width / 2) / vw))
+      const yRatio = Math.max(0.05, Math.min(0.95, (r.top + r.height / 2) / vh))
+      window.AndroidHub.tapPlayerAt(xRatio, yRatio)
+    } else {
+      window.AndroidHub.tapPlayerCenter?.()
+    }
     if (tapTimerRef.current !== null) {
       window.clearTimeout(tapTimerRef.current)
     }
     tapTimerRef.current = window.setTimeout(() => {
       if (shield) shield.style.removeProperty('pointer-events')
+      if (hud) hud.style.removeProperty('pointer-events')
       if (iframe) {
         iframe.style.removeProperty('pointer-events')
         if (tvMode && !passthroughMode) {
@@ -660,8 +673,7 @@ export default function MediaPlayerStage({
     const targetUrl = playerData?.streamUrl ?? ''
     const cur = telemetryRef.current?.currentTime ?? 0
     const useFallbacks = telemetryRef.current?.source !== 'webview-bridge'
-    const preferWebviewBridgeOnly =
-      typeof window !== 'undefined' && (Boolean(window.AndroidHub) || telemetryRef.current?.source === 'webview-bridge')
+    const preferWebviewBridgeOnly = telemetryRef.current?.source === 'webview-bridge'
     const messages = buildIframeCommandMessages(
       cmd,
       value,
@@ -1227,6 +1239,7 @@ export default function MediaPlayerStage({
     if (!playerData?.streamUrl) return
 
     window.hubTogglePlayPause = () => {
+      bumpTvHud(true)
       if (st === 'iframe') {
         toggleIframePlayPause()
       } else {
@@ -1333,7 +1346,7 @@ export default function MediaPlayerStage({
           }
           return
         }
-        if (active.closest('.cinema-topbar')) {
+        if (hudVisibleRef.current && active.closest('.cinema-topbar')) {
           bumpTvHud(true)
           if (e.key === 'ArrowDown') {
             e.preventDefault()
@@ -1342,7 +1355,7 @@ export default function MediaPlayerStage({
           return
         }
         if (
-          active.closest('.player-tv-controls-row') ||
+          (hudVisibleRef.current && active.closest('.player-tv-controls-row')) ||
           (!isFullscreen &&
             (active.closest('.cinema-episodes-panel') ||
               active.closest('.cinema-sidebar') ||
@@ -2016,6 +2029,7 @@ export default function MediaPlayerStage({
         )}
 
         <div
+          ref={tvHudRef}
           class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}
           onFocusCapture={() => {
             if (!suppressHudFocusBumpRef.current) bumpTvHud(true)

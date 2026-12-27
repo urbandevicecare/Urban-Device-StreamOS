@@ -280,3 +280,17 @@ test('findNextSpatialTarget steps smoothly across mixed-height carousel cards wi
   assert.equal(findNextSpatialTarget(mixedRow[2], mixedRow, 'left', 1280)?.el, 'mix-2')
   assert.equal(findNextSpatialTarget(mixedRow[1], mixedRow, 'left', 1280)?.el, 'mix-1')
 })
+
+test('tvSpatialNav routes hidden-HUD fullscreen player and settings menu keys cleanly', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const navSrc = fs.readFileSync(path.resolve(testDir, './tvSpatialNav.ts'), 'utf8')
+  const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+  const detailSrc = fs.readFileSync(path.resolve(testDir, '../islands/DetailApp.tsx'), 'utf8')
+
+  assert.ok(navSrc.includes('function findActiveTvPlayerTarget()'))
+  assert.ok(navSrc.includes("document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden')"))
+  assert.ok(navSrc.includes("active.closest('.yt-settings-glass-menu')"))
+  assert.ok(stageSrc.includes('window.AndroidHub.tapPlayerAt(xRatio, yRatio)'))
+  assert.ok(stageSrc.includes("telemetryRef.current?.source === 'webview-bridge'"))
+  assert.ok(detailSrc.includes('setPlayerFullscreen(true)'))
+})

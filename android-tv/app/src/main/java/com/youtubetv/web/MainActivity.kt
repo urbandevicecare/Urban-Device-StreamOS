@@ -1213,10 +1213,17 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun tapPlayerCenter() {
+            tapPlayerAt(0.5f, 0.5f)
+        }
+
+        @JavascriptInterface
+        fun tapPlayerAt(xRatio: Float, yRatio: Float) {
             runOnUiThread {
                 if (!isAnimeHubUrl(webView.url)) return@runOnUiThread
-                val cx = webView.width / 2f
-                val cy = webView.height / 2f
+                val safeX = xRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 0.95f) ?: 0.5f
+                val safeY = yRatio.takeIf { it.isFinite() }?.coerceIn(0.05f, 0.95f) ?: 0.5f
+                val cx = webView.width * safeX
+                val cy = webView.height * safeY
                 if (cx <= 0f || cy <= 0f) return@runOnUiThread
                 val now = SystemClock.uptimeMillis()
                 val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cx, cy, 0)

@@ -714,6 +714,26 @@ function findActiveTvPlayerScrubber(): HTMLElement | null {
   return scrubber
 }
 
+function findActiveTvPlayerTarget(): HTMLElement | null {
+  if (typeof document === 'undefined') return null
+  if (document.querySelector('.player-passthrough-exit')) return null
+  const scrubber = findActiveTvPlayerScrubber()
+  if (scrubber) return scrubber
+  const shield = document.querySelector<HTMLElement>(
+    '.watch-tv-fullscreen .player-tv-shield, .player-stage .player-tv-shield',
+  )
+  if (shield && !shield.closest('[hidden], .detail-player-drawer:not(.is-open)')) {
+    return shield
+  }
+  const playBtn = document.querySelector<HTMLElement>(
+    '.watch-tv-fullscreen .yt-tv-icon-btn.primary, .player-stage .yt-tv-icon-btn.primary',
+  )
+  if (playBtn && !playBtn.closest('[hidden], .detail-player-drawer:not(.is-open)')) {
+    return playBtn
+  }
+  return null
+}
+
 function handleSpatialArrowKey(dir: SpatialDirection): boolean {
   const active = document.activeElement as HTMLElement | null
   const openPlayerMenu = active?.closest('.yt-tv-server-dropup-menu, .yt-settings-glass-menu, .cinema-server-popover') ?? null
@@ -832,10 +852,12 @@ export function installTvSpatialNav(): void {
   }, 300)
 
   const isPlayerStageHandlingArrows = (active: HTMLElement | null, dir: SpatialDirection): boolean => {
+    if (document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden')) return true
     if (!active) return false
     const tag = active.tagName
     if (tag === 'SELECT' || tag === 'TEXTAREA') return true
     if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return true
+    if (active.closest('.yt-settings-glass-menu')) return true
     if (active.closest('.player-tv-scrubber, .player-tv-shield')) return true
     if (active.closest('.cinema-topbar') && dir === 'down') return true
     if (active.closest('.player-tv-controls-row, .yt-controls-right') && dir === 'up') return true
@@ -861,13 +883,29 @@ export function installTvSpatialNav(): void {
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
     let active = document.activeElement as HTMLElement | null
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
-    const scrubber = findActiveTvPlayerScrubber()
-    const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
-    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber), outsideFullscreen)) {
+    const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
+    const playerTarget = findActiveTvPlayerTarget()
+    if (hudIsHidden) {
+      const spec = ARROW_KEY_MAP[dir]
       releaseIframeFocus()
-      if (scrubber) {
-        scrubber.focus({ preventScroll: true })
-        active = scrubber
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: spec.key,
+          code: spec.key,
+          keyCode: spec.keyCode,
+          which: spec.keyCode,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      return true
+    }
+    const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(playerTarget), outsideFullscreen)) {
+      releaseIframeFocus()
+      if (playerTarget) {
+        playerTarget.focus({ preventScroll: true })
+        active = playerTarget
       } else {
         recoverLostFocus()
         active = document.activeElement as HTMLElement | null
@@ -884,10 +922,10 @@ export function installTvSpatialNav(): void {
             active.tagName === 'SELECT' ||
             active.tagName === 'TEXTAREA'),
       )
-      const targetEl: EventTarget = inOwnPlayerControl && active ? active : (scrubber ?? window)
-      if (!inOwnPlayerControl && scrubber) {
+      const targetEl: EventTarget = inOwnPlayerControl && active ? active : (playerTarget ?? window)
+      if (!inOwnPlayerControl && playerTarget) {
         window.focus()
-        scrubber.focus({ preventScroll: true })
+        playerTarget.focus({ preventScroll: true })
       }
       targetEl.dispatchEvent(
         new KeyboardEvent('keydown', {
@@ -908,18 +946,36 @@ export function installTvSpatialNav(): void {
     releaseIframeFocus()
     let active = document.activeElement as HTMLElement | null
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
-    const scrubber = findActiveTvPlayerScrubber()
+    const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
+    const playerTarget = findActiveTvPlayerTarget()
+    if (hudIsHidden) {
+      if (typeof window.hubTogglePlayPause === 'function') {
+        window.hubTogglePlayPause()
+      } else {
+        (playerTarget ?? window).dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      }
+      return 'activated'
+    }
     const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
-    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(scrubber), outsideFullscreen)) {
-      if (scrubber) {
-        scrubber.focus({ preventScroll: true })
-        active = scrubber
+    if (shouldRescueTrappedIframeFocus(active?.tagName, Boolean(playerTarget), outsideFullscreen)) {
+      if (playerTarget) {
+        playerTarget.focus({ preventScroll: true })
+        active = playerTarget
       } else {
         recoverLostFocus()
         active = document.activeElement as HTMLElement | null
       }
     }
-    if (!active || active === document.body || active === document.documentElement || (!isElementFocusableVisible(active) && active !== scrubber)) {
+    if (!active || active === document.body || active === document.documentElement || (!isElementFocusableVisible(active) && active !== playerTarget)) {
       recoverLostFocus()
       active = document.activeElement as HTMLElement | null
       if (!active || active === document.body || active === document.documentElement) {

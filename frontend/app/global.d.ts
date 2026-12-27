@@ -14,6 +14,7 @@ export interface AndroidHubBridge {
   switchToYouTubeTV?: () => void
   openSwitcher?: () => void
   tapPlayerCenter?: () => void
+  tapPlayerAt?: (xRatio: number, yRatio: number) => void
   getStreamOsUrl?: () => string
   configureStreamOsUrl?: () => void
   resolveSportsReplayStream?: (rawUrl: string) => string

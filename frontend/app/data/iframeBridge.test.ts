@@ -431,4 +431,63 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     const offCine = buildIframeCommandMessages('setSubtitleTrack', -1, true, 12, true, 'https://cinesrc.st/embed/movie/550')
     assert.deepEqual(offCine[1], { type: 'cinesrc:command', command: 'disableSubtitles', args: [] })
   })
+
+  it('notifies parent need_tap and attempts safe center click when play arrives before video mounts', () => {
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const bridgePath = path.resolve(testDir, '../../../android-tv/app/src/main/assets/iframe_bridge.js')
+    const bridgeCode = fs.readFileSync(bridgePath, 'utf8')
+
+    let centerClicked = false
+    const posted: unknown[] = []
+    const listeners: Array<(ev: { data: unknown }) => void> = []
+    class FakeEl {
+      attachShadow() {
+        return { querySelectorAll: () => [], appendChild() {} }
+      }
+    }
+    class FakeMedia {
+      play() { return Promise.resolve() }
+      load() {}
+    }
+    const ctx = vm.createContext({
+      window: {
+        frames: [],
+        innerWidth: 1280,
+        innerHeight: 720,
+        location: { hostname: 'misterdonghua.in' },
+        addEventListener(type: string, fn: (ev: { data: unknown }) => void) {
+          if (type === 'message') listeners.push(fn)
+        },
+        top: {
+          location: { hostname: 'streamos.urbandevicecare.co.uk' },
+          postMessage(msg: unknown) { posted.push(msg) },
+        },
+      },
+      Element: FakeEl,
+      HTMLMediaElement: FakeMedia,
+      document: {
+        readyState: 'complete',
+        head: { appendChild() {} },
+        documentElement: { appendChild() {} },
+        createElement: () => ({ id: '', textContent: '' }),
+        querySelectorAll: () => [],
+        querySelector: () => null,
+        elementFromPoint: () => ({
+          tagName: 'DIV',
+          closest: () => null,
+          click() { centerClicked = true },
+        }),
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: () => 1,
+      Date, Math, Number, Boolean, Set, Object, Array,
+    })
+    vm.runInContext(bridgeCode, ctx)
+    for (const msg of buildIframeCommandMessages('play', undefined, true, 0, false)) {
+      for (const l of listeners) l({ data: msg })
+    }
+    assert.equal(centerClicked, true)
+    assert.equal(posted.some((m) => (m as { __streamos_iframe_need_tap?: boolean }).__streamos_iframe_need_tap === true), true)
+  })
 })
