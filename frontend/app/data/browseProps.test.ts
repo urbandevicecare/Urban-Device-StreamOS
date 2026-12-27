@@ -282,7 +282,7 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.ok(stylesSrc.includes('@keyframes tvCarouselCopyFade3'))
     assert.ok(stylesSrc.includes('@keyframes tvCarouselCopyFade4'))
     assert.ok(stylesSrc.includes('.tv-css-hero:focus-within .tv-css-carousel-copy'))
-    assert.ok(stylesSrc.includes('ellipse 72% 96% at 0% 100%'), 'PC hero must render curved bottom-left scrim')
+    assert.ok(stylesSrc.includes('ellipse 74% 128% at -6% 108%'), 'PC hero must render curved bottom-left scrim')
     assert.ok(stylesSrc.includes('html.tv-mode .hero::after'), 'TV hero must render curved bottom-left scrim')
 
     const railOutlineBlockIdx = stylesSrc.indexOf('outline: 3px solid rgba(255, 255, 255, 0.96) !important;')

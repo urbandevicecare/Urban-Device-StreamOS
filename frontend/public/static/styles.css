@@ -463,29 +463,29 @@ input:focus-visible,
 .detail-hero::after {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 0;
+  bottom: 0;
+  left: calc(-1 * clamp(24px, 4vw, 68px));
+  right: calc(-1 * clamp(24px, 4vw, 68px));
   pointer-events: none;
   z-index: 1;
   background:
     radial-gradient(
-      ellipse 72% 96% at 0% 100%,
-      rgba(7, 8, 13, 0.96) 0%,
-      rgba(7, 8, 13, 0.88) 42%,
-      rgba(7, 8, 13, 0.56) 66%,
-      rgba(7, 8, 13, 0) 100%
-    ),
-    linear-gradient(
-      90deg,
-      rgba(7, 8, 13, 0.94) 0%,
-      rgba(7, 8, 13, 0.78) 34%,
-      rgba(7, 8, 13, 0.34) 56%,
-      rgba(7, 8, 13, 0) 76%
+      ellipse 74% 128% at -6% 108%,
+      rgba(9, 10, 13, 0.96) 0%,
+      rgba(9, 10, 13, 0.9) 24%,
+      rgba(9, 10, 13, 0.72) 42%,
+      rgba(9, 10, 13, 0.44) 58%,
+      rgba(9, 10, 13, 0.2) 74%,
+      rgba(9, 10, 13, 0.06) 88%,
+      rgba(9, 10, 13, 0) 100%
     ),
     linear-gradient(
       to top,
-      rgba(7, 8, 13, 0.92) 0%,
-      rgba(7, 8, 13, 0.42) 24%,
-      rgba(7, 8, 13, 0) 52%
+      rgba(9, 10, 13, 1) 0%,
+      rgba(9, 10, 13, 0.65) 14%,
+      rgba(9, 10, 13, 0.22) 32%,
+      rgba(9, 10, 13, 0) 54%
     );
 }
 
@@ -5364,24 +5364,21 @@ html.tv-mode .hero::after {
   z-index: 1;
   background:
     radial-gradient(
-      ellipse 78% 102% at 0% 100%,
-      rgba(7, 8, 13, 0.97) 0%,
-      rgba(7, 8, 13, 0.89) 44%,
-      rgba(7, 8, 13, 0.58) 68%,
-      rgba(7, 8, 13, 0) 100%
-    ),
-    linear-gradient(
-      90deg,
-      rgba(7, 8, 13, 0.95) 0%,
-      rgba(7, 8, 13, 0.8) 38%,
-      rgba(7, 8, 13, 0.36) 60%,
-      rgba(7, 8, 13, 0) 80%
+      ellipse 76% 132% at -6% 108%,
+      rgba(9, 10, 13, 0.97) 0%,
+      rgba(9, 10, 13, 0.9) 26%,
+      rgba(9, 10, 13, 0.72) 44%,
+      rgba(9, 10, 13, 0.44) 60%,
+      rgba(9, 10, 13, 0.18) 76%,
+      rgba(9, 10, 13, 0.05) 89%,
+      rgba(9, 10, 13, 0) 100%
     ),
     linear-gradient(
       to top,
-      rgba(7, 8, 13, 0.94) 0%,
-      rgba(7, 8, 13, 0.48) 26%,
-      rgba(7, 8, 13, 0) 54%
+      rgba(9, 10, 13, 1) 0%,
+      rgba(9, 10, 13, 0.68) 15%,
+      rgba(9, 10, 13, 0.24) 34%,
+      rgba(9, 10, 13, 0) 56%
     );
 }
 
@@ -5399,6 +5396,8 @@ html.tv-mode .hero-art img {
   height: 100% !important;
   object-fit: cover !important;
   object-position: center 20% !important;
+  -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%) !important;
+  mask-image: linear-gradient(to bottom, #000 68%, transparent 100%) !important;
 }
 
 html.tv-mode .hero-content {
