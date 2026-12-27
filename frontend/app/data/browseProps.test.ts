@@ -234,4 +234,39 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.ok(!tvShellSrc.includes('netflix-expand-overlay'), 'TvBrowseShell must omit desktop hover overlay')
     assert.ok(!tvShellSrc.includes('SpotlightDots'), 'TvBrowseShell must omit SpotlightDots')
   })
+
+  it('routes VIDAA browsers and sticky TV cookies to TvBrowseShell and exposes /vidaa and /api/v1/web-version', async () => {
+    const vidaaUa = 'Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 Chrome/108.0.0.0 VIDAA/6.0 Hisense'
+    const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+
+    assert.equal(shouldServeDedicatedTvShell(vidaaUa), true)
+    assert.equal(shouldServeDedicatedTvShell(desktopUa, undefined, 'streamos_tv_mode=1'), true)
+    assert.equal(shouldServeDedicatedTvShell(vidaaUa, '0', 'streamos_tv_mode=1'), false)
+
+    const origFetch = globalThis.fetch
+    let fetchCalls = 0
+    globalThis.fetch = (async () => {
+      fetchCalls += 1
+      throw new Error('SSR fetch must not run for VIDAA TV browser')
+    }) as typeof fetch
+    try {
+      const fakeCtx = {
+        env: { GO_API_URL: 'https://api.example.invalid' },
+        req: {
+          header: (name: string) => (name.toLowerCase() === 'user-agent' ? vidaaUa : ''),
+        },
+      }
+      const props = await loadBrowseProps(fakeCtx as never, 'all')
+      assert.equal(fetchCalls, 0)
+      assert.equal(props.catalog.length, 0)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const vidaaRouteSrc = fs.readFileSync(path.resolve(testDir, '../routes/vidaa.tsx'), 'utf8')
+    const serverSrc = fs.readFileSync(path.resolve(testDir, '../server.ts'), 'utf8')
+    assert.ok(vidaaRouteSrc.includes('TvBrowseShell'), 'routes/vidaa.tsx must render TvBrowseShell')
+    assert.ok(serverSrc.includes("app.get('/api/v1/web-version'"), 'server.ts must expose /api/v1/web-version')
+  })
 })

@@ -392,6 +392,13 @@ function renderRailIcon(kind: string) {
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
         </svg>
       )
+    case 'refresh':
+      return (
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+          <polyline points="21 3 21 9 15 9" />
+        </svg>
+      )
     case 'yt':
       return (
         <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -542,6 +549,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     sports: Promise<void> | null
   }>({ catalog: null, livetv: null, sports: null })
   const currentUserRef = useRef<AuthUser | null>(null)
+  const activeWatchRef = useRef<ActivePlayerPayload | null>(null)
   const myListRef = useRef<string[]>([])
   const favoritesRef = useRef<string[]>([])
   const lastFocusedBeforeWatchRef = useRef<HTMLElement | null>(null)
@@ -552,6 +560,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const pendingLauncherLinkRef = useRef<PendingLauncherDeepLink | null>(null)
 
   currentUserRef.current = currentUser
+  activeWatchRef.current = activeWatch
   myListRef.current = myList
   favoritesRef.current = favorites
 
@@ -1092,6 +1101,42 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       if (focusArtTimerRef.current !== null) window.clearTimeout(focusArtTimerRef.current)
       if (idleWarmTimerRef.current !== null) window.clearTimeout(idleWarmTimerRef.current)
       if (idleChunkTimerRef.current !== null) window.clearTimeout(idleChunkTimerRef.current)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.AndroidHub) return
+    const initialBuildId = document.querySelector('meta[name="streamos-build"]')?.getAttribute('content') ?? ''
+    if (!initialBuildId || initialBuildId === 'dev') return
+    let lastHiddenAt = 0
+    const MIN_HIDDEN_MS = 10 * 60 * 1000
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        lastHiddenAt = Date.now()
+        return
+      }
+      if (document.visibilityState !== 'visible' || activeWatchRef.current) return
+      if (!lastHiddenAt || Date.now() - lastHiddenAt < MIN_HIDDEN_MS) return
+      lastHiddenAt = 0
+      void fetch('/api/v1/web-version', { cache: 'no-store' })
+        .then((res) => (res.ok ? (res.json() as Promise<unknown>) : null))
+        .then((raw: unknown) => {
+          if (!raw || typeof raw !== 'object') return
+          const data = raw as { ok?: unknown; buildId?: unknown }
+          if (
+            data.ok === true &&
+            typeof data.buildId === 'string' &&
+            data.buildId !== 'dev' &&
+            data.buildId !== initialBuildId
+          ) {
+            window.location.reload()
+          }
+        })
+        .catch(() => {})
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])
 
@@ -2319,7 +2364,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 <span class="tv-rail-label">{label}</span>
               </button>
             ))}
-            {inAndroidHub && (
+            {inAndroidHub ? (
               <button
                 type="button"
                 class="tv-rail-item"
@@ -2328,6 +2373,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               >
                 <span class="tv-rail-icon">{renderRailIcon('yt')}</span>
                 <span class="tv-rail-label">YouTube</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="tv-rail-item"
+                aria-label="Check for updates and refresh app"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem('streamos_tv_spa_cache_v1')
+                  } catch {
+                    // ignore storage errors
+                  }
+                  window.location.reload()
+                }}
+              >
+                <span class="tv-rail-icon">{renderRailIcon('refresh')}</span>
+                <span class="tv-rail-label">Refresh</span>
               </button>
             )}
             <button

@@ -3,6 +3,7 @@ import type { HlsConfig } from 'hls.js'
 export interface HlsPlayerTuningOptions {
   isLive: boolean
   isTV: boolean
+  isConstrainedTv?: boolean
 }
 
 export interface HlsRecoveryInput {
@@ -88,6 +89,7 @@ export function pickCleanStereoAudioTrack(tracks: ReadonlyArray<HlsAudioTrackLik
  * to absorb upstream HLS micro-stalls without incurring any extra server bandwidth.
  */
 export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsConfig> {
+  const constrained = Boolean(opts.isConstrainedTv)
   return {
     enableWorker: true,
     lowLatencyMode: false,
@@ -95,9 +97,18 @@ export function buildHlsPlayerConfig(opts: HlsPlayerTuningOptions): Partial<HlsC
     liveSyncDuration: 22,
     liveMaxLatencyDuration: 36,
     liveDurationInfinity: true,
-    maxBufferLength: opts.isTV ? (opts.isLive ? 18 : 24) : (opts.isLive ? 30 : 45),
-    maxMaxBufferLength: opts.isTV ? (opts.isLive ? 30 : 40) : (opts.isLive ? 60 : 90),
-    backBufferLength: opts.isTV ? 10 : 30,
+    maxBufferLength: constrained
+      ? (opts.isLive ? 12 : 16)
+      : opts.isTV
+        ? (opts.isLive ? 18 : 24)
+        : (opts.isLive ? 30 : 45),
+    maxMaxBufferLength: constrained
+      ? (opts.isLive ? 22 : 28)
+      : opts.isTV
+        ? (opts.isLive ? 30 : 40)
+        : (opts.isLive ? 60 : 90),
+    backBufferLength: constrained ? 6 : (opts.isTV ? 10 : 30),
+    ...(constrained ? { maxBufferSize: 25 * 1000 * 1000 } : {}),
     maxBufferHole: opts.isTV ? 0.5 : 0.8,
     nudgeOffset: opts.isTV ? 0.1 : 0.2,
     nudgeMaxRetry: 5,

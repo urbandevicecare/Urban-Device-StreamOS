@@ -657,7 +657,7 @@ export default function WatchPlayerView({
   useEffect(() => {
     const tv = isTVDevice() || Boolean(initial.autoFullscreen)
     setTvFullscreen(tv)
-    if (tv && !window.AndroidHub && containerRef.current?.requestFullscreen) {
+    if (tv && !window.AndroidHub && !isTvEnvironment() && containerRef.current?.requestFullscreen) {
       void containerRef.current.requestFullscreen().catch(() => {})
     }
 
@@ -667,7 +667,7 @@ export default function WatchPlayerView({
       }
     }
     const onFsChange = () => {
-      if (!document.fullscreenElement && !window.AndroidHub && isTVDevice()) {
+      if (!document.fullscreenElement && !window.AndroidHub && !isTvEnvironment() && isTVDevice()) {
         setTvFullscreen(false)
       }
     }

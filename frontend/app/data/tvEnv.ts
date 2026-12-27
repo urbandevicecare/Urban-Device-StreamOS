@@ -1,11 +1,34 @@
+export const VIDAA_UA_PATTERN = /vidaa|hisense|odin|seraphic|hbbtv|nettv|opera tv/i
+
 const TV_UA_PATTERN =
-  /streamostv|android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player/i
+  /streamostv|android tv|smarttv|smart-tv|googletv|tizen|web0s|webos|firetv|aftb|aftm|aftt|appletv|bravia|viera|playstation|cobalt|leanback|chromecast|shield|mibox|mi box|nexus player|vidaa|hisense|odin|seraphic|hbbtv|nettv|opera tv/i
 
 /**
  * Checks whether a User-Agent string identifies a TV / living-room WebView.
  */
 export function isTvUserAgent(ua: string): boolean {
   return TV_UA_PATTERN.test(ua || '')
+}
+
+/**
+ * Checks whether a User-Agent string identifies a Hisense VIDAA / HbbTV Smart TV browser.
+ */
+export function isVidaaUserAgent(ua: string | null | undefined): boolean {
+  return VIDAA_UA_PATTERN.test(ua || '')
+}
+
+/**
+ * Returns true when the sticky TV mode cookie (`streamos_tv_mode=1`) is set.
+ */
+export function hasStickyTvCookie(cookieHeader: string | null | undefined): boolean {
+  return /(?:^|;\s*)streamos_tv_mode=1(?:;|$)/.test(cookieHeader || '')
+}
+
+/**
+ * Returns true when the VIDAA platform cookie (`streamos_tv_platform=vidaa`) is set.
+ */
+export function hasVidaaPlatformCookie(cookieHeader: string | null | undefined): boolean {
+  return /(?:^|;\s*)streamos_tv_platform=vidaa(?:;|$)/.test(cookieHeader || '')
 }
 
 /**
@@ -16,6 +39,29 @@ export function isTvEnvironment(): boolean {
   if (window.AndroidHub) return true
   if (document.documentElement.classList.contains('tv-mode')) return true
   return isTvUserAgent(navigator.userAgent || '')
+}
+
+/**
+ * Returns true when running on Hisense VIDAA OS (or explicitly launched via `/vidaa`),
+ * and never inside the Android TV APK shell (`window.AndroidHub`).
+ */
+export function isVidaaEnvironment(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  if (window.AndroidHub) return false
+  if (document.documentElement.classList.contains('vidaa-mode')) return true
+  if (typeof navigator !== 'undefined' && isVidaaUserAgent(navigator.userAgent || '')) return true
+  return hasVidaaPlatformCookie(document.cookie || '')
+}
+
+/**
+ * Returns true for memory-constrained Smart TV browsers (VIDAA or non-APK TVs reporting <= 2 GB RAM).
+ */
+export function isConstrainedTvEnvironment(): boolean {
+  if (typeof window === 'undefined' || window.AndroidHub) return false
+  if (isVidaaEnvironment()) return true
+  if (!isTvEnvironment() || typeof navigator === 'undefined') return false
+  const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+  return typeof deviceMemory === 'number' && deviceMemory <= 2
 }
 
 /**

@@ -4,8 +4,13 @@ import path from 'node:path'
 import test from 'node:test'
 import vm from 'node:vm'
 import {
+  hasStickyTvCookie,
+  hasVidaaPlatformCookie,
+  isConstrainedTvEnvironment,
   isTvEnvironment,
   isTvUserAgent,
+  isVidaaEnvironment,
+  isVidaaUserAgent,
   resolveTopbarVisibilityOnScroll,
   sortEpisodesAscending,
   switchToYouTubeTvApp,
@@ -602,4 +607,83 @@ test('resolveTopbarVisibilityOnScroll hides topbar when scrolling down on PC and
     resolveTopbarVisibilityOnScroll({ currentScrollY: 240, lastScrollY: 140, currentlyVisible: true, isDesktop: true }),
     false,
   )
+})
+
+test('VIDAA detection, cookies, and constrained Smart TV environment guards', () => {
+  const hisenseUa = 'Mozilla/5.0 (X11; Linux armv7l) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/108.0.0.0 Safari/537.36 VIDAA/6.0 Hisense'
+  const odinUa = 'Mozilla/5.0 (Linux; Odin/4.0) AppleWebKit/537.36 SmartTV'
+  const seraphicUa = 'Mozilla/5.0 (Linux) Seraphic/4.0 HbbTV/1.6.1'
+  const desktopUa = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'
+
+  assert.equal(isVidaaUserAgent(hisenseUa), true)
+  assert.equal(isVidaaUserAgent(odinUa), true)
+  assert.equal(isVidaaUserAgent(seraphicUa), true)
+  assert.equal(isVidaaUserAgent(desktopUa), false)
+  assert.equal(isTvUserAgent(hisenseUa), true)
+  assert.equal(isTvUserAgent(odinUa), true)
+  assert.equal(isTvUserAgent(seraphicUa), true)
+
+  assert.equal(hasStickyTvCookie('foo=bar; streamos_tv_mode=1; baz=qux'), true)
+  assert.equal(hasStickyTvCookie('streamos_tv_mode=0'), false)
+  assert.equal(hasVidaaPlatformCookie('streamos_tv_platform=vidaa; foo=1'), true)
+  assert.equal(hasVidaaPlatformCookie('streamos_tv_platform=android'), false)
+
+  const g = globalThis as unknown as {
+    window?: { AndroidHub?: Record<string, unknown> }
+    document?: { documentElement: { classList: { contains: (cls: string) => boolean } }; cookie: string }
+    navigator?: { userAgent: string; deviceMemory?: number }
+  }
+  const prevWin = g.window
+  const prevDoc = g.document
+  const prevNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const setNavigator = (value: { userAgent: string; deviceMemory?: number }) => {
+    Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true })
+  }
+
+  try {
+    // VIDAA UA + no AndroidHub -> true
+    g.window = {}
+    g.document = {
+      documentElement: { classList: { contains: () => false } },
+      cookie: '',
+    }
+    setNavigator({ userAgent: hisenseUa })
+    assert.equal(isVidaaEnvironment(), true)
+    assert.equal(isConstrainedTvEnvironment(), true)
+
+    // AndroidHub always overrides VIDAA / constrained detection
+    g.window = { AndroidHub: {} }
+    assert.equal(isVidaaEnvironment(), false)
+    assert.equal(isConstrainedTvEnvironment(), false)
+
+    // vidaa-mode class activates VIDAA mode even with generic UA
+    g.window = {}
+    g.document = {
+      documentElement: { classList: { contains: (cls: string) => cls === 'vidaa-mode' } },
+      cookie: '',
+    }
+    setNavigator({ userAgent: desktopUa })
+    assert.equal(isVidaaEnvironment(), true)
+    assert.equal(isConstrainedTvEnvironment(), true)
+
+    // Non-VIDAA TV with <= 2 GB RAM is constrained; 4 GB is not
+    g.document = {
+      documentElement: { classList: { contains: (cls: string) => cls === 'tv-mode' } },
+      cookie: '',
+    }
+    setNavigator({ userAgent: 'Mozilla/5.0 (SmartTV)', deviceMemory: 2 })
+    assert.equal(isVidaaEnvironment(), false)
+    assert.equal(isConstrainedTvEnvironment(), true)
+
+    setNavigator({ userAgent: 'Mozilla/5.0 (SmartTV)', deviceMemory: 4 })
+    assert.equal(isConstrainedTvEnvironment(), false)
+  } finally {
+    g.window = prevWin
+    g.document = prevDoc
+    if (prevNavDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavDesc)
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator
+    }
+  }
 })

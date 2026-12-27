@@ -1,0 +1,28 @@
+{
+  "id": "uk.co.urbandevicecare.streamos.vidaa",
+  "name": "StreamOS",
+  "version": "1.0.0",
+  "description": "StreamOS minimalist TV and media interface for Hisense VIDAA OS.",
+  "entry": "https://streamos.urbandevicecare.co.uk/vidaa",
+  "type": "hosted",
+  "resolution": "1920x1080",
+  "orientation": "landscape",
+  "icons": {
+    "square": "https://streamos.urbandevicecare.co.uk/favicon.svg",
+    "legacy": "https://streamos.urbandevicecare.co.uk/favicon.ico"
+  },
+  "keys": [
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Enter",
+    "Back",
+    "MediaPlay",
+    "MediaPause",
+    "MediaPlayPause",
+    "MediaRewind",
+    "MediaFastForward",
+    "MediaStop"
+  ]
+}

@@ -21,7 +21,7 @@ import {
 } from '../data/hlsConfig'
 import { findActiveSkipInterval, type SkipIntervalDTO } from '../data/skipTimes'
 import { formatTimestampShort } from '../data/watchHistory'
-import { isTvEnvironment } from '../data/tvEnv'
+import { isConstrainedTvEnvironment, isTvEnvironment } from '../data/tvEnv'
 import {
   getPlaybackGeneration,
   isSafeToStartMedia,
@@ -1370,17 +1370,36 @@ export default function MediaPlayerStage({
         return
       }
 
-      if (e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowLeft' || e.key === 'MediaRewind' || e.keyCode === 412) {
         e.preventDefault()
         if (st === 'iframe') seekIframeRelative(-10)
         else seekVideoRelative(-10)
         tvScrubberRef.current?.focus({ preventScroll: true })
-      } else if (e.key === 'ArrowRight') {
+      } else if (e.key === 'ArrowRight' || e.key === 'MediaFastForward' || e.keyCode === 417) {
         e.preventDefault()
         if (st === 'iframe') seekIframeRelative(10)
         else seekVideoRelative(10)
         tvScrubberRef.current?.focus({ preventScroll: true })
-      } else if (e.key === ' ' || e.key === 'MediaPlayPause' || e.key === 'Enter') {
+      } else if (e.key === 'MediaPlay' || e.keyCode === 415) {
+        e.preventDefault()
+        bumpTvHud(true)
+        if (st === 'iframe') {
+          sendIframeCommand('play')
+        } else if (videoRef.current?.paused) {
+          toggleVideoPlayPause()
+        }
+      } else if (e.key === 'MediaPause' || e.keyCode === 19) {
+        e.preventDefault()
+        bumpTvHud(true)
+        if (st === 'iframe') {
+          sendIframeCommand('pause')
+        } else if (videoRef.current && !videoRef.current.paused) {
+          toggleVideoPlayPause()
+        }
+      } else if (e.key === 'MediaStop' || e.keyCode === 413) {
+        e.preventDefault()
+        window.handleBack?.()
+      } else if (e.key === ' ' || e.key === 'MediaPlayPause' || e.keyCode === 179 || e.key === 'Enter') {
         e.preventDefault()
         if (st === 'iframe') toggleIframePlayPause()
         else toggleVideoPlayPause()
@@ -1679,7 +1698,13 @@ export default function MediaPlayerStage({
           if (!isSafeToStartMedia({ cancelled, isConnected: video.isConnected, generation: myGen })) return
           const Hls = mod.default
           if (Hls.isSupported()) {
-            const hls = new Hls(buildHlsPlayerConfig({ isLive: isLiveChannel, isTV: tvMode }))
+            const hls = new Hls(
+              buildHlsPlayerConfig({
+                isLive: isLiveChannel,
+                isTV: tvMode,
+                isConstrainedTv: isConstrainedTvEnvironment(),
+              }),
+            )
             hlsInstance = hls
             hlsInstanceRef.current = hls
             let networkRecoveries = 0

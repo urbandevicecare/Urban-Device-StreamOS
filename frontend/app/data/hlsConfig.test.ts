@@ -37,6 +37,18 @@ test('buildHlsPlayerConfig configures 20-25s live-delay buffer, TV headroom, and
   assert.equal(tvLive.backBufferLength, 10)
   assert.equal(tvLive.maxBufferHole, 0.5)
   assert.equal(tvLive.nudgeOffset, 0.1)
+
+  const constrainedLive = buildHlsPlayerConfig({ isLive: true, isTV: true, isConstrainedTv: true })
+  assert.equal(constrainedLive.maxBufferLength, 12)
+  assert.equal(constrainedLive.maxMaxBufferLength, 22)
+  assert.equal(constrainedLive.backBufferLength, 6)
+  assert.equal(constrainedLive.maxBufferSize, 25_000_000)
+
+  const constrainedVod = buildHlsPlayerConfig({ isLive: false, isTV: true, isConstrainedTv: true })
+  assert.equal(constrainedVod.maxBufferLength, 16)
+  assert.equal(constrainedVod.maxMaxBufferLength, 28)
+  assert.equal(constrainedVod.backBufferLength, 6)
+  assert.equal(constrainedVod.maxBufferSize, 25_000_000)
 })
 
 test('pickCleanStereoAudioTrack prefers clean 2ch AAC-LC over 5.1/AC-3/EC-3/descriptive tracks', () => {

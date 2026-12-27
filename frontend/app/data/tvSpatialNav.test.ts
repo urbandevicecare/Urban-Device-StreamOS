@@ -8,6 +8,7 @@ import {
   computeHorizontalCenterScrollLeft,
   findNextSpatialTarget,
   isTvFocusPrefetchHref,
+  resolveTvRemoteAction,
   shouldBlockBackgroundClickInFullscreen,
   shouldKeepTopScrollVisible,
   shouldRescueTrappedIframeFocus,
@@ -293,4 +294,36 @@ test('tvSpatialNav routes hidden-HUD fullscreen player and settings menu keys cl
   assert.ok(stageSrc.includes('window.AndroidHub.tapPlayerAt(xRatio, yRatio)'))
   assert.ok(stageSrc.includes("telemetryRef.current?.source === 'webview-bridge'"))
   assert.ok(detailSrc.includes('setPlayerFullscreen(true)'))
+})
+
+test('resolveTvRemoteAction normalizes VIDAA/Smart-TV numeric keyCodes and legacy key names', () => {
+  // Directional arrows via numeric keyCodes and legacy key names
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 38 }), { kind: 'arrow', dir: 'up' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 40 }), { kind: 'arrow', dir: 'down' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 37 }), { kind: 'arrow', dir: 'left' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 39 }), { kind: 'arrow', dir: 'right' })
+  assert.deepEqual(resolveTvRemoteAction({ key: 'Up' }), { kind: 'arrow', dir: 'up' })
+  assert.deepEqual(resolveTvRemoteAction({ which: 39 }), { kind: 'arrow', dir: 'right' })
+
+  // OK / Enter respects editable targets
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 13 }), { kind: 'activate' })
+  assert.deepEqual(resolveTvRemoteAction({ key: 'Select' }), { kind: 'activate' })
+  assert.equal(resolveTvRemoteAction({ keyCode: 13, isEditableTarget: true }), null)
+
+  // Back / Return (VIDAA/webOS 461, Tizen 10009, Escape 27, Backspace 8)
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 461 }), { kind: 'back' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 10009 }), { kind: 'back' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 27 }), { kind: 'back' })
+  assert.deepEqual(resolveTvRemoteAction({ key: 'BrowserBack' }), { kind: 'back' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 8, isEditableTarget: false }), { kind: 'back' })
+  assert.equal(resolveTvRemoteAction({ keyCode: 8, isEditableTarget: true }), null)
+
+  // Media transport keys
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 415 }), { kind: 'media', command: 'play' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 19 }), { kind: 'media', command: 'pause' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 179 }), { kind: 'media', command: 'playpause' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 412 }), { kind: 'media', command: 'rewind' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 417 }), { kind: 'media', command: 'fastforward' })
+  assert.deepEqual(resolveTvRemoteAction({ keyCode: 413 }), { kind: 'media', command: 'stop' })
+  assert.equal(resolveTvRemoteAction({ key: 'a', keyCode: 65 }), null)
 })

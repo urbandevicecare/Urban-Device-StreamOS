@@ -2,6 +2,72 @@ import { isTvEnvironment } from './tvEnv.ts'
 
 export type SpatialDirection = 'up' | 'down' | 'left' | 'right'
 
+export type TvRemoteMediaCommand = 'play' | 'pause' | 'playpause' | 'rewind' | 'fastforward' | 'stop'
+
+export type TvRemoteAction =
+  | { kind: 'arrow'; dir: SpatialDirection }
+  | { kind: 'activate' }
+  | { kind: 'back' }
+  | { kind: 'media'; command: TvRemoteMediaCommand }
+
+/**
+ * Normalizes DOM KeyboardEvent key names and legacy Smart TV numeric keyCodes
+ * (Hisense VIDAA, webOS, HbbTV, Tizen) into canonical remote actions.
+ */
+export function resolveTvRemoteAction(ev: {
+  key?: string
+  code?: string
+  keyCode?: number
+  which?: number
+  isEditableTarget?: boolean
+}): TvRemoteAction | null {
+  const key = ev.key ?? ''
+  const code = ev.code ?? ''
+  const keyCode = typeof ev.keyCode === 'number' && ev.keyCode > 0 ? ev.keyCode : (ev.which ?? 0)
+  const isEditable = Boolean(ev.isEditableTarget)
+
+  if (key === 'ArrowUp' || key === 'Up' || code === 'ArrowUp' || keyCode === 38) {
+    return { kind: 'arrow', dir: 'up' }
+  }
+  if (key === 'ArrowDown' || key === 'Down' || code === 'ArrowDown' || keyCode === 40) {
+    return { kind: 'arrow', dir: 'down' }
+  }
+  if (key === 'ArrowLeft' || key === 'Left' || code === 'ArrowLeft' || keyCode === 37) {
+    return { kind: 'arrow', dir: 'left' }
+  }
+  if (key === 'ArrowRight' || key === 'Right' || code === 'ArrowRight' || keyCode === 39) {
+    return { kind: 'arrow', dir: 'right' }
+  }
+
+  if (key === 'Enter' || key === 'Accept' || key === 'Select' || code === 'Enter' || keyCode === 13) {
+    return isEditable ? null : { kind: 'activate' }
+  }
+
+  if (
+    key === 'Escape' ||
+    key === 'BrowserBack' ||
+    key === 'GoBack' ||
+    key === 'XF86Back' ||
+    keyCode === 27 ||
+    keyCode === 461 ||
+    keyCode === 10009
+  ) {
+    return { kind: 'back' }
+  }
+  if ((key === 'Backspace' || keyCode === 8) && !isEditable) {
+    return { kind: 'back' }
+  }
+
+  if (key === 'MediaPlay' || keyCode === 415) return { kind: 'media', command: 'play' }
+  if (key === 'MediaPause' || keyCode === 19) return { kind: 'media', command: 'pause' }
+  if (key === 'MediaPlayPause' || keyCode === 179) return { kind: 'media', command: 'playpause' }
+  if (key === 'MediaRewind' || keyCode === 412) return { kind: 'media', command: 'rewind' }
+  if (key === 'MediaFastForward' || keyCode === 417) return { kind: 'media', command: 'fastforward' }
+  if (key === 'MediaStop' || keyCode === 413) return { kind: 'media', command: 'stop' }
+
+  return null
+}
+
 export interface SpatialRect {
   left: number
   top: number
@@ -880,6 +946,29 @@ export function installTvSpatialNav(): void {
     right: { key: 'ArrowRight', keyCode: 39 },
   }
 
+  let dispatchingSyntheticKey = false
+
+  const dispatchSyntheticKey = (
+    target: EventTarget,
+    spec: { key: string; code?: string; keyCode: number },
+  ) => {
+    dispatchingSyntheticKey = true
+    try {
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: spec.key,
+          code: spec.code ?? spec.key,
+          keyCode: spec.keyCode,
+          which: spec.keyCode,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    } finally {
+      dispatchingSyntheticKey = false
+    }
+  }
+
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
     let active = document.activeElement as HTMLElement | null
     const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
@@ -888,16 +977,7 @@ export function installTvSpatialNav(): void {
     if (hudIsHidden) {
       const spec = ARROW_KEY_MAP[dir]
       releaseIframeFocus()
-      window.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: spec.key,
-          code: spec.key,
-          keyCode: spec.keyCode,
-          which: spec.keyCode,
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
+      dispatchSyntheticKey(window, spec)
       return true
     }
     const outsideFullscreen = Boolean(fullscreenEl && (!active || !fullscreenEl.contains(active)))
@@ -927,16 +1007,7 @@ export function installTvSpatialNav(): void {
         window.focus()
         playerTarget.focus({ preventScroll: true })
       }
-      targetEl.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: spec.key,
-          code: spec.key,
-          keyCode: spec.keyCode,
-          which: spec.keyCode,
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
+      dispatchSyntheticKey(targetEl, spec)
       return true
     }
     return handleSpatialArrowKey(dir)
@@ -952,16 +1023,7 @@ export function installTvSpatialNav(): void {
       if (typeof window.hubTogglePlayPause === 'function') {
         window.hubTogglePlayPause()
       } else {
-        (playerTarget ?? window).dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Enter',
-            code: 'Enter',
-            keyCode: 13,
-            which: 13,
-            bubbles: true,
-            cancelable: true,
-          }),
-        )
+        dispatchSyntheticKey(playerTarget ?? window, { key: 'Enter', code: 'Enter', keyCode: 13 })
       }
       return 'activated'
     }
@@ -999,16 +1061,7 @@ export function installTvSpatialNav(): void {
       return 'native'
     }
     if (active.matches('.player-tv-scrubber, .player-tv-shield, .player-stage')) {
-      active.dispatchEvent(
-        new KeyboardEvent('keydown', {
-          key: 'Enter',
-          code: 'Enter',
-          keyCode: 13,
-          which: 13,
-          bubbles: true,
-          cancelable: true,
-        }),
-      )
+      dispatchSyntheticKey(active, { key: 'Enter', code: 'Enter', keyCode: 13 })
       return 'activated'
     }
     const linkEl = active.tagName === 'A' ? active : (active.closest('a[href]') as HTMLElement | null)
@@ -1023,21 +1076,88 @@ export function installTvSpatialNav(): void {
   window.addEventListener(
     'keydown',
     (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
-
-      let dir: SpatialDirection | null = null
-      if (e.key === 'ArrowUp') dir = 'up'
-      else if (e.key === 'ArrowDown') dir = 'down'
-      else if (e.key === 'ArrowLeft') dir = 'left'
-      else if (e.key === 'ArrowRight') dir = 'right'
-      if (!dir) return
+      if (e.defaultPrevented || dispatchingSyntheticKey) return
 
       const active = document.activeElement as HTMLElement | null
-      if (isPlayerStageHandlingArrows(active, dir)) return
+      const isEditableTarget = Boolean(
+        active &&
+          (active.tagName === 'SELECT' ||
+            active.tagName === 'TEXTAREA' ||
+            active.isContentEditable ||
+            (active.tagName === 'INPUT' &&
+              !['checkbox', 'radio', 'button', 'submit', 'reset'].includes((active as HTMLInputElement).type.toLowerCase()))),
+      )
 
-      // Never let Android WebView fall back to raw page scroll on D-Pad arrows
-      e.preventDefault()
-      handleSpatialArrowKey(dir)
+      const action = resolveTvRemoteAction({
+        key: e.key,
+        code: e.code,
+        keyCode: e.keyCode,
+        which: e.which,
+        isEditableTarget,
+      })
+      if (!action) return
+
+      if (action.kind === 'arrow') {
+        if (isEditableTarget && (action.dir === 'left' || action.dir === 'right')) return
+        if (window.AndroidHub) {
+          if (isPlayerStageHandlingArrows(active, action.dir)) return
+          // Never let Android WebView fall back to raw page scroll on D-Pad arrows
+          e.preventDefault()
+          handleSpatialArrowKey(action.dir)
+          return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        window.__streamos_dpad?.(action.dir)
+        return
+      }
+
+      if (window.AndroidHub) return
+
+      if (action.kind === 'activate' && !isEditableTarget) {
+        const hudIsHidden = Boolean(document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
+        const needsCustomActivate =
+          hudIsHidden ||
+          !active ||
+          active === document.body ||
+          active === document.documentElement ||
+          active.tagName === 'IFRAME' ||
+          active.matches('.player-tv-scrubber, .player-tv-shield, .player-stage') ||
+          (active.tagName !== 'BUTTON' && active.tagName !== 'A' && active.tagName !== 'INPUT')
+        if (needsCustomActivate) {
+          e.preventDefault()
+          e.stopPropagation()
+          window.__streamos_activate?.()
+        }
+        return
+      }
+
+      if (action.kind === 'back') {
+        if (active?.closest('.yt-settings-glass-menu')) {
+          if (e.key !== 'Escape') {
+            e.preventDefault()
+            e.stopPropagation()
+            dispatchSyntheticKey(active, { key: 'Escape', code: 'Escape', keyCode: 27 })
+          }
+          return
+        }
+        const path = window.location.pathname
+        const isRootTvPath = path === '/' || path === '/tv' || path === '/vidaa'
+        if (typeof window.handleBack === 'function') {
+          e.preventDefault()
+          e.stopPropagation()
+          const handled = window.handleBack()
+          if (!handled && window.history.length > 1 && !isRootTvPath) {
+            window.history.back()
+          }
+          return
+        }
+        if (window.history.length > 1 && !isRootTvPath) {
+          e.preventDefault()
+          e.stopPropagation()
+          window.history.back()
+        }
+      }
     },
     true,
   )

@@ -1,6 +1,7 @@
 import { showRoutes } from 'hono/dev'
 import { createApp } from 'honox/server'
 import { isAllowedAnimeHeavenVideoUrl, parseAnimeHeavenGateStreams } from './data/streamProxy'
+import { resolveWebBuildId } from './data/webBuild'
 
 const app = createApp()
 
@@ -221,6 +222,11 @@ app.get('/api/v1/anime/stream', async (c, next) => {
     // Fall through to Go backend API
   }
   return next()
+})
+
+app.get('/api/v1/web-version', (c) => {
+  c.header('Cache-Control', 'no-store, no-cache, must-revalidate')
+  return c.json({ ok: true, buildId: resolveWebBuildId() })
 })
 
 app.all('/api/v1/*', async (c) => {

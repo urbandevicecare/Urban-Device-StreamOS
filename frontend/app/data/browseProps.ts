@@ -16,6 +16,7 @@ import {
   type SportGame,
   type TvGuideProgram,
 } from './catalog.ts'
+import { hasStickyTvCookie, isVidaaUserAgent } from './tvEnv.ts'
 
 export type BrowseNavTab =
   | 'all'
@@ -142,17 +143,20 @@ export function isTvApkUserAgent(ua: string | null | undefined): boolean {
 export function shouldServeDedicatedTvShell(
   ua: string | null | undefined,
   tvQuery?: string | null,
+  cookieHeader?: string | null,
 ): boolean {
   if (tvQuery === '0') return false
   if (tvQuery === '1') return true
-  return isTvApkUserAgent(ua)
+  if (hasStickyTvCookie(cookieHeader)) return true
+  return isTvApkUserAgent(ua) || isVidaaUserAgent(ua)
 }
 
 export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
   const base = getBrowseProps()
-  // TV APK (StreamOSTV) receives an instant App-Shell HTML without blocking on Go VPS SSR calls.
+  // TV APK (StreamOSTV) and VIDAA TV browsers receive an instant App-Shell HTML without blocking on Go VPS SSR calls.
   // Data hydrates from client SWR cache + parallel JSON fetches; desktop/mobile keep full SSR.
-  if (isTvApkUserAgent(c.req.header('user-agent'))) {
+  const reqUa = c.req.header('user-agent')
+  if (isTvApkUserAgent(reqUa) || isVidaaUserAgent(reqUa)) {
     return {
       ...base,
       catalog: [] as ApiMediaItem[],
