@@ -492,7 +492,11 @@ export default function DetailApp({
         } else if (playerState) {
           closePlayer()
         } else {
-          window.location.href = '/'
+          if (isTvEnvironment() && window.history.length > 1) {
+            window.history.back()
+          } else {
+            window.location.href = '/'
+          }
         }
       }
     }
@@ -507,7 +511,11 @@ export default function DetailApp({
         closePlayer()
         return true
       }
-      window.location.href = '/'
+      if (isTvEnvironment() && window.history.length > 1) {
+        window.history.back()
+      } else {
+        window.location.href = '/'
+      }
       return true
     }
     return () => {

@@ -4,7 +4,13 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ApiMediaItem } from './apiClient.ts'
-import { selectSsrEndpointsForNav, shouldApplyFixedTopbarOffset, slimCatalogItemForSsr } from './browseProps.ts'
+import {
+  isTvApkUserAgent,
+  loadBrowseProps,
+  selectSsrEndpointsForNav,
+  shouldApplyFixedTopbarOffset,
+  slimCatalogItemForSsr,
+} from './browseProps.ts'
 
 describe('SSR route scoping & slimming (browseProps)', () => {
   it('selects minimal backend endpoints per route nav tab', () => {
@@ -165,5 +171,41 @@ describe('SSR route scoping & slimming (browseProps)', () => {
         stylesSrc.includes('padding-top: 86px;'),
       'styles.css must pad desktop inline VOD player below fixed topbar',
     )
+  })
+
+  it('serves instant zero-VPS App-Shell props to StreamOSTV APK User-Agent', async () => {
+    assert.equal(
+      isTvApkUserAgent('Mozilla/5.0 (Linux; Android 13; Android TV) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.0'),
+      true,
+    )
+    assert.equal(
+      isTvApkUserAgent('Mozilla/5.0 (Linux; Android 13; SHIELD Android TV) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36'),
+      false,
+    )
+    assert.equal(isTvApkUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), false)
+
+    const origFetch = globalThis.fetch
+    let fetchCalls = 0
+    globalThis.fetch = (async () => {
+      fetchCalls += 1
+      throw new Error('SSR fetch must not run for StreamOSTV APK')
+    }) as typeof fetch
+    try {
+      const fakeCtx = {
+        env: { GO_API_URL: 'https://api.example.invalid' },
+        req: {
+          header: (name: string) =>
+            name.toLowerCase() === 'user-agent'
+              ? 'Mozilla/5.0 (Linux; Android 13; Android TV) Chrome/126.0.0.0 Safari/537.36 StreamOSTV/1.0'
+              : '',
+        },
+      }
+      const props = await loadBrowseProps(fakeCtx as never, 'all')
+      assert.equal(fetchCalls, 0)
+      assert.equal(props.catalog.length, 0)
+      assert.equal(props.liveChannels.length, 0)
+    } finally {
+      globalThis.fetch = origFetch
+    }
   })
 })

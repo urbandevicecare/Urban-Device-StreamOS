@@ -135,8 +135,20 @@ export function getBrowseProps() {
   }
 }
 
+export function isTvApkUserAgent(ua: string | null | undefined): boolean {
+  return Boolean(ua && /StreamOSTV\//i.test(ua))
+}
+
 export async function loadBrowseProps(c: Context, nav: BrowseNavTab = 'all') {
   const base = getBrowseProps()
+  // TV APK (StreamOSTV) receives an instant App-Shell HTML without blocking on Go VPS SSR calls.
+  // Data hydrates from client SWR cache + parallel JSON fetches; desktop/mobile keep full SSR.
+  if (isTvApkUserAgent(c.req.header('user-agent'))) {
+    return {
+      ...base,
+      catalog: [] as ApiMediaItem[],
+    }
+  }
   const plan = selectSsrEndpointsForNav(nav)
   const envRecord = c.env as Record<string, unknown> | undefined
   const goUrl =

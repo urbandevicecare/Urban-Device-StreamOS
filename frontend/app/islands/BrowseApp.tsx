@@ -43,6 +43,7 @@ import {
   tvScrollBehavior,
 } from '../data/tvEnv'
 import { hideIfFallbackImage, sanitizeImageUrl } from '../data/imageUrl'
+import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
 import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { isPlaceholderDescription } from '../data/playerMeta'
@@ -278,6 +279,16 @@ export default function BrowseApp({
   const currentUserRef = useRef<AuthUser | null>(initialUser)
   const lastCatalogRefreshRef = useRef<number>(Date.now())
   const lastEpgRefreshRef = useRef<number>(Date.now())
+  const catalogWarmAtRef = useRef<number>(initialCatalog.length > 0 ? Date.now() : 0)
+  const liveTvWarmAtRef = useRef<number>(initialLiveChannels.length >= 80 && initialLiveEpgRows.length > 0 ? Date.now() : 0)
+  const sportsWarmAtRef = useRef<number>(initialMatchReplays.length > 0 || initialMatchFixtures.length > 0 ? Date.now() : 0)
+  const inFlightWarmRef = useRef<{
+    catalog: Promise<void> | null
+    livetv: Promise<void> | null
+    sports: Promise<void> | null
+  }>({ catalog: null, livetv: null, sports: null })
+  const focusArtPreloadTimerRef = useRef<number | null>(null)
+  const tvIdleWarmTimerRef = useRef<number | null>(null)
   const descFetchAttemptedRef = useRef<Set<string>>(new Set())
   const lastScrollYRef = useRef<number>(0)
   const prefetchedRoutesRef = useRef<Set<string>>(new Set())
@@ -798,14 +809,154 @@ export default function BrowseApp({
     }
   }
 
+  const warmCatalogSlice = (): Promise<void> => {
+    if (inFlightWarmRef.current.catalog) return inFlightWarmRef.current.catalog
+    const task = ApiClient.getCatalog()
+      .then((catRes) => {
+        if (catRes.ok && Array.isArray(catRes.items) && catRes.items.length > 0) {
+          catalogWarmAtRef.current = Date.now()
+          const savedSet = new Set([...myListIdsRef.current, ...favoriteIdsRef.current])
+          setCatalog((prev) => {
+            const preservedSaved = prev.filter((item) => savedSet.has(item.id))
+            return mergeCatalogExtras(catRes.items, preservedSaved)
+          })
+          if (isTvEnvironment()) {
+            writeTvSpaCache({ catalog: catRes.items })
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightWarmRef.current.catalog = null
+      })
+    inFlightWarmRef.current.catalog = task
+    return task
+  }
+
+  const warmLiveTvSlice = (): Promise<void> => {
+    if (inFlightWarmRef.current.livetv) return inFlightWarmRef.current.livetv
+    const task = Promise.all([
+      ApiClient.getLiveChannels('', 120, 0).catch(() => null),
+      ApiClient.getLiveEPG().catch(() => null),
+      ApiClient.getLivePopularUpcoming().catch(() => null),
+    ])
+      .then(([chRes, epgRes, popRes]) => {
+        const patch: Parameters<typeof writeTvSpaCache>[0] = {}
+        if (chRes?.ok && Array.isArray(chRes.channels)) {
+          setLiveChannels(chRes.channels)
+          patch.liveChannels = chRes.channels
+        }
+        if (epgRes?.ok && Array.isArray(epgRes.rows)) {
+          setLiveEpgRows(epgRes.rows)
+          patch.liveEpgRows = epgRes.rows
+        }
+        if (popRes?.ok && Array.isArray(popRes.items)) {
+          setLivePopularUpcoming(popRes.items)
+          patch.livePopularUpcoming = popRes.items
+        }
+        if (patch.liveChannels || patch.liveEpgRows) {
+          liveTvWarmAtRef.current = Date.now()
+          if (isTvEnvironment()) writeTvSpaCache(patch)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightWarmRef.current.livetv = null
+      })
+    inFlightWarmRef.current.livetv = task
+    return task
+  }
+
+  const warmSportsSlice = (): Promise<void> => {
+    if (inFlightWarmRef.current.sports) return inFlightWarmRef.current.sports
+    const task = ApiClient.getSportsReplays({ limit: 120 })
+      .then((res) => {
+        if (!res?.ok) return
+        sportsWarmAtRef.current = Date.now()
+        const patch: Parameters<typeof writeTvSpaCache>[0] = {}
+        if (Array.isArray(res.replays)) {
+          setMatchReplays(res.replays)
+          patch.matchReplays = res.replays
+        }
+        if (Array.isArray(res.highlights)) {
+          setMatchHighlights(res.highlights)
+          patch.matchHighlights = res.highlights
+        }
+        if (Array.isArray(res.fixtures)) {
+          setMatchFixtures(res.fixtures)
+          patch.matchFixtures = res.fixtures
+        }
+        if (Array.isArray(res.upcomingFixtures)) setUpcomingFixtures(res.upcomingFixtures)
+        if (Array.isArray(res.leagues)) {
+          setReplayLeagues(res.leagues)
+          patch.replayLeagues = res.leagues
+        }
+        if (isTvEnvironment()) writeTvSpaCache(patch)
+      })
+      .catch(() => {})
+      .finally(() => {
+        inFlightWarmRef.current.sports = null
+      })
+    inFlightWarmRef.current.sports = task
+    return task
+  }
+
+  const ensureTvTabDataWarm = async (targetNav: NavTab, preloadRemaining = false) => {
+    const now = Date.now()
+    const needsCatalog =
+      targetNav === 'all' || targetNav === 'movies' || targetNav === 'series' || targetNav === 'anime' || targetNav === 'mylist'
+    const needsLive = targetNav === 'all' || targetNav === 'channels' || targetNav === 'sports'
+    const needsSports = targetNav === 'all' || targetNav === 'sports'
+
+    const tasks: Promise<void>[] = []
+    if (needsCatalog && (catalogWarmAtRef.current === 0 || now - catalogWarmAtRef.current > 15 * 60 * 1000)) {
+      tasks.push(warmCatalogSlice())
+    }
+    if (needsLive && (liveTvWarmAtRef.current === 0 || now - liveTvWarmAtRef.current > 3 * 60 * 1000)) {
+      tasks.push(warmLiveTvSlice())
+    }
+    if (needsSports && (sportsWarmAtRef.current === 0 || now - sportsWarmAtRef.current > 3 * 60 * 1000)) {
+      tasks.push(warmSportsSlice())
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks)
+    }
+    if (preloadRemaining && isTvEnvironment() && typeof window !== 'undefined') {
+      if (tvIdleWarmTimerRef.current !== null) {
+        window.clearTimeout(tvIdleWarmTimerRef.current)
+      }
+      tvIdleWarmTimerRef.current = window.setTimeout(() => {
+        tvIdleWarmTimerRef.current = null
+        if (catalogWarmAtRef.current === 0) void warmCatalogSlice()
+        if (liveTvWarmAtRef.current === 0) void warmLiveTvSlice()
+        if (sportsWarmAtRef.current === 0) void warmSportsSlice()
+      }, 1200)
+    }
+  }
+
   useEffect(() => {
     setWatchPrefs(loadWatchPrefs())
     setContinueWatching((prev) => mergeContinueWatchingLists(prev, listLocalContinueWatching()))
     if (typeof window !== 'undefined' && window.AndroidHub) {
       setInAndroidHub(true)
     }
-    if (isTvEnvironment()) {
+    const inTv = isTvEnvironment()
+    if (inTv) {
       setIsTvUi(true)
+      if (initialCatalog.length === 0) {
+        const cached = readTvSpaCache()
+        if (cached) {
+          if (cached.catalog.length > 0) setCatalog(cached.catalog)
+          if (cached.liveChannels.length > 0) setLiveChannels(cached.liveChannels)
+          if (cached.liveEpgRows.length > 0) setLiveEpgRows(cached.liveEpgRows)
+          if (cached.livePopularUpcoming.length > 0) setLivePopularUpcoming(cached.livePopularUpcoming)
+          if (cached.matchReplays.length > 0) setMatchReplays(cached.matchReplays)
+          if (cached.matchHighlights.length > 0) setMatchHighlights(cached.matchHighlights)
+          if (cached.matchFixtures.length > 0) setMatchFixtures(cached.matchFixtures)
+          if (cached.replayLeagues.length > 0) setReplayLeagues(cached.replayLeagues)
+        }
+      }
+      void ensureTvTabDataWarm(navFromPath(window.location.pathname), true)
       window.requestAnimationFrame(() => {
         const active = document.activeElement
         if (!active || active === document.body || active === document.documentElement) {
@@ -863,8 +1014,30 @@ export default function BrowseApp({
         void refreshBackendCatalog(approved)
       }
     }
+    const onTvLinkClick = (ev: MouseEvent) => {
+      if (!isTvEnvironment() || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
+        return
+      }
+      const target = ev.target as HTMLElement | null
+      const anchor = target?.closest?.('a[href]') as HTMLAnchorElement | null
+      if (!anchor || anchor.target === '_blank' || anchor.hasAttribute('download')) return
+      const href = anchor.getAttribute('href') || ''
+      if (!href.startsWith('/')) return
+      try {
+        const url = new URL(href, window.location.origin)
+        if (url.origin !== window.location.origin) return
+        const validBrowsePaths = new Set(Object.values(NAV_PATHS))
+        if (validBrowsePaths.has(url.pathname)) {
+          ev.preventDefault()
+          switchNav(navFromPath(url.pathname))
+        }
+      } catch {
+        // Ignore malformed URL
+      }
+    }
     window.addEventListener('popstate', onPopState)
     window.addEventListener('pageshow', onPageShow)
+    document.addEventListener('click', onTvLinkClick, true)
 
     const init = async () => {
       try {
@@ -947,6 +1120,15 @@ export default function BrowseApp({
     return () => {
       window.removeEventListener('popstate', onPopState)
       window.removeEventListener('pageshow', onPageShow)
+      document.removeEventListener('click', onTvLinkClick, true)
+      if (tvIdleWarmTimerRef.current !== null) {
+        window.clearTimeout(tvIdleWarmTimerRef.current)
+        tvIdleWarmTimerRef.current = null
+      }
+      if (focusArtPreloadTimerRef.current !== null) {
+        window.clearTimeout(focusArtPreloadTimerRef.current)
+        focusArtPreloadTimerRef.current = null
+      }
       document.removeEventListener('visibilitychange', onVisibilityRefresh)
       window.clearInterval(liveFixturePoll)
       window.clearInterval(epgRefreshTimer)
@@ -1021,6 +1203,32 @@ export default function BrowseApp({
         .catch(() => {})
     }
   }, [nav])
+
+  useEffect(() => {
+    if (!isTvUi || typeof window === 'undefined') return
+    const timer = window.setTimeout(() => {
+      const urls: Array<string | undefined> = []
+      if (nav === 'channels' || nav === 'sports') {
+        for (const ch of liveChannels.slice(0, 12)) {
+          urls.push(sanitizeImageUrl(ch.logoUrl || ch.nowIcon || ''))
+        }
+      } else {
+        const subset =
+          nav === 'movies'
+            ? catalog.filter((i) => i.format === 'movie')
+            : nav === 'series'
+              ? catalog.filter((i) => i.format === 'series' && i.category !== 'anime')
+              : nav === 'anime'
+                ? catalog.filter((i) => i.category === 'anime')
+                : catalog
+        for (const item of subset.slice(0, 12)) {
+          urls.push(sanitizeImageUrl(item.poster || item.backdrop))
+        }
+      }
+      preloadTvArtwork(urls, 3)
+    }, 450)
+    return () => window.clearTimeout(timer)
+  }, [isTvUi, nav, catalog.length, liveChannels.length])
 
   useEffect(() => {
     setTopbarVisible(true)
@@ -2140,6 +2348,9 @@ export default function BrowseApp({
       if (window.location.pathname !== targetPath) {
         window.history.pushState({ nav: nextNav }, '', targetPath)
       }
+      if (isTvEnvironment()) {
+        void ensureTvTabDataWarm(nextNav, false)
+      }
       window.scrollTo({ top: 0, behavior: tvScrollBehavior() })
       if (isTvEnvironment()) {
         window.requestAnimationFrame(() => {
@@ -2195,7 +2406,21 @@ export default function BrowseApp({
         }}
         onMouseLeave={() => setAmbient(DEFAULT_AMBIENT)}
         onFocus={() => {
-          if (isTvUi) return
+          if (isTvUi) {
+            if (typeof window !== 'undefined') {
+              if (focusArtPreloadTimerRef.current !== null) {
+                window.clearTimeout(focusArtPreloadTimerRef.current)
+              }
+              const targetArt = item.backdrop || item.poster
+              if (targetArt) {
+                focusArtPreloadTimerRef.current = window.setTimeout(() => {
+                  focusArtPreloadTimerRef.current = null
+                  preloadTvArtwork([sanitizeImageUrl(targetArt)], 1)
+                }, 300)
+              }
+            }
+            return
+          }
           setAmbient(item.ambient)
           ensureItemDesc(item)
         }}
