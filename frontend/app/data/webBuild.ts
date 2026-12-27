@@ -1,14 +1,15 @@
 /**
  * Resolves the current Vite client bundle hash for cache-busting and web-app update checks.
+ * Uses direct `import.meta.env.PROD` and `import.meta.glob(...)` syntax so Vite statically
+ * inlines the manifest hash into the Cloudflare Worker SSR bundle.
  */
 export function resolveWebBuildId(): string {
-  const meta = import.meta as unknown as {
-    env?: { PROD?: boolean }
-    glob?: (pattern: string, options: { eager: boolean }) => Record<string, { default?: Record<string, { file?: string }> }>
-  }
-  if (!meta.env?.PROD || typeof meta.glob !== 'function') return 'dev'
+  if (!import.meta.env.PROD) return 'dev'
   try {
-    const manifests = meta.glob('/dist/.vite/manifest.json', { eager: true })
+    const manifests = import.meta.glob('/dist/.vite/manifest.json', { eager: true }) as Record<
+      string,
+      { default?: Record<string, { file?: string }> }
+    >
     for (const mod of Object.values(manifests)) {
       const clientFile = mod?.default?.['app/client.ts']?.file
       const m = clientFile?.match(/client-([a-zA-Z0-9_-]+)\.js/)
