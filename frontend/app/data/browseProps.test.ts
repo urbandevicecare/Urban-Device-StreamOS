@@ -297,5 +297,7 @@ describe('SSR route scoping & slimming (browseProps)', () => {
         stylesSrc.includes('html.tv-mode .tv-rail-item:focus .tv-rail-label'),
       'TV rail must reveal only the focused/hovered item label',
     )
+    assert.equal(tvShellSrc.includes('tv-filter-section'), false, 'TvBrowseShell must omit filter sections')
+    assert.equal(tvShellSrc.includes('genre-filter-group'), false, 'TvBrowseShell must omit genre filter groups')
   })
 })

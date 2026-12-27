@@ -5562,8 +5562,12 @@ html.tv-mode .content-section {
   scroll-margin-top: 24px;
 }
 
-html.tv-mode .tv-filter-section {
-  margin-bottom: 14px !important;
+html.tv-mode .tv-filter-section,
+html.tv-mode .genre-filter-group,
+html.tv-mode .hulu-cat-tabs,
+html.tv-mode .livetv-search-input,
+html.tv-mode .sports-search-input {
+  display: none !important;
 }
 
 html.tv-mode .section-header {

@@ -32,7 +32,6 @@ import {
 import {
   classifyLiveChannelTabCategory,
   deduplicateCatalogItems,
-  matchesGenreKeywords,
   selectRealMoviesForView,
   selectRealSeriesForView,
 } from '../data/mediaSeparation'
@@ -98,57 +97,6 @@ const TV_NAV_ITEMS: Array<[BrowseNavTab, string]> = [
   ['anime', 'Anime'],
   ['mylist', 'My List'],
 ]
-
-const TV_GENRE_FILTERS: Array<{ label: string; keywords: readonly string[] }> = [
-  { label: 'All', keywords: [] },
-  { label: 'Action', keywords: ['action', 'adventure', 'martial'] },
-  { label: 'Comedy', keywords: ['comedy'] },
-  { label: 'Drama', keywords: ['drama', 'romance'] },
-  { label: 'Sci-Fi', keywords: ['sci-fi', 'science fiction', 'cyberpunk', 'mecha'] },
-  { label: 'Thriller', keywords: ['thriller', 'crime', 'mystery', 'horror'] },
-  { label: 'Fantasy', keywords: ['fantasy', 'cultivation', 'xianxia', 'magic'] },
-]
-
-const TV_LIVE_CATS: Array<{ key: string; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'Sports', label: 'Sports' },
-  { key: 'Movies', label: 'Movies' },
-  { key: 'Entertainment', label: 'Entertainment' },
-  { key: 'News', label: 'News' },
-  { key: 'Kids', label: 'Kids' },
-  { key: 'Documentary', label: 'Docs' },
-]
-
-const TV_SPORTS_TABS: Array<{ key: string; label: string }> = [
-  { key: 'all', label: 'All' },
-  { key: 'epl', label: 'Premier League' },
-  { key: 'ucl', label: 'Champions League' },
-  { key: 'europa', label: 'Europa' },
-  { key: 'laliga', label: 'La Liga' },
-  { key: 'seriea', label: 'Serie A' },
-  { key: 'bundesliga', label: 'Bundesliga' },
-]
-
-function matchesTvSportsTab(tab: string, competition: string, title: string): boolean {
-  if (tab === 'all') return true
-  const hay = `${competition} ${title}`.toLowerCase()
-  switch (tab) {
-    case 'epl':
-      return hay.includes('premier league') || hay.includes('epl')
-    case 'ucl':
-      return hay.includes('champions league') || hay.includes('ucl')
-    case 'europa':
-      return hay.includes('europa')
-    case 'laliga':
-      return hay.includes('la liga') || hay.includes('laliga')
-    case 'seriea':
-      return hay.includes('serie a')
-    case 'bundesliga':
-      return hay.includes('bundesliga')
-    default:
-      return true
-  }
-}
 
 interface TvHeroSlide {
   id: string
@@ -526,9 +474,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [traktOAuthEnabled, setTraktOAuthEnabled] = useState<boolean>(false)
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
-  const [genreIdx, setGenreIdx] = useState<number>(0)
-  const [liveCat, setLiveCat] = useState<string>('all')
-  const [sportsTab, setSportsTab] = useState<string>('all')
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [searchLoading, setSearchLoading] = useState<boolean>(false)
@@ -780,7 +725,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     setActiveWatch(null)
     setSearchOpen(false)
     setSearchQuery('')
-    setGenreIdx(0)
     if (nextNav === 'mylist' && !isLoggedIn) {
       setNav('account')
       loadAccountChunk()
@@ -1389,13 +1333,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     return unwatchedCatalog
   }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, unwatchedCatalog])
 
-  const filteredCategoryPool: ApiMediaItem[] = useMemo(() => {
-    const gf = TV_GENRE_FILTERS[genreIdx % TV_GENRE_FILTERS.length]
-    if (!gf || gf.keywords.length === 0) return activeCategoryPool
-    const kw = [...gf.keywords]
-    return activeCategoryPool.filter((it) => matchesGenreKeywords(it, kw))
-  }, [activeCategoryPool, genreIdx])
-
   const heroCandidates: ApiMediaItem[] = useMemo(
     () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 4),
     [activeCategoryPool],
@@ -1540,10 +1477,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       })
     }
 
-    const filteredChannels =
-      liveCat === 'all'
-        ? mergedLiveChannels
-        : mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === liveCat)
     const sportsChs = mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === 'Sports').slice(0, MAX_TV_ROW_ITEMS)
     const entChs = mergedLiveChannels
       .filter((ch) => {
@@ -1558,37 +1491,14 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       })
       .slice(0, MAX_TV_ROW_ITEMS)
     const filteredPop = livePopularUpcoming
-      .filter((p) => {
-        if (!p.channelId) return false
-        if (liveCat === 'all') return true
-        const ch = mergedLiveChannels.find((c) => c.id === p.channelId)
-        return classifyLiveChannelTabCategory({ name: p.channelName, category: ch?.category || p.category, trackGroup: ch?.trackGroup }) === liveCat
-      })
+      .filter((p) => Boolean(p.channelId))
       .slice(0, MAX_TV_ROW_ITEMS)
 
     return (
       <main class="view-container">
         <TvCssHeroCarousel slides={heroSlides} />
-        <section class="content-section tv-filter-section">
-          <div class="genre-filter-group">
-            <div class="filter-pill" role="tablist" aria-label="Filter Live TV categories">
-              {TV_LIVE_CATS.map((cat) => (
-                <button
-                  key={cat.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={liveCat === cat.key ? 'true' : 'false'}
-                  class={`filter-btn${liveCat === cat.key ? ' active' : ''}`}
-                  onClick={() => setLiveCat(cat.key)}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
 
-        {(liveCat === 'all' || liveCat === 'Sports') && allFx.length > 0 && (
+        {allFx.length > 0 && (
           <TvShelf title="Live & Upcoming Matches" eyebrow="FOOTBALL">
             {allFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => {
               const mc = fx.matchedChannels?.[0]
@@ -1641,8 +1551,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           </TvShelf>
         )}
 
-        <TvShelf title={liveCat === 'all' ? 'All Live Channels' : `${liveCat} Channels`} eyebrow="CHANNELS">
-          {filteredChannels.slice(0, MAX_TV_ROW_ITEMS).map((ch) => (
+        <TvShelf title="All Live Channels" eyebrow="CHANNELS">
+          {mergedLiveChannels.slice(0, MAX_TV_ROW_ITEMS).map((ch) => (
             <button
               key={`tv-lv-ch-${ch.id}`}
               type="button"
@@ -1662,7 +1572,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           ))}
         </TvShelf>
 
-        {liveCat === 'all' && sportsChs.length > 0 && (
+        {sportsChs.length > 0 && (
           <TvShelf title="Sports Channels" eyebrow="SPORTS">
             {sportsChs.map((ch) => (
               <button key={`tv-sp-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
@@ -1680,7 +1590,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           </TvShelf>
         )}
 
-        {liveCat === 'all' && entChs.length > 0 && (
+        {entChs.length > 0 && (
           <TvShelf title="Movies & Entertainment" eyebrow="ENTERTAINMENT">
             {entChs.map((ch) => (
               <button key={`tv-ent-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
@@ -1698,7 +1608,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           </TvShelf>
         )}
 
-        {liveCat === 'all' && newsDocChs.length > 0 && (
+        {newsDocChs.length > 0 && (
           <TvShelf title="News & Documentary" eyebrow="NEWS & DOCS">
             {newsDocChs.map((ch) => (
               <button key={`tv-nd-ch-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
@@ -1720,16 +1630,16 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   }
 
   const renderTvSportsView = () => {
-    const activeFx = matchFixtures
-      .filter((fx) => isFixtureLiveOrStartingSoon(fx) && matchesTvSportsTab(sportsTab, fx.competition, fx.title))
-    const upcomingFx = upcomingFixtures
-      .filter((fx) => !fx.isLive && !isExcludedFootballText(`${fx.title} ${fx.competition}`) && matchesTvSportsTab(sportsTab, fx.competition, fx.title))
+    const activeFx = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
+    const upcomingFx = upcomingFixtures.filter(
+      (fx) => !fx.isLive && !isExcludedFootballText(`${fx.title} ${fx.competition}`),
+    )
     const replaysPool = (matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league)).length > 0
       ? matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league))
       : matchReplays
-    ).filter((r) => !isExcludedFootballText(`${r.title} ${r.league}`) && matchesTvSportsTab(sportsTab, r.league, r.title))
+    ).filter((r) => !isExcludedFootballText(`${r.title} ${r.league}`))
     const highlightsPool = matchHighlights.filter(
-      (hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`) && matchesTvSportsTab(sportsTab, hl.league, hl.title),
+      (hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`),
     )
     const sportsChs = mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch))
 
@@ -1761,24 +1671,6 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     return (
       <main class="view-container">
         <TvCssHeroCarousel slides={heroSlides} />
-        <section class="content-section tv-filter-section">
-          <div class="genre-filter-group">
-            <div class="filter-pill" role="tablist" aria-label="Football competitions">
-              {TV_SPORTS_TABS.map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={sportsTab === tab.key ? 'true' : 'false'}
-                  class={`filter-btn${sportsTab === tab.key ? ' active' : ''}`}
-                  onClick={() => setSportsTab(tab.key)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
 
         {activeFx.length > 0 && (
           <TvShelf title="Live & Kickoff Soon" eyebrow="LIVE FOOTBALL">
@@ -2300,41 +2192,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     return (
       <main class="view-container">
         {renderHero(undefined)}
-        <section class="content-section tv-filter-section">
-          <div class="genre-filter-group">
-            <div class="filter-pill" role="tablist" aria-label={`Filter ${sectionLabel} by genre`}>
-              {TV_GENRE_FILTERS.map((gf, idx) => (
-                <button
-                  key={gf.label}
-                  type="button"
-                  role="tab"
-                  aria-selected={idx === genreIdx ? 'true' : 'false'}
-                  class={`filter-btn${idx === genreIdx ? ' active' : ''}`}
-                  onClick={() => setGenreIdx(idx)}
-                >
-                  {gf.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </section>
-        {filteredCategoryPool.length > 0 && (
-          <TvShelf title={`Featured & Trending ${sectionLabel}`} eyebrow={TV_GENRE_FILTERS[genreIdx]?.label.toUpperCase()}>
-            {filteredCategoryPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
+        {activeCategoryPool.length > 0 && (
+          <TvShelf title={`Featured & Trending ${sectionLabel}`} eyebrow="TRENDING">
+            {activeCategoryPool.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
         )}
-        {filteredCategoryPool.length > MAX_TV_ROW_ITEMS && (
+        {activeCategoryPool.length > MAX_TV_ROW_ITEMS && (
           <TvShelf title="Top Rated">
-            {filteredCategoryPool.slice(MAX_TV_ROW_ITEMS, MAX_TV_ROW_ITEMS * 2).map((item) => (
+            {activeCategoryPool.slice(MAX_TV_ROW_ITEMS, MAX_TV_ROW_ITEMS * 2).map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
         )}
-        {filteredCategoryPool.length > MAX_TV_ROW_ITEMS * 2 && (
+        {activeCategoryPool.length > MAX_TV_ROW_ITEMS * 2 && (
           <TvShelf title="More to Explore">
-            {filteredCategoryPool.slice(MAX_TV_ROW_ITEMS * 2, MAX_TV_ROW_ITEMS * 3).map((item) => (
+            {activeCategoryPool.slice(MAX_TV_ROW_ITEMS * 2, MAX_TV_ROW_ITEMS * 3).map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
           </TvShelf>
