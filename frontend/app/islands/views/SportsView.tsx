@@ -23,6 +23,7 @@ import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
 import { ScrollableRow } from './ScrollableRow'
 import { buildLiveTvDiscoveryShelves } from '../../data/shelfBuilder'
+import { formatLocalClockTime, formatLocalScheduleLabel } from '../../data/homeSpotlight'
 
 type SportsTabKey = 'all' | 'myteams' | 'epl' | 'ucl' | 'europa' | 'laliga' | 'seriea' | 'bundesliga'
 
@@ -555,15 +556,19 @@ export default function SportsView({
           <ScrollableRow label="Live and Starting Soon Matches">
             {filteredFixtures.slice(0, 16).map((fx, idx) => {
               const matchedCh = fx.matchedChannels?.[0]
+              const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+              const localStatus = fx.isLive
+                ? fx.statusText
+                : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
               return (
                 <MatchPosterCard
                   key={fx.id}
                   title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${matchedCh ? matchedCh.channelName : fx.dateLabel}`}
-                  statusText={fx.statusText}
+                  subtitle={`${fx.competition} • ${matchedCh ? matchedCh.channelName : localStatus}`}
+                  statusText={localStatus}
                   statusTone={fx.isLive ? 'live' : 'upcoming'}
-                  rightBadge={matchedCh ? matchedCh.channelName : fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                  footerText={matchedCh ? `Watch on ${matchedCh.channelName}` : fx.isLive ? 'Watch Live • HD' : `Kickoff ${fx.timeLabel}`}
+                  rightBadge={matchedCh ? matchedCh.channelName : fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
+                  footerText={matchedCh ? `Watch on ${matchedCh.channelName}` : fx.isLive ? 'Watch Live • HD' : `Kickoff ${localClock}`}
                   coverUrl={fx.coverUrl}
                   homeLogo={fx.homeLogo}
                   awayLogo={fx.awayLogo}
@@ -596,7 +601,9 @@ export default function SportsView({
               return (
                 <div key={`up-fx-${fx.id}`} class="upcoming-fixture-card">
                   <div class="upcoming-fx-top">
-                    <span class={`guide-time-pill${fx.isEpl ? ' epl' : ''}`}>{fx.statusText}</span>
+                    <span class={`guide-time-pill${fx.isEpl ? ' epl' : ''}`}>
+                      {formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: fx.statusText })}
+                    </span>
                     <span class="guide-cat-pill">{fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.competition}</span>
                   </div>
                   <div class="upcoming-fx-teams">

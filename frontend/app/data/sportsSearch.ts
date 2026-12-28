@@ -445,9 +445,12 @@ export function findMatchingChannelsForQuery(
     } else if (fxHit) {
       matchReason = fxHit.reason
     } else if (matchedSlot) {
+      const localSlotTime = matchedSlot.startTime
+        ? new Date(matchedSlot.startTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+        : ''
       matchReason = matchedSlot.isLiveNow
         ? matchedSlot.title
-        : `${matchedSlot.title}${matchedSlot.startTime ? ` • ${matchedSlot.startTime.slice(11, 16)} UTC` : ''}`
+        : `${matchedSlot.title}${localSlotTime ? ` • ${localSlotTime}` : ''}`
     }
 
     let score = ch.popularityScore ?? 40

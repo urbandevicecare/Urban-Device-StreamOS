@@ -42,6 +42,39 @@ adb install -r StreamOS-AndroidTV-v1.2.39.apk
 
 ---
 
+## Screenshots
+
+> Inside the APK, **YouTube+** opens directly into the ad-free living-room `youtube.com/tv` experience, with one-click switching to the built-in **StreamOS** companion views shown below.
+
+| TV Home & Channels Strip | Vertical Pill Icons-Only TV Menu |
+| :---: | :---: |
+| ![StreamOS TV Home](docs/screenshots/tv-home.png) | ![StreamOS TV Vertical Pill Menu](docs/screenshots/tv-menu.png) |
+
+| TV Live TV & Sports Discovery | Desktop / Web Interface |
+| :---: | :---: |
+| ![StreamOS TV Live TV](docs/screenshots/tv-live-tv.png) | ![StreamOS Desktop Home](docs/screenshots/desktop-home.png) |
+
+---
+
+## BYOP — Bring Your Own Playlist
+
+Urban Device StreamOS supports **BYOP (Bring Your Own Playlist)** so you can plug in your own private IPTV, VOD, or Live TV provider directly inside the companion app — **your streams stay private to your account only** and are never shared with other users.
+
+### Supported Sources
+- **Xtream Codes / SkyCast:** Connect with your server host URL, username, and password to automatically pull Live TV channels, movies, and series.
+- **M3U / M3U8 Playlist URLs:** Paste any valid remote M3U/SkyCast playlist URL for custom live channels and VOD rows.
+- **Viu Accounts:** Link a personal Viu account to unlock Viu Spotlight / Noteworthy shelves and real VOD libraries scoped to your profile (with optional proxy fallback for Smart TV browsers where needed).
+
+### How to Connect Your Playlist
+1. Open the companion **StreamOS** view (from **YouTube+** via the **Live TV** link, or in any browser).
+2. Go to **Account → Connections** (**Private IPTV & Viu Accounts**).
+3. Choose **Xtream / SkyCast**, **M3U URL**, or **Viu**, enter your provider details (and an optional custom label), and save.
+4. Your channels and VOD libraries immediately appear across **Home**, **Live TV**, **Sports**, **Movies**, and **Series** with automatic EPG & show-cover matching where available.
+
+> **Bring your own media:** This repository does not include or distribute copyrighted playlists or paid IPTV credentials. Streams are played directly between your device and your configured provider wherever supported.
+
+---
+
 ## Using the Remote Inside YouTube+
 
 - **Browse YouTube TV:** Opens straight into the full interactive living-room YouTube TV UI with your standard D-Pad and `OK` / `BACK` buttons.

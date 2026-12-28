@@ -507,7 +507,9 @@ export function buildLiveTvDiscoveryShelves(opts: {
     const startsInMinutes = !isLiveNow && Number.isFinite(startMs) && startMs > nowMs ? Math.max(1, Math.round((startMs - nowMs) / 60000)) : undefined
     const badge = isLiveNow
       ? (minutesLeft ? `● ON NOW • ${minutesLeft}m left` : '● ON NOW')
-      : (startsInMinutes && startsInMinutes <= 120 ? formatLeadMinutes(startsInMinutes) : pop.timeLabel || 'UPCOMING')
+      : (startsInMinutes && startsInMinutes <= 120
+          ? formatLeadMinutes(startsInMinutes)
+          : (Number.isFinite(startMs) ? formatClockFromMs(startMs) : '') || pop.timeLabel || 'UPCOMING')
     const desc = !isPlaceholderDescription(pop.description)
       ? (pop.description ?? '').trim()
       : `Streaming on ${chName}.`

@@ -3,6 +3,7 @@ import { ApiClient, isFixtureLiveOrStartingSoon, type EpgRowDTO, type LiveChanne
 import { cleanChannelDisplayName, findMatchingChannelsForQuery, isViuChannel, prioritizeViuChannels } from '../../data/sportsSearch'
 import type { ChannelItem, SportGame, TvGuideProgram } from '../../data/catalog'
 import { computeTimelineLayoutSlots, formatIsoTime, formatSlotTime } from '../../data/epg'
+import { formatLocalClockTime, formatLocalScheduleLabel } from '../../data/homeSpotlight'
 import { formatLiveTimeWindowLabel, formatMinutesLeftLabel, isPlaceholderDescription, resolveLiveBackdropArt } from '../../data/playerMeta'
 import {
   classifyLiveChannelFamily,
@@ -355,11 +356,13 @@ export default function LiveTvView({
   const buildFixtureSpotlightSlide = (fx: MatchFixtureDTO, idx = 0): LiveSpotlightSlide => {
     const label = fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title
     const coverArt = fx.coverUrl || '/static/football-poster.jpg'
+    const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+    const localSchedule = formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
     return {
       id: `fx-${fx.id}`,
-      timeWindowLabel: fx.isLive ? `ON NOW • ${fx.statusText}` : `UPCOMING • ${fx.timeLabel}`,
+      timeWindowLabel: fx.isLive ? `ON NOW • ${fx.statusText}` : `UPCOMING • ${localSchedule}`,
       title: label,
-      metaLine: `${fx.competition} • ${fx.dateLabel}`,
+      metaLine: `${fx.competition} • ${localSchedule}`,
       description: `Live ${fx.competition} coverage featuring ${fx.homeTeam} vs ${fx.awayTeam} with multi-server HD streaming.`,
       progressPct: fx.isLive ? 45 : 10,
       backdrop: coverArt,
@@ -374,10 +377,10 @@ export default function LiveTvView({
       launch: () =>
         onPlay({
           title: label,
-          subtitle: `${fx.competition} • ${fx.statusText}`,
+          subtitle: `${fx.competition} • ${localSchedule}`,
           backdrop: coverArt,
           progress: 0,
-          timeText: fx.isLive ? 'LIVE' : fx.timeLabel,
+          timeText: fx.isLive ? 'LIVE' : localClock,
           league: fx.competition,
           sportsReplayMirrors: (fx.mirrors ?? []).map((m) => ({
             label: m.label,
@@ -1234,7 +1237,7 @@ export default function LiveTvView({
                     <div class="guide-card-body">
                       <div class="guide-card-top">
                         <span class={`guide-time-pill${item.isLiveNow ? ' live' : ''}`}>
-                          {item.isLiveNow ? '● ON NOW' : item.timeLabel}
+                          {item.isLiveNow ? '● ON NOW' : formatLocalScheduleLabel({ iso: item.startTime, isLive: false, fallback: item.timeLabel })}
                         </span>
                         <span class="guide-cat-pill">{item.sourceBadge}</span>
                       </div>
@@ -1266,16 +1269,20 @@ export default function LiveTvView({
               })}
               {(activeTab === 'all' || activeTab === 'Sports') && activeFixtures.map((fx, idx) => {
                 const matchedCh = fx.matchedChannels?.[0]
+                const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+                const localStatus = fx.isLive
+                  ? fx.statusText
+                  : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
                 return (
                 <MatchPosterCard
                   key={`fx-livetv-${fx.id}`}
                   wide={false}
                   title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${matchedCh ? matchedCh.channelName : fx.dateLabel}`}
-                  statusText={fx.statusText}
+                  subtitle={`${fx.competition} • ${matchedCh ? matchedCh.channelName : localStatus}`}
+                  statusText={localStatus}
                   statusTone={fx.isLive ? 'live' : 'upcoming'}
-                  rightBadge={matchedCh ? matchedCh.channelName : fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                  footerText={matchedCh ? `Watch on ${matchedCh.channelName}` : fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${fx.timeLabel}`}
+                  rightBadge={matchedCh ? matchedCh.channelName : fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
+                  footerText={matchedCh ? `Watch on ${matchedCh.channelName}` : fx.isLive ? 'Stream Live Now • HD' : `Kickoff ${localClock}`}
                   coverUrl={fx.coverUrl}
                   homeLogo={fx.homeLogo}
                   awayLogo={fx.awayLogo}
@@ -1333,7 +1340,9 @@ export default function LiveTvView({
                     </div>
                     <div class="guide-card-body">
                       <div class="guide-card-top">
-                        <span class="guide-time-pill">{fx.statusText}</span>
+                        <span class="guide-time-pill">
+                          {formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: fx.statusText })}
+                        </span>
                         {onToggleMatchReminder && (
                           <button
                             type="button"

@@ -225,7 +225,7 @@ export function buildAdaptiveHomeSpotlight(opts: {
         const timeLabel = sl.isLiveNow
           ? 'ON NOW'
           : sl.startTime
-            ? `AT ${new Date(sl.startTime).toISOString().slice(11, 16)} UTC`
+            ? `AT ${formatLocalClockTime(sl.startTime, 'UPCOMING')}`
             : 'UPCOMING'
         matchedSlide = {
           kind: 'mylist_live_tv',

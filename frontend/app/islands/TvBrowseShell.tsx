@@ -1659,12 +1659,16 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const allFx = [...activeFx, ...upcomingFixtures.filter((fx) => !fx.isLive)]
     const heroSlides: TvHeroSlide[] = []
     for (const fx of allFx.slice(0, 2)) {
+      const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+      const localSchedule = fx.isLive
+        ? fx.statusText || '● LIVE'
+        : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
       heroSlides.push({
         id: `lv-hero-fx-${fx.id}`,
         badge: fx.isLive ? '● LIVE MATCH' : 'UPCOMING MATCH',
         genre: fx.competition.toUpperCase(),
         title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-        meta: `${fx.statusText || fx.timeLabel}`,
+        meta: localSchedule,
         desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with automatic stream switching.`,
         art: fx.coverUrl || '/static/football-poster.jpg',
         primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
@@ -1674,9 +1678,12 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     for (const pop of livePopularUpcoming.filter((p) => p.channelId).slice(0, 4 - heroSlides.length)) {
       const ch = mergedLiveChannels.find((c) => c.id === pop.channelId)
       if (!ch) continue
+      const popSchedule = pop.isLiveNow
+        ? '● ON NOW'
+        : formatLocalScheduleLabel({ iso: pop.startTime, isLive: false, fallback: pop.timeLabel || 'UPCOMING' })
       heroSlides.push({
         id: `lv-hero-pop-${pop.id}`,
-        badge: pop.isLiveNow ? '● ON NOW' : pop.timeLabel || 'UPCOMING',
+        badge: popSchedule,
         genre: (pop.category || 'LIVE TV').toUpperCase(),
         title: pop.title,
         meta: cleanChannelDisplayName(pop.channelName),
@@ -1816,15 +1823,19 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           <TvShelf title="Live Sports & PPV Events" eyebrow="FOOTBALL & PPV">
             {allFx.slice(0, Math.max(4, MAX_TV_ROW_ITEMS - 6)).map((fx, idx) => {
               const mc = fx.matchedChannels?.[0]
+              const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+              const localStatus = fx.isLive
+                ? fx.statusText || '● LIVE'
+                : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
               return (
                 <MatchPosterCard
                   key={`tv-lv-fx-${fx.id}`}
                   wide={false}
                   title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                  subtitle={`${fx.competition} • ${mc ? cleanChannelDisplayName(mc.channelName) : fx.dateLabel}`}
-                  statusText={fx.isLive ? fx.statusText || '● LIVE' : fx.timeLabel}
+                  subtitle={`${fx.competition} • ${mc ? cleanChannelDisplayName(mc.channelName) : localStatus}`}
+                  statusText={localStatus}
                   statusTone={fx.isLive ? 'live' : 'upcoming'}
-                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
                   coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
                   homeLogo={fx.homeLogo}
                   awayLogo={fx.awayLogo}
@@ -1866,7 +1877,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   wide={false}
                   title={item.title}
                   subtitle={`${cleanStation}${item.description ? ` • ${item.description}` : ''}`}
-                  statusText={item.isLiveNow ? '● ON NOW' : item.timeLabel || 'UPCOMING'}
+                  statusText={item.isLiveNow ? '● ON NOW' : formatLocalScheduleLabel({ iso: item.startTime, isLive: false, fallback: item.timeLabel || 'UPCOMING' })}
                   statusTone={item.isLiveNow ? 'live' : 'upcoming'}
                   rightBadge={item.category?.slice(0, 10).toUpperCase() || 'TV'}
                   coverUrl={art && art !== ch?.logoUrl ? art : ''}
@@ -1975,17 +1986,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     )
     const sportsChs = mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch))
 
-    const heroSlides: TvHeroSlide[] = [...activeFx, ...upcomingFx].slice(0, 4).map((fx) => ({
-      id: `sp-hero-${fx.id}`,
-      badge: fx.isLive ? '● LIVE NOW' : 'UPCOMING',
-      genre: fx.competition.toUpperCase(),
-      title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
-      meta: `${fx.statusText || fx.timeLabel} • ${fx.dateLabel}`,
-      desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with multi-server failover.`,
-      art: fx.coverUrl || '/static/football-poster.jpg',
-      primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
-      onPrimary: () => launchFixtureQuick(fx),
-    }))
+    const heroSlides: TvHeroSlide[] = [...activeFx, ...upcomingFx].slice(0, 4).map((fx) => {
+      const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+      const localSchedule = fx.isLive
+        ? fx.statusText || '● LIVE'
+        : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
+      return {
+        id: `sp-hero-${fx.id}`,
+        badge: fx.isLive ? '● LIVE NOW' : 'UPCOMING',
+        genre: fx.competition.toUpperCase(),
+        title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
+        meta: localSchedule,
+        desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with multi-server failover.`,
+        art: fx.coverUrl || '/static/football-poster.jpg',
+        primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
+        onPrimary: () => launchFixtureQuick(fx),
+      }
+    })
     if (heroSlides.length === 0 && sportsChs[0]) {
       heroSlides.push({
         id: `sp-hero-ch-${sportsChs[0].id}`,
@@ -2013,23 +2030,29 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
         {(activeFx.length > 0 || sportDiscovery.liveSportsOnNow.length > 0) && (
           <TvShelf title="Live Now" eyebrow="LIVE FOOTBALL & SPORTS">
-            {activeFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
-              <MatchPosterCard
-                key={`tv-sp-fx-${fx.id}`}
-                wide={false}
-                title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
-                subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || fx.dateLabel}`}
-                statusText={fx.statusText || '● LIVE'}
-                statusTone={fx.isLive ? 'live' : 'upcoming'}
-                rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
-                homeLogo={fx.homeLogo}
-                awayLogo={fx.awayLogo}
-                competitionLogo={fx.competitionLogo}
-                variantClass={['sport-pl', 'sport-cl', 'sport-nba', 'sport-f1'][idx % 4]}
-                onClick={() => launchFixtureQuick(fx)}
-              />
-            ))}
+            {activeFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => {
+              const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+              const localStatus = fx.isLive
+                ? fx.statusText || '● LIVE'
+                : formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: localClock || fx.statusText })
+              return (
+                <MatchPosterCard
+                  key={`tv-sp-fx-${fx.id}`}
+                  wide={false}
+                  title={fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title}
+                  subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || localStatus}`}
+                  statusText={localStatus}
+                  statusTone={fx.isLive ? 'live' : 'upcoming'}
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
+                  coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                  homeLogo={fx.homeLogo}
+                  awayLogo={fx.awayLogo}
+                  competitionLogo={fx.competitionLogo}
+                  variantClass={['sport-pl', 'sport-cl', 'sport-nba', 'sport-f1'][idx % 4]}
+                  onClick={() => launchFixtureQuick(fx)}
+                />
+              )
+            })}
             {sportDiscovery.liveSportsOnNow.slice(0, Math.max(4, MAX_TV_ROW_ITEMS - activeFx.length)).map((card, idx) => {
               const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
               return (
@@ -2057,23 +2080,27 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
         {(upcomingFx.length > 0 || sportDiscovery.upcomingSports24h.length > 0) && (
           <TvShelf title="Starting Soon & Today's Schedule" eyebrow="NEXT 24 HOURS">
-            {upcomingFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => (
-              <MatchPosterCard
-                key={`tv-sp-up-${fx.id}`}
-                wide={false}
-                title={fx.title}
-                subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || fx.broadcasters?.[0] || fx.dateLabel}`}
-                statusText={fx.statusText || fx.timeLabel}
-                statusTone="upcoming"
-                rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.timeLabel}
-                coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
-                homeLogo={fx.homeLogo}
-                awayLogo={fx.awayLogo}
-                competitionLogo={fx.competitionLogo}
-                variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
-                onClick={() => launchFixtureQuick(fx)}
-              />
-            ))}
+            {upcomingFx.slice(0, MAX_TV_ROW_ITEMS).map((fx, idx) => {
+              const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
+              const localStatus = formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: false, fallback: localClock || fx.statusText })
+              return (
+                <MatchPosterCard
+                  key={`tv-sp-up-${fx.id}`}
+                  wide={false}
+                  title={fx.title}
+                  subtitle={`${fx.competition} • ${fx.matchedChannels?.[0]?.channelName || fx.broadcasters?.[0] || localStatus}`}
+                  statusText={localStatus}
+                  statusTone="upcoming"
+                  rightBadge={fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : localClock}
+                  coverUrl={fx.coverUrl || '/static/football-poster.jpg'}
+                  homeLogo={fx.homeLogo}
+                  awayLogo={fx.awayLogo}
+                  competitionLogo={fx.competitionLogo}
+                  variantClass={['sport-cl', 'sport-pl', 'sport-f1', 'sport-nba'][idx % 4]}
+                  onClick={() => launchFixtureQuick(fx)}
+                />
+              )
+            })}
             {sportDiscovery.upcomingSports24h.slice(0, 10).map((card, idx) => {
               const ch = mergedLiveChannels.find((c) => c.id === card.channelId)
               return (
