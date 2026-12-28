@@ -44,13 +44,17 @@ adb install -r StreamOS-AndroidTV-v1.2.39.apk
 
 ## Screenshots
 
-> Inside the APK, **YouTube+** opens directly into the ad-free living-room `youtube.com/tv` experience, with one-click switching to the built-in **StreamOS** companion views shown below.
+> Inside the APK, **YouTube+** opens directly into the ad-free living-room `youtube.com/tv` experience (with **YouTube Music** built in), plus one-click switching to the companion **StreamOS** views shown below.
 
-| TV Home & Channels Strip | Vertical Pill Icons-Only TV Menu |
+| YouTube TV Home (Ad-Free) | YouTube Music on TV (Ad-Free) |
+| :---: | :---: |
+| ![YouTube TV Home Ad-Free](docs/screenshots/youtube-tv-home.png) | ![YouTube Music on TV Ad-Free](docs/screenshots/youtube-tv-music.png) |
+
+| StreamOS TV Home & Channels Strip | Vertical Pill Icons-Only TV Menu |
 | :---: | :---: |
 | ![StreamOS TV Home](docs/screenshots/tv-home.png) | ![StreamOS TV Vertical Pill Menu](docs/screenshots/tv-menu.png) |
 
-| TV Live TV & Sports Discovery | Desktop / Web Interface |
+| StreamOS Live TV & Sports Discovery | Desktop / Web Interface |
 | :---: | :---: |
 | ![StreamOS TV Live TV](docs/screenshots/tv-live-tv.png) | ![StreamOS Desktop Home](docs/screenshots/desktop-home.png) |
 
