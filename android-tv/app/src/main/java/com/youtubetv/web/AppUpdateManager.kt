@@ -213,7 +213,7 @@ class AppUpdateManager {
 
     companion object {
         const val RELEASES_API_URL =
-            "https://api.github.com/repos/urbandevicecare/Urban-Device-StreamOS/releases/latest"
+            "https://api.github.com/repos/urbandevicecare/YouTube-Premium/releases/latest"
 
         fun isNewerVersion(latestTag: String, currentVersion: String): Boolean {
             val latestParts = parseNumericVersion(latestTag)

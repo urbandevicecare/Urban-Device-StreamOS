@@ -1,7 +1,7 @@
 # YouTube+ for Android TV — SmartTube Alternative (Urban Device StreamOS)
 
-[![Download Android TV APK](https://img.shields.io/github/v/release/urbandevicecare/Urban-Device-StreamOS?label=Download%20YouTube%2B%20APK&color=ef4444&style=for-the-badge)](https://github.com/urbandevicecare/Urban-Device-StreamOS/releases/latest)
-[![Releases Page](https://img.shields.io/badge/All%20Releases-Android%20TV%20APK-2563eb?style=for-the-badge)](https://github.com/urbandevicecare/Urban-Device-StreamOS/releases)
+[![Download Android TV APK](https://img.shields.io/github/v/release/urbandevicecare/YouTube-Premium?label=Download%20YouTube%2B%20APK&color=ef4444&style=for-the-badge)](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)
+[![Releases Page](https://img.shields.io/badge/All%20Releases-Android%20TV%20APK-2563eb?style=for-the-badge)](https://github.com/urbandevicecare/YouTube-Premium/releases)
 
 **YouTube+** is a fast, lightweight **SmartTube alternative** built for **Android TV and Google TV** that brings an **ad-free, YouTube Premium-style living-room experience** straight to your TV — complete with **background audio**, **audio-only mode**, **YouTube Music**, **smooth hardware-safe audio/video playback**, **in-app updates**, and **Android TV Home Screen Play Next cards**.
 
@@ -12,10 +12,10 @@ It also ships with **Urban Device StreamOS** built right in — an optional comp
 ## Download & Install YouTube+ on Android TV
 
 > **Get the latest signed release APK (`v1.2.39` and newer):**
-> **[Download from GitHub Releases → Latest](https://github.com/urbandevicecare/Urban-Device-StreamOS/releases/latest)**
+> **[Download from GitHub Releases → Latest](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)**
 
 ### Option 1 — Install Directly on Your TV (Downloader App / USB)
-1. Download **`StreamOS-AndroidTV-v*.apk`** from **[GitHub Releases → Latest](https://github.com/urbandevicecare/Urban-Device-StreamOS/releases/latest)**.
+1. Download **`StreamOS-AndroidTV-v*.apk`** from **[GitHub Releases → Latest](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)**.
 2. Open the `.apk` using the **Downloader** app, a TV file manager, or a USB drive, and enable **Install unknown apps** when prompted.
 3. Open **YouTube+** from your Android TV / Google TV app row.
 
