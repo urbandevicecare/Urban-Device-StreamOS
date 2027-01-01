@@ -11,9 +11,11 @@ import {
   findBestPlayableSearchMatch,
   interleaveAllSources,
   isLocalLiveChannel,
+  matchesNavSearchFilter,
   normalizeCatalogTitle,
   rankAllChannelsWithPriority,
   rankDirectoryChannels,
+  resolveNavSearchConfig,
   selectAfricanItemsForHome,
   selectEpgChannelsWithPinnedPriority,
   selectNetflixTopRatedForHome,
@@ -616,5 +618,59 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.ok(ids.includes('viu_bbc'))
     assert.equal(ids.includes('free_bbc'), false)
     assert.ok(ids.includes('free_only'))
+  })
+
+  it('localizes search config and filtering per nav tab (Movies, Series, Anime, Channels)', () => {
+    const moviesCfg = resolveNavSearchConfig('movies')
+    assert.equal(moviesCfg.scope, 'vod')
+    assert.equal(moviesCfg.format, 'movie')
+    assert.equal(moviesCfg.includeChannels, false)
+    assert.equal(moviesCfg.includeAnimeApi, false)
+    assert.equal(moviesCfg.includeFreeStreamsApi, true)
+
+    const seriesCfg = resolveNavSearchConfig('series')
+    assert.equal(seriesCfg.scope, 'vod')
+    assert.equal(seriesCfg.format, 'series')
+    assert.equal(seriesCfg.includeChannels, false)
+    assert.equal(seriesCfg.includeAnimeApi, false)
+
+    const animeCfg = resolveNavSearchConfig('anime')
+    assert.equal(animeCfg.scope, 'vod')
+    assert.equal(animeCfg.includeChannels, false)
+    assert.equal(animeCfg.includeAnimeApi, true)
+    assert.equal(animeCfg.includeFreeStreamsApi, false)
+    assert.equal(animeCfg.includeUserIptvVod, false)
+
+    const channelsCfg = resolveNavSearchConfig('channels')
+    assert.equal(channelsCfg.scope, 'live')
+    assert.equal(channelsCfg.includeChannels, true)
+    assert.equal(channelsCfg.includeFreeStreamsApi, false)
+
+    const allCfg = resolveNavSearchConfig('all')
+    assert.equal(allCfg.scope, 'all')
+    assert.equal(allCfg.includeChannels, true)
+    assert.equal(allCfg.includeAnimeApi, true)
+
+    const movie = { id: 'm1', title: 'Dune', type: 'Movie', category: 'movies' as const, format: 'movie' as const, origin: 'real' as const, provider: 'cinehd' }
+    const series = { id: 's1', title: 'Severance', type: 'Series', category: 'series' as const, format: 'series' as const, origin: 'real' as const, provider: 'cinehd' }
+    const anime = { id: 'ax_1', title: 'Soul Land', type: 'Donghua', category: 'anime' as const, format: 'series' as const, origin: 'anime' as const, provider: 'ax' }
+    const animeMovie = { id: 'ax_m1', title: 'Soul Land Movie', type: 'Donghua', category: 'movies' as const, format: 'movie' as const, origin: 'anime' as const, provider: 'ax' }
+
+    assert.equal(matchesNavSearchFilter(movie, 'movies'), true)
+    assert.equal(matchesNavSearchFilter(series, 'movies'), false)
+    assert.equal(matchesNavSearchFilter(animeMovie, 'movies'), false)
+
+    assert.equal(matchesNavSearchFilter(series, 'series'), true)
+    assert.equal(matchesNavSearchFilter(movie, 'series'), false)
+    assert.equal(matchesNavSearchFilter(anime, 'series'), false)
+
+    assert.equal(matchesNavSearchFilter(anime, 'anime'), true)
+    assert.equal(matchesNavSearchFilter(animeMovie, 'anime'), true)
+    assert.equal(matchesNavSearchFilter(movie, 'anime'), false)
+
+    assert.equal(matchesNavSearchFilter(movie, 'channels'), false)
+    assert.equal(matchesNavSearchFilter(movie, 'all'), true)
+    assert.equal(matchesNavSearchFilter(series, 'all'), true)
+    assert.equal(matchesNavSearchFilter(anime, 'all'), true)
   })
 })

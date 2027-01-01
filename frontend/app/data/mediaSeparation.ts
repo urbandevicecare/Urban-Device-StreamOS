@@ -1,4 +1,5 @@
 import type { ApiMediaItem } from './apiClient'
+import type { BrowseNavTab } from './browseProps'
 import type { TitleItem } from './catalog'
 import type { TasteProfile } from './personalization.ts'
 import { computePersonalTasteBonus } from './personalization.ts'
@@ -1178,4 +1179,98 @@ export function rankAllChannelsWithPriority<T extends LiveChannelLike>(
     orderedRest.push(next)
   }
   return [...pinned, ...orderedRest]
+}
+
+export interface NavSearchConfig {
+  scope: 'all' | 'live' | 'vod'
+  format: 'movie' | 'series' | undefined
+  includeChannels: boolean
+  includeAnimeApi: boolean
+  includeFreeStreamsApi: boolean
+  includeUserIptvVod: boolean
+  placeholder: string
+  emptyHeading: string
+}
+
+/**
+ * Localizes search scope, remote API fan-out, and labels per active navigation tab
+ * so Movies only searches movies, Series only searches series, Anime only searches
+ * anime/donghua, and Live TV only searches channels.
+ */
+export function resolveNavSearchConfig(nav: BrowseNavTab): NavSearchConfig {
+  switch (nav) {
+    case 'movies':
+      return {
+        scope: 'vod',
+        format: 'movie',
+        includeChannels: false,
+        includeAnimeApi: false,
+        includeFreeStreamsApi: true,
+        includeUserIptvVod: true,
+        placeholder: 'Search movies…',
+        emptyHeading: 'Type to search movies',
+      }
+    case 'series':
+      return {
+        scope: 'vod',
+        format: 'series',
+        includeChannels: false,
+        includeAnimeApi: false,
+        includeFreeStreamsApi: true,
+        includeUserIptvVod: true,
+        placeholder: 'Search series…',
+        emptyHeading: 'Type to search series',
+      }
+    case 'anime':
+      return {
+        scope: 'vod',
+        format: undefined,
+        includeChannels: false,
+        includeAnimeApi: true,
+        includeFreeStreamsApi: false,
+        includeUserIptvVod: false,
+        placeholder: 'Search anime & donghua…',
+        emptyHeading: 'Type to search anime & donghua',
+      }
+    case 'channels':
+      return {
+        scope: 'live',
+        format: undefined,
+        includeChannels: true,
+        includeAnimeApi: false,
+        includeFreeStreamsApi: false,
+        includeUserIptvVod: false,
+        placeholder: 'Search live channels…',
+        emptyHeading: 'Type to search live channels',
+      }
+    default:
+      return {
+        scope: 'all',
+        format: undefined,
+        includeChannels: true,
+        includeAnimeApi: true,
+        includeFreeStreamsApi: true,
+        includeUserIptvVod: true,
+        placeholder: 'Search full catalog & channels…',
+        emptyHeading: 'Type to search catalog & channels',
+      }
+  }
+}
+
+export function matchesNavSearchFilter(
+  item: Pick<ApiMediaItem, 'format' | 'origin' | 'id' | 'type' | 'category' | 'title'> & { provider?: string },
+  nav: BrowseNavTab,
+): boolean {
+  switch (nav) {
+    case 'movies':
+      return item.format === 'movie' && !isAnimeItem(item as TitleItem)
+    case 'series':
+      return item.format === 'series' && !isAnimeItem(item as TitleItem)
+    case 'anime':
+      return isAnimeItem(item as TitleItem)
+    case 'channels':
+      return false
+    default:
+      return true
+  }
 }

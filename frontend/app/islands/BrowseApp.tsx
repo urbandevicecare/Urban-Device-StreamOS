@@ -88,9 +88,11 @@ import {
   interleaveAllSources,
   isAfricanSpotlightItem,
   matchesGenreKeywords,
+  matchesNavSearchFilter,
   normalizeCatalogTitle,
   rankAllChannelsWithPriority,
   rankDirectoryChannels,
+  resolveNavSearchConfig,
   classifyLiveChannelTabCategory,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
@@ -1584,10 +1586,9 @@ export default function BrowseApp({
     })
   }, [authResolved, isApproved])
 
-  const searchScope: 'all' | 'live' | 'vod' =
-    nav === 'channels' ? 'live' : nav === 'movies' || nav === 'series' || nav === 'anime' ? 'vod' : 'all'
-  const searchFormat: 'movie' | 'series' | undefined =
-    nav === 'movies' ? 'movie' : nav === 'series' ? 'series' : undefined
+  const searchConfig = resolveNavSearchConfig(nav)
+  const searchScope = searchConfig.scope
+  const searchFormat = searchConfig.format
 
   useEffect(() => {
     const trimmed = searchQuery.trim()
@@ -1619,7 +1620,7 @@ export default function BrowseApp({
             })
             .catch(() => {}),
         )
-        if (nav === 'all' || nav === 'anime') {
+        if (searchConfig.includeAnimeApi) {
           tasks.push(
             fetch(`/api/v1/anime/search?q=${encodeURIComponent(trimmed)}`)
               .then(async (r) => {
@@ -1658,6 +1659,8 @@ export default function BrowseApp({
               })
               .catch(() => {}),
           )
+        } else {
+          setRemoteSearchItems([])
         }
       } else {
         setRemoteCatalogItems([])
@@ -1665,7 +1668,7 @@ export default function BrowseApp({
         setRemoteFreeItems([])
       }
 
-      if (searchScope !== 'live') {
+      if (searchConfig.includeFreeStreamsApi) {
         tasks.push(
           ApiClient.searchFreeStreams(trimmed, searchFormat, 1)
             .then((freeRes) => {
@@ -1685,7 +1688,7 @@ export default function BrowseApp({
         setFreeSearchTotalResults(0)
       }
 
-      if (searchScope !== 'vod') {
+      if (searchConfig.includeChannels) {
         tasks.push(
           ApiClient.searchLiveChannels(trimmed, 60)
             .then((chRes) => {
@@ -1699,16 +1702,19 @@ export default function BrowseApp({
         setRemoteLiveChannels([])
       }
 
-      if (isLoggedIn) {
+      if (isLoggedIn && (searchConfig.includeUserIptvVod || searchConfig.includeChannels)) {
         tasks.push(
           ApiClient.searchUserIPTV(trimmed, searchScope, searchFormat)
             .then((iptvRes) => {
               if (cancelled || !iptvRes?.ok) return
-              setRemoteIptvVod(searchScope === 'live' ? [] : deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
-              setRemoteIptvLive(searchScope === 'vod' ? [] : (iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
+              setRemoteIptvVod(!searchConfig.includeUserIptvVod ? [] : deduplicateCatalogItems((iptvRes.vod ?? []).map(mapPrivateItemToMedia)))
+              setRemoteIptvLive(!searchConfig.includeChannels ? [] : (iptvRes.live ?? []).map((ch, idx) => mapPrivateChannelToLive(ch, idx)))
             })
             .catch(() => {}),
         )
+      } else {
+        setRemoteIptvVod([])
+        setRemoteIptvLive([])
       }
 
       void Promise.allSettled(tasks).finally(() => {
@@ -1893,12 +1899,7 @@ export default function BrowseApp({
           ...remoteCatalogItems,
           ...remoteSearchItems,
           ...remoteFreeItems,
-        ]).filter((item) => {
-          if (nav === 'movies') return item.format === 'movie' && item.origin !== 'anime'
-          if (nav === 'series') return item.format === 'series' && item.origin !== 'anime'
-          if (nav === 'anime') return item.origin === 'anime'
-          return true
-        })
+        ]).filter((item) => matchesNavSearchFilter(item, nav))
       : []
 
   useEffect(() => {
@@ -1965,7 +1966,7 @@ export default function BrowseApp({
   }
 
   const liveSearchChannelMatches =
-    q && searchScope !== 'vod'
+    q && searchConfig.includeChannels
       ? (() => {
           const combinedChannels = [...mergedLiveChannels]
           const seenCh = new Set(combinedChannels.map((c) => c.id))
@@ -2974,13 +2975,7 @@ export default function BrowseApp({
                 ref={searchInputRef}
                 type="search"
                 class="search-input"
-                placeholder={
-                  nav === 'channels'
-                    ? 'Search all live channels (Viu & IPTV)…'
-                    : searchScope === 'vod'
-                      ? 'Search full VOD library…'
-                      : 'Search full catalog & channels...'
-                }
+                placeholder={searchConfig.placeholder}
                 value={searchQuery}
                 onInput={(e) => {
                   setSearchLimit(30)
@@ -3030,13 +3025,7 @@ export default function BrowseApp({
               tabIndex={searchOpen ? 0 : -1}
               aria-hidden={!searchOpen}
               class="search-morph-input"
-              placeholder={
-                nav === 'channels'
-                  ? 'Search all live channels (Viu & IPTV)…'
-                  : searchScope === 'vod'
-                    ? 'Search full VOD library…'
-                    : 'Search full catalog & channels...'
-              }
+              placeholder={searchConfig.placeholder}
               value={searchQuery}
               onInput={(e) => {
                 setSearchLimit(30)

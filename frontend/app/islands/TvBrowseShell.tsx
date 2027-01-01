@@ -34,6 +34,8 @@ import {
   cleanDisplayTitle,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
+  matchesNavSearchFilter,
+  resolveNavSearchConfig,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectRealMoviesForView,
@@ -1396,31 +1398,89 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
   }, [activeWatch, searchOpen, tvMenuOpen, nav])
 
+  const searchConfig = resolveNavSearchConfig(nav)
+
   useEffect(() => {
     if (!searchOpen) return
     const q = searchQuery.trim()
-    if (q.length < 2) {
+    if (q.length < 2 || searchConfig.scope === 'live') {
       setRemoteSearchItems([])
       setSearchLoading(false)
       return
     }
+    let cancelled = false
     const timer = window.setTimeout(() => {
       setSearchLoading(true)
-      Promise.all([
-        ApiClient.searchCatalog(q).catch(() => null),
-        ApiClient.searchFreeStreams(q, undefined, 1).catch(() => null),
-      ])
-        .then(([catRes, freeRes]) => {
-          const merged = [
-            ...(catRes?.ok && Array.isArray(catRes.items) ? catRes.items : []),
-            ...(freeRes?.ok && Array.isArray(freeRes.items) ? freeRes.items : []),
-          ]
-          setRemoteSearchItems(deduplicateCatalogItems(merged))
+      const iptvPromise =
+        isLoggedIn && searchConfig.includeUserIptvVod
+          ? ApiClient.searchUserIPTV(q, 'vod', searchConfig.format)
+              .then((res) => (res?.ok ? (res.vod ?? []).map(mapPrivateItemToMedia) : []))
+              .catch(() => [] as ApiMediaItem[])
+          : Promise.resolve([] as ApiMediaItem[])
+      const catPromise = ApiClient.searchCatalog(q)
+        .then((res) => (res?.ok && Array.isArray(res.items) ? res.items : []))
+        .catch(() => [] as ApiMediaItem[])
+      const animePromise = searchConfig.includeAnimeApi
+        ? fetch(`/api/v1/anime/search?q=${encodeURIComponent(q)}`)
+            .then(async (r) => {
+              if (!r.ok) return [] as ApiMediaItem[]
+              const res = (await r.json()) as {
+                ok?: boolean
+                items?: Array<{ id: string; provider: string; type: string; title: string; genre: string; rating: string; duration: string; desc: string; poster: string; banner: string; detailUrl: string; totalEps: number; badge: string }>
+              }
+              if (!res?.ok || !Array.isArray(res.items)) return [] as ApiMediaItem[]
+              return res.items.map((it): ApiMediaItem => ({
+                id: it.id,
+                title: it.title,
+                type: it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime',
+                category: it.type === 'movie' ? 'movies' : 'anime',
+                format: it.type === 'movie' ? 'movie' : 'series',
+                origin: 'anime',
+                provider: it.provider,
+                detailUrl: it.detailUrl,
+                badge: it.badge,
+                genres: [it.genre.toLowerCase().includes('donghua') ? 'Donghua' : 'Anime', 'Action'],
+                rating: it.rating || 'HD',
+                year: 2025,
+                episodesCount: it.totalEps || 1,
+                duration: it.duration,
+                studio: it.provider === 'ax' ? 'AnimeXin' : it.provider === 'ld' ? 'LuciferDonghua' : it.provider === 'ha' ? 'HiAnime' : 'AnimeHeaven',
+                quality: 'HD',
+                desc: it.desc,
+                poster: it.poster,
+                backdrop: it.banner || it.poster,
+                ambient: 'rgba(88, 108, 148, 0.28)',
+                suggestions: [],
+              }))
+            })
+            .catch(() => [] as ApiMediaItem[])
+        : Promise.resolve([] as ApiMediaItem[])
+      const freePromise = searchConfig.includeFreeStreamsApi
+        ? ApiClient.searchFreeStreams(q, searchConfig.format, 1)
+            .then((res) => (res?.ok && Array.isArray(res.items) ? res.items : []))
+            .catch(() => [] as ApiMediaItem[])
+        : Promise.resolve([] as ApiMediaItem[])
+
+      Promise.all([iptvPromise, catPromise, animePromise, freePromise])
+        .then(([iptvItems, catItems, animeItems, freeItems]) => {
+          if (cancelled) return
+          const merged = deduplicateCatalogItems([
+            ...iptvItems,
+            ...catItems,
+            ...animeItems,
+            ...freeItems,
+          ]).filter((item) => matchesNavSearchFilter(item, nav))
+          setRemoteSearchItems(merged)
         })
-        .finally(() => setSearchLoading(false))
+        .finally(() => {
+          if (!cancelled) setSearchLoading(false)
+        })
     }, 280)
-    return () => window.clearTimeout(timer)
-  }, [searchOpen, searchQuery])
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [searchOpen, searchQuery, nav, isLoggedIn])
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.AndroidHub?.syncWatchNextMyList) return
@@ -2312,18 +2372,20 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
 
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return []
+    if (!q || searchConfig.scope === 'live') return []
     const localItems = effectiveCatalog.filter(
       (i) => i.title.toLowerCase().includes(q) || (i.genres ?? []).some((g) => g.toLowerCase().includes(q)),
     )
-    return deduplicateCatalogItems([...localItems, ...remoteSearchItems]).slice(0, 30)
-  }, [searchQuery, effectiveCatalog, remoteSearchItems])
+    return deduplicateCatalogItems([...localItems, ...remoteSearchItems])
+      .filter((item) => matchesNavSearchFilter(item, nav))
+      .slice(0, 30)
+  }, [searchQuery, effectiveCatalog, remoteSearchItems, nav, searchConfig.scope])
 
   const channelMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
-    if (!q) return []
+    if (!q || !searchConfig.includeChannels) return []
     return mergedLiveChannels.filter((ch) => ch.name.toLowerCase().includes(q)).slice(0, 12)
-  }, [searchQuery, mergedLiveChannels])
+  }, [searchQuery, mergedLiveChannels, searchConfig.includeChannels])
 
   const handleTogglePinChannel = (channelId: string) => {
     setPinnedChannelIds((prev) => {
@@ -2348,7 +2410,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           <div>
             <div class="eyebrow-tag">SEARCH</div>
             <h2 class="section-title">
-              {searchQuery.trim() ? `Results for "${searchQuery.trim()}"` : 'Type to search catalog & channels'}
+              {searchQuery.trim() ? `Results for "${searchQuery.trim()}"` : searchConfig.emptyHeading}
             </h2>
           </div>
         </div>
@@ -3052,7 +3114,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 ref={searchInputRef}
                 type="search"
                 class="search-input"
-                placeholder="Search catalog & live channels…"
+                placeholder={searchConfig.placeholder}
                 value={searchQuery}
                 onInput={(e: Event) => setSearchQuery((e.currentTarget as HTMLInputElement).value)}
               />
