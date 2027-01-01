@@ -928,15 +928,20 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 				freeItem, freeSeasons, freeRelated, freeLoaded = s.loadFreeCatalogDetail(r.Context(), id, titleHint, formatHint, tmdbHint)
 			}
 			if freeLoaded {
-				resp := map[string]any{"ok": true, "item": freeItem}
-				if len(freeSeasons) > 0 {
-					resp["seasons"] = freeSeasons
+				if animeMatch, aOk := s.resolveAnimeCatalogFallback(r.Context(), freeItem); aOk {
+					it = animeMatch
+					resolved = true
+				} else {
+					resp := map[string]any{"ok": true, "item": freeItem}
+					if len(freeSeasons) > 0 {
+						resp["seasons"] = freeSeasons
+					}
+					if len(freeRelated) > 0 {
+						resp["relatedItems"] = freeRelated
+					}
+					auth.WriteJSON(w, http.StatusOK, resp)
+					return
 				}
-				if len(freeRelated) > 0 {
-					resp["relatedItems"] = freeRelated
-				}
-				auth.WriteJSON(w, http.StatusOK, resp)
-				return
 			}
 		}
 		if !resolved {
@@ -948,6 +953,11 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		allowDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
 		if s.tryRespondPrivateCatalogMatch(w, r, claims.UserID, it.Title, it.Format, allowDirect, &it) {
 			return
+		}
+	}
+	if strings.EqualFold(it.Provider, "cinehd") || strings.EqualFold(it.Provider, "trakt_preview") {
+		if animeMatch, aOk := s.resolveAnimeCatalogFallback(r.Context(), it); aOk {
+			it = animeMatch
 		}
 	}
 	if relAt != nil {
