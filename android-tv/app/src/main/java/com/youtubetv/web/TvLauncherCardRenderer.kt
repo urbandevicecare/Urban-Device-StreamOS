@@ -20,7 +20,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.min
@@ -41,7 +43,7 @@ object TvLauncherCardRenderer {
     private const val MIN_VALID_JPEG_BYTES = 1024L
     private const val HTTP_TIMEOUT_MS = 5000
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 6 * 1024 * 1024
-    private const val CACHE_KEY_PREFIX = "card_v3_"
+    private const val CACHE_KEY_PREFIX = "card_v4_"
     private const val FOOTBALL_FALLBACK_ASSET = "football-poster.jpg"
 
     fun clearLegacyCachedCards(context: Context) {
@@ -78,6 +80,42 @@ object TvLauncherCardRenderer {
         val metaLine: String,
         val synopsisLine: String
     )
+
+    internal fun buildArtworkFallbackUrls(
+        imageUrl: String,
+        baseUrl: String = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+    ): List<String> {
+        val trimmed = imageUrl.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val candidates = ArrayList<String>(3)
+        candidates.add(trimmed)
+
+        val uri = try {
+            URI(trimmed)
+        } catch (_: Exception) {
+            null
+        }
+        val host = uri?.host?.lowercase()?.trimEnd('.')
+        val rawPath = uri?.rawPath.orEmpty()
+        if (host != null && (host == "luciferdonghua.in" || host.endsWith(".luciferdonghua.in")) && rawPath.isNotBlank()) {
+            val photon = "https://i0.wp.com/$host$rawPath"
+            if (!candidates.contains(photon)) {
+                candidates.add(photon)
+            }
+        }
+        val isHttp = trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)
+        val alreadyProxied = trimmed.contains("/api/v1/image/proxy?", ignoreCase = true)
+        if (isHttp && !alreadyProxied) {
+            val cleanBase = baseUrl.trimEnd('/')
+            if (cleanBase.isNotEmpty()) {
+                val proxied = "$cleanBase/api/v1/image/proxy?url=${URLEncoder.encode(trimmed, "UTF-8")}"
+                if (!candidates.contains(proxied)) {
+                    candidates.add(proxied)
+                }
+            }
+        }
+        return candidates
+    }
 
     internal fun upgradeToHdArtworkUrl(
         rawUrl: String,
@@ -282,7 +320,7 @@ object TvLauncherCardRenderer {
             val isSports = normalizedKind == "sports"
             val isLiveTv = normalizedKind == "live_tv"
             val coverIsSameAsChannelLogo = isLiveTv && hdChannelLogo.isNotEmpty() && hdUrl == hdChannelLogo
-            var srcBitmap = if (hdUrl.startsWith("http") && !coverIsSameAsChannelLogo) downloadBitmap(hdUrl) else null
+            var srcBitmap = if (hdUrl.startsWith("http") && !coverIsSameAsChannelLogo) downloadBitmap(hdUrl, baseUrl) else null
             if (isSports && (srcBitmap == null || srcBitmap.height <= 0 || srcBitmap.width.toFloat() / srcBitmap.height.toFloat() < 1.25f)) {
                 val fallbackFootball = loadAssetBitmap(context, FOOTBALL_FALLBACK_ASSET)
                 if (fallbackFootball != null) {
@@ -290,11 +328,11 @@ object TvLauncherCardRenderer {
                     srcBitmap = fallbackFootball
                 }
             }
-            val channelLogoBitmap = if (isLiveTv && hdChannelLogo.startsWith("http")) downloadBitmap(hdChannelLogo) else null
-            val homeLogoBitmap = if (isSports && hdHomeLogo.startsWith("http")) downloadBitmap(hdHomeLogo) else null
-            val awayLogoBitmap = if (isSports && hdAwayLogo.startsWith("http")) downloadBitmap(hdAwayLogo) else null
+            val channelLogoBitmap = if (isLiveTv && hdChannelLogo.startsWith("http")) downloadBitmap(hdChannelLogo, baseUrl) else null
+            val homeLogoBitmap = if (isSports && hdHomeLogo.startsWith("http")) downloadBitmap(hdHomeLogo, baseUrl) else null
+            val awayLogoBitmap = if (isSports && hdAwayLogo.startsWith("http")) downloadBitmap(hdAwayLogo, baseUrl) else null
             val compLogoBitmap = if (isSports && homeLogoBitmap == null && awayLogoBitmap == null && hdCompLogo.startsWith("http")) {
-                downloadBitmap(hdCompLogo)
+                downloadBitmap(hdCompLogo, baseUrl)
             } else {
                 null
             }
@@ -775,15 +813,35 @@ object TvLauncherCardRenderer {
         canvas.drawRect(0f, top, CARD_WIDTH * ratio, bottom, fillPaint)
     }
 
-    private fun downloadBitmap(imageUrl: String): Bitmap? {
+    private fun downloadBitmap(
+        imageUrl: String,
+        baseUrl: String = TvLauncherManager.DEFAULT_PROD_STREAMOS_URL
+    ): Bitmap? {
+        for (candidate in buildArtworkFallbackUrls(imageUrl, baseUrl)) {
+            val bmp = downloadBitmapOnce(candidate)
+            if (bmp != null) return bmp
+        }
+        return null
+    }
+
+    private fun downloadBitmapOnce(imageUrl: String): Bitmap? {
         return try {
             val conn = (URL(imageUrl).openConnection() as? HttpURLConnection) ?: return null
             conn.requestMethod = "GET"
             conn.connectTimeout = HTTP_TIMEOUT_MS
             conn.readTimeout = HTTP_TIMEOUT_MS
             conn.instanceFollowRedirects = true
-            conn.setRequestProperty("Accept", "image/jpeg,image/png,image/webp,*/*")
-            conn.setRequestProperty("User-Agent", "StreamOS-AndroidTV/1.0")
+            conn.setRequestProperty("Accept", "image/jpeg,image/png,*/*")
+            conn.setRequestProperty("User-Agent", MainActivity.ANDROID_TV_USER_AGENT)
+            try {
+                val parsed = URI(imageUrl)
+                val scheme = parsed.scheme
+                val host = parsed.host
+                if (!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
+                    conn.setRequestProperty("Referer", "$scheme://$host/")
+                }
+            } catch (_: Exception) {
+            }
             try {
                 if (conn.responseCode !in 200..299) return null
                 val bytes = ByteArrayOutputStream()
@@ -802,6 +860,7 @@ object TvLauncherCardRenderer {
                 if (raw.isEmpty()) return null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+                if (bounds.outWidth <= 1 || bounds.outHeight <= 1) return null
                 var sampleSize = 1
                 while (bounds.outWidth / sampleSize > 1920 || bounds.outHeight / sampleSize > 1920) {
                     sampleSize *= 2
@@ -810,7 +869,13 @@ object TvLauncherCardRenderer {
                     inSampleSize = sampleSize
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
-                BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+                val decoded = BitmapFactory.decodeByteArray(raw, 0, raw.size, decodeOpts)
+                if (decoded != null && (decoded.width <= 1 || decoded.height <= 1)) {
+                    decoded.recycle()
+                    null
+                } else {
+                    decoded
+                }
             } finally {
                 conn.disconnect()
             }

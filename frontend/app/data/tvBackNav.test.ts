@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { resolveTvBackAction, type TvBackNavState } from './tvBackNav.ts'
+import {
+  resolveFullscreenPlayerBackAction,
+  resolveTvBackAction,
+  type TvBackNavState,
+} from './tvBackNav.ts'
 
 function makeState(overrides: Partial<TvBackNavState> = {}): TvBackNavState {
   return {
@@ -16,7 +20,7 @@ function makeState(overrides: Partial<TvBackNavState> = {}): TvBackNavState {
   }
 }
 
-test('resolveTvBackAction prioritizes dialogs, active player, and search before menu/history', () => {
+test('resolveTvBackAction prioritizes dialogs, active player, and search before menu/exit', () => {
   assert.equal(
     resolveTvBackAction(
       makeState({
@@ -55,45 +59,35 @@ test('resolveTvBackAction prioritizes dialogs, active player, and search before 
   )
 })
 
-test('resolveTvBackAction pops history near top of a sub-tab and opens menu otherwise', () => {
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'movies', hasTabHistory: true, scrollY: 0 })),
-    'pop_history',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'movies', hasTabHistory: true, scrollY: 120 })),
-    'pop_history',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'movies', hasTabHistory: true, scrollY: 121 })),
-    'open_menu',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'movies', hasTabHistory: false, scrollY: 0 })),
-    'open_menu',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'all', hasTabHistory: true, scrollY: 0 })),
-    'open_menu',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ nav: 'all', hasTabHistory: false, scrollY: 0 })),
-    'open_menu',
-  )
+test('resolveTvBackAction always opens side menu from major browse pages regardless of history or scroll', () => {
+  for (const nav of ['all', 'movies', 'series', 'anime', 'channels', 'sports', 'mylist'] as const) {
+    assert.equal(
+      resolveTvBackAction(makeState({ nav, hasTabHistory: true, scrollY: 0 })),
+      'open_menu',
+    )
+    assert.equal(
+      resolveTvBackAction(makeState({ nav, hasTabHistory: true, scrollY: 400 })),
+      'open_menu',
+    )
+    assert.equal(
+      resolveTvBackAction(makeState({ nav, hasTabHistory: false, scrollY: 0 })),
+      'open_menu',
+    )
+  }
 })
 
-test('resolveTvBackAction handles open menu: history pop, deep-link home, confirm exit, exit', () => {
+test('resolveTvBackAction confirms exit and exits app on double-Back from open side menu', () => {
   assert.equal(
-    resolveTvBackAction(makeState({ menuOpen: true, nav: 'series', hasTabHistory: true })),
-    'pop_history',
+    resolveTvBackAction(
+      makeState({ menuOpen: true, nav: 'series', hasTabHistory: true, exitConfirmPending: false }),
+    ),
+    'confirm_exit',
   )
   assert.equal(
-    resolveTvBackAction(makeState({ menuOpen: true, nav: 'all', hasTabHistory: true })),
-    'pop_history',
-  )
-  assert.equal(
-    resolveTvBackAction(makeState({ menuOpen: true, nav: 'movies', hasTabHistory: false })),
-    'go_home',
+    resolveTvBackAction(
+      makeState({ menuOpen: true, nav: 'movies', hasTabHistory: false, exitConfirmPending: true }),
+    ),
+    'exit_app',
   )
   assert.equal(
     resolveTvBackAction(
@@ -106,5 +100,53 @@ test('resolveTvBackAction handles open menu: history pop, deep-link home, confir
       makeState({ menuOpen: true, nav: 'all', hasTabHistory: false, exitConfirmPending: true }),
     ),
     'exit_app',
+  )
+})
+
+test('resolveFullscreenPlayerBackAction dismisses settings, passthrough, and visible HUD before closing player', () => {
+  assert.equal(
+    resolveFullscreenPlayerBackAction({
+      settingsOpen: true,
+      passthroughMode: true,
+      isDefaultNativeIframe: false,
+      hudVisible: true,
+    }),
+    'close_settings',
+  )
+  assert.equal(
+    resolveFullscreenPlayerBackAction({
+      settingsOpen: false,
+      passthroughMode: true,
+      isDefaultNativeIframe: false,
+      hudVisible: true,
+    }),
+    'exit_passthrough',
+  )
+  assert.equal(
+    resolveFullscreenPlayerBackAction({
+      settingsOpen: false,
+      passthroughMode: true,
+      isDefaultNativeIframe: true,
+      hudVisible: true,
+    }),
+    'hide_hud',
+  )
+  assert.equal(
+    resolveFullscreenPlayerBackAction({
+      settingsOpen: false,
+      passthroughMode: false,
+      isDefaultNativeIframe: false,
+      hudVisible: true,
+    }),
+    'hide_hud',
+  )
+  assert.equal(
+    resolveFullscreenPlayerBackAction({
+      settingsOpen: false,
+      passthroughMode: false,
+      isDefaultNativeIframe: false,
+      hudVisible: false,
+    }),
+    'close_player',
   )
 })

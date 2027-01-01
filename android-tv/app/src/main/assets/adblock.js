@@ -51,7 +51,7 @@
     }
 
     function isEffectiveBgPlay() {
-        return bgPlayEnabled && isYouTubeMusicPage();
+        return bgPlayEnabled && (isYouTubeTvPage() || isYouTubeMusicPage());
     }
 
     function isEffectiveAudioOnly() {
@@ -2312,12 +2312,73 @@
             attachIntervalId = null;
         }
 
+        let lastNowPlayingSig = '';
+        function extractVideoIdFromUrl() {
+            try {
+                const raw = (window.location.search || '') + '&' + (window.location.hash || '');
+                const m = raw.match(/[?&#]v=([A-Za-z0-9_-]{11})/);
+                return m ? m[1] : '';
+            } catch (e) {
+                return '';
+            }
+        }
+        function reportNowPlayingToAndroid(videoEl) {
+            try {
+                if (!window.AndroidHub || typeof window.AndroidHub.updateNowPlaying !== 'function') return;
+                const ms = navigator.mediaSession && navigator.mediaSession.metadata;
+                let title = (ms && ms.title) ? String(ms.title).trim() : '';
+                if (!title) {
+                    const el = document.querySelector('.ytlr-video-title, .title.ytmusic-player-bar, h1');
+                    if (el && el.textContent) title = el.textContent.trim();
+                }
+                if (!title && document.title) {
+                    title = document.title.replace(/\s*-\s*YouTube(?:\s+Music)?\s*$/i, '').trim();
+                }
+                let subtitle = (ms && ms.artist) ? String(ms.artist).trim() : '';
+                if (!subtitle) {
+                    const ownerEl = document.querySelector('.ytlr-video-owner-renderer, .byline.ytmusic-player-bar');
+                    if (ownerEl && ownerEl.textContent) subtitle = ownerEl.textContent.trim().replace(/\s+/g, ' ');
+                }
+                let artworkUrl = '';
+                if (ms && Array.isArray(ms.artwork) && ms.artwork.length > 0) {
+                    let bestArea = -1;
+                    for (let i = 0; i < ms.artwork.length; i++) {
+                        const entry = ms.artwork[i];
+                        if (!entry || !entry.src) continue;
+                        let area = 0;
+                        const sz = String(entry.sizes || '').match(/(\d+)x(\d+)/);
+                        if (sz) area = parseInt(sz[1], 10) * parseInt(sz[2], 10);
+                        if (area >= bestArea) {
+                            bestArea = area;
+                            artworkUrl = String(entry.src).trim();
+                        }
+                    }
+                }
+                if (!artworkUrl) {
+                    const vid = extractVideoIdFromUrl();
+                    if (vid) artworkUrl = 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg';
+                }
+                const isPlaying = Boolean(videoEl && !videoEl.paused && !videoEl.ended && videoEl.readyState >= 2);
+                const sig = title + '|' + subtitle + '|' + artworkUrl + '|' + isPlaying;
+                if (sig === lastNowPlayingSig) return;
+                lastNowPlayingSig = sig;
+                window.AndroidHub.updateNowPlaying(title, subtitle, artworkUrl, isPlaying);
+            } catch (e) {
+            }
+        }
+
         const bindVideoEl = (v) => {
             if (!v || v === wiredAudioVideo) return;
             wiredAudioVideo = v;
             v.addEventListener('loadedmetadata', () => {
                 if (isEffectiveAudioOnly()) applyAudioOnlyState(false);
+                reportNowPlayingToAndroid(v);
             }, { passive: true });
+            v.addEventListener('play', () => reportNowPlayingToAndroid(v), { passive: true });
+            v.addEventListener('pause', () => reportNowPlayingToAndroid(v), { passive: true });
+            v.addEventListener('ended', () => reportNowPlayingToAndroid(v), { passive: true });
+            v.addEventListener('durationchange', () => reportNowPlayingToAndroid(v), { passive: true });
+            reportNowPlayingToAndroid(v);
         };
 
         const observer = new MutationObserver(() => {

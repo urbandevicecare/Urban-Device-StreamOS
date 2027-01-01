@@ -211,6 +211,14 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(enhanced.includes('ui-start-screen-info=false'))
     assert.ok(enhanced.includes('api=postMessage'))
 
+    // Legacy Dailymotion /embed/video/ and player-ID-less /player.html URLs rewrite to /player/xhojl.html to avoid 403
+    const legacyDm = enhanceIframeEmbedUrl('https://www.dailymotion.com/embed/video/k3THya19aNOP9YOh0lk', true)
+    assert.ok(legacyDm.startsWith('https://geo.dailymotion.com/player/xhojl.html?'))
+    assert.ok(legacyDm.includes('video=k3THya19aNOP9YOh0lk'))
+    const genericGeoDm = enhanceIframeEmbedUrl('https://geo.dailymotion.com/player.html?video=k3THya19aNOP9YOh0lk', false)
+    assert.ok(genericGeoDm.startsWith('https://geo.dailymotion.com/player/xhojl.html?'))
+    assert.ok(genericGeoDm.includes('video=k3THya19aNOP9YOh0lk'))
+
     // LuciferDonghua mirrors (OK.ru, Rumble, VK) include autoplay hints
     assert.ok(enhanceIframeEmbedUrl('https://ok.ru/videoembed/123456', true).includes('autoplay=1'))
     assert.ok(enhanceIframeEmbedUrl('https://rumble.com/embed/v7h6v16/?pub=4pc9ma', true).includes('autoplay=2'))

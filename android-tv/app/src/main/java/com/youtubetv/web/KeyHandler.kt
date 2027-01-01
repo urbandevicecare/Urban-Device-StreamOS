@@ -310,11 +310,23 @@ class KeyHandler(
             when (result?.trim('"')) {
                 "exit" -> {
                     lastBackPressTime = 0L
+                    backToast?.cancel()
                     onExitApp?.invoke()
                 }
                 "handled" -> lastBackPressTime = 0L
                 else -> {
-                    lastBackPressTime = 0L
+                    val now = SystemClock.elapsedRealtime()
+                    if (lastBackPressTime != 0L && now - lastBackPressTime <= DOUBLE_BACK_DELAY_MS) {
+                        lastBackPressTime = 0L
+                        backToast?.cancel()
+                        onExitApp?.invoke()
+                    } else {
+                        lastBackPressTime = now
+                        backToast?.cancel()
+                        backToast = Toast.makeText(activity, R.string.exit_prompt, Toast.LENGTH_SHORT).also {
+                            it.show()
+                        }
+                    }
                 }
             }
         }

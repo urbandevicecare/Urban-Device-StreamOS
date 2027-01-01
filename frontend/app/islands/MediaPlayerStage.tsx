@@ -14,6 +14,7 @@ import {
   type IframeTelemetry,
 } from '../data/iframeBridge'
 import { resolvePlayableVideoUrl } from '../data/streamProxy'
+import { resolveFullscreenPlayerBackAction } from '../data/tvBackNav'
 import {
   buildHlsPlayerConfig,
   decideHlsFatalRecovery,
@@ -359,6 +360,55 @@ export default function MediaPlayerStage({
       iframe.tabIndex = 0
     }
   }, [tvMode, passthroughMode, playerData?.streamUrl, playerData?.sourceType])
+
+  // Expose fullscreen HUD dismiss-first hook so WatchPlayerView / DetailApp Back hides controls before exiting
+  useEffect(() => {
+    if (typeof window === 'undefined' || !tvMode || !isFullscreen) return
+    const dismissFn = () => {
+      const action = resolveFullscreenPlayerBackAction({
+        settingsOpen: settingsOpenRef.current,
+        passthroughMode,
+        isDefaultNativeIframe,
+        hudVisible: hudVisibleRef.current,
+      })
+      if (action === 'close_settings') {
+        setSettingsOpen(false)
+        setSettingsView('main')
+        window.requestAnimationFrame(() => settingsBtnRef.current?.focus({ preventScroll: true }))
+        return true
+      }
+      if (action === 'exit_passthrough') {
+        setPassthroughMode(false)
+        window.requestAnimationFrame(() => {
+          const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
+          target?.focus({ preventScroll: true })
+        })
+        return true
+      }
+      if (action === 'hide_hud') {
+        if (hudTimerRef.current !== null) {
+          window.clearTimeout(hudTimerRef.current)
+          hudTimerRef.current = null
+        }
+        suppressHudFocusBumpRef.current = true
+        try {
+          updateHudVisible(false)
+          const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
+          fallbackTarget?.focus({ preventScroll: true })
+        } finally {
+          suppressHudFocusBumpRef.current = false
+        }
+        return true
+      }
+      return false
+    }
+    window.__streamos_dismissPlayerHud = dismissFn
+    return () => {
+      if (window.__streamos_dismissPlayerHud === dismissFn) {
+        delete window.__streamos_dismissPlayerHud
+      }
+    }
+  }, [tvMode, isFullscreen, passthroughMode, isDefaultNativeIframe])
 
   // Close settings overlay or temporary passthrough mode first when TV Back button is pressed
   useEffect(() => {

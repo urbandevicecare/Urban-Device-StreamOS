@@ -504,6 +504,9 @@ export default function DetailApp({
     document.addEventListener('fullscreenchange', onFsChange)
     window.handleBack = () => {
       if (playerState) {
+        if (isTvEnvironment() && playerFullscreen && window.__streamos_dismissPlayerHud?.()) {
+          return true
+        }
         if (playerFullscreen && !isTvEnvironment()) {
           toggleFullscreen()
           return true

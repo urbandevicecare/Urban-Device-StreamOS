@@ -21,7 +21,7 @@ import { stopAllActivePlayback } from '../data/activePlayback'
 import type { BrowseNavTab } from '../data/browseProps'
 import type { ContinueWatchingItem, SportGame, TitleItem } from '../data/catalog'
 import { buildTitleDetailUrl } from '../data/freeStreams'
-import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
+import { fallbackImageWithProxyOnError, fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
 import {
   findDeepLinkChannel,
   findDeepLinkFixture,
@@ -31,7 +31,9 @@ import {
 } from '../data/launcherDeepLink'
 import {
   classifyLiveChannelTabCategory,
+  cleanDisplayTitle,
   deduplicateCatalogItems,
+  findBestPlayableSearchMatch,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectRealMoviesForView,
@@ -429,9 +431,7 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
             loading="lazy"
             decoding="async"
             onLoad={(e: Event) => hideIfFallbackImage(e.currentTarget as HTMLImageElement)}
-            onError={(e: Event) => {
-              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-            }}
+            onError={(e: Event) => fallbackImageWithProxyOnError(e.currentTarget as HTMLImageElement, artSrc)}
           />
         )}
         {item.badge && <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>}
@@ -897,7 +897,19 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         saveWatchPrefs(next)
         return next
       })
-      window.location.href = `/title/${mediaId}?autoplay=1`
+      const targetMeta = apiItem ?? (item as ApiMediaItem | undefined)
+      if (targetMeta?.title && privateIptvVod.length > 0) {
+        const localHit = findBestPlayableSearchMatch(
+          targetMeta.title,
+          targetMeta.format,
+          privateIptvVod.map((v) => ({ id: v.id, name: v.title, format: v.format })),
+        )
+        if (localHit) {
+          window.location.href = `/title/${localHit.id}?autoplay=1`
+          return
+        }
+      }
+      window.location.href = targetMeta ? buildTitleDetailUrl(targetMeta, true) : `/title/${mediaId}?autoplay=1`
       return
     }
 
@@ -1235,6 +1247,63 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [])
+
+  const tvBatchResolvedRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (!isLoggedIn || (privateIptvVod.length === 0 && privateIptvLive.length === 0)) return
+    if (catalog.length === 0) return
+    const pending: Array<{ id: string; title: string; format?: string }> = []
+    const refById = new Map<string, ApiMediaItem>()
+    for (const it of catalog as ApiMediaItem[]) {
+      if (!it?.id || !it?.title) continue
+      const prov = (it.provider ?? '').toLowerCase()
+      if (prov !== 'trakt_preview' && prov !== 'cinehd') continue
+      if (tvBatchResolvedRef.current.has(it.id)) continue
+      if (
+        findBestPlayableSearchMatch(
+          it.title,
+          it.format,
+          privateIptvVod.map((v) => ({ id: v.id, name: v.title, format: v.format })),
+        )
+      ) {
+        tvBatchResolvedRef.current.add(it.id)
+        continue
+      }
+      tvBatchResolvedRef.current.add(it.id)
+      refById.set(it.id, it)
+      pending.push({ id: it.id, title: cleanDisplayTitle(it.title) || it.title, format: it.format })
+      if (pending.length >= 40) break
+    }
+    if (pending.length === 0) return
+    let cancelled = false
+    void ApiClient.resolveUserIPTVTitles(pending)
+      .then((res) => {
+        if (cancelled || !res?.ok) return
+        const entries = Object.entries(res.resolved ?? {})
+        if (entries.length === 0) return
+        const upgraded = entries.map(([srcId, dto]) => {
+          const mapped = mapPrivateItemToMedia(dto)
+          const ref = refById.get(srcId)
+          return ref
+            ? {
+                ...mapped,
+                poster: mapped.poster || ref.poster,
+                backdrop: mapped.backdrop || ref.backdrop,
+                desc: mapped.desc || ref.desc,
+                genres: mapped.genres?.length ? mapped.genres : ref.genres,
+                year: mapped.year || ref.year,
+                tmdbId: mapped.tmdbId || ref.tmdbId,
+              }
+            : mapped
+        })
+        setPrivateIptvVod((prev) => deduplicateCatalogItems([...upgraded, ...prev]))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [isLoggedIn, catalog, privateIptvLive.length])
 
   useEffect(() => {
     window.handleBack = () => {

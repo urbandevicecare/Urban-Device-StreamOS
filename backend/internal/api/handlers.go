@@ -733,6 +733,77 @@ func BalanceAnimeProviders(items []MediaItemDTO) []MediaItemDTO {
 	return out
 }
 
+func mergeFallbackMetadataIntoPrivate(priv *MediaItemDTO, fallback MediaItemDTO) {
+	if priv == nil {
+		return
+	}
+	if strings.TrimSpace(priv.Poster) == "" && strings.TrimSpace(fallback.Poster) != "" {
+		priv.Poster = fallback.Poster
+	}
+	if strings.TrimSpace(priv.Backdrop) == "" && strings.TrimSpace(fallback.Backdrop) != "" {
+		priv.Backdrop = fallback.Backdrop
+	}
+	if strings.TrimSpace(priv.Desc) == "" && strings.TrimSpace(fallback.Desc) != "" {
+		priv.Desc = fallback.Desc
+	}
+	if len(priv.Genres) == 0 && len(fallback.Genres) > 0 {
+		priv.Genres = fallback.Genres
+	}
+	if priv.Year <= 0 && fallback.Year > 0 {
+		priv.Year = fallback.Year
+	}
+	if priv.TMDBID <= 0 && fallback.TMDBID > 0 {
+		priv.TMDBID = fallback.TMDBID
+	}
+}
+
+func (s *Server) tryRespondPrivateCatalogMatch(
+	w http.ResponseWriter,
+	r *http.Request,
+	userID string,
+	lookupTitle string,
+	lookupFormat string,
+	allowDirect bool,
+	fallbackMeta *MediaItemDTO,
+) bool {
+	if userID == "" || strings.TrimSpace(lookupTitle) == "" {
+		return false
+	}
+	matched, found := s.resolveUserPrivateVODMatch(r.Context(), userID, lookupTitle, lookupFormat, allowDirect)
+	if !found || matched == nil || matched.ID == "" {
+		return false
+	}
+	privItem, privSeasons, privPool, tmdbHint, pOk := s.loadPrivateCatalogDetail(r.Context(), userID, matched.ID, allowDirect)
+	if !pOk {
+		return false
+	}
+	if fallbackMeta != nil {
+		mergeFallbackMetadataIntoPrivate(&privItem, *fallbackMeta)
+		if tmdbHint <= 0 && fallbackMeta.TMDBID > 0 {
+			tmdbHint = fallbackMeta.TMDBID
+		}
+	}
+	resp := map[string]any{"ok": true, "item": privItem}
+	if len(privSeasons) > 0 {
+		resp["seasons"] = privSeasons
+	}
+	allActive := s.loadActiveCatalogItemsForFranchise(r.Context())
+	relMovies, mergedRelated, nextEp := s.buildPersonalizedDetailRelations(
+		r.Context(), userID, privItem, 0, tmdbHint, map[string]bool{privItem.ID: true}, nil, append(privPool, allActive...),
+	)
+	if len(relMovies) > 0 {
+		resp["relatedMovies"] = relMovies
+	}
+	if len(mergedRelated) > 0 {
+		resp["relatedItems"] = mergedRelated
+	}
+	if nextEp != nil {
+		resp["nextEpisode"] = nextEp
+	}
+	auth.WriteJSON(w, http.StatusOK, resp)
+	return true
+}
+
 func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	claims, ok := auth.ClaimsFromContext(r.Context())
@@ -827,7 +898,36 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 			titleHint := strings.TrimSpace(r.URL.Query().Get("title"))
 			formatHint := strings.TrimSpace(r.URL.Query().Get("format"))
 			tmdbHint, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("tmdbId")))
-			if freeItem, freeSeasons, freeRelated, fOk := s.loadFreeCatalogDetail(r.Context(), id, titleHint, formatHint, tmdbHint); fOk {
+			allowDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+
+			var freeItem MediaItemDTO
+			var freeSeasons []SeasonGroupDTO
+			var freeRelated []MediaItemDTO
+			var freeLoaded bool
+
+			if ok && claims.UserID != "" {
+				lookupTitle := titleHint
+				lookupFormat := formatHint
+				if lookupTitle == "" {
+					freeItem, freeSeasons, freeRelated, freeLoaded = s.loadFreeCatalogDetail(r.Context(), id, titleHint, formatHint, tmdbHint)
+					if freeLoaded {
+						lookupTitle = freeItem.Title
+						lookupFormat = freeItem.Format
+					}
+				}
+				var metaPtr *MediaItemDTO
+				if freeLoaded {
+					metaPtr = &freeItem
+				}
+				if s.tryRespondPrivateCatalogMatch(w, r, claims.UserID, lookupTitle, lookupFormat, allowDirect, metaPtr) {
+					return
+				}
+			}
+
+			if !freeLoaded {
+				freeItem, freeSeasons, freeRelated, freeLoaded = s.loadFreeCatalogDetail(r.Context(), id, titleHint, formatHint, tmdbHint)
+			}
+			if freeLoaded {
 				resp := map[string]any{"ok": true, "item": freeItem}
 				if len(freeSeasons) > 0 {
 					resp["seasons"] = freeSeasons
@@ -841,6 +941,12 @@ func (s *Server) HandleCatalogDetail(w http.ResponseWriter, r *http.Request) {
 		}
 		if !resolved {
 			auth.WriteJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not_found"})
+			return
+		}
+	}
+	if ok && claims.UserID != "" && (strings.EqualFold(it.Provider, "cinehd") || strings.EqualFold(it.Provider, "trakt_preview")) {
+		allowDirect := r.URL.Query().Get("direct") == "1" || strings.Contains(strings.ToLower(r.UserAgent()), "streamos")
+		if s.tryRespondPrivateCatalogMatch(w, r, claims.UserID, it.Title, it.Format, allowDirect, &it) {
 			return
 		}
 	}
@@ -3046,6 +3152,36 @@ func writeFallbackImage(w http.ResponseWriter, headOnly bool) {
 	}
 }
 
+func fetchImageOnce(ctx context.Context, targetURL, referer, accept string) ([]byte, string, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, "", false
+	}
+	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+	req.Header.Set("Accept", accept)
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	resp, err := imageProxyClient.Do(req)
+	if err != nil {
+		return nil, "", false
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", false
+	}
+	ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+	if !strings.HasPrefix(strings.ToLower(ct), "image/") {
+		return nil, "", false
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil || len(body) == 0 {
+		return nil, "", false
+	}
+	return body, ct, true
+}
+
 func (s *Server) HandleImageProxy(w http.ResponseWriter, r *http.Request) {
 	rawURL := strings.TrimSpace(r.URL.Query().Get("url"))
 	if !IsSafePublicIPTVURL(rawURL) {
@@ -3055,38 +3191,27 @@ func (s *Server) HandleImageProxy(w http.ResponseWriter, r *http.Request) {
 
 	reqCtx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		writeFallbackImage(w, r.Method == http.MethodHead)
-		return
-	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
 
-	resp, err := imageProxyClient.Do(req)
-	if err != nil {
-		writeFallbackImage(w, r.Method == http.MethodHead)
-		return
+	referer := ""
+	hostLow := ""
+	rawPath := ""
+	if parsed, pErr := url.Parse(rawURL); pErr == nil && parsed.Host != "" && parsed.Scheme != "" {
+		referer = parsed.Scheme + "://" + parsed.Host + "/"
+		hostLow = strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+		rawPath = parsed.EscapedPath()
 	}
-	defer resp.Body.Close()
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		writeFallbackImage(w, r.Method == http.MethodHead)
-		return
+	body, ct, ok := fetchImageOnce(reqCtx, rawURL, referer, "image/jpeg,image/png,image/webp,*/*")
+	if !ok && rawPath != "" && (hostLow == "luciferdonghua.in" || strings.HasSuffix(hostLow, ".luciferdonghua.in") || hostLow == "animexin.dev" || strings.HasSuffix(hostLow, ".animexin.dev")) {
+		photonURL := "https://i0.wp.com/" + hostLow + rawPath
+		body, ct, ok = fetchImageOnce(reqCtx, photonURL, "", "image/jpeg,image/png,*/*")
 	}
-	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
-	if !strings.HasPrefix(ct, "image/") {
+	if !ok {
 		writeFallbackImage(w, r.Method == http.MethodHead)
 		return
 	}
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
-	if err != nil || len(body) == 0 {
-		writeFallbackImage(w, r.Method == http.MethodHead)
-		return
-	}
-
-	w.Header().Set("Content-Type", resp.Header.Get("Content-Type"))
+	w.Header().Set("Content-Type", ct)
 	w.Header().Set("Cache-Control", "public, max-age=3600")
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {

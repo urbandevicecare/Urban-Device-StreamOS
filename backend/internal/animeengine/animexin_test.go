@@ -109,6 +109,21 @@ func TestAnimeXinParsersAndPriority(t *testing.T) {
 	if !foundOK {
 		t.Fatalf("expected protocol-relative ok.ru URL normalized to https, got %+v", res.URLs)
 	}
+
+	legacyHTML := `<select>` +
+		`<option value="` + b64Embed("https://www.dailymotion.com/embed/video/k3THya19aNOP9YOh0lk") + `">Hardsub English Dailymotion AX</option>` +
+		`<option value="` + b64Embed("https://geo.dailymotion.com/player.html?video=k2tR72zPslR9LOOgYhE") + `">All Sub Player Dailymotion AX</option>` +
+		`</select>`
+	legacyRes := ParseAnimeXinEpisodeStream(legacyHTML)
+	if legacyRes == nil || len(legacyRes.URLs) != 2 {
+		t.Fatalf("expected 2 normalized Dailymotion mirrors, got %+v", legacyRes)
+	}
+	if legacyRes.URLs[0] != "https://geo.dailymotion.com/player/xhojl.html?video=k3THya19aNOP9YOh0lk" {
+		t.Fatalf("expected legacy embed rewritten to xhojl player, got %s", legacyRes.URLs[0])
+	}
+	if legacyRes.URLs[1] != "https://geo.dailymotion.com/player/xhojl.html?video=k2tR72zPslR9LOOgYhE" {
+		t.Fatalf("expected player-ID-less geo URL rewritten to xhojl player, got %s", legacyRes.URLs[1])
+	}
 }
 
 func TestCrossSearchRequiresExactEpisodeMatch(t *testing.T) {

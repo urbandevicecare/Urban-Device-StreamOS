@@ -1,4 +1,4 @@
-const PROXY_IMAGE_HOST_RE = /(?:^|\.)(?:fetchtv\.com\.au|tvguide\.com)$/i
+const PROXY_IMAGE_HOST_RE = /(?:^|\.)(?:fetchtv\.com\.au|tvguide\.com|luciferdonghua\.in|animexin\.dev|animeheaven\.me)$/i
 const TMDB_SMALL_SIZE_RE = /\/t\/p\/w(?:92|154|185|300|342|500|780)\//i
 const YT_THUMB_RE = /\/(?:default|mqdefault|hqdefault|sddefault)\.jpg$/i
 const TVMAZE_MEDIUM_RE = /\/uploads\/images\/medium_(?:portrait|landscape)\//i
@@ -104,6 +104,27 @@ export function fallbackToOriginalImageOnError(
   if (hideOnSecondError) {
     img.style.display = 'none'
   }
+}
+
+/**
+ * Retries a failed external image via the StreamOS image proxy once (handling hotlink/Cloudflare
+ * blocks on anime/donghua hosts), then hides the element if the proxy also fails.
+ */
+export function fallbackImageWithProxyOnError(
+  img: HTMLImageElement,
+  rawUrl?: string | null,
+): void {
+  const trimmed = (rawUrl ?? '').trim()
+  if (!img.dataset.proxyFallback && /^https?:\/\//i.test(trimmed)) {
+    const proxied = `/api/v1/image/proxy?url=${encodeURIComponent(trimmed)}`
+    const curSrc = img.getAttribute('src') || img.src || ''
+    if (!curSrc.includes('/api/v1/image/proxy?')) {
+      img.dataset.proxyFallback = '1'
+      img.src = proxied
+      return
+    }
+  }
+  img.style.display = 'none'
 }
 
 /**

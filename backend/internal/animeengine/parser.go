@@ -1148,6 +1148,7 @@ func ParseLuciferEpisodeStream(htmlBody string) (*StreamResolution, []string) {
 	urlSeen := make(map[string]bool)
 	var urls []string
 	addURL := func(u string) {
+		u = NormalizeDailymotionEmbedURL(u)
 		if u != "" && !urlSeen[u] {
 			urlSeen[u] = true
 			urls = append(urls, u)

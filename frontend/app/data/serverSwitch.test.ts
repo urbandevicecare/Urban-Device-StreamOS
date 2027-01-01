@@ -46,6 +46,18 @@ describe('serverSwitch auto-switch vs lock balance', () => {
     assert.deepEqual(res.mirrors, ['https://cdn.example/pl1.m3u8', 'https://cdn.example/pl2.m3u8'])
     assert.equal(res.labels[0], 'HD')
     assert.equal(res.labels[1], 'Sky Sports PL Backup')
+
+    const freeActive = { id: 'free_espn', name: 'ESPN HD', streamUrl: 'https://free.example/espn.m3u8', provider: 'free' }
+    const mixedRes = buildLiveChannelMirrors(freeActive, [
+      freeActive,
+      { id: 'iptv_espn', name: 'ESPN FHD', streamUrl: 'https://iptv.example/espn.m3u8', provider: 'xtream' },
+      { id: 'viu_espn', name: 'ESPN', streamUrl: '/api/v1/user/viu/play?kind=live&code=55', provider: 'viu' },
+    ])
+    assert.deepEqual(mixedRes.mirrors, [
+      '/api/v1/user/viu/play?kind=live&code=55',
+      'https://iptv.example/espn.m3u8',
+      'https://free.example/espn.m3u8',
+    ])
   })
 
   it('extracts SD / HD / UHD quality tiers and builds compact server chips', () => {

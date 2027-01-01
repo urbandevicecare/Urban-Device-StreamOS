@@ -46,7 +46,7 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    private const val CARD_RENDER_SCHEMA_VERSION = 4
+    private const val CARD_RENDER_SCHEMA_VERSION = 5
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"

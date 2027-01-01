@@ -122,22 +122,35 @@ func NormalizeTeamKey(raw string) string {
 }
 
 func (s *Server) loadUserOrPublicLiveChannels(ctx context.Context, allowNativeDirect bool) []PrivateIPTVItemDTO {
+	var privateChannels []PrivateIPTVItemDTO
+	seen := make(map[string]bool)
 	if claims, ok := auth.ClaimsFromContext(ctx); ok && s.Pool != nil {
 		if payload, err := s.getConsolidatedUserIPTVCached(ctx, claims.UserID, allowNativeDirect, false); err == nil && len(payload.Live) > 0 {
-			return payload.Live
+			privateChannels = make([]PrivateIPTVItemDTO, 0, len(payload.Live))
+			for _, ch := range payload.Live {
+				if ch.ID != "" {
+					seen[ch.ID] = true
+				}
+				privateChannels = append(privateChannels, ch)
+			}
 		}
 	}
 	if s.Pool == nil {
-		return nil
+		return privateChannels
 	}
 	chs, err := iptv.ListChannelsWithSearch(ctx, s.Pool, "", "", "", 150, 0)
 	if err != nil || len(chs) == 0 {
-		return nil
+		return privateChannels
 	}
 	chs = enrichAndInjectPublicTrackedChannels(chs, "", "")
 	s.signPublicHTTPChannels(chs, allowNativeDirect)
-	out := make([]PrivateIPTVItemDTO, 0, len(chs))
+	out := make([]PrivateIPTVItemDTO, 0, len(privateChannels)+len(chs))
+	out = append(out, privateChannels...)
 	for _, ch := range chs {
+		if ch.ID != "" && seen[ch.ID] {
+			continue
+		}
+		seen[ch.ID] = true
 		out = append(out, PrivateIPTVItemDTO{
 			ID:              ch.ID,
 			Name:            ch.Name,

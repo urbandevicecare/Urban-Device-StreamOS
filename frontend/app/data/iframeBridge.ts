@@ -150,21 +150,36 @@ export function enhanceIframeEmbedUrl(
     const host = parsed.hostname.toLowerCase()
     const keepNativeControls = tvMode && shouldUseNativeIframeControlsOnTv(rawUrl, hasAndroidHubBridge)
     if (host.includes('dailymotion.com')) {
-      parsed.searchParams.set('autoplay', '1')
-      parsed.searchParams.set('mute', '0')
-      parsed.searchParams.set('api', 'postMessage')
-      parsed.searchParams.set('queue-enable', 'false')
-      parsed.searchParams.set('sharing-enable', 'false')
-      parsed.searchParams.set('ui-start-screen-info', 'false')
-      if (tvMode && !keepNativeControls) {
-        parsed.searchParams.set('controls', '0')
-        if (!parsed.searchParams.has('ui-highlight')) {
-          parsed.searchParams.set('ui-highlight', 'ffffff')
-        }
-      } else if (!parsed.searchParams.has('ui-highlight')) {
-        parsed.searchParams.set('ui-highlight', 'ffffff')
+      let target = parsed
+      const legacyMatch = parsed.pathname.match(/^\/embed\/video\/([A-Za-z0-9]+)/i)
+      if (legacyMatch) {
+        target = new URL('https://geo.dailymotion.com/player/xhojl.html')
+        parsed.searchParams.forEach((v, k) => {
+          target.searchParams.set(k, v)
+        })
+        target.searchParams.set('video', legacyMatch[1])
+      } else if (
+        host === 'geo.dailymotion.com' &&
+        parsed.pathname.toLowerCase() === '/player.html' &&
+        parsed.searchParams.get('video')
+      ) {
+        target.pathname = '/player/xhojl.html'
       }
-      return parsed.toString()
+      target.searchParams.set('autoplay', '1')
+      target.searchParams.set('mute', '0')
+      target.searchParams.set('api', 'postMessage')
+      target.searchParams.set('queue-enable', 'false')
+      target.searchParams.set('sharing-enable', 'false')
+      target.searchParams.set('ui-start-screen-info', 'false')
+      if (tvMode && !keepNativeControls) {
+        target.searchParams.set('controls', '0')
+        if (!target.searchParams.has('ui-highlight')) {
+          target.searchParams.set('ui-highlight', 'ffffff')
+        }
+      } else if (!target.searchParams.has('ui-highlight')) {
+        target.searchParams.set('ui-highlight', 'ffffff')
+      }
+      return target.toString()
     }
     if (host.includes('ok.ru')) {
       parsed.searchParams.set('autoplay', '1')

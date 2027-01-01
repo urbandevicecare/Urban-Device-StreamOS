@@ -684,6 +684,9 @@ export default function WatchPlayerView({
     document.addEventListener('fullscreenchange', onFsChange)
     const prevHandleBack = window.handleBack
     window.handleBack = () => {
+      if (isTvEnvironment() && window.__streamos_dismissPlayerHud?.()) {
+        return true
+      }
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {})
       }

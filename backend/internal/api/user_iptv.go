@@ -4009,6 +4009,9 @@ func bestPrivateVODMatchForTitle(targetTitle, wantFormat string, pool []PrivateI
 		return nil
 	}
 	wantFmt := strings.ToLower(strings.TrimSpace(wantFormat))
+	if wantFmt == "tv" || wantFmt == "show" {
+		wantFmt = "series"
+	}
 	bestScore := -1
 	var best *PrivateIPTVItemDTO
 	for i := range pool {
@@ -4052,6 +4055,89 @@ func bestPrivateVODMatchForTitle(targetTitle, wantFormat string, pool []PrivateI
 		}
 	}
 	return best
+}
+
+func (s *Server) resolveUserPrivateVODMatch(
+	ctx context.Context,
+	userID string,
+	title string,
+	format string,
+	allowNativeDirect bool,
+) (*PrivateIPTVItemDTO, bool) {
+	title = strings.TrimSpace(title)
+	if userID == "" || title == "" || metadata.IsSyntheticPlaceholderTitle(title) {
+		return nil, false
+	}
+	normFmt := strings.ToLower(strings.TrimSpace(format))
+	if normFmt == "tv" || normFmt == "show" {
+		normFmt = "series"
+	}
+
+	if _, allVod, err := s.buildFullUserIPTVIndex(ctx, userID, allowNativeDirect); err == nil {
+		if hit := bestPrivateVODMatchForTitle(title, normFmt, allVod); hit != nil {
+			copyItem := *hit
+			return &copyItem, true
+		}
+	}
+
+	savedRows, _ := s.loadUserSavedIPTVRows(ctx, userID)
+	var viuRows []savedIPTVRow
+	var sigParts []string
+	for _, row := range savedRows {
+		if strings.EqualFold(row.kind, "viu") && strings.TrimSpace(row.m3uURL) != "" {
+			sigParts = append(sigParts, row.id)
+			viuRows = append(viuRows, row)
+		}
+	}
+	if len(viuRows) == 0 {
+		return nil, false
+	}
+
+	sourceSig := strings.Join(sigParts, ",")
+	if len(sourceSig) > 32 {
+		sourceSig = fmt.Sprintf("n%d_%s", len(sigParts), sourceSig[:24])
+	}
+	cacheKey := fmt.Sprintf("user:iptv:resolve:v1:%s:%s:%s:%s", userID, sourceSig, CanonicalIPTVTitleKey(title), normFmt)
+	if s.Cache != nil {
+		if raw, ok := s.Cache.Get(ctx, cacheKey); ok && raw != "" {
+			if raw == "__miss__" {
+				return nil, false
+			}
+			var cached PrivateIPTVItemDTO
+			if json.Unmarshal([]byte(raw), &cached) == nil && cached.ID != "" {
+				return &cached, true
+			}
+		}
+	}
+
+	resolveCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var candidatePool []PrivateIPTVItemDTO
+	for _, row := range viuRows {
+		hits := searchViuCatalogFlexible(resolveCtx, row.m3uURL, title)
+		for _, h := range hits {
+			if !strings.EqualFold(h.Kind, "live") {
+				candidatePool = append(candidatePool, h)
+			}
+		}
+	}
+	if best := bestPrivateVODMatchForTitle(title, normFmt, candidatePool); best != nil {
+		_, consolidated := ConsolidatePrivateItemsWithLimit(nil, []PrivateIPTVItemDTO{*best}, s.sportsProxySecret(), allowNativeDirect, 0, 1)
+		if len(consolidated) > 0 {
+			c := consolidated[0]
+			if s.Cache != nil {
+				if b, mErr := json.Marshal(c); mErr == nil {
+					s.Cache.Set(ctx, cacheKey, string(b), 12*time.Hour)
+				}
+			}
+			s.cacheUserIPTVItems(ctx, userID, []PrivateIPTVItemDTO{c})
+			return &c, true
+		}
+	}
+	if s.Cache != nil {
+		s.Cache.Set(ctx, cacheKey, "__miss__", 15*time.Minute)
+	}
+	return nil, false
 }
 
 type resolveTitleReqItem struct {
@@ -4300,7 +4386,9 @@ func MatchFixtureToPrivateChannels(fx sportsengine.MatchFixture, channels []Priv
 	for _, ch := range channels {
 		score := 0
 		if strings.EqualFold(ch.Provider, "viu") {
-			score += 60
+			score += 220
+		} else if ch.Provider != "" && !strings.EqualFold(ch.Provider, "free") {
+			score += 180
 		}
 		if ch.Tracked {
 			score += 20

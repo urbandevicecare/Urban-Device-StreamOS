@@ -16,6 +16,9 @@ var (
 	axMirrorOptionRe   = regexp.MustCompile(`(?is)<option[^>]+value=["']([A-Za-z0-9+/=_-]{20,})["'][^>]*>([^<]*)</option>`)
 	axEmbedIframeSrcRe = regexp.MustCompile(`(?i)<iframe[^>]+(?:data-src|src)=["']((?:https?:)?//[^"']+)["']`)
 	axStripEpTailRe    = regexp.MustCompile(`(?i)\s*(?:season\s*\d+\s*)?(?:episode|ep)\s*\d+[\s\S]*$|\s*(?:indonesia[\s,]*)?english\s*(?:sub|dub)[\s\S]*$`)
+	dmLegacyEmbedRe    = regexp.MustCompile(`(?i)^https?://(?:www\.)?dailymotion\.com/embed/video/([A-Za-z0-9]+)`)
+	dmGeoGenericRe     = regexp.MustCompile(`(?i)^https?://geo\.dailymotion\.com/player\.html\?`)
+	dmVideoParamRe     = regexp.MustCompile(`(?:^|[?&])video=([A-Za-z0-9]+)`)
 )
 
 var axUtilitySlugs = map[string]bool{
@@ -356,12 +359,28 @@ func animeXinMirrorPriority(label, embedURL string) int {
 	}
 }
 
+// NormalizeDailymotionEmbedURL rewrites legacy dailymotion.com/embed/video/<id> and player-ID-less
+// geo.dailymotion.com/player.html?video=<id> URLs (which Dailymotion rejects with 403) to the
+// working player-ID embed endpoint.
+func NormalizeDailymotionEmbedURL(raw string) string {
+	u := strings.TrimSpace(raw)
+	if m := dmLegacyEmbedRe.FindStringSubmatch(u); len(m) >= 2 {
+		return "https://geo.dailymotion.com/player/xhojl.html?video=" + m[1]
+	}
+	if dmGeoGenericRe.MatchString(u) {
+		if m := dmVideoParamRe.FindStringSubmatch(u); len(m) >= 2 {
+			return "https://geo.dailymotion.com/player/xhojl.html?video=" + m[1]
+		}
+	}
+	return u
+}
+
 func normalizeAnimeXinEmbedURL(raw string) string {
 	u := strings.TrimSpace(DecodeHTMLEntities(raw))
 	if strings.HasPrefix(u, "//") {
 		u = "https:" + u
 	}
-	return u
+	return NormalizeDailymotionEmbedURL(u)
 }
 
 func ParseAnimeXinEpisodeStream(htmlBody string) *StreamResolution {

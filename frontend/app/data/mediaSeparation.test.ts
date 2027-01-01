@@ -5,6 +5,7 @@ import type { TitleItem } from './catalog.ts'
 import {
   classifyLiveChannelFamily,
   classifyLiveChannelTabCategory,
+  dedupeChannelsByFamily,
   dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
@@ -548,5 +549,72 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(findBestPlayableSearchMatch('Avatar', 'movie', cands), undefined)
     cands.push({ id: 'viu_3', name: 'Avatar (2009)', format: 'movie' })
     assert.equal(findBestPlayableSearchMatch('Avatar', 'movie', cands)?.id, 'viu_3')
+  })
+
+  it('promotes connected Viu/IPTV over CineHD in deduplicateCatalogItems and over Free TV in dedupeChannelsByFamily', () => {
+    const dedupedVod = deduplicateCatalogItems([
+      {
+        id: 'tmdb_series_1399',
+        title: 'Game of Thrones',
+        type: 'Series',
+        category: 'series',
+        format: 'series',
+        origin: 'real',
+        provider: 'cinehd',
+        badge: 'HD',
+        genres: ['Drama'],
+        rating: 'TV-MA',
+        year: 2011,
+        seasonsCount: 8,
+        episodesCount: 73,
+        duration: '55m',
+        studio: 'HBO',
+        quality: 'HD',
+        desc: 'Noble families fight for control.',
+        poster: 'https://img.example/got-p.jpg',
+        backdrop: 'https://img.example/got-b.jpg',
+        ambient: '',
+        suggestions: [],
+        sources: [{ id: 's1', mediaItemId: 'tmdb_series_1399', season: 1, episode: 1, episodeTitle: 'Ep 1', sourceType: 'iframe', url: 'https://free.example/got', label: 'CineHD', quality: 'HD' }],
+      },
+      {
+        id: 'viu_series_999',
+        title: 'Game of Thrones',
+        type: 'Series',
+        category: 'series',
+        format: 'series',
+        origin: 'real',
+        provider: 'iptv',
+        badge: 'VIU',
+        genres: [],
+        rating: 'TV-MA',
+        year: 2011,
+        seasonsCount: 8,
+        episodesCount: 73,
+        duration: '55m',
+        studio: 'Viu',
+        quality: '4K',
+        desc: '',
+        poster: '',
+        backdrop: '',
+        ambient: '',
+        suggestions: [],
+        sources: [{ id: 's2', mediaItemId: 'viu_series_999', season: 1, episode: 1, episodeTitle: 'Ep 1', sourceType: 'direct_url', url: '/api/v1/user/viu/play?kind=series&code=999', label: 'Viu', quality: '4K' }],
+      },
+    ] as ApiMediaItem[])
+    assert.equal(dedupedVod.length, 1)
+    assert.equal(dedupedVod[0].id, 'viu_series_999')
+    assert.equal(dedupedVod[0].poster, 'https://img.example/got-p.jpg')
+    assert.equal(dedupedVod[0].sources?.[0]?.url, '/api/v1/user/viu/play?kind=series&code=999')
+
+    const chs = dedupeChannelsByFamily([
+      { id: 'free_bbc', name: 'UK: BBC News HD', category: 'News', popularityScore: 99, hasLiveEpg: true, provider: 'free' },
+      { id: 'viu_bbc', name: 'UK: BBC News', category: 'News', popularityScore: 20, hasLiveEpg: false, provider: 'viu' },
+      { id: 'free_only', name: 'France 24 English', category: 'News', popularityScore: 70, hasLiveEpg: true, provider: 'free' },
+    ] as Array<{ id: string; name: string; category: string; popularityScore: number; hasLiveEpg: boolean; provider?: string }>)
+    const ids = chs.map((c) => c.id)
+    assert.ok(ids.includes('viu_bbc'))
+    assert.equal(ids.includes('free_bbc'), false)
+    assert.ok(ids.includes('free_only'))
   })
 })

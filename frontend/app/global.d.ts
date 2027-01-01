@@ -51,5 +51,6 @@ declare global {
     __streamos_openTvMenu?: () => boolean
     __streamos_closeTvMenu?: (restoreFocus?: boolean) => boolean
     __streamos_toggleTvMenu?: () => boolean
+    __streamos_dismissPlayerHud?: () => boolean
   }
 }

@@ -121,7 +121,20 @@ class MainActivity : Activity() {
     private var nativeVideoHeight = 0
     private var nativeLastError: String? = null
     private var audioFocusRequest: AudioFocusRequest? = null
-    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { _ -> }
+    private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            runOnUiThread {
+                if (::youtubeWebView.isInitialized) {
+                    pauseWebViewMedia(youtubeWebView)
+                }
+                exoPlayer?.pause()
+                nowPlayingIsPlaying = false
+                BackgroundAudioService.stop(this@MainActivity)
+            }
+        }
+    }
     private val nativeTelemetryRunnable = object : Runnable {
         override fun run() {
             if (isDestroyed || isFinishing || !nativeStreamActive) return
@@ -134,9 +147,19 @@ class MainActivity : Activity() {
     private var lastFailedUrl: String = YOUTUBE_TV_URL
     private var mainFrameLoadHadError: Boolean = false
     @Volatile
-    private var backgroundPlayEnabled: Boolean = false
+    private var backgroundPlayEnabled: Boolean = true
     @Volatile
     private var audioOnlyEnabled: Boolean = false
+    @Volatile
+    private var isActivityPaused: Boolean = false
+    @Volatile
+    private var nowPlayingTitle: String = ""
+    @Volatile
+    private var nowPlayingSubtitle: String = ""
+    @Volatile
+    private var nowPlayingArtworkUrl: String = ""
+    @Volatile
+    private var nowPlayingIsPlaying: Boolean = false
     private var isExitingApp: Boolean = false
     private var bgAudioReceiverRegistered: Boolean = false
     private var foregroundWifiLock: WifiManager.WifiLock? = null
@@ -155,15 +178,32 @@ class MainActivity : Activity() {
     private val bgAudioControlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != BackgroundAudioService.ACTION_CONTROL_BROADCAST) return
+            if (!::youtubeWebView.isInitialized) return
             when (intent.getStringExtra(BackgroundAudioService.EXTRA_CMD)) {
+                BackgroundAudioService.CMD_PLAY -> {
+                    nowPlayingIsPlaying = true
+                    requestMediaAudioFocus()
+                    youtubeWebView.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(v&&v.paused)v.play();})();",
+                        null
+                    )
+                }
+                BackgroundAudioService.CMD_PAUSE -> {
+                    nowPlayingIsPlaying = false
+                    youtubeWebView.evaluateJavascript(
+                        "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})();",
+                        null
+                    )
+                }
                 BackgroundAudioService.CMD_TOGGLE_PLAY -> {
-                    webView.evaluateJavascript(
+                    youtubeWebView.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');if(v){if(v.paused)v.play();else v.pause();}})();",
                         null
                     )
                 }
                 BackgroundAudioService.CMD_STOP -> {
-                    webView.evaluateJavascript(
+                    nowPlayingIsPlaying = false
+                    youtubeWebView.evaluateJavascript(
                         "(function(){var v=document.querySelector('video');if(v&&!v.paused)v.pause();})();",
                         null
                     )
@@ -224,7 +264,7 @@ class MainActivity : Activity() {
 
         preventInsetOffset(mainContainer)
 
-        backgroundPlayEnabled = prefs.getBoolean(KEY_BACKGROUND_PLAY, false)
+        backgroundPlayEnabled = prefs.getBoolean(KEY_BACKGROUND_PLAY, true)
         audioOnlyEnabled = prefs.getBoolean(KEY_AUDIO_ONLY, false)
         webView.allowBackgroundPlayback = false
 
@@ -848,10 +888,18 @@ class MainActivity : Activity() {
     }
 
     private fun startBackgroundAudioServiceIfNeeded() {
-        if (!backgroundPlayEnabled || isExitingApp || !isYouTubeMusicUrl(webView.url)) return
-        val pageTitle = webView.title
+        if (!backgroundPlayEnabled || isExitingApp || !isYouTubeHostUrl(youtubeWebView.url)) return
+        val pageTitle = youtubeWebView.title
             ?.takeIf { it.isNotBlank() && !it.equals("YouTube", ignoreCase = true) && !it.equals("YouTube Music", ignoreCase = true) }
-        BackgroundAudioService.start(this, pageTitle, audioOnlyEnabled)
+        val resolvedTitle = nowPlayingTitle.ifBlank { pageTitle }
+        BackgroundAudioService.start(
+            context = this,
+            title = resolvedTitle,
+            subtitle = nowPlayingSubtitle.ifBlank { null },
+            artworkUrl = nowPlayingArtworkUrl.ifBlank { null },
+            audioOnly = audioOnlyEnabled,
+            isPlaying = nowPlayingIsPlaying
+        )
     }
 
     private fun setupOfflineOverlay() {
@@ -1114,6 +1162,9 @@ class MainActivity : Activity() {
         val targetUrl = resolveStreamOsUrl()
         if (webView !== streamOsWebView) {
             pauseWebViewMedia(youtubeWebView)
+            nowPlayingIsPlaying = false
+            youtubeWebView.allowBackgroundPlayback = false
+            BackgroundAudioService.stop(this)
             youtubeWebView.visibility = View.GONE
             streamOsWebView.visibility = View.VISIBLE
             webView = streamOsWebView
@@ -1190,12 +1241,60 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun updateNowPlaying(
+            title: String?,
+            subtitle: String?,
+            artworkUrl: String?,
+            isPlaying: Boolean
+        ) {
+            val cleanTitle = title?.trim().orEmpty()
+            val cleanSub = subtitle?.trim().orEmpty()
+            val cleanArt = artworkUrl?.trim().orEmpty()
+            nowPlayingTitle = cleanTitle
+            nowPlayingSubtitle = cleanSub
+            nowPlayingArtworkUrl = cleanArt
+            nowPlayingIsPlaying = isPlaying
+            if (isActivityPaused && backgroundPlayEnabled && !isExitingApp &&
+                ::youtubeWebView.isInitialized && isYouTubeHostUrl(youtubeWebView.url)
+            ) {
+                runOnUiThread {
+                    val pageTitle = youtubeWebView.title
+                        ?.takeIf {
+                            it.isNotBlank() &&
+                                !it.equals("YouTube", ignoreCase = true) &&
+                                !it.equals("YouTube Music", ignoreCase = true)
+                        }
+                    val resolvedTitle = cleanTitle.ifBlank { pageTitle }
+                    if (isPlaying) {
+                        BackgroundAudioService.update(
+                            context = this@MainActivity,
+                            title = resolvedTitle,
+                            subtitle = cleanSub.ifBlank { null },
+                            artworkUrl = cleanArt.ifBlank { null },
+                            audioOnly = audioOnlyEnabled,
+                            isPlaying = true
+                        )
+                    } else {
+                        BackgroundAudioService.update(
+                            context = this@MainActivity,
+                            title = resolvedTitle,
+                            subtitle = cleanSub.ifBlank { null },
+                            artworkUrl = cleanArt.ifBlank { null },
+                            audioOnly = audioOnlyEnabled,
+                            isPlaying = false
+                        )
+                    }
+                }
+            }
+        }
+
+        @JavascriptInterface
         fun toggleBackgroundPlay(): Boolean {
             backgroundPlayEnabled = !backgroundPlayEnabled
             prefs.edit().putBoolean(KEY_BACKGROUND_PLAY, backgroundPlayEnabled).apply()
             val next = backgroundPlayEnabled
             runOnUiThread {
-                webView.allowBackgroundPlayback = next && isYouTubeMusicUrl(webView.url)
+                webView.allowBackgroundPlayback = next && isYouTubeHostUrl(webView.url)
                 updateHwCapsAndModes()
                 if (!next) {
                     BackgroundAudioService.stop(this@MainActivity)
@@ -1752,7 +1851,7 @@ class MainActivity : Activity() {
             webView = freshWebView
             keyHandler.updateWebView(freshWebView)
         }
-        freshWebView.allowBackgroundPlayback = !isStreamOsView && backgroundPlayEnabled && isYouTubeMusicUrl(targetUrl)
+        freshWebView.allowBackgroundPlayback = !isStreamOsView && backgroundPlayEnabled && isYouTubeHostUrl(targetUrl)
         hwCapsJson = buildHwCapsJson()
         hasDocumentStartScript = false
         lastWideViewPortApplied = null
@@ -1801,7 +1900,7 @@ class MainActivity : Activity() {
 
     private fun updateScrollLock(url: String?) {
         val isYouTubeTv = url?.contains("youtube.com/tv") == true
-        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeMusicUrl(url)
+        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeHostUrl(url)
         webView.lockScrollToOrigin = isYouTubeTv
         val wantWideViewPort = !isYouTubeTv
         if (lastWideViewPortApplied != wantWideViewPort) {
@@ -1851,11 +1950,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityPaused = false
         isExitingApp = false
         setupImmersiveMode()
         acquireForegroundWifiLock()
         requestMediaAudioFocus()
-        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeMusicUrl(webView.url)
+        webView.allowBackgroundPlayback = backgroundPlayEnabled && isYouTubeHostUrl(webView.url)
         webView.onResume()
         webView.resumeTimers()
         BackgroundAudioService.stop(this)
@@ -1870,11 +1970,14 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        isActivityPaused = true
         keyHandler.cancelPending()
         android.webkit.CookieManager.getInstance().flush()
-        if (backgroundPlayEnabled && !isFinishing && !isExitingApp && isYouTubeMusicUrl(webView.url)) {
-            webView.allowBackgroundPlayback = true
-            webView.resumeTimers()
+        if (backgroundPlayEnabled && !isFinishing && !isExitingApp &&
+            webView === youtubeWebView && isYouTubeHostUrl(youtubeWebView.url)
+        ) {
+            youtubeWebView.allowBackgroundPlayback = true
+            youtubeWebView.resumeTimers()
             releaseForegroundWifiLock()
             startBackgroundAudioServiceIfNeeded()
         } else {

@@ -59,6 +59,19 @@ export function isViuChannel(ch: { id?: string; provider?: string }): boolean {
   return Boolean(ch.id && ch.id.startsWith('viu_'))
 }
 
+export function isConnectedPrivateChannel(ch: { id?: string; provider?: string }): boolean {
+  if (isViuChannel(ch)) return true
+  const prov = (ch.provider ?? '').toLowerCase()
+  if (prov === 'xtream' || prov === 'm3u' || prov === 'iptv') return true
+  return Boolean(ch.id && ch.id.startsWith('iptv_'))
+}
+
+function channelPrivatePriorityRank(ch: { id?: string; provider?: string }): number {
+  if (isViuChannel(ch)) return 2
+  if (isConnectedPrivateChannel(ch)) return 1
+  return 0
+}
+
 function stripChannelStreamTags(rawName: string): { display: string; variantTag: string; edition: string } {
   const editionMatch =
     rawName.match(/^(UK|US|USA|GB|CA|AU|ZA|KE|NG|FR|DE|ES|IT)\s*[:|-]\s*/i) ||
@@ -265,16 +278,23 @@ export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): 
     const existingIdx = byKey.get(key)
     if (existingIdx !== undefined) {
       const ex = out[existingIdx]
-      const mergedMirrors = [...(ex.mirrors ?? [])]
-      for (const m of sourceMirrors) {
+      const incomingHigher = channelPrivatePriorityRank(ch) > channelPrivatePriorityRank(ex)
+      const mergedMirrors = incomingHigher ? [...sourceMirrors] : [...(ex.mirrors ?? [])]
+      const secondaryMirrors = incomingHigher ? (ex.mirrors ?? []) : sourceMirrors
+      for (const m of secondaryMirrors) {
         if (m.streamUrl && !mergedMirrors.some((em) => em.streamUrl === m.streamUrl)) {
           mergedMirrors.push(m)
         }
       }
-      ex.mirrors = mergedMirrors
-      if (!ex.streamUrl && mergedMirrors[0]?.streamUrl) {
+      if (incomingHigher) {
+        ex.id = ch.id
+        ex.provider = ch.provider
+        ex.streamUrl = ch.streamUrl || mergedMirrors[0]?.streamUrl || ex.streamUrl
+        ex.sourceType = ch.sourceType ?? ex.sourceType
+      } else if (!ex.streamUrl && mergedMirrors[0]?.streamUrl) {
         ex.streamUrl = mergedMirrors[0].streamUrl
       }
+      ex.mirrors = mergedMirrors
       if (ch.logoUrl && (!ex.logoUrl || (ch.logoUrl.includes('tv-logos') && !ex.logoUrl.includes('tv-logos')))) {
         ex.logoUrl = ch.logoUrl
       }
@@ -319,9 +339,9 @@ export function prioritizeViuChannels<
       if (pinA !== undefined && pinB !== undefined) return pinA - pinB
       return pinA !== undefined ? -1 : 1
     }
-    const viuA = isViuChannel(a) ? 1 : 0
-    const viuB = isViuChannel(b) ? 1 : 0
-    if (viuA !== viuB) return viuB - viuA
+    const privA = channelPrivatePriorityRank(a)
+    const privB = channelPrivatePriorityRank(b)
+    if (privA !== privB) return privB - privA
     const epgA = a.hasLiveEpg || Boolean(a.nowPlaying) ? 1 : 0
     const epgB = b.hasLiveEpg || Boolean(b.nowPlaying) ? 1 : 0
     if (epgA !== epgB) return epgB - epgA

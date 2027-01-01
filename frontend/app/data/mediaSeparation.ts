@@ -80,6 +80,14 @@ export function cleanDisplayTitle(title = ''): string {
   return cleaned || safe.trim()
 }
 
+function catalogProviderPriority(item: ApiMediaItem): number {
+  if (isPrivateAccountItem(item)) return 3
+  const prov = (item.provider ?? '').toLowerCase()
+  if (prov === 'trakt_preview') return 0
+  if (prov === 'cinehd') return 1
+  return 2
+}
+
 export function deduplicateCatalogItems<T extends ApiMediaItem>(items: readonly T[]): T[] {
   const indexByKey = new Map<string, number>()
   const out: T[] = []
@@ -89,16 +97,15 @@ export function deduplicateCatalogItems<T extends ApiMediaItem>(items: readonly 
     const existingIdx = indexByKey.get(key)
     if (existingIdx !== undefined) {
       const existing = out[existingIdx]
-      const mergedSources = [...(existing.sources ?? [])]
-      for (const s of item.sources ?? []) {
+      const incomingWins = catalogProviderPriority(item) > catalogProviderPriority(existing)
+      const primary = incomingWins ? item : existing
+      const secondary = incomingWins ? existing : item
+      const mergedSources = [...(primary.sources ?? [])]
+      for (const s of secondary.sources ?? []) {
         if (!mergedSources.some((m) => m.url === s.url)) {
           mergedSources.push(s)
         }
       }
-      const existingIsPreview = existing.provider === 'trakt_preview'
-      const incomingIsPreview = item.provider === 'trakt_preview'
-      const primary = existingIsPreview && !incomingIsPreview ? item : existing
-      const secondary = primary === item ? existing : item
       out[existingIdx] = {
         ...primary,
         poster: primary.poster || secondary.poster,
@@ -914,10 +921,19 @@ export function scoreEnglishChannelPriority(ch: Pick<LiveChannelLike, 'name' | '
   return 0
 }
 
+function scoreConnectedPrivateChannelBonus(ch: LiveChannelLike): number {
+  const prov = ((ch as { provider?: string }).provider ?? '').toLowerCase()
+  if (prov === 'viu' || ch.id.startsWith('viu_')) return 500
+  if (prov === 'xtream' || prov === 'm3u' || prov === 'iptv' || ch.id.startsWith('iptv_')) return 450
+  return 0
+}
+
 /**
- * Computes popularity ranking score for Live TV channels, prioritizing English & local channels first.
+ * Computes popularity ranking score for Live TV channels, prioritizing connected Viu/IPTV accounts
+ * first, followed by English & local channels.
  */
 export function scorePopularLiveChannel(ch: LiveChannelLike, topChannels: readonly string[] = []): number {
+  const privateBonus = scoreConnectedPrivateChannelBonus(ch)
   const watchedIdx = topChannels.indexOf(ch.id)
   const localBonus = isLocalLiveChannel(ch) ? 200 : 0
   const englishBonus = scoreEnglishChannelPriority(ch)
@@ -929,7 +945,7 @@ export function scorePopularLiveChannel(ch: LiveChannelLike, topChannels: readon
       : 40
   const liveBonus = ch.hasLiveEpg || (ch.nowPlaying ?? '').trim() ? 25 : 0
   const activeBonus = ch.active !== false ? 5 : 0
-  return localBonus + englishBonus + watchedBonus + popScore + liveBonus + activeBonus
+  return privateBonus + localBonus + englishBonus + watchedBonus + popScore + liveBonus + activeBonus
 }
 
 /**

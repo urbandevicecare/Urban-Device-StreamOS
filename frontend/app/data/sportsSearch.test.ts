@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import type { EpgRowDTO, LiveChannelDTO, MatchFixtureDTO } from './apiClient.ts'
-import { findMatchingChannelsForQuery, normalizeTeamKey, prioritizeViuChannels } from './sportsSearch.ts'
+import { dedupeSameChannelVariants, findMatchingChannelsForQuery, isConnectedPrivateChannel, normalizeTeamKey, prioritizeViuChannels } from './sportsSearch.ts'
 
 describe('sportsSearch', () => {
   it('normalizes common football club aliases cleanly', () => {
@@ -105,5 +105,31 @@ describe('sportsSearch', () => {
     assert.equal(matches[0].isFixtureMatch, true)
     assert.equal(matches[1].channel.id, 'iptv_ss_pl')
     assert.match(matches[1].matchReason, /Arsenal vs Chelsea/)
+  })
+
+  it('promotes connected Viu and IPTV channels over Free TV duplicates when deduping or prioritizing', () => {
+    assert.equal(isConnectedPrivateChannel({ id: 'viu_1', provider: 'viu' }), true)
+    assert.equal(isConnectedPrivateChannel({ id: 'iptv_1', provider: 'xtream' }), true)
+    assert.equal(isConnectedPrivateChannel({ id: 'free_1', provider: 'free' }), false)
+
+    const dupes: LiveChannelDTO[] = [
+      { id: 'free_sky', name: 'Sky Sports Premier League HD', logoText: 'SKY', logoClass: 'c-blue', category: 'Sports', dot: 'green', active: true, provider: 'free', streamUrl: 'https://free.example/sky.m3u8' },
+      { id: 'iptv_sky', name: 'Sky Sports Premier League FHD', logoText: 'SKY', logoClass: 'c-blue', category: 'Sports', dot: 'green', active: true, provider: 'xtream', streamUrl: 'https://iptv.example/sky.m3u8' },
+      { id: 'viu_sky', name: 'Sky Sports Premier League', logoText: 'SKY', logoClass: 'c-blue', category: 'Sports', dot: 'green', active: true, provider: 'viu', streamUrl: '/api/v1/user/viu/play?kind=live&code=10' },
+    ]
+    const deduped = dedupeSameChannelVariants(dupes)
+    assert.equal(deduped.length, 1)
+    assert.equal(deduped[0].id, 'viu_sky')
+    assert.equal(deduped[0].provider, 'viu')
+    assert.equal(deduped[0].mirrors?.[0]?.streamUrl, '/api/v1/user/viu/play?kind=live&code=10')
+    assert.equal(deduped[0].mirrors?.[1]?.streamUrl, 'https://iptv.example/sky.m3u8')
+    assert.equal(deduped[0].mirrors?.[2]?.streamUrl, 'https://free.example/sky.m3u8')
+
+    const ordered = prioritizeViuChannels([
+      { id: 'free_a', provider: 'free', popularityScore: 500, hasLiveEpg: true },
+      { id: 'iptv_a', provider: 'xtream', popularityScore: 10 },
+      { id: 'viu_a', provider: 'viu', popularityScore: 1 },
+    ])
+    assert.deepEqual(ordered.map((c) => c.id), ['viu_a', 'iptv_a', 'free_a'])
   })
 })

@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v5"
+	tvLauncherCacheKey       = "tv:launcher:trending:v6"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18

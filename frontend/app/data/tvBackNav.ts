@@ -22,10 +22,24 @@ export type TvBackDecision =
   | 'confirm_exit'
   | 'exit_app'
 
+export interface FullscreenPlayerBackState {
+  settingsOpen: boolean
+  passthroughMode: boolean
+  isDefaultNativeIframe: boolean
+  hudVisible: boolean
+}
+
+export type FullscreenPlayerBackDecision =
+  | 'close_settings'
+  | 'exit_passthrough'
+  | 'hide_hud'
+  | 'close_player'
+
 /**
  * Deterministic Back-button state machine for TV browsing shells.
- * Distinguishes dismissing overlays, stepping back through page history,
- * revealing the floating navigation drawer, and double-Back exiting at root.
+ * On major browse pages, Back jumps straight to the side menu (YouTube-style);
+ * while on the side menu, double-Back exits the app. Browser history Back is
+ * reserved for nested detail/fullscreen views.
  */
 export function resolveTvBackAction(state: TvBackNavState): TvBackDecision {
   if (state.hasOpenDialog) return 'close_dialog'
@@ -33,14 +47,23 @@ export function resolveTvBackAction(state: TvBackNavState): TvBackDecision {
   if (state.searchOpen) return 'close_search'
 
   if (!state.menuOpen) {
-    if (state.nav !== 'all' && state.hasTabHistory && state.scrollY <= 120) {
-      return 'pop_history'
-    }
     return 'open_menu'
   }
 
-  if (state.hasTabHistory) return 'pop_history'
-  if (state.nav !== 'all') return 'go_home'
   if (state.exitConfirmPending) return 'exit_app'
   return 'confirm_exit'
+}
+
+/**
+ * Deterministic Back-button priority inside fullscreen TV playback:
+ * 1) close settings popup, 2) exit temporary iframe passthrough,
+ * 3) dismiss visible controls/HUD first, 4) close the player when HUD is hidden.
+ */
+export function resolveFullscreenPlayerBackAction(
+  state: FullscreenPlayerBackState,
+): FullscreenPlayerBackDecision {
+  if (state.settingsOpen) return 'close_settings'
+  if (state.passthroughMode && !state.isDefaultNativeIframe) return 'exit_passthrough'
+  if (state.hudVisible) return 'hide_hud'
+  return 'close_player'
 }

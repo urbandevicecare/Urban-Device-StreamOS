@@ -73,7 +73,7 @@ export async function resolveEpisodePlayback(opts: {
   const season = episode?.season ?? opts.fallbackSeason ?? 1
   const epTitle = episode?.title
 
-  if (target && (provider === 'ah' || provider === 'ld' || provider === 'ha')) {
+  if (target && (provider === 'ah' || provider === 'ld' || provider === 'ax' || provider === 'ha')) {
     try {
       let rawUrls: string[] = []
       let resolvedType: StreamResolutionDTO['streamType'] | undefined

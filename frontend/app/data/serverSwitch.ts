@@ -57,9 +57,18 @@ export function buildCompactServerChips(
   return tags.map((tag, idx) => (tag && counts.get(tag) === 1 ? tag : `S${idx + 1}`))
 }
 
+function getLiveChannelPrivateRank(ch: LiveChannelLike | undefined): number {
+  if (!ch) return 0
+  const prov = ((ch as { provider?: string }).provider ?? '').toLowerCase()
+  const id = ch.id ?? ''
+  if (prov === 'viu' || id.startsWith('viu_')) return 2
+  if (prov === 'xtream' || prov === 'm3u' || prov === 'iptv' || id.startsWith('iptv_')) return 1
+  return 0
+}
+
 /**
  * Discovers backup Live TV streams sharing the same network base name as the active station,
- * keeping the selected channel's stream as Server 1 cleanly deduplicated by URL.
+ * prioritizing connected Viu/IPTV streams ahead of free fallbacks and deduplicating by URL.
  */
 export function buildLiveChannelMirrors(
   activeChannel: LiveChannelLike | undefined,
@@ -69,28 +78,46 @@ export function buildLiveChannelMirrors(
   if (!primaryUrl) {
     return { mirrors: [], labels: [] }
   }
-  const seen = new Set<string>([primaryUrl])
-  const mirrors = [primaryUrl]
-  const labels = [activeChannel?.quality?.trim() || extractStreamQualityTag(activeChannel?.name) || 'Primary']
 
   const base = normalizeLiveChannelBaseName(activeChannel?.name ?? '')
-  if (base.length < 3) {
-    return { mirrors, labels }
+  const candidates: Array<{ url: string; label: string; rank: number; isActive: boolean }> = [
+    {
+      url: primaryUrl,
+      label: activeChannel?.quality?.trim() || extractStreamQualityTag(activeChannel?.name) || 'Primary',
+      rank: getLiveChannelPrivateRank(activeChannel),
+      isActive: true,
+    },
+  ]
+
+  if (base.length >= 3) {
+    const seen = new Set<string>([primaryUrl])
+    for (const ch of allChannels) {
+      if (!ch.streamUrl || ch.id === activeChannel?.id) continue
+      const u = ch.streamUrl.trim()
+      if (!u || seen.has(u)) continue
+      if (normalizeLiveChannelBaseName(ch.name) !== base) continue
+      seen.add(u)
+      const diffTag = ch.name.trim() !== activeChannel?.name.trim() ? ch.name.trim() : ch.quality || `Backup ${candidates.length + 1}`
+      candidates.push({
+        url: u,
+        label: diffTag,
+        rank: getLiveChannelPrivateRank(ch),
+        isActive: false,
+      })
+      if (candidates.length >= 6) break
+    }
   }
 
-  for (const ch of allChannels) {
-    if (!ch.streamUrl || ch.id === activeChannel?.id) continue
-    const u = ch.streamUrl.trim()
-    if (!u || seen.has(u)) continue
-    if (normalizeLiveChannelBaseName(ch.name) !== base) continue
-    seen.add(u)
-    mirrors.push(u)
-    const diffTag = ch.name.trim() !== activeChannel?.name.trim() ? ch.name.trim() : ch.quality || `Backup ${mirrors.length}`
-    labels.push(diffTag)
-    if (mirrors.length >= 6) break
-  }
+  candidates.sort((a, b) => {
+    if (b.rank !== a.rank) return b.rank - a.rank
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1
+    return 0
+  })
 
-  return { mirrors, labels }
+  return {
+    mirrors: candidates.map((c) => c.url),
+    labels: candidates.map((c) => c.label),
+  }
 }
 
 /**

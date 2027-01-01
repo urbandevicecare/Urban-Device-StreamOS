@@ -232,4 +232,36 @@ class TvLauncherManagerTest {
         assertEquals("2022 • TV-MA", cwCopy.yearRatingChip)
         assertTrue(cwCopy.synopsisLine.startsWith("Mark leads"))
     }
+
+    @Test
+    fun cardRendererBuildsPhotonAndProxyFallbacksForDonghuaHostsWithoutDoubleWrapping() {
+        val lucifer = "https://luciferdonghua.in/wp-content/uploads/2025/05/renegade.webp"
+        val luciferFallbacks = TvLauncherCardRenderer.buildArtworkFallbackUrls(
+            lucifer,
+            "https://streamos.urbandevicecare.co.uk"
+        )
+        assertEquals(
+            listOf(
+                lucifer,
+                "https://i0.wp.com/luciferdonghua.in/wp-content/uploads/2025/05/renegade.webp",
+                "https://streamos.urbandevicecare.co.uk/api/v1/image/proxy?url=https%3A%2F%2Fluciferdonghua.in%2Fwp-content%2Fuploads%2F2025%2F05%2Frenegade.webp"
+            ),
+            luciferFallbacks
+        )
+
+        val ax = "https://animexin.dev/wp-content/uploads/2023/09/Renegade-Immortal-Ascendant-768x1077.jpg"
+        assertEquals(
+            listOf(
+                ax,
+                "https://streamos.urbandevicecare.co.uk/api/v1/image/proxy?url=https%3A%2F%2Fanimexin.dev%2Fwp-content%2Fuploads%2F2023%2F09%2FRenegade-Immortal-Ascendant-768x1077.jpg"
+            ),
+            TvLauncherCardRenderer.buildArtworkFallbackUrls(ax, "https://streamos.urbandevicecare.co.uk")
+        )
+
+        val alreadyProxied = "https://streamos.urbandevicecare.co.uk/api/v1/image/proxy?url=https%3A%2F%2Fanimexin.dev%2Fa.jpg"
+        assertEquals(
+            listOf(alreadyProxied),
+            TvLauncherCardRenderer.buildArtworkFallbackUrls(alreadyProxied, "https://streamos.urbandevicecare.co.uk")
+        )
+    }
 }

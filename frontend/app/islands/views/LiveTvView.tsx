@@ -374,7 +374,24 @@ export default function LiveTvView({
         : fx.isUcl || idx % 2 === 0
           ? 'rgba(16, 135, 92, 0.32)'
           : 'rgba(37, 99, 235, 0.32)',
-      launch: () =>
+      launch: () => {
+        const mc = fx.matchedChannels?.[0]
+        if (mc?.streamUrl) {
+          onPlay({
+            title: label,
+            subtitle: `${fx.competition} • ${mc.channelName || localSchedule}`,
+            backdrop: coverArt || mc.logoUrl || '',
+            progress: 0,
+            timeText: fx.isLive ? 'LIVE' : localClock,
+            channelId: mc.channelId,
+            league: fx.competition,
+            streamUrl: mc.streamUrl,
+            sourceType: (mc.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
+            mirrors: mc.mirrors?.map((m) => m.streamUrl).filter(Boolean),
+            mirrorLabels: mc.mirrors?.map((m) => m.label).filter(Boolean),
+          })
+          return
+        }
         onPlay({
           title: label,
           subtitle: `${fx.competition} • ${localSchedule}`,
@@ -387,7 +404,8 @@ export default function LiveTvView({
             url: m.url,
             embedUrl: m.embedUrl,
           })),
-        }),
+        })
+      },
     }
   }
 
