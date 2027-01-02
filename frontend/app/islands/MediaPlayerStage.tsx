@@ -58,6 +58,15 @@ import {
   type NativePlayerState,
 } from '../data/nativePlayer'
 import { decideHudAutoHideAction } from '../data/playerMeta'
+import {
+  findActiveVttCues,
+  mergeSubtitleTracks,
+  parseWebVTT,
+  type ExternalSubtitleTrack,
+  type VttCue,
+} from '../data/subtitles'
+
+const externalVttCache = new Map<string, VttCue[]>()
 
 export interface ActivePlayerPayload {
   title: string
@@ -79,6 +88,10 @@ export interface ActivePlayerPayload {
   sportsHighlightFallbackUrl?: string
   autoFullscreen?: boolean
   mediaItem?: ApiMediaItem
+  tmdbId?: number
+  format?: string
+  year?: number
+  externalSubtitles?: ExternalSubtitleTrack[]
   episodes?: Array<Episode & { target?: string }>
   activeSeasonNum?: number
   activeEpNum?: number
@@ -232,6 +245,17 @@ export default function MediaPlayerStage({
   const [selectedHlsLevel, setSelectedHlsLevel] = useState<number>(-1)
   const [nativeAudioTracks, setNativeAudioTracks] = useState<NativePlayerAudioTrack[]>([])
   const [subtitleTracks, setSubtitleTracks] = useState<Array<{ index: number; label: string; language?: string; selected: boolean }>>([])
+  const [fetchedExternalSubs, setFetchedExternalSubs] = useState<ExternalSubtitleTrack[]>([])
+  const [subsLoading, setSubsLoading] = useState<boolean>(false)
+  const [activeExternalSubId, setActiveExternalSubId] = useState<string | null>(null)
+  const [activeVttCues, setActiveVttCues] = useState<VttCue[]>([])
+  const [nativeCaptionTimeSec, setNativeCaptionTimeSec] = useState<number>(0)
+  const nativeClockAnchorRef = useRef<{ timeSec: number; wallMs: number; playing: boolean }>({
+    timeSec: 0,
+    wallMs: 0,
+    playing: false,
+  })
+  const autoCcAppliedKeyRef = useRef<string>('')
   const [ccPref, setCcPref] = useState<string>(() => {
     try {
       return typeof window !== 'undefined' ? window.localStorage.getItem('streamos_cc_pref_v1') || 'off' : 'off'
@@ -875,14 +899,74 @@ export default function MediaPlayerStage({
     }
   }
 
-  const selectSubtitleTrack = (targetIdx: number, label = 'Off') => {
-    const nextPref = targetIdx < 0 ? 'off' : (subtitleTracks.find((t) => t.index === targetIdx)?.language || label || 'on').toLowerCase()
-    setCcPref(nextPref)
+  const disableEmbeddedSubtitles = () => {
+    if (nativeActiveRef.current) {
+      window.AndroidHub?.controlNativeStream?.('setSubtitleTrack', -1)
+    } else if (playerData?.sourceType === 'iframe') {
+      sendIframeCommand('setSubtitleTrack', -1)
+    } else if (hlsInstanceRef.current && Array.isArray(hlsInstanceRef.current.subtitleTracks) && hlsInstanceRef.current.subtitleTracks.length > 0) {
+      hlsInstanceRef.current.subtitleTrack = -1
+      hlsInstanceRef.current.subtitleDisplay = false
+    } else if (videoRef.current?.textTracks) {
+      const tracks = videoRef.current.textTracks
+      for (let i = 0; i < tracks.length; i++) {
+        tracks[i].mode = 'disabled'
+      }
+    }
+    setSubtitleTracks((prev) => prev.map((t) => ({ ...t, selected: false })))
+  }
+
+  const persistCcPref = (pref: string) => {
+    setCcPref(pref)
     try {
-      window.localStorage.setItem('streamos_cc_pref_v1', nextPref)
+      window.localStorage.setItem('streamos_cc_pref_v1', pref)
     } catch {
       // ignore
     }
+  }
+
+  const selectExternalSubtitle = async (track: ExternalSubtitleTrack | null, silent = false) => {
+    if (!track) {
+      setActiveExternalSubId(null)
+      setActiveVttCues([])
+      if (!silent) {
+        persistCcPref('off')
+        flashCustomToast('CC: Off')
+      }
+      return
+    }
+    disableEmbeddedSubtitles()
+    setActiveExternalSubId(track.id)
+    if (!silent) {
+      persistCcPref((track.language || track.label || 'en').toLowerCase())
+      flashCustomToast(`CC: ${track.label}`)
+    }
+    const cached = externalVttCache.get(track.url)
+    if (cached) {
+      setActiveVttCues(cached)
+      return
+    }
+    setActiveVttCues([])
+    try {
+      const resp = await fetch(track.url, { credentials: 'include' })
+      if (!resp.ok) {
+        if (!silent) flashCustomToast('Subtitle unavailable')
+        return
+      }
+      const text = await resp.text()
+      const cues = parseWebVTT(text)
+      externalVttCache.set(track.url, cues)
+      setActiveVttCues(cues)
+    } catch {
+      if (!silent) flashCustomToast('Failed to load subtitle')
+    }
+  }
+
+  const selectSubtitleTrack = (targetIdx: number, label = 'Off') => {
+    setActiveExternalSubId(null)
+    setActiveVttCues([])
+    const nextPref = targetIdx < 0 ? 'off' : (subtitleTracks.find((t) => t.index === targetIdx)?.language || label || 'on').toLowerCase()
+    persistCcPref(nextPref)
     if (nativeActiveRef.current) {
       window.AndroidHub?.controlNativeStream?.('setSubtitleTrack', targetIdx)
     } else if (playerData?.sourceType === 'iframe') {
@@ -918,6 +1002,101 @@ export default function MediaPlayerStage({
       setSubtitleTracks(next)
     }
   }
+
+  // Fetch external VOD subtitles (Wyzie Subs / TMDB) automatically for non-live titles
+  const subLookupKey = !playerData?.channelId && playerData?.streamUrl
+    ? `${playerData.mediaItemId ?? ''}|${playerData.tmdbId ?? playerData.mediaItem?.tmdbId ?? 0}|${playerData.title ?? ''}|${playerData.format ?? playerData.mediaItem?.format ?? ''}|${playerData.activeSeasonNum ?? 0}|${playerData.activeEpNum ?? 0}`
+    : ''
+  useEffect(() => {
+    setActiveExternalSubId(null)
+    setActiveVttCues([])
+    setFetchedExternalSubs([])
+    autoCcAppliedKeyRef.current = ''
+    if (!subLookupKey || !playerData) {
+      setSubsLoading(false)
+      return
+    }
+    const isSportsClip = Boolean(
+      playerData.sportsReplayMirrors?.length ||
+        playerData.sportsHighlightVideoId ||
+        playerData.sportsHighlightFallbackUrl,
+    )
+    if (isSportsClip) {
+      setSubsLoading(false)
+      return
+    }
+    let cancelled = false
+    setSubsLoading(true)
+    const fmt = playerData.format ?? playerData.mediaItem?.format ?? (playerData.activeEpNum ? 'series' : 'movie')
+    const rawTitle = (playerData.mediaItem?.title || playerData.title || '').replace(/\s*[•·].*$/, '').trim()
+    void ApiClient.getSubtitles({
+      mediaId: playerData.mediaItemId || playerData.mediaItem?.id,
+      tmdbId: playerData.tmdbId ?? playerData.mediaItem?.tmdbId,
+      title: rawTitle,
+      format: fmt,
+      season: playerData.activeSeasonNum,
+      episode: playerData.activeEpNum,
+      year: playerData.year ?? playerData.mediaItem?.year,
+    })
+      .then((res) => {
+        if (cancelled) return
+        if (res?.ok && Array.isArray(res.subtitles)) {
+          setFetchedExternalSubs(res.subtitles)
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setSubsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [subLookupKey])
+
+  const combinedExternalSubs: ExternalSubtitleTrack[] = (() => {
+    const out: ExternalSubtitleTrack[] = []
+    const seen = new Set<string>()
+    for (const s of [...(playerData?.externalSubtitles ?? []), ...fetchedExternalSubs]) {
+      if (!s?.url || seen.has(s.url)) continue
+      seen.add(s.url)
+      out.push(s)
+    }
+    return out
+  })()
+
+  const unifiedSubtitleTracks = mergeSubtitleTracks(subtitleTracks, combinedExternalSubs, activeExternalSubId)
+
+  // Auto-enable user's preferred CC language on new VOD playback once tracks arrive
+  useEffect(() => {
+    if (!subLookupKey || ccPref === 'off' || autoCcAppliedKeyRef.current === subLookupKey) return
+    if (unifiedSubtitleTracks.length === 0) return
+    const pref = ccPref.toLowerCase()
+    const match =
+      unifiedSubtitleTracks.find((t) => t.language === pref || t.label.toLowerCase().includes(pref)) ??
+      unifiedSubtitleTracks.find((t) => t.language === 'en' || t.label.toLowerCase().startsWith('english')) ??
+      unifiedSubtitleTracks[0]
+    if (!match) return
+    autoCcAppliedKeyRef.current = subLookupKey
+    if (match.kind === 'external' && match.url) {
+      void selectExternalSubtitle(
+        { id: match.id, label: match.label, language: match.language, url: match.url, source: match.source },
+        true,
+      )
+    } else if (match.kind === 'embedded' && typeof match.embeddedIndex === 'number') {
+      selectSubtitleTrack(match.embeddedIndex, match.label)
+    }
+  }, [subLookupKey, ccPref, unifiedSubtitleTracks.length])
+
+  // Smooth 120ms caption timer while ExoPlayer renders video underneath TvWebView
+  useEffect(() => {
+    if (!activeExternalSubId || activeVttCues.length === 0 || !nativeActiveRef.current) return
+    const id = window.setInterval(() => {
+      const a = nativeClockAnchorRef.current
+      const elapsed = a.playing ? Math.max(0, (Date.now() - a.wallMs) / 1000) : 0
+      setNativeCaptionTimeSec(a.timeSec + elapsed)
+    }, 120)
+    return () => window.clearInterval(id)
+  }, [activeExternalSubId, activeVttCues.length])
 
   const seekIframeRelative = (seconds: number) => {
     if (tvMode) bumpTvHud(true)
@@ -1770,6 +1949,11 @@ export default function MediaPlayerStage({
         if (Array.isArray(state.subtitleTracks)) {
           setSubtitleTracks(state.subtitleTracks)
         }
+        nativeClockAnchorRef.current = {
+          timeSec: cur,
+          wallMs: Date.now(),
+          playing: Boolean(state.isPlaying && !state.paused),
+        }
         setVideoState({
           ready: Boolean(state.ready || dur > 0 || cur > 0 || state.isPlaying),
           paused: Boolean(state.paused),
@@ -2230,6 +2414,21 @@ export default function MediaPlayerStage({
           </div>
         )}
 
+        {activeExternalSubId && activeVttCues.length > 0 && (() => {
+          const capTime = nativeActiveRef.current ? nativeCaptionTimeSec : opts.curSec
+          const lines = findActiveVttCues(activeVttCues, capTime)
+          if (lines.length === 0) return null
+          return (
+            <div class={`yt-subtitle-overlay${hudVisible ? ' has-hud' : ''}`} aria-live="off">
+              {lines.map((line, i) => (
+                <div key={`cue-${i}`} class="yt-subtitle-line">
+                  {line}
+                </div>
+              ))}
+            </div>
+          )
+        })()}
+
         <div
           ref={tvHudRef}
           class={`player-tv-hud yt-minimal${hudVisible ? '' : ' is-hidden'}`}
@@ -2395,7 +2594,7 @@ export default function MediaPlayerStage({
                 .filter((x) => x.height > 0)
               const hasMirrorQualities = qualityMirrorOptions.length > 1
               const hasQualityOptions = hasHlsQuality || hasMirrorQualities || isCineSrcIframe
-              const hasSubtitleSection = !opts.isLive || subtitleTracks.length > 0
+              const hasSubtitleSection = !opts.isLive || unifiedSubtitleTracks.length > 0
               const hasAudioOptions = nativeAudioTracks.length > 1
               const hasServerSection = Boolean(hasServers || onToggleLock || onReloadCurrent)
               const hasPlaybackSection = Boolean(onToggleAutoSkip || opts.onEnterEmbedUi)
@@ -2413,8 +2612,44 @@ export default function MediaPlayerStage({
                     ? 'Auto'
                     : `${preferredQuality}`
                   : (hlsLevels.find((l) => l.index === selectedHlsLevel)?.label ?? 'Auto')
-              const activeSubTrack = subtitleTracks.find((t) => t.selected)
-              const activeSubLabel = activeSubTrack ? activeSubTrack.label : subtitleTracks.length > 0 ? 'Off' : 'None'
+              const activeSubTrack = unifiedSubtitleTracks.find((t) => t.selected)
+              const activeSubLabel = activeSubTrack
+                ? activeSubTrack.label
+                : unifiedSubtitleTracks.length > 0
+                  ? 'Off'
+                  : subsLoading
+                    ? 'Loading…'
+                    : 'None'
+              const handleQuickToggleCc = () => {
+                bumpTvHud(true, 6500)
+                if (activeSubTrack) {
+                  void selectExternalSubtitle(null)
+                  if (activeSubTrack.kind === 'embedded') selectSubtitleTrack(-1, 'Off')
+                  return
+                }
+                if (unifiedSubtitleTracks.length === 0) {
+                  flashCustomToast(subsLoading ? 'Loading subtitles…' : 'No subtitles found')
+                  return
+                }
+                const pref = ccPref.toLowerCase()
+                const pick =
+                  (pref !== 'off'
+                    ? unifiedSubtitleTracks.find((t) => t.language === pref || t.label.toLowerCase().includes(pref))
+                    : undefined) ??
+                  unifiedSubtitleTracks.find((t) => t.language === 'en' || t.label.toLowerCase().startsWith('english')) ??
+                  unifiedSubtitleTracks[0]
+                if (pick.kind === 'external' && pick.url) {
+                  void selectExternalSubtitle({
+                    id: pick.id,
+                    label: pick.label,
+                    language: pick.language,
+                    url: pick.url,
+                    source: pick.source,
+                  })
+                } else if (pick.kind === 'embedded' && typeof pick.embeddedIndex === 'number') {
+                  selectSubtitleTrack(pick.embeddedIndex, pick.label)
+                }
+              }
               const activeAudioLabel = nativeAudioTracks.find((t) => t.selected)?.label || 'Default'
               const serverSummary = serverLocked
                 ? `Pinned S${activeMirrorIdx + 1}`
@@ -2437,6 +2672,18 @@ export default function MediaPlayerStage({
               }
               return (
                 <div class="yt-controls-right">
+                  {hasSubtitleSection && (
+                    <button
+                      type="button"
+                      class={`yt-tv-icon-btn yt-cc-btn${activeSubTrack ? ' is-active' : ''}`}
+                      aria-label={activeSubTrack ? `Subtitles On: ${activeSubTrack.label}` : 'Turn on Subtitles / CC'}
+                      aria-pressed={Boolean(activeSubTrack)}
+                      title={activeSubTrack ? `CC: ${activeSubTrack.label}` : 'Subtitles / CC'}
+                      onClick={handleQuickToggleCc}
+                    >
+                      <span class="yt-cc-label">CC</span>
+                    </button>
+                  )}
                   {showFullscreenIcon && onToggleFullscreen && (
                     <button
                       type="button"
@@ -2653,6 +2900,7 @@ export default function MediaPlayerStage({
                                     aria-checked={!activeSubTrack}
                                     class={`yt-settings-item${!activeSubTrack ? ' active' : ''}`}
                                     onClick={() => {
+                                      void selectExternalSubtitle(null)
                                       selectSubtitleTrack(-1, 'Off')
                                       setSettingsOpen(false)
                                       setSettingsView('main')
@@ -2665,18 +2913,30 @@ export default function MediaPlayerStage({
                                     </span>
                                     {!activeSubTrack && <span class="yt-settings-check" aria-hidden="true">✓</span>}
                                   </button>
-                                  {subtitleTracks.length === 0 ? (
-                                    <div class="yt-settings-empty">No embedded CC/subtitle tracks detected for this stream.</div>
+                                  {unifiedSubtitleTracks.length === 0 ? (
+                                    <div class="yt-settings-empty">
+                                      {subsLoading ? 'Searching subtitles…' : 'No subtitles found for this title.'}
+                                    </div>
                                   ) : (
-                                    subtitleTracks.map((tr) => (
+                                    unifiedSubtitleTracks.map((tr) => (
                                       <button
-                                        key={`sub-${tr.index}`}
+                                        key={`sub-${tr.id}`}
                                         type="button"
                                         role="menuitemradio"
                                         aria-checked={tr.selected}
                                         class={`yt-settings-item${tr.selected ? ' active' : ''}`}
                                         onClick={() => {
-                                          selectSubtitleTrack(tr.index, tr.label)
+                                          if (tr.kind === 'external' && tr.url) {
+                                            void selectExternalSubtitle({
+                                              id: tr.id,
+                                              label: tr.label,
+                                              language: tr.language,
+                                              url: tr.url,
+                                              source: tr.source,
+                                            })
+                                          } else if (tr.kind === 'embedded' && typeof tr.embeddedIndex === 'number') {
+                                            selectSubtitleTrack(tr.embeddedIndex, tr.label)
+                                          }
                                           setSettingsOpen(false)
                                           setSettingsView('main')
                                           focusHudControl(settingsBtnRef.current)
@@ -2684,7 +2944,10 @@ export default function MediaPlayerStage({
                                       >
                                         <span class="yt-settings-item-left">
                                           <span class="yt-settings-dot" aria-hidden="true" />
-                                          <span class="yt-settings-item-label">{tr.label}</span>
+                                          <span class="yt-settings-item-label">
+                                            {tr.label}
+                                            {tr.source === 'viu' ? ' • Viu' : ''}
+                                          </span>
                                         </span>
                                         {tr.selected && <span class="yt-settings-check" aria-hidden="true">✓</span>}
                                       </button>

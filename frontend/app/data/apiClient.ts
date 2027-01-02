@@ -724,6 +724,14 @@ export interface AnimeShowDetailsDTO {
   episodes: AnimeEpisodeDTO[]
 }
 
+export interface ExternalSubtitleDTO {
+  id: string
+  label: string
+  language: string
+  url: string
+  source?: string
+}
+
 export interface StreamResolutionDTO {
   streamType: 'video' | 'iframe' | 'hls'
   urls: string[]
@@ -1442,7 +1450,34 @@ export const ApiClient = {
     ),
   resolveViuPlay: (playPath: string) => {
     const sep = playPath.includes('?') ? '&' : '?'
-    return apiFetch<{ ok: boolean; streamUrl: string; fallbackUrl?: string; sourceType: 'hls' | 'direct_url' }>(`${playPath}${sep}format=json`)
+    return apiFetch<{
+      ok: boolean
+      streamUrl: string
+      fallbackUrl?: string
+      sourceType: 'hls' | 'direct_url'
+      subtitles?: ExternalSubtitleDTO[]
+    }>(`${playPath}${sep}format=json`)
+  },
+  getSubtitles: (opts: {
+    mediaId?: string
+    tmdbId?: number
+    title?: string
+    format?: string
+    season?: number
+    episode?: number
+    year?: number
+  }) => {
+    const params = new URLSearchParams()
+    if (opts.mediaId) params.set('mediaId', opts.mediaId)
+    if (opts.tmdbId && opts.tmdbId > 0) params.set('tmdbId', String(opts.tmdbId))
+    if (opts.title) params.set('title', opts.title)
+    if (opts.format) params.set('format', opts.format)
+    if (opts.season && opts.season > 0) params.set('season', String(opts.season))
+    if (opts.episode && opts.episode > 0) params.set('episode', String(opts.episode))
+    if (opts.year && opts.year > 0) params.set('year', String(opts.year))
+    return apiFetch<{ ok: boolean; tmdbId: number; subtitles: ExternalSubtitleDTO[] }>(
+      `/api/v1/subtitles?${params.toString()}`,
+    )
   },
   startABRStream: (url: string, referer?: string, mode: 'compat' = 'compat') =>
     apiFetch<{ ok: boolean; fallback?: boolean; sessionId?: string; masterUrl?: string }>('/api/v1/stream/abr/start', {

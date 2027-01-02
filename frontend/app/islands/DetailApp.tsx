@@ -832,6 +832,7 @@ export default function DetailApp({
             activeSeasonNum: finalSeason,
             activeEpNum: activeNum,
             resumeSeconds: resolvedResumeSec,
+            externalSubtitles: outcome.externalSubtitles,
           }
         : prev,
     )
@@ -1033,6 +1034,9 @@ export default function DetailApp({
       itemBadgeLive: hud.badgeLive,
       description: hud.description,
       nextUp: hud.nextUp,
+      tmdbId: effectiveItem.tmdbId ?? playerState.tmdbId,
+      format: effectiveItem.format ?? playerState.format,
+      year: effectiveItem.year ?? playerState.year,
     }
   }, [playerState, effectiveItem, activeEpSeason, activeEpNum, activePlayEpMeta, nextEp, fetchedEpMeta, nextEpisode, nextSuggestion, relatedMovies, rankedSuggestions])
 

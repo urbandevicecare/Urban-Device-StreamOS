@@ -242,7 +242,7 @@ export default function WatchPlayerView({
                   const res = await ApiClient.resolveViuPlay(u)
                   if (res.ok && res.streamUrl) {
                     const st: 'hls' | 'direct_url' = res.sourceType === 'hls' ? 'hls' : 'direct_url'
-                    const list = [{ url: res.streamUrl, label: lbl, sourceType: st }]
+                    const list = [{ url: res.streamUrl, label: lbl, sourceType: st, subtitles: res.subtitles }]
                     const hasAndroidHub = typeof window !== 'undefined' && Boolean(window.AndroidHub)
                     if (
                       shouldIncludePrivateProxyFallback({
@@ -252,7 +252,7 @@ export default function WatchPlayerView({
                       }) &&
                       res.fallbackUrl
                     ) {
-                      list.push({ url: res.fallbackUrl, label: `${lbl} (Proxy)`, sourceType: st })
+                      list.push({ url: res.fallbackUrl, label: `${lbl} (Proxy)`, sourceType: st, subtitles: res.subtitles })
                     }
                     return list
                   }
@@ -264,11 +264,13 @@ export default function WatchPlayerView({
                 }
                 return null
               }
-              return [{ url: u, label: lbl, sourceType: inferMediaSourceType(u, 'direct_url') as 'hls' | 'direct_url' }]
+              return [{ url: u, label: lbl, sourceType: inferMediaSourceType(u, 'direct_url') as 'hls' | 'direct_url', subtitles: undefined }]
             }),
           )
           if (cancelled) return
           const flat: Array<{ url: string; label: string; sourceType: 'hls' | 'direct_url' }> = []
+          const collectedSubs: NonNullable<ActivePlayerPayload['externalSubtitles']> = []
+          const seenSubUrl = new Set<string>()
           const seenResolved = new Set<string>()
           for (const group of settled) {
             if (!group) continue
@@ -276,6 +278,14 @@ export default function WatchPlayerView({
               if (!entry?.url || seenResolved.has(entry.url)) continue
               seenResolved.add(entry.url)
               flat.push(entry)
+              if (Array.isArray(entry.subtitles)) {
+                for (const sub of entry.subtitles) {
+                  if (sub?.url && !seenSubUrl.has(sub.url)) {
+                    seenSubUrl.add(sub.url)
+                    collectedSubs.push(sub)
+                  }
+                }
+              }
             }
           }
           const usable = flat
@@ -292,6 +302,7 @@ export default function WatchPlayerView({
               sourceType: types[0],
               mirrors: urls,
               mirrorLabels: labels,
+              externalSubtitles: collectedSubs.length > 0 ? collectedSubs : prev.externalSubtitles,
             }))
             setResolving(false)
             return
@@ -850,6 +861,9 @@ export default function WatchPlayerView({
       itemBadgeLive: hud.badgeLive,
       description: hud.description,
       nextUp: hud.nextUp,
+      tmdbId: mediaItem?.tmdbId ?? playerState.tmdbId,
+      format: mediaItem?.format ?? playerState.format,
+      year: mediaItem?.year ?? playerState.year,
     }
   }, [
     isLive,

@@ -1,4 +1,4 @@
-import { ApiClient, type ApiMediaItem, type StreamResolutionDTO } from './apiClient'
+import { ApiClient, type ApiMediaItem, type ExternalSubtitleDTO, type StreamResolutionDTO } from './apiClient'
 import type { Episode } from './catalog'
 import { buildCineHdSources, extractTmdbIdFromMediaItem, filterCineHdMirrors, isFreeCineHdItem } from './freeStreams'
 import { isAnimeHeavenDecoyUrl } from './streamProxy'
@@ -47,6 +47,7 @@ export interface EpisodeResolveOutcome {
   urls: string[]
   mirrorLabels?: string[]
   sourceType: 'iframe' | 'hls' | 'direct_url' | 'video' | undefined
+  externalSubtitles?: ExternalSubtitleDTO[]
   errorMsg?: string
   deactivated?: boolean
   deleted?: boolean
@@ -285,6 +286,8 @@ export async function resolveEpisodePlayback(opts: {
   let urls: string[] = []
   let mirrorLabels: string[] = []
   let firstType = validSources[0]?.sourceType
+  const externalSubtitles: ExternalSubtitleDTO[] = []
+  const seenSubUrls = new Set<string>()
 
   if (hasLazyEndpoint) {
     const resolvedEntries = await Promise.all(
@@ -293,6 +296,14 @@ export async function resolveEpisodePlayback(opts: {
           try {
             const res = await ApiClient.resolveViuPlay(s.url)
             if (res.ok && res.streamUrl) {
+              if (Array.isArray(res.subtitles)) {
+                for (const sub of res.subtitles) {
+                  if (sub?.url && !seenSubUrls.has(sub.url)) {
+                    seenSubUrls.add(sub.url)
+                    externalSubtitles.push(sub)
+                  }
+                }
+              }
               return { url: res.streamUrl, label: s.label || 'Viu', sourceType: res.sourceType }
             }
           } catch {
@@ -325,6 +336,7 @@ export async function resolveEpisodePlayback(opts: {
     urls,
     mirrorLabels: mirrorLabels.length === urls.length ? mirrorLabels : undefined,
     sourceType: firstType,
+    externalSubtitles: externalSubtitles.length > 0 ? externalSubtitles : undefined,
     errorMsg: urls.length > 0 ? undefined : 'No playable stream attached to this title yet.',
   }
 }

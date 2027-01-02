@@ -709,16 +709,22 @@ func fetchViuCatalogWithLimits(ctx context.Context, token string, maxLive, maxVo
 
 // ResolveViuStreamURL resolves a single live channel, movie, or episode stream URL from Viu.
 func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, episode int) (streamURL, sourceType string, err error) {
+	u, st, _, err := ResolveViuStreamWithSubtitles(ctx, token, kind, code, season, episode)
+	return u, st, err
+}
+
+// ResolveViuStreamWithSubtitles resolves a Viu stream URL plus any subtitle tracks included in VOD JSON responses.
+func ResolveViuStreamWithSubtitles(ctx context.Context, token, kind string, code, season, episode int) (streamURL, sourceType string, subtitles []SubtitleTrackDTO, err error) {
 	if code <= 0 {
-		return "", "", fmt.Errorf("invalid viu media code")
+		return "", "", nil, fmt.Errorf("invalid viu media code")
 	}
 	endpoint := BuildViuEndpoint(kind, code, season, episode, token)
 	if endpoint == "" {
-		return "", "", fmt.Errorf("unsupported viu kind %q", kind)
+		return "", "", nil, fmt.Errorf("unsupported viu kind %q", kind)
 	}
 	raw, err := doViuRequest(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	if strings.EqualFold(kind, "live") {
@@ -728,7 +734,7 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 			LiveLink string          `json:"live_link"`
 		}
 		if json.Unmarshal(raw, &res) != nil {
-			return "", "", fmt.Errorf("invalid viu live stream response")
+			return "", "", nil, fmt.Errorf("invalid viu live stream response")
 		}
 		u := strings.TrimSpace(res.LiveLink)
 		if parseFlexInt(res.Error) != 0 || u == "" {
@@ -736,14 +742,14 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 			if msg == "" {
 				msg = "viu live stream unavailable"
 			}
-			return "", "", fmt.Errorf("%s", msg)
+			return "", "", nil, fmt.Errorf("%s", msg)
 		}
 		st := "hls"
 		low := strings.ToLower(u)
 		if strings.HasSuffix(low, ".mp4") || strings.HasSuffix(low, ".mkv") {
 			st = "direct_url"
 		}
-		return u, st, nil
+		return u, st, nil, nil
 	}
 
 	var res struct {
@@ -754,7 +760,7 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 		SDLink  string          `json:"sd_link"`
 	}
 	if json.Unmarshal(raw, &res) != nil {
-		return "", "", fmt.Errorf("invalid viu video link response")
+		return "", "", nil, fmt.Errorf("invalid viu video link response")
 	}
 	u, st := PickBestViuVideoLink(res.HDLink, res.UHDLink, res.SDLink)
 	if parseFlexInt(res.Error) != 0 || u == "" {
@@ -762,9 +768,9 @@ func ResolveViuStreamURL(ctx context.Context, token, kind string, code, season, 
 		if msg == "" {
 			msg = "viu video link unavailable"
 		}
-		return "", "", fmt.Errorf("%s", msg)
+		return "", "", nil, fmt.Errorf("%s", msg)
 	}
-	return u, st, nil
+	return u, st, ExtractViuSubtitlesFromJSON(raw), nil
 }
 
 func (s *Server) loadUserViuAccount(ctx context.Context, userID string) (sourceID, token, username, password string, err error) {
@@ -1004,10 +1010,10 @@ func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	streamURL, sourceType, err := ResolveViuStreamURL(r.Context(), token, kind, code, season, episode)
+	streamURL, sourceType, subtitles, err := ResolveViuStreamWithSubtitles(r.Context(), token, kind, code, season, episode)
 	if err != nil && xUser != "" && (xPass != "" || token != "") {
 		if freshToken, aErr := s.refreshSharedViuToken(r.Context(), xUser, token, xPass); aErr == nil && freshToken != "" {
-			streamURL, sourceType, err = ResolveViuStreamURL(r.Context(), freshToken, kind, code, season, episode)
+			streamURL, sourceType, subtitles, err = ResolveViuStreamWithSubtitles(r.Context(), freshToken, kind, code, season, episode)
 		}
 	}
 	if err != nil || !IsSafePublicIPTVURL(streamURL) {
@@ -1038,6 +1044,9 @@ func (s *Server) HandleViuPlayResolve(w http.ResponseWriter, r *http.Request) {
 		}
 		if fallbackURL != "" {
 			payload["fallbackUrl"] = fallbackURL
+		}
+		if len(subtitles) > 0 {
+			payload["subtitles"] = subtitles
 		}
 		auth.WriteJSON(w, http.StatusOK, payload)
 		return

@@ -61,6 +61,8 @@ func NewRouter(s *Server) http.Handler {
 	mux.Handle("GET /api/v1/user/viu/play", auth.RequireAuth(http.HandlerFunc(s.HandleViuPlayResolve)))
 	mux.Handle("GET /api/v1/user/viu/seasons/{code}", auth.RequireAuth(http.HandlerFunc(s.HandleViuSeriesSeasons)))
 	mux.Handle("GET /api/v1/user/xtream/series/play", auth.RequireAuth(http.HandlerFunc(s.HandleXtreamSeriesPlayResolve)))
+	mux.HandleFunc("GET /api/v1/subtitles", s.HandleGetSubtitles)
+	mux.HandleFunc("GET /api/v1/subtitles/vtt", s.HandleSubtitleVTTProxy)
 
 	// Watch History, Lists & Recommendations
 	mux.Handle("POST /api/v1/history/progress", auth.RequireApproved(http.HandlerFunc(s.HandleHistoryProgress)))
