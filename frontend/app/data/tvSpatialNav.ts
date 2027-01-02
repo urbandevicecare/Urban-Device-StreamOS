@@ -447,7 +447,7 @@ function buildFocusMeta(scopeRoot: Document | Element): FocusMeta[] {
     if (!inCssCarouselCopy && !isElementFocusableVisible(el, false)) continue
     const rowTrackId = getContainerTag(
       el,
-      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row',
+      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row, .settings-tabs, .kickoff-alert-banner',
       'track',
       persistentTrackMap,
     )
@@ -575,6 +575,25 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
   if (target.closest('.tv-side-rail')) {
     return
   }
+
+  // 2b. Inner vertical scroll containers (endless word wall, poster wall, episodes list, fixture channels tab)
+  const vScroll = target.closest(
+    '.onboarding-word-wall, .onboarding-titles-wall, .onboarding-body, .cinema-episodes-grid, .upcoming-fx-channels-panel',
+  ) as HTMLElement | null
+  if (vScroll && vScroll.scrollHeight > vScroll.clientHeight) {
+    const vr = vScroll.getBoundingClientRect()
+    const er = target.getBoundingClientRect()
+    const pad = 56
+    const relTop = er.top - vr.top + vScroll.scrollTop
+    const relBottom = relTop + er.height
+    const maxV = Math.max(0, vScroll.scrollHeight - vScroll.clientHeight)
+    if (relTop < vScroll.scrollTop + pad) {
+      vScroll.scrollTo({ top: Math.max(0, relTop - pad), behavior: 'auto' })
+    } else if (relBottom > vScroll.scrollTop + vScroll.clientHeight - pad) {
+      vScroll.scrollTo({ top: Math.min(maxV, relBottom - vScroll.clientHeight + pad), behavior: 'auto' })
+    }
+    return
+  }
   if (target.closest('.topbar')) {
     if (window.scrollY > 0) {
       window.scrollTo({ top: 0, behavior: 'auto' })
@@ -624,6 +643,8 @@ function getActiveTvFocusScopeRoot(): Document | Element {
   }
   const openDialog = document.querySelector('dialog[open]')
   if (openDialog) return openDialog
+  const onboarding = document.querySelector('.onboarding-overlay')
+  if (onboarding) return onboarding
   const fullscreenPlayer = document.querySelector('.watch-tv-fullscreen')
   if (fullscreenPlayer) return fullscreenPlayer
   return document
@@ -1002,8 +1023,9 @@ export function installTvSpatialNav(): void {
     if (tag === 'INPUT' && (dir === 'left' || dir === 'right')) return true
     if (active.closest('.yt-settings-glass-menu')) return true
     if (active.closest('.player-tv-scrubber, .player-tv-shield')) return true
-    if (active.closest('.cinema-topbar') && dir === 'down') return true
-    if (active.closest('.player-tv-controls-row, .yt-controls-right') && dir === 'up') return true
+    if (active.closest('.cinema-topbar') && (dir === 'down' || dir === 'left' || dir === 'right')) return true
+    if (active.closest('.skip-oped-bar')) return true
+    if (active.closest('.player-tv-controls-row, .yt-controls-right') && (dir === 'up' || dir === 'left' || dir === 'right')) return true
     if (
       document.querySelector('.watch-tv-fullscreen, .player-stage') &&
       !active.closest(
@@ -1089,7 +1111,7 @@ export function installTvSpatialNav(): void {
       const inOwnPlayerControl = Boolean(
         active &&
           (active.closest(
-            '.player-tv-scrubber, .player-tv-shield, .cinema-topbar, .player-tv-controls-row, .yt-settings-glass-menu, .yt-tv-server-dropup-menu',
+            '.player-tv-scrubber, .player-tv-shield, .cinema-topbar, .skip-oped-bar, .player-tv-controls-row, .yt-settings-glass-menu, .yt-tv-server-dropup-menu',
           ) ||
             active.tagName === 'INPUT' ||
             active.tagName === 'SELECT' ||

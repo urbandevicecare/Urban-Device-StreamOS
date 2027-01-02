@@ -318,4 +318,12 @@ test('Upcoming Matchweek cards, floating TV reminder, and player overlay D-Pad g
   assert.ok(stageSrc.includes('yt-settings-glass-menu'), 'StreamOS yt-settings-glass-menu must stay intact')
   assert.ok(cssSrc.includes('height: 204px;'), 'styles.css must normalize Upcoming Matchweek card height')
   assert.ok(cssSrc.includes('html.tv-mode .kickoff-alert-banner'), 'styles.css must style TV kickoff alert as floating fixed overlay')
+  assert.ok(cssSrc.includes('@property --fade-start'), 'styles.css must define @property --fade-start for scroll fade hints')
+  assert.ok(cssSrc.includes('scrollbar-width: none;'), 'styles.css must remove clunky default vertical browser scrollbars')
+
+  const accountSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/AccountView.tsx'), 'utf8')
+  const navSrc = fs.readFileSync(path.resolve(testDir, './tvSpatialNav.ts'), 'utf8')
+  assert.equal(accountSrc.includes('tabIndex={activeSection ==='), false, 'AccountView tabs must remain directly focusable for TV D-Pad')
+  assert.ok(navSrc.includes('.onboarding-overlay'), 'tvSpatialNav must scope focus inside onboarding overlay')
+  assert.ok(navSrc.includes('.onboarding-word-wall'), 'tvSpatialNav must auto-scroll endless word wall on D-Pad Down')
 })

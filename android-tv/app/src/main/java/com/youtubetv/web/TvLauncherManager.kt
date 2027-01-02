@@ -28,6 +28,11 @@ import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
@@ -46,7 +51,7 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    private const val CARD_RENDER_SCHEMA_VERSION = 5
+    private const val CARD_RENDER_SCHEMA_VERSION = 6
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -115,6 +120,78 @@ object TvLauncherManager {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private val UTC_CLOCK_RE = Regex("""\b\d{1,2}:\d{2}\s*UTC\b""", RegexOption.IGNORE_CASE)
+    private val SCHEDULE_PART_RE = Regex(
+        """(?i)(?:\bUTC\b|\bGMT\b|\b(?:today|tomorrow|mon|tue|wed|thu|fri|sat|sun)\b.*\d{1,2}:\d{2}|\b\d{1,2}:\d{2}(?:\s*[ap]m)?\b)"""
+    )
+
+    internal fun formatLocalizedScheduleLabel(
+        startTimeMs: Long,
+        isLive: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.getDefault()
+    ): String {
+        if (isLive) return "LIVE"
+        if (startTimeMs <= 0L) return ""
+        val clockFmt = SimpleDateFormat("h:mm a", locale).apply { this.timeZone = timeZone }
+        val localClock = clockFmt.format(Date(startTimeMs)).replace('\u202F', ' ').replace('\u00A0', ' ')
+        val diffMins = ((startTimeMs - nowMs) / 60_000L).toInt()
+        if (diffMins in 0..90) {
+            return if (diffMins <= 2) "Starting • $localClock" else "In ${diffMins}m • $localClock"
+        }
+        val startCal = Calendar.getInstance(timeZone).apply { timeInMillis = startTimeMs }
+        val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMs }
+        val sameDay = startCal.get(Calendar.YEAR) == nowCal.get(Calendar.YEAR) &&
+            startCal.get(Calendar.DAY_OF_YEAR) == nowCal.get(Calendar.DAY_OF_YEAR)
+        if (sameDay) return "Today • $localClock"
+
+        val tomorrowCal = Calendar.getInstance(timeZone).apply {
+            timeInMillis = nowMs
+            add(Calendar.DAY_OF_YEAR, 1)
+        }
+        val isTomorrow = startCal.get(Calendar.YEAR) == tomorrowCal.get(Calendar.YEAR) &&
+            startCal.get(Calendar.DAY_OF_YEAR) == tomorrowCal.get(Calendar.DAY_OF_YEAR)
+        if (isTomorrow) return "Tomorrow • $localClock"
+
+        val dayFmt = SimpleDateFormat("EEE", locale).apply { this.timeZone = timeZone }
+        return "${dayFmt.format(Date(startTimeMs))} • $localClock"
+    }
+
+    internal fun localizeLauncherCard(
+        card: LauncherCard,
+        nowMs: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.getDefault()
+    ): LauncherCard {
+        if (card.startTimeMs <= 0L) return card
+        val localLabel = formatLocalizedScheduleLabel(card.startTimeMs, card.isLive, nowMs, timeZone, locale)
+        if (localLabel.isBlank()) return card
+
+        val clockFmt = SimpleDateFormat("h:mm a", locale).apply { this.timeZone = timeZone }
+        val localClock = clockFmt.format(Date(card.startTimeMs)).replace('\u202F', ' ').replace('\u00A0', ' ')
+
+        val keptParts = card.subtitle
+            .split("•")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !SCHEDULE_PART_RE.containsMatchIn(it) }
+        val localizedSubtitle = if (keptParts.isNotEmpty()) {
+            "${keptParts.joinToString(" • ")} • $localLabel"
+        } else {
+            localLabel
+        }
+
+        val localizedDesc = when {
+            card.description.isBlank() -> ""
+            card.description.trim().equals(card.subtitle.trim(), ignoreCase = true) -> localizedSubtitle
+            UTC_CLOCK_RE.containsMatchIn(card.description) ->
+                UTC_CLOCK_RE.replace(card.description, localClock).replace("UTC", "").trim()
+            else -> card.description
+        }
+
+        return card.copy(subtitle = localizedSubtitle, description = localizedDesc)
     }
 
     internal fun filterVisibleCards(
@@ -393,7 +470,8 @@ object TvLauncherManager {
 
                     var count = 0
                     val total = previewCards.size
-                    previewCards.forEachIndexed { idx, card ->
+                    previewCards.forEachIndexed { idx, rawCard ->
+                        val card = localizeLauncherCard(rawCard)
                         val programType = when (card.kind) {
                             "sports", "live_tv" -> TvContractCompat.PreviewPrograms.TYPE_EVENT
                             "series" -> TvContractCompat.PreviewPrograms.TYPE_TV_SERIES
@@ -619,42 +697,43 @@ object TvLauncherManager {
         watchNextType: Int,
         engagementTimeMs: Long
     ): ContentValues {
-        val progType = if (card.kind == "movie") {
+        val localized = localizeLauncherCard(card)
+        val progType = if (localized.kind == "movie") {
             TvContractCompat.WatchNextPrograms.TYPE_MOVIE
         } else {
             TvContractCompat.WatchNextPrograms.TYPE_TV_SERIES
         }
         val posterUri = TvLauncherCardRenderer.renderCardUri(
             context = context,
-            cardId = card.id,
-            rawImageUrl = card.imageUrl,
-            title = card.title,
-            subtitle = card.subtitle,
-            description = card.description,
-            kind = card.kind,
-            rating = card.rating,
-            year = card.year,
-            isLive = card.isLive,
-            homeLogo = card.homeLogo,
-            awayLogo = card.awayLogo,
-            competitionLogo = card.competitionLogo,
-            channelLogo = card.channelLogo
+            cardId = localized.id,
+            rawImageUrl = localized.imageUrl,
+            title = localized.title,
+            subtitle = localized.subtitle,
+            description = localized.description,
+            kind = localized.kind,
+            rating = localized.rating,
+            year = localized.year,
+            isLive = localized.isLive,
+            homeLogo = localized.homeLogo,
+            awayLogo = localized.awayLogo,
+            competitionLogo = localized.competitionLogo,
+            channelLogo = localized.channelLogo
         )
         val builder = WatchNextProgram.Builder()
             .setType(progType)
             .setWatchNextType(watchNextType)
             .setLastEngagementTimeUtcMillis(engagementTimeMs)
-            .setTitle(card.title)
+            .setTitle(localized.title)
             .setPosterArtUri(posterUri)
             .setPosterArtAspectRatio(TvContractCompat.WatchNextPrograms.ASPECT_RATIO_16_9)
-            .setIntentUri(Uri.parse(buildDeepLinkUri(card.deepLinkPath)))
-            .setInternalProviderId(card.id)
-        val desc = buildFocusedDescription(card)
+            .setIntentUri(Uri.parse(buildDeepLinkUri(localized.deepLinkPath)))
+            .setInternalProviderId(localized.id)
+        val desc = buildFocusedDescription(localized)
         if (desc.isNotBlank()) {
             builder.setDescription(desc)
         }
-        if (card.year > 1900) {
-            builder.setReleaseDate(card.year.toString())
+        if (localized.year > 1900) {
+            builder.setReleaseDate(localized.year.toString())
         }
         return builder.build().toContentValues()
     }

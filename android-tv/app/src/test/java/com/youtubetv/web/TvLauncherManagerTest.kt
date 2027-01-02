@@ -264,4 +264,56 @@ class TvLauncherManagerTest {
             TvLauncherCardRenderer.buildArtworkFallbackUrls(alreadyProxied, "https://streamos.urbandevicecare.co.uk")
         )
     }
+
+    @Test
+    fun localizeLauncherCardConvertsUtcSchedulesToDeviceLocalTime() {
+        val nowMs = java.time.Instant.parse("2027-01-02T12:00:00Z").toEpochMilli()
+        val matchStartMs = java.time.Instant.parse("2027-01-02T18:00:00Z").toEpochMilli()
+        val showStartMs = java.time.Instant.parse("2027-01-02T20:30:00Z").toEpochMilli()
+
+        val nairobiTz = java.util.TimeZone.getTimeZone("Africa/Nairobi")
+        val nyTz = java.util.TimeZone.getTimeZone("America/New_York")
+
+        val matchCard = TvLauncherManager.LauncherCard(
+            id = "sport:epl_1",
+            kind = "sports",
+            title = "Arsenal vs Chelsea",
+            subtitle = "Premier League • Today 18:00 UTC",
+            description = "Premier League • Today 18:00 UTC",
+            imageUrl = "https://cdn.example.com/match.jpg",
+            deepLinkPath = "/sports?autoplay=1&fixtureId=epl_1",
+            year = 2027,
+            rating = "EPL",
+            isLive = false,
+            startTimeMs = matchStartMs,
+            endTimeMs = matchStartMs + 7_200_000L
+        )
+
+        val nairobiMatch = TvLauncherManager.localizeLauncherCard(matchCard, nowMs, nairobiTz, java.util.Locale.US)
+        assertTrue("Expected Nairobi local time 9:00 PM, got: ${nairobiMatch.subtitle}", nairobiMatch.subtitle.contains("9:00 PM"))
+        assertTrue("Expected no UTC in subtitle, got: ${nairobiMatch.subtitle}", !nairobiMatch.subtitle.contains("UTC"))
+        assertTrue("Expected no UTC in description, got: ${nairobiMatch.description}", !nairobiMatch.description.contains("UTC"))
+
+        val nyMatch = TvLauncherManager.localizeLauncherCard(matchCard, nowMs, nyTz, java.util.Locale.US)
+        assertTrue("Expected NY local time 1:00 PM, got: ${nyMatch.subtitle}", nyMatch.subtitle.contains("1:00 PM"))
+
+        val showCard = TvLauncherManager.LauncherCard(
+            id = "livetv:ch_1",
+            kind = "live_tv",
+            title = "Severance",
+            subtitle = "Sky Atlantic • 20:30 UTC",
+            description = "Airing at 20:30 UTC on Sky Atlantic",
+            imageUrl = "https://cdn.example.com/tv.jpg",
+            deepLinkPath = "/live-tv?autoplay=1&channelId=ch_1",
+            year = 2027,
+            rating = "UPCOMING TV",
+            isLive = false,
+            startTimeMs = showStartMs,
+            endTimeMs = showStartMs + 3_600_000L
+        )
+
+        val nairobiShow = TvLauncherManager.localizeLauncherCard(showCard, nowMs, nairobiTz, java.util.Locale.US)
+        assertTrue("Expected Nairobi local time 11:30 PM, got: ${nairobiShow.subtitle}", nairobiShow.subtitle.contains("11:30 PM"))
+        assertTrue("Expected no UTC in show description, got: ${nairobiShow.description}", !nairobiShow.description.contains("UTC"))
+    }
 }

@@ -254,7 +254,8 @@ describe('userPreferences & onboarding wizard', () => {
     ] as unknown as TitleItem[]
 
     const genres = getExpandedGenresForPages(['movies', 'series', 'anime'], sampleCatalog)
-    assert.ok(genres.length >= 25, `Expected wide genre variety, got ${genres.length}`)
+    assert.ok(genres.length >= 35, `Expected wide genre variety, got ${genres.length}`)
+    assert.ok(genres.includes('Noir') && genres.includes('Cyberpunk') && genres.includes('Stand-Up'))
 
     const nextGenre = pickNextAdaptiveGenre(genres, ['Sci-Fi'], ['Sci-Fi'], 'Sci-Fi')
     assert.ok(nextGenre && nextGenre !== 'Sci-Fi', 'Adaptive genre replacement must not repeat visible/selected')
@@ -276,8 +277,8 @@ describe('userPreferences & onboarding wizard', () => {
 
     const testDir = path.dirname(fileURLToPath(import.meta.url))
     const wizardSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/OnboardingWizard.tsx'), 'utf8')
-    assert.ok(wizardSrc.includes('is-exiting'), 'OnboardingWizard must fade out selected options')
-    assert.ok(wizardSrc.includes('pickNextAdaptiveTitle'), 'OnboardingWizard must adaptively replace picked titles')
-    assert.ok(wizardSrc.includes('onboarding-picked-tray'), 'OnboardingWizard must show removable picked pills tray')
+    assert.ok(wizardSrc.includes('onboarding-word-wall'), 'OnboardingWizard must use edge-to-edge editorial word wall')
+    assert.ok(wizardSrc.includes('onboarding-word-item'), 'OnboardingWizard must render middot typographic word items')
+    assert.equal(wizardSrc.includes('More options'), false, 'OnboardingWizard must not contain primitive More options buttons')
   })
 })

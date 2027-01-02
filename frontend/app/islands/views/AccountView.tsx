@@ -1055,11 +1055,13 @@ export default function AccountView({
             const idx = order.indexOf(activeSection)
             if (e.key === 'ArrowRight' && idx !== -1) {
               e.preventDefault()
+              e.stopPropagation()
               const next = order[(idx + 1) % order.length]
               setActiveSection(next)
               document.getElementById(`settings-tab-${next}`)?.focus()
             } else if (e.key === 'ArrowLeft' && idx !== -1) {
               e.preventDefault()
+              e.stopPropagation()
               const prev = order[(idx - 1 + order.length) % order.length]
               setActiveSection(prev)
               document.getElementById(`settings-tab-${prev}`)?.focus()
@@ -1072,7 +1074,6 @@ export default function AccountView({
             role="tab"
             aria-selected={activeSection === 'profile'}
             aria-controls="settings-panel-profile"
-            tabIndex={activeSection === 'profile' ? 0 : -1}
             class={`settings-tab${activeSection === 'profile' ? ' active' : ''}`}
             onClick={() => setActiveSection('profile')}
           >
@@ -1084,7 +1085,6 @@ export default function AccountView({
             role="tab"
             aria-selected={activeSection === 'connections'}
             aria-controls="settings-panel-connections"
-            tabIndex={activeSection === 'connections' ? 0 : -1}
             class={`settings-tab${activeSection === 'connections' ? ' active' : ''}`}
             onClick={() => setActiveSection('connections')}
           >
@@ -1103,7 +1103,6 @@ export default function AccountView({
             role="tab"
             aria-selected={activeSection === 'invites'}
             aria-controls="settings-panel-invites"
-            tabIndex={activeSection === 'invites' ? 0 : -1}
             class={`settings-tab${activeSection === 'invites' ? ' active' : ''}`}
             onClick={() => setActiveSection('invites')}
           >
@@ -1119,7 +1118,6 @@ export default function AccountView({
               role="tab"
               aria-selected={activeSection === 'admin'}
               aria-controls="settings-panel-admin"
-              tabIndex={activeSection === 'admin' ? 0 : -1}
               class={`settings-tab${activeSection === 'admin' ? ' active' : ''}`}
               onClick={() => setActiveSection('admin')}
             >

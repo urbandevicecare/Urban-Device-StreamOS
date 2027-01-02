@@ -1,3 +1,15 @@
+@property --fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :root {
   --bg: #090a0d;
   --surface: rgba(255, 255, 255, 0.05);
@@ -24,6 +36,7 @@ html {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   scroll-behavior: smooth;
+  scrollbar-width: none;
 }
 
 body {
@@ -31,6 +44,62 @@ body {
   background: var(--bg);
   overflow-x: hidden;
   position: relative;
+  scrollbar-width: none;
+  overscroll-behavior-y: contain;
+}
+
+@supports not (scrollbar-color: auto) {
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  .onboarding-body::-webkit-scrollbar,
+  .onboarding-word-wall::-webkit-scrollbar,
+  .onboarding-titles-wall::-webkit-scrollbar,
+  .cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
+}
+
+html.tv-mode,
+html.tv-mode *,
+html.tv-mode body {
+  scrollbar-width: none !important;
+}
+
+@media (pointer: coarse) {
+  * {
+    scrollbar-width: none;
+  }
+}
+
+@keyframes rootScrollProgress {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@media (pointer: fine) {
+  @supports (animation-timeline: scroll()) {
+    html:not(.tv-mode) body::after {
+      content: "";
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 2.5px;
+      height: 100vh;
+      transform-origin: top;
+      transform: scaleY(0);
+      background: linear-gradient(to bottom, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0.14));
+      pointer-events: none;
+      z-index: 90;
+      animation: rootScrollProgress linear both;
+      animation-timeline: scroll(root block);
+    }
+  }
 }
 
 [hidden] {
@@ -5469,44 +5538,24 @@ html.tv-mode .yt-settings-glass-menu {
   margin-top: 0;
   max-height: 248px;
   overflow-y: auto;
-  padding-right: 6px;
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
+  padding-right: 0;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 2.5rem;
 }
 
-.cinema-episodes-grid.detail-episodes-grid:hover,
-.cinema-episodes-grid.detail-episodes-grid:focus-within {
-  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
-}
-
-.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar {
-  width: 5px;
-}
-
-.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-button {
-  display: none;
-  width: 0;
-  height: 0;
-}
-
-.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-thumb {
-  background: transparent;
-  border-radius: 999px;
-  transition: background 0.2s ease;
-}
-
-.cinema-episodes-grid.detail-episodes-grid:hover::-webkit-scrollbar-thumb,
-.cinema-episodes-grid.detail-episodes-grid:active::-webkit-scrollbar-thumb,
-.cinema-episodes-grid.detail-episodes-grid:focus-within::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.24);
-}
-
-.cinema-episodes-grid.detail-episodes-grid::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.38);
+@supports (animation-timeline: scroll()) {
+  .cinema-episodes-grid.detail-episodes-grid {
+    --fade-size: 2.5rem;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+    animation: revealBlockFadeStart linear both, hideBlockFadeEnd linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
 }
 
 .cinema-ep-btn.compact-ep-pill {
@@ -6747,6 +6796,26 @@ html.tv-mode .yt-scrubber-thumb {
   background: transparent;
   color: #ffffff;
   border-bottom: 2px solid #ffffff;
+}
+
+html.tv-mode .settings-tab {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border-bottom: none;
+}
+
+html.tv-mode .settings-tab.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-bottom: none;
+}
+
+html.tv-mode .settings-tab:focus,
+html.tv-mode .settings-tab:focus-visible {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0d12;
+  border-bottom: none;
+  outline: none;
 }
 
 .settings-tab-badge {
@@ -8747,17 +8816,27 @@ html.tv-mode .hulu-live-hero + .content-section {
 }
 
 .onboarding-card {
-  width: min(980px, 95vw);
-  max-height: 92vh;
+  --ob-pad-x: clamp(22px, 4vw, 48px);
+  width: min(1040px, 100vw);
+  max-height: 94vh;
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 28px 32px;
+  gap: 16px;
+  padding: 26px var(--ob-pad-x) 22px;
   border-radius: 20px;
-  background: rgba(15, 18, 26, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #0c0f15;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 32px 84px rgba(0, 0, 0, 0.72);
   color: #f4f6fb;
+  overflow: hidden;
+}
+
+.onboarding-card.is-bleed {
+  width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  border-radius: 0;
+  border: none;
 }
 
 .onboarding-top-row {
@@ -8827,7 +8906,181 @@ html.tv-mode .hulu-live-hero + .content-section {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 4px 2px 8px;
+  overflow-x: hidden;
+  padding: 4px 0 12px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+.onboarding-overlay {
+  padding: 0;
+}
+
+@media (min-width: 760px) {
+  html:not(.tv-mode) .onboarding-overlay {
+    padding: 0;
+  }
+}
+
+.onboarding-word-wall-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding-bottom: 36px;
+}
+
+.onboarding-wall-section .onboarding-section-label {
+  margin-bottom: 8px;
+}
+
+.onboarding-word-wall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  align-content: flex-start;
+  row-gap: 16px;
+  column-gap: 4px;
+  margin-inline: calc(-1 * var(--ob-pad-x));
+  padding: 12px var(--ob-pad-x) 48px;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 3.25rem;
+}
+
+.onboarding-word-wall.is-inline {
+  max-height: none;
+  overflow-y: visible;
+  padding-bottom: 8px;
+}
+
+.onboarding-word-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.42);
+  font-size: clamp(16px, 2vw, 20px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: color 150ms ease, background 150ms ease;
+}
+
+.onboarding-word-item::before {
+  content: "·";
+  color: rgba(255, 255, 255, 0.24);
+  font-weight: 700;
+  font-size: 1.1em;
+  line-height: 1;
+}
+
+.onboarding-word-item:hover,
+.onboarding-word-item:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.onboarding-word-item.is-selected {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.onboarding-word-item.is-selected::before {
+  content: "•";
+  color: #ffffff;
+}
+
+.onboarding-word-item.is-selected .onboarding-word-text {
+  text-decoration: underline;
+  text-underline-offset: 6px;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: rgba(255, 255, 255, 0.62);
+}
+
+.onboarding-word-meta {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(28, 231, 131, 0.18);
+  color: #4ade80;
+}
+
+html.tv-mode .onboarding-word-item:focus,
+html.tv-mode .onboarding-word-item:focus-visible {
+  color: #0b0d12;
+  background: rgba(255, 255, 255, 0.94);
+  font-weight: 700;
+  outline: none;
+}
+
+html.tv-mode .onboarding-word-item:focus::before,
+html.tv-mode .onboarding-word-item:focus-visible::before {
+  color: #0b0d12;
+}
+
+html.tv-mode .onboarding-word-item:focus .onboarding-word-text,
+html.tv-mode .onboarding-word-item:focus-visible .onboarding-word-text {
+  text-decoration-color: rgba(11, 13, 18, 0.55);
+}
+
+.onboarding-titles-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+  gap: 12px;
+  margin-inline: calc(-1 * var(--ob-pad-x));
+  padding: 10px var(--ob-pad-x) 48px;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  scroll-padding-block: 3.25rem;
+}
+
+@keyframes revealBlockFadeStart {
+  to {
+    --fade-start: var(--fade-size);
+  }
+}
+
+@keyframes hideBlockFadeEnd {
+  from {
+    --fade-end: var(--fade-size);
+  }
+}
+
+@supports (animation-timeline: scroll()) {
+  .onboarding-word-wall:not(.is-inline),
+  .onboarding-titles-wall {
+    --fade-size: 3.25rem;
+    mask:
+      linear-gradient(black, black) no-clip subtract,
+      linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat no-clip,
+      linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+    animation: revealBlockFadeStart linear both, hideBlockFadeEnd linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  }
+}
+
+@supports not (animation-timeline: scroll()) {
+  .onboarding-word-wall:not(.is-inline),
+  .onboarding-titles-wall {
+    mask-image: linear-gradient(to bottom, black 0%, black 88%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, black 88%, transparent 100%);
+  }
 }
 
 .onboarding-page-grid {
