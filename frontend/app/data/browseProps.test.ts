@@ -137,6 +137,10 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     )
     assert.equal(
       shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: false, nav: 'mylist', hasSearchQuery: false }),
+      false,
+    )
+    assert.equal(
+      shouldApplyFixedTopbarOffset({ isTvUi: false, hasActiveWatch: false, nav: 'account', hasSearchQuery: false }),
       true,
     )
     assert.equal(

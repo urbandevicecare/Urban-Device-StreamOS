@@ -435,9 +435,11 @@ interface TvPosterCardProps {
   item: TitleItem
   onFocusArtwork: (url: string) => void
   onPrivateOpen?: (item: TitleItem) => void
+  removeMode?: boolean
+  onRemove?: (item: TitleItem) => void
 }
 
-function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps) {
+function TvPosterCard({ item, onFocusArtwork, onPrivateOpen, removeMode = false, onRemove }: TvPosterCardProps) {
   const apiItem = item as ApiMediaItem
   const isTraktPreview = apiItem.provider === 'trakt_preview'
   const detailHref = isTraktPreview || apiItem.provider === 'cinehd' ? buildTitleDetailUrl(apiItem) : `/title/${item.id}`
@@ -448,21 +450,80 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
   if (item.rating && item.rating !== 'HD') focusMetaParts.push(item.rating)
   else if ((item.genres ?? []).length > 0) focusMetaParts.push(item.genres[0])
   const focusMetaText = focusMetaParts.join(' · ')
+  const longPressTimerRef = useRef<number | null>(null)
+  const longPressTriggeredRef = useRef<boolean>(false)
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(longPressTimerRef.current)
+      longPressTimerRef.current = null
+    }
+  }
+
+  const triggerRemoveWithNeighborFocus = (cardEl: HTMLElement | null) => {
+    if (!onRemove) return
+    const nextFocus =
+      (cardEl?.nextElementSibling as HTMLElement | null) ??
+      (cardEl?.previousElementSibling as HTMLElement | null)
+    onRemove(item)
+    if (nextFocus && typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        if (nextFocus.isConnected) {
+          nextFocus.focus({ preventScroll: true })
+        }
+      })
+    }
+  }
+
   return (
     <a
-      href={onPrivateOpen ? '#' : detailHref}
+      href={removeMode || onPrivateOpen ? '#' : detailHref}
       tabIndex={0}
-      class="poster-card interactive-card"
-      onClick={
-        onPrivateOpen
-          ? (e: Event) => {
-              e.preventDefault()
-              onPrivateOpen(item)
-            }
-          : undefined
-      }
+      class={`poster-card interactive-card${removeMode ? ' is-tv-remove-mode' : ''}`}
+      aria-label={removeMode ? `Remove ${item.title} from My List` : item.title}
+      onClick={(e: Event) => {
+        if (longPressTriggeredRef.current) {
+          longPressTriggeredRef.current = false
+          e.preventDefault()
+          return
+        }
+        if (removeMode && onRemove) {
+          e.preventDefault()
+          e.stopPropagation()
+          triggerRemoveWithNeighborFocus(e.currentTarget as HTMLElement)
+          return
+        }
+        if (onPrivateOpen) {
+          e.preventDefault()
+          onPrivateOpen(item)
+        }
+      }}
+      onKeyDown={(e: KeyboardEvent) => {
+        if (removeMode || !onRemove || e.repeat) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          const cardEl = e.currentTarget as HTMLElement
+          longPressTriggeredRef.current = false
+          clearLongPress()
+          if (typeof window !== 'undefined') {
+            longPressTimerRef.current = window.setTimeout(() => {
+              longPressTimerRef.current = null
+              longPressTriggeredRef.current = true
+              triggerRemoveWithNeighborFocus(cardEl)
+            }, 550)
+          }
+        }
+      }}
+      onKeyUp={(e: KeyboardEvent) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          clearLongPress()
+        }
+      }}
       onFocus={() => {
         if (focusArt) onFocusArtwork(focusArt)
+      }}
+      onBlur={() => {
+        clearLongPress()
+        longPressTriggeredRef.current = false
       }}
     >
       <div class="card-frame poster-frame">
@@ -476,7 +537,11 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
             onError={(e: Event) => fallbackImageWithProxyOnError(e.currentTarget as HTMLImageElement, artSrc)}
           />
         )}
-        {item.badge && <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>}
+        {removeMode && onRemove ? (
+          <span class="tv-mylist-remove-badge" aria-hidden="true">× Remove</span>
+        ) : (
+          item.badge && <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>
+        )}
         <div class="poster-cover-title-bar">
           <span class="poster-cover-title">{item.title}</span>
           {focusMetaText && <span class="poster-cover-sub">{focusMetaText}</span>}
@@ -486,7 +551,7 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
   )
 }
 
-function TvShelf({ title, eyebrow, children }: { title: string; eyebrow?: string; children: unknown }) {
+function TvShelf({ title, eyebrow, action, children }: { title: string; eyebrow?: string; action?: unknown; children: unknown }) {
   return (
     <section class="content-section">
       <div class="section-header">
@@ -494,6 +559,7 @@ function TvShelf({ title, eyebrow, children }: { title: string; eyebrow?: string
           {eyebrow && <div class="eyebrow-tag">{eyebrow}</div>}
           <h2 class="section-title">{title}</h2>
         </div>
+        {action}
       </div>
       <div class="row-carousel">
         <div class="row-track">{children}</div>
@@ -534,6 +600,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([])
   const [myList, setMyList] = useState<string[]>([])
   const [favorites, setFavorites] = useState<string[]>([])
+  const [myListEditMode, setMyListEditMode] = useState<boolean>(false)
+  const [tvListToast, setTvListToast] = useState<string>('')
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authResolved, setAuthResolved] = useState<boolean>(false)
@@ -578,6 +646,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const poppingHistoryRef = useRef<boolean>(false)
   const exitToastTimerRef = useRef<number | null>(null)
   const exitConfirmPendingRef = useRef<boolean>(false)
+  const myListEditModeRef = useRef<boolean>(false)
+  const tvListToastTimerRef = useRef<number | null>(null)
   const focusArtTimerRef = useRef<number | null>(null)
   const idleWarmTimerRef = useRef<number | null>(null)
   const idleChunkTimerRef = useRef<number | null>(null)
@@ -588,7 +658,21 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   activeWatchRef.current = activeWatch
   myListRef.current = myList
   favoritesRef.current = favorites
+  myListEditModeRef.current = myListEditMode
   navRef.current = nav
+
+  const showTvListToast = (message: string) => {
+    setTvListToast(message)
+    if (tvListToastTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(tvListToastTimerRef.current)
+    }
+    if (typeof window !== 'undefined') {
+      tvListToastTimerRef.current = window.setTimeout(() => {
+        tvListToastTimerRef.current = null
+        setTvListToast('')
+      }, 2400)
+    }
+  }
 
   const clearExitConfirm = () => {
     if (exitToastTimerRef.current !== null && typeof window !== 'undefined') {
@@ -865,6 +949,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     setActiveWatch(null)
     setSearchOpen(false)
     setSearchQuery('')
+    setMyListEditMode(false)
     const currentNav = navRef.current
     if (nextNav === 'mylist' && !isLoggedIn) {
       if (currentNav !== 'account' && navHistoryRef.current.at(-1) !== currentNav) {
@@ -1047,6 +1132,47 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     } catch {
       // ignore
     }
+  }
+
+  const toggleFavorite = async (id: string) => {
+    if (!isLoggedIn) {
+      switchNav('account')
+      return
+    }
+    try {
+      const res = await ApiClient.toggleList(id, 'favorite')
+      if (res.ok && Array.isArray(res.favorites)) setFavorites(res.favorites)
+    } catch {
+      // ignore
+    }
+  }
+
+  const removeFromSaved = async (item: TitleItem) => {
+    if (!isLoggedIn) {
+      switchNav('account')
+      return
+    }
+    const inMyList = myListRef.current.includes(item.id)
+    const inFavorites = favoritesRef.current.includes(item.id)
+    if (!inMyList && !inFavorites) return
+    if (inMyList) {
+      setMyList((prev) => prev.filter((x) => x !== item.id))
+      if (typeof window !== 'undefined' && window.AndroidHub?.removeWatchNextItem) {
+        try {
+          window.AndroidHub.removeWatchNextItem(item.id)
+        } catch {
+          // Ignore AndroidHub failure
+        }
+      }
+    }
+    if (inFavorites) {
+      setFavorites((prev) => prev.filter((x) => x !== item.id))
+    }
+    showTvListToast(`Removed "${item.title}"`)
+    await Promise.all([
+      inMyList ? toggleMyList(item.id) : Promise.resolve(),
+      inFavorites ? toggleFavorite(item.id) : Promise.resolve(),
+    ])
   }
 
   const handleToggleFavoriteTeam = async (teamName: string, teamLogo?: string) => {
@@ -1357,6 +1483,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     window.handleBack = () => {
       const openDialog =
         typeof document !== 'undefined' ? (document.querySelector('dialog[open]') as HTMLDialogElement | null) : null
+      if (!openDialog && !activeWatch && !searchOpen && !tvMenuOpen && myListEditModeRef.current) {
+        setMyListEditMode(false)
+        return true
+      }
       const decision = resolveTvBackAction({
         hasOpenDialog: Boolean(openDialog),
         hasActiveWatch: Boolean(activeWatch),
@@ -3124,6 +3254,20 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       })
       const savedMovies = combinedSaved.filter((it) => it.format === 'movie' && it.category !== 'anime')
       const savedSeriesAnime = combinedSaved.filter((it) => it.format !== 'movie' || it.category === 'anime')
+      const hasSavedTitles = savedMovies.length > 0 || savedSeriesAnime.length > 0
+      const effectiveEditMode = myListEditMode && hasSavedTitles
+      if (myListEditMode && !hasSavedTitles) {
+        window.requestAnimationFrame(() => setMyListEditMode(false))
+      }
+      const manageAction = hasSavedTitles ? (
+        <button
+          type="button"
+          class={`tv-mylist-edit-btn${effectiveEditMode ? ' active' : ''}`}
+          onClick={() => setMyListEditMode((v) => !v)}
+        >
+          {effectiveEditMode ? 'Done Removing' : 'Manage / Remove'}
+        </button>
+      ) : undefined
       const pinnedChannels = pinnedChannelIds
         .map((id) => mergedLiveChannels.find((ch) => ch.id === id))
         .filter((ch): ch is LiveChannelDTO => Boolean(ch))
@@ -3139,15 +3283,35 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       return (
         <main class="view-container">
           {renderHero(undefined)}
-          <TvShelf title={`Saved Movies (${savedMovies.length})`} eyebrow="MY LIST">
+          <TvShelf
+            title={`Saved Movies (${savedMovies.length})`}
+            eyebrow="MY LIST"
+            action={savedMovies.length > 0 ? manageAction : undefined}
+          >
             {savedMovies.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
-              <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+              <TvPosterCard
+                key={item.id}
+                item={item}
+                removeMode={effectiveEditMode}
+                onRemove={(it) => void removeFromSaved(it)}
+                onFocusArtwork={scheduleFocusArtworkPreload}
+              />
             ))}
           </TvShelf>
           {savedSeriesAnime.length > 0 && (
-            <TvShelf title={`Saved Series & Anime (${savedSeriesAnime.length})`} eyebrow="SHOWS & ANIMATION">
+            <TvShelf
+              title={`Saved Series & Anime (${savedSeriesAnime.length})`}
+              eyebrow="SHOWS & ANIMATION"
+              action={savedMovies.length === 0 ? manageAction : undefined}
+            >
               {savedSeriesAnime.slice(0, MAX_TV_ROW_ITEMS).map((item) => (
-                <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
+                <TvPosterCard
+                  key={item.id}
+                  item={item}
+                  removeMode={effectiveEditMode}
+                  onRemove={(it) => void removeFromSaved(it)}
+                  onFocusArtwork={scheduleFocusArtworkPreload}
+                />
               ))}
             </TvShelf>
           )}
@@ -3563,6 +3727,11 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
             setForceSetupOpen(false)
           }}
         />
+      )}
+      {tvListToast && (
+        <div class="tv-exit-toast" role="status" aria-live="polite">
+          {tvListToast}
+        </div>
       )}
     </>
   )

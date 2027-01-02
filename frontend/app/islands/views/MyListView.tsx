@@ -32,6 +32,7 @@ interface MyListViewProps {
   profile: TasteProfile
   onRemoveContinueWatching?: (id: string) => void
   onToggleMyList: (id: string) => void
+  onToggleFavorite?: (id: string) => void
   onDismissRecommendation?: (id: string) => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient?: (color: string) => void
@@ -53,11 +54,19 @@ export default function MyListView({
   livePopularUpcoming = [],
   profile,
   onToggleMyList,
+  onToggleFavorite,
   onDismissRecommendation,
   onPlay,
   renderCard,
 }: MyListViewProps) {
   const uniqueMyList = Array.from(new Set(myList))
+  const uniqueFavorites = Array.from(new Set(favorites))
+  const removeFromSaved = (id: string) => {
+    if (uniqueMyList.includes(id)) onToggleMyList(id)
+    if (onToggleFavorite && uniqueFavorites.includes(id)) onToggleFavorite(id)
+  }
+  const canRemoveFromSaved = (id: string) =>
+    uniqueMyList.includes(id) || (Boolean(onToggleFavorite) && uniqueFavorites.includes(id))
   const savedItems = uniqueMyList
     .map((id) => catalog.find((item) => item.id === id))
     .filter((item): item is TitleItem => Boolean(item))
@@ -192,7 +201,7 @@ export default function MyListView({
       ) : null}
 
       {/* Saved Movies */}
-      <section class="content-section">
+      <section class="content-section mylist-saved-section">
         <div class="section-header">
           <div>
             <div class="eyebrow-tag">
@@ -212,7 +221,7 @@ export default function MyListView({
             {savedMovies.map((item) => (
               <div key={item.id} class="saved-card-wrap">
                 {renderCard(item, { frameClass: 'movie-tall-frame', cardStyle: 'normal' })}
-                {uniqueMyList.includes(item.id) && (
+                {canRemoveFromSaved(item.id) && (
                   <button
                     type="button"
                     tabIndex={-1}
@@ -222,7 +231,7 @@ export default function MyListView({
                     onClick={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
-                      onToggleMyList(item.id)
+                      removeFromSaved(item.id)
                     }}
                   >
                     ×
@@ -236,7 +245,7 @@ export default function MyListView({
 
       {/* Saved Series & Anime */}
       {savedSeriesAndAnime.length > 0 && (
-        <section class="content-section">
+        <section class="content-section mylist-saved-section">
           <div class="section-header">
             <div>
               <div class="eyebrow-tag">SHOWS &amp; ANIMATION</div>
@@ -247,7 +256,7 @@ export default function MyListView({
             {savedSeriesAndAnime.map((item) => (
               <div key={item.id} class="saved-card-wrap">
                 {renderCard(item, { frameClass: 'series-wide-frame', cardStyle: 'netflix-expand' })}
-                {uniqueMyList.includes(item.id) && (
+                {canRemoveFromSaved(item.id) && (
                   <button
                     type="button"
                     tabIndex={-1}
@@ -257,7 +266,7 @@ export default function MyListView({
                     onClick={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
-                      onToggleMyList(item.id)
+                      removeFromSaved(item.id)
                     }}
                   >
                     ×

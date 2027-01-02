@@ -3100,24 +3100,69 @@ img.mini-logo {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.saved-card-wrap:hover,
+.saved-card-wrap:focus-within {
+  z-index: 25;
+}
+
+/* Inside column-flex .saved-card-wrap, prevent .row-track's horizontal flex-basis from becoming vertical height */
+.row-track .saved-card-wrap > .poster-card {
+  flex: 0 0 auto;
+}
+
+.row-track .saved-card-wrap:has(.netflix-expand-card) {
+  transform-origin: center center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.row-track .saved-card-wrap:has(.netflix-expand-card):first-child {
+  transform-origin: left center;
+}
+
+.row-track .saved-card-wrap:has(.netflix-expand-card):last-child {
+  transform-origin: right center;
+}
+
+@media (hover: hover) {
+  .row-track .saved-card-wrap > .poster-card.netflix-expand-card:hover,
+  .row-track .saved-card-wrap > .poster-card.netflix-expand-card:focus-visible {
+    z-index: 1;
+    transform: none;
+  }
+
+  .row-track .saved-card-wrap:has(.netflix-expand-card):hover,
+  .row-track .saved-card-wrap:has(.netflix-expand-card):focus-within {
+    z-index: 25;
+    transform: translateY(-4px) scale(1.08);
+  }
+}
+
+.content-section.mylist-saved-section .row-track {
+  padding: 14px 14px 16px;
+}
+
+.content-section.mylist-saved-section .row-carousel {
+  contain-intrinsic-size: auto none auto 180px;
 }
 
 .saved-remove-x {
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 6;
+  z-index: 30;
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: rgba(9, 10, 13, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(9, 10, 13, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.24);
   -webkit-backdrop-filter: blur(12px) saturate(140%);
   backdrop-filter: blur(12px) saturate(140%);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
-  color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.38);
+  color: rgba(255, 255, 255, 0.94);
   font-size: 16px;
   line-height: 1;
   display: flex;
@@ -3136,8 +3181,8 @@ img.mini-logo {
 
 .saved-remove-x:hover,
 .saved-remove-x:focus-visible {
-  background: rgba(239, 68, 68, 0.82);
-  border-color: rgba(255, 255, 255, 0.36);
+  background: rgba(239, 68, 68, 0.86);
+  border-color: rgba(255, 255, 255, 0.4);
   color: #ffffff;
   transform: scale(1.06);
 }
@@ -8854,6 +8899,66 @@ html.tv-mode .channel-remove-btn,
 html.tv-mode .genre-cycle-btn,
 html.tv-mode .cinema-admin-danger-btn {
   display: none !important;
+}
+html.tv-mode .saved-card-wrap,
+html.tv-mode .saved-card-wrap:has(.netflix-expand-card):hover,
+html.tv-mode .saved-card-wrap:has(.netflix-expand-card):focus-within {
+  transform: none !important;
+  transition: none !important;
+}
+.tv-mylist-edit-btn {
+  margin-left: auto;
+  padding: 7px 15px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tv-mylist-edit-btn.active {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+html.tv-mode .tv-mylist-edit-btn:focus,
+html.tv-mode .tv-mylist-edit-btn:focus-visible {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #090a0d !important;
+}
+html.tv-mode .tv-mylist-edit-btn.active:focus,
+html.tv-mode .tv-mylist-edit-btn.active:focus-visible {
+  background: #ef4444 !important;
+  border-color: #ffffff !important;
+  color: #ffffff !important;
+}
+.tv-mylist-remove-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #14161c;
+  border: 1px solid #ef4444;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
+html.tv-mode .poster-card.is-tv-remove-mode:focus .tv-mylist-remove-badge,
+html.tv-mode .poster-card.is-tv-remove-mode:focus-visible .tv-mylist-remove-badge {
+  background: #dc2626;
+  border-color: #ffffff;
+}
+html.tv-mode .poster-card.is-tv-remove-mode:focus .card-frame,
+html.tv-mode .poster-card.is-tv-remove-mode:focus-visible .card-frame {
+  border-color: #ef4444 !important;
+  box-shadow: 0 0 0 2px #ef4444 !important;
 }
 html.tv-mode .poster-card:focus .card-frame,
 html.tv-mode .poster-card:focus-visible .card-frame,

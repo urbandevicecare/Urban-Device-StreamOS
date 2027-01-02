@@ -327,6 +327,7 @@ export default function BrowseApp({
   const exitToastTimerRef = useRef<number | null>(null)
   const exitConfirmPendingRef = useRef<boolean>(false)
   const togglingMyListIdsRef = useRef<Set<string>>(new Set())
+  const togglingFavoriteIdsRef = useRef<Set<string>>(new Set())
   const myListIdsRef = useRef<string[]>(initialMyList)
   const favoriteIdsRef = useRef<string[]>(initialFavorites)
   const currentUserRef = useRef<AuthUser | null>(initialUser)
@@ -2607,6 +2608,40 @@ export default function BrowseApp({
     }
   }
 
+  const toggleFavorite = (id: string) => {
+    if (togglingFavoriteIdsRef.current.has(id)) return
+    const wasFavorited = favoriteIdsRef.current.includes(id)
+    setFavorites((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+    if (currentUser && currentUser.status !== 'rejected') {
+      togglingFavoriteIdsRef.current.add(id)
+      void ApiClient.toggleList(id, 'favorite')
+        .then((res) => {
+          if (Array.isArray(res.favorites)) {
+            setFavorites(res.favorites)
+          } else if (typeof res.added === 'boolean') {
+            setFavorites((prev) => {
+              const has = prev.includes(id)
+              if (res.added && !has) return [id, ...prev]
+              if (!res.added && has) return prev.filter((x) => x !== id)
+              return prev
+            })
+          }
+        })
+        .catch((err) => {
+          console.error('[Favorites] toggle failed:', err)
+          setFavorites((prev) => {
+            const has = prev.includes(id)
+            if (wasFavorited && !has) return [id, ...prev]
+            if (!wasFavorited && has) return prev.filter((x) => x !== id)
+            return prev
+          })
+        })
+        .finally(() => {
+          togglingFavoriteIdsRef.current.delete(id)
+        })
+    }
+  }
+
   const openOrResolveTraktPreview = async (item: TitleItem, autoplay = true) => {
     const launchId = (id: string, useFreeUrl = false) => {
       setWatchPrefs((prev) => {
@@ -3336,7 +3371,7 @@ export default function BrowseApp({
       </header>
       )}
 
-      <main class={`view-container${shouldApplyFixedTopbarOffset({ isTvUi, hasActiveWatch: Boolean(activeWatch), nav, hasSearchQuery: Boolean(q) }) ? ' with-fixed-topbar-offset' : ''}`}>
+      <main class={`view-container${shouldApplyFixedTopbarOffset({ isTvUi, hasActiveWatch: Boolean(activeWatch), nav: nav === 'mylist' && !isLoggedIn ? 'account' : nav, hasSearchQuery: Boolean(q) }) ? ' with-fixed-topbar-offset' : ''}`}>
         {previewResolveNotice && (
           <div
             role="status"
@@ -4546,6 +4581,7 @@ export default function BrowseApp({
                 }
               }}
               onToggleMyList={toggleMyList}
+              onToggleFavorite={toggleFavorite}
               onDismissRecommendation={(id) => {
                 setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
                 if (currentUser && currentUser.status !== 'rejected') {
