@@ -11,6 +11,7 @@ import {
   dedupeChannelsByFamily,
   dedupeLiveHighlightsByFamily,
   isLocalLiveChannel,
+  isNonEnglishBroadcastChannel,
   rankAllChannelsWithPriority,
   rankDirectoryChannels,
   scoreChannelFamilyRepresentative,
@@ -421,6 +422,7 @@ export default function LiveTvView({
       slides.push(buildFixtureSpotlightSlide(fx, idx))
     })
 
+    const fallbackSlides: LiveSpotlightSlide[] = []
     for (const row of combinedGuideRows) {
       const ch = row.channel
       const slot = (row.slots ?? []).find((s) => s.isLiveNow) ?? (row.slots ?? [])[0]
@@ -432,8 +434,16 @@ export default function LiveTvView({
       if (fam && seenFamilies.has(fam)) continue
       seenIds.add(ch.id)
       if (fam) seenFamilies.add(fam)
-      slides.push(buildChannelSpotlightSlide(ch, slot))
+      const slide = buildChannelSpotlightSlide(ch, slot)
+      if (isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: slot.title })) {
+        fallbackSlides.push(slide)
+        continue
+      }
+      slides.push(slide)
       if (slides.length >= 8) break
+    }
+    if (slides.length === 0 && fallbackSlides.length > 0) {
+      return fallbackSlides.slice(0, 4)
     }
     return slides
   }, [activeFixtures, combinedGuideRows])

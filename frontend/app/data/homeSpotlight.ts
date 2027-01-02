@@ -8,6 +8,7 @@ import type {
 } from './apiClient'
 import type { TitleItem } from './catalog'
 import type { TasteProfile } from './personalization'
+import { isNonEnglishBroadcastChannel } from './mediaSeparation.ts'
 import { cleanChannelDisplayName, isViuChannel, normalizeTeamKey } from './sportsSearch.ts'
 
 const TOP_FLIGHT_POPULAR_CLUB_KEYS = new Set<string>([
@@ -424,8 +425,10 @@ export function buildHomeOnNowStrip(opts: {
   for (const pop of opts.popularUpcoming) {
     if (!pop.channelId || isGenericSlotTitle(pop.title, pop.channelName)) continue
     if (pop.sourceKind === 'sports' || pop.category.toLowerCase() === 'sports') continue
+    if (isNonEnglishBroadcastChannel({ name: pop.channelName, category: pop.category, title: pop.title })) continue
     const ch = channelById.get(pop.channelId)
     if (!ch?.streamUrl) continue
+    if (isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: pop.title })) continue
     const cleanChName = cleanChannelDisplayName(ch.name || pop.channelName)
     const normCh = normalizeChannelLookup(cleanChName)
     let score = pop.popularity ?? 90
@@ -460,6 +463,7 @@ export function buildHomeOnNowStrip(opts: {
     if (!ch?.streamUrl || (ch.category ?? '').toLowerCase() === 'sports') continue
     const slot = row.slots?.find((s) => s.isLiveNow) ?? row.slots?.[0]
     const progTitle = slot?.title || ch.nowPlaying || ''
+    if (isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: progTitle })) continue
     const cleanChName = cleanChannelDisplayName(ch.name)
     if (isGenericSlotTitle(progTitle, cleanChName)) continue
     const normCh = normalizeChannelLookup(cleanChName)
@@ -495,6 +499,7 @@ export function buildHomeOnNowStrip(opts: {
     const cleanChName = cleanChannelDisplayName(ch.name)
     const progTitle = ch.nowPlaying || ''
     if (!progTitle || isGenericSlotTitle(progTitle, cleanChName)) continue
+    if (isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: progTitle })) continue
     const normCh = normalizeChannelLookup(cleanChName)
     let score = (ch.popularityScore ?? 45) + (isViuChannel(ch) ? 25 : 0)
     if (POPULAR_ENTERTAINMENT_CHANNEL_KEYS.has(normCh)) score += 24
@@ -575,7 +580,13 @@ export function buildBalancedLiveTvAndFootballRow<T extends { kind: 'replay' | '
   // 2. Popular live & upcoming non-sports TV programmes (series, movies, entertainment, kids, news)
   const seenShowFam = new Set<string>()
   const rankedShows = opts.popularUpcoming
-    .filter((it) => it.sourceKind !== 'sports' && it.category.toLowerCase() !== 'sports' && !isGenericSlotTitle(it.title, it.channelName))
+    .filter(
+      (it) =>
+        it.sourceKind !== 'sports' &&
+        it.category.toLowerCase() !== 'sports' &&
+        !isGenericSlotTitle(it.title, it.channelName) &&
+        !isNonEnglishBroadcastChannel({ name: it.channelName, category: it.category, title: it.title }),
+    )
     .map((it) => {
       let score = it.popularity ?? 90
       if (it.provider === 'viu' || it.channelId.startsWith('viu_')) score += 30

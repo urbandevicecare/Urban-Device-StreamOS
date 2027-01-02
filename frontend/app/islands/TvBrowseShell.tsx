@@ -21,7 +21,7 @@ import { stopAllActivePlayback } from '../data/activePlayback'
 import type { BrowseNavTab } from '../data/browseProps'
 import type { ContinueWatchingItem, SportGame, TitleItem } from '../data/catalog'
 import { buildTitleDetailUrl } from '../data/freeStreams'
-import { fallbackImageWithProxyOnError, fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
+import { fallbackImageWithProxyOnError, fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl, upgradePosterImageUrl } from '../data/imageUrl'
 import {
   findDeepLinkChannel,
   findDeepLinkFixture,
@@ -32,8 +32,11 @@ import {
 import {
   classifyLiveChannelTabCategory,
   cleanDisplayTitle,
+  dedupeChannelsByFamily,
+  dedupeLiveHighlightsByFamily,
   deduplicateCatalogItems,
   findBestPlayableSearchMatch,
+  isNonEnglishBroadcastChannel,
   matchesNavSearchFilter,
   resolveNavSearchConfig,
   selectAfricanItemsForHome,
@@ -80,7 +83,7 @@ import {
   formatLocalClockTime,
   formatLocalScheduleLabel,
 } from '../data/homeSpotlight'
-import { buildHeroDescription, isPlaceholderDescription } from '../data/playerMeta'
+import { buildHeroDescription, isPlaceholderDescription, truncateHeroDescription } from '../data/playerMeta'
 import { isProviderAlertDismissed } from '../data/providerAlerts'
 import {
   getNavigatorDownlinkMbps,
@@ -428,7 +431,7 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
       <div class="card-frame poster-frame">
         {artSrc && (
           <img
-            src={sanitizeImageUrl(artSrc)}
+            src={upgradePosterImageUrl(artSrc)}
             alt={item.title}
             loading="lazy"
             decoding="async"
@@ -437,13 +440,11 @@ function TvPosterCard({ item, onFocusArtwork, onPrivateOpen }: TvPosterCardProps
           />
         )}
         {item.badge && <span class={`poster-badge${item.badgeType === 'new' ? ' new' : ''}`}>{item.badge}</span>}
-        {focusMetaText && (
-          <div class="tv-card-focus-meta" aria-hidden="true">
-            <span>{focusMetaText}</span>
-          </div>
-        )}
+        <div class="poster-cover-title-bar">
+          <span class="poster-cover-title">{item.title}</span>
+          {focusMetaText && <span class="poster-cover-sub">{focusMetaText}</span>}
+        </div>
       </div>
-      <div class="poster-name">{item.title}</div>
     </a>
   )
 }
@@ -626,7 +627,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
     focusArtTimerRef.current = window.setTimeout(() => {
       focusArtTimerRef.current = null
-      preloadTvArtwork([sanitizeImageUrl(rawUrl)], 1)
+      preloadTvArtwork([upgradeHeroImageUrl(rawUrl)], 1)
     }, 300)
   }
 
@@ -1588,7 +1589,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 ? effectiveCatalog.filter((i) => i.category === 'anime')
                 : effectiveCatalog
         for (const it of pool.slice(0, 12)) {
-          urls.push(sanitizeImageUrl(it.poster || it.backdrop))
+          urls.push(upgradePosterImageUrl(it.poster || it.backdrop))
         }
       }
       preloadTvArtwork(urls, 3)
@@ -1685,26 +1686,31 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     if (nav === 'series') return seriesPool
     if (nav === 'anime') return animePool
     if (nav === 'mylist') return [...savedPool, ...favoritesPool]
-    return unwatchedCatalog
+    const homeHeroSource = [...moviesPool, ...seriesPool]
+    return homeHeroSource.length > 0 ? homeHeroSource : unwatchedCatalog
   }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, unwatchedCatalog])
 
   const heroCandidates: ApiMediaItem[] = useMemo(
-    () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 4),
+    () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 60),
     [activeCategoryPool],
   )
 
   const makeMediaHeroSlides = (items: ApiMediaItem[]): TvHeroSlide[] => {
-    const ranked = [...items].sort((a, b) => {
-      const aHasWide = a.backdrop && a.backdrop !== a.poster ? 1 : 0
-      const bHasWide = b.backdrop && b.backdrop !== b.poster ? 1 : 0
-      if (aHasWide !== bHasWide) return bHasWide - aHasWide
-      const aHasDesc = !isPlaceholderDescription(a.desc) ? 1 : 0
-      const bHasDesc = !isPlaceholderDescription(b.desc) ? 1 : 0
-      if (aHasDesc !== bHasDesc) return bHasDesc - aHasDesc
-      const aTmdb = (a.backdrop || '').includes('image.tmdb.org') ? 1 : 0
-      const bTmdb = (b.backdrop || '').includes('image.tmdb.org') ? 1 : 0
-      return bTmdb - aTmdb
-    })
+    const scoreHeroArt = (it: ApiMediaItem): number => {
+      const bd = it.backdrop || ''
+      const art = bd || it.poster || ''
+      const hasWide = Boolean(bd && bd !== it.poster)
+      let score = 0
+      if (hasWide && bd.includes('image.tmdb.org')) score += 120
+      else if (hasWide) score += 70
+      if (art.includes('image.tmdb.org') || art.includes('animexin.dev') || art.includes('luciferdonghua.in')) {
+        score += 30
+      }
+      if (art.includes('animeheaven.me/image.php')) score -= 60
+      if (!isPlaceholderDescription(it.desc)) score += 10
+      return score
+    }
+    const ranked = [...items].sort((a, b) => scoreHeroArt(b) - scoreHeroArt(a))
     return ranked.slice(0, 4).map((it) => {
       const art = it.backdrop || it.poster
       return {
@@ -1713,7 +1719,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: (it.genres ?? []).slice(0, 3).join(' • ').toUpperCase(),
         title: it.title,
         meta: `${it.year > 1900 ? `${it.year} • ` : ''}${it.rating || it.quality || 'HD'}`,
-        desc: buildHeroDescription(it),
+        desc: buildHeroDescription(it, 145),
         art,
         primaryLabel: '▶ Play',
         detailsHref: buildTitleDetailUrl(it),
@@ -1798,13 +1804,17 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: fx.competition.toUpperCase(),
         title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
         meta: localSchedule,
-        desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with automatic stream switching.`,
+        desc: truncateHeroDescription(`Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with automatic stream switching.`, 145),
         art: fx.coverUrl || '/static/football-poster.jpg',
         primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
         onPrimary: () => launchFixtureQuick(fx),
       })
     }
-    for (const pop of livePopularUpcoming.filter((p) => p.channelId).slice(0, 4 - heroSlides.length)) {
+    const englishPopular = livePopularUpcoming.filter(
+      (p) => Boolean(p.channelId) && !isNonEnglishBroadcastChannel({ name: p.channelName, category: p.category, title: p.title }),
+    )
+    const heroPopSource = englishPopular.length > 0 ? englishPopular : livePopularUpcoming.filter((p) => Boolean(p.channelId))
+    for (const pop of dedupeLiveHighlightsByFamily(heroPopSource).slice(0, 4 - heroSlides.length)) {
       const ch = mergedLiveChannels.find((c) => c.id === pop.channelId)
       if (!ch) continue
       const popSchedule = pop.isLiveNow
@@ -1816,45 +1826,54 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: (pop.category || 'LIVE TV').toUpperCase(),
         title: pop.title,
         meta: cleanChannelDisplayName(pop.channelName),
-        desc: !isPlaceholderDescription(pop.description)
-          ? pop.description!.trim()
-          : `Streaming on ${cleanChannelDisplayName(pop.channelName)} — tune in live in HD.`,
+        desc: truncateHeroDescription(
+          !isPlaceholderDescription(pop.description)
+            ? pop.description!.trim()
+            : `Streaming on ${cleanChannelDisplayName(pop.channelName)} — tune in live in HD.`,
+          145,
+        ),
         art: pop.backdrop || pop.posterUrl || ch.nowIcon || ch.logoUrl || '',
         primaryLabel: '▶ Watch Live',
         onPrimary: () => launchLiveChannelQuick(ch, pop.title, pop.backdrop || pop.posterUrl),
       })
     }
-    if (heroSlides.length === 0 && mergedLiveChannels[0]) {
-      const ch0 = mergedLiveChannels[0]
-      heroSlides.push({
-        id: `lv-hero-ch-${ch0.id}`,
-        badge: '● LIVE TV',
-        genre: (ch0.category || 'LIVE').toUpperCase(),
-        title: ch0.nowPlaying || ch0.name,
-        meta: cleanChannelDisplayName(ch0.name),
-        desc: ch0.nowDescription || `Live broadcast on ${cleanChannelDisplayName(ch0.name)}.`,
-        art: ch0.nowIcon || ch0.logoUrl || '',
-        primaryLabel: '▶ Watch Live',
-        onPrimary: () => launchLiveChannelQuick(ch0),
-      })
+    if (heroSlides.length === 0) {
+      const ch0 =
+        mergedLiveChannels.find((c) => !isNonEnglishBroadcastChannel({ name: c.name, category: c.category, title: c.nowPlaying })) ??
+        mergedLiveChannels[0]
+      if (ch0) {
+        heroSlides.push({
+          id: `lv-hero-ch-${ch0.id}`,
+          badge: '● LIVE TV',
+          genre: (ch0.category || 'LIVE').toUpperCase(),
+          title: ch0.nowPlaying || ch0.name,
+          meta: cleanChannelDisplayName(ch0.name),
+          desc: truncateHeroDescription(ch0.nowDescription || `Live broadcast on ${cleanChannelDisplayName(ch0.name)}.`, 145),
+          art: ch0.nowIcon || ch0.logoUrl || '',
+          primaryLabel: '▶ Watch Live',
+          onPrimary: () => launchLiveChannelQuick(ch0),
+        })
+      }
     }
 
-    const sportsChs = mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === 'Sports').slice(0, MAX_TV_ROW_ITEMS)
-    const entChs = mergedLiveChannels
-      .filter((ch) => {
+    const sportsChs = dedupeChannelsByFamily(
+      mergedLiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === 'Sports'),
+    ).slice(0, MAX_TV_ROW_ITEMS)
+    const entChs = dedupeChannelsByFamily(
+      mergedLiveChannels.filter((ch) => {
         const c = classifyLiveChannelTabCategory(ch)
         return c === 'Movies' || c === 'Entertainment'
-      })
-      .slice(0, MAX_TV_ROW_ITEMS)
-    const newsDocChs = mergedLiveChannels
-      .filter((ch) => {
+      }),
+    ).slice(0, MAX_TV_ROW_ITEMS)
+    const newsDocChs = dedupeChannelsByFamily(
+      mergedLiveChannels.filter((ch) => {
         const c = classifyLiveChannelTabCategory(ch)
         return c === 'News' || c === 'Documentary'
-      })
-      .slice(0, MAX_TV_ROW_ITEMS)
-    const filteredPop = livePopularUpcoming
-      .filter((p) => Boolean(p.channelId))
-      .slice(0, MAX_TV_ROW_ITEMS)
+      }),
+    ).slice(0, MAX_TV_ROW_ITEMS)
+    const filteredPop = dedupeLiveHighlightsByFamily(
+      livePopularUpcoming.filter((p) => Boolean(p.channelId)),
+    ).slice(0, MAX_TV_ROW_ITEMS)
 
     const liveDiscovery = buildLiveTvDiscoveryShelves({
       channels: mergedLiveChannels,
@@ -2113,7 +2132,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const highlightsPool = matchHighlights.filter(
       (hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`),
     )
-    const sportsChs = mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch))
+    const sportsChs = dedupeChannelsByFamily(
+      mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch)),
+    )
 
     const heroSlides: TvHeroSlide[] = [...activeFx, ...upcomingFx].slice(0, 4).map((fx) => {
       const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
@@ -2126,24 +2147,29 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         genre: fx.competition.toUpperCase(),
         title: fx.scoreText ? `${fx.title} (${fx.scoreText})` : fx.title,
         meta: localSchedule,
-        desc: `Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with multi-server failover.`,
+        desc: truncateHeroDescription(`Watch ${fx.homeTeam} vs ${fx.awayTeam} live in HD with multi-server failover.`, 145),
         art: fx.coverUrl || '/static/football-poster.jpg',
         primaryLabel: fx.isLive ? '▶ Watch Live' : '▶ Open Match',
         onPrimary: () => launchFixtureQuick(fx),
       }
     })
-    if (heroSlides.length === 0 && sportsChs[0]) {
-      heroSlides.push({
-        id: `sp-hero-ch-${sportsChs[0].id}`,
-        badge: '● LIVE SPORTS',
-        genre: 'SPORTS NETWORKS',
-        title: sportsChs[0].name,
-        meta: sportsChs[0].nowPlaying || 'Live Sports Broadcast',
-        desc: 'Stream live football, analysis, and sports coverage in HD.',
-        art: sportsChs[0].nowIcon || '/static/football-poster.jpg',
-        primaryLabel: '▶ Watch Live',
-        onPrimary: () => launchLiveChannelQuick(sportsChs[0]),
-      })
+    if (heroSlides.length === 0) {
+      const ch0 =
+        sportsChs.find((c) => !isNonEnglishBroadcastChannel({ name: c.name, category: c.category, title: c.nowPlaying })) ??
+        sportsChs[0]
+      if (ch0) {
+        heroSlides.push({
+          id: `sp-hero-ch-${ch0.id}`,
+          badge: '● LIVE SPORTS',
+          genre: 'SPORTS NETWORKS',
+          title: ch0.name,
+          meta: ch0.nowPlaying || 'Live Sports Broadcast',
+          desc: truncateHeroDescription('Stream live football, analysis, and sports coverage in HD.', 145),
+          art: ch0.nowIcon || '/static/football-poster.jpg',
+          primaryLabel: '▶ Watch Live',
+          onPrimary: () => launchLiveChannelQuick(ch0),
+        })
+      }
     }
 
     const sportDiscovery = buildLiveTvDiscoveryShelves({

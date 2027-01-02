@@ -727,6 +727,29 @@ func titleMatchesAny(slotTitleNorm string, targets ...string) bool {
 	return false
 }
 
+var (
+	nonEnglishNetworkRe  = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(?:tudn|deportes|telemundo|univision|unimas|universo|latino|latam|espanol|español|contacto\s+deportivo|canal\s*\+|movistar|rmc\s+sport|sport\s+tv|match\s+tv|trt\s+spor|ziggo\s+sport|polsat\s+sport|tyc\s+sports|dazn\s+(?:es|it|de|fr)|sky\s+(?:sport\s+)?(?:de|it)|bein\s+sports?\s*(?:ar|fr|es|tr|ñ))(?:$|[\s\]\)\|:/\-.,])`)
+	nonEnglishTokenRe    = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|espanol|español|latino|latam|mx|mexico|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|gr|ru|hu|cz|bg|rs|hr|al|ir|farsi|pk|urdu|hindi|tamil|telugu|bangla)(?:$|[\s\]\)\|:/-])`)
+	explicitEnglishNetRe = regexp.MustCompile(`(?i)\b(?:english|eng|bbc|sky\s+sports\s+uk|tnt\s+sports|supersport|citizen|ntv|ktn|k24|tv47|france\s+24\s+english|al\s+jazeera\s+english|dw\s+english)\b`)
+	explicitEnglishTokRe = regexp.MustCompile(`(?i)(?:^|[\s\[\(\|:/-])(en|eng|english|uk|gb|us|usa|ca|au|nz|ie|ke|kenya|za|ng|gh)(?:$|[\s\]\)\|:/-])`)
+)
+
+// IsNonEnglishChannel reports whether a broadcast channel/show appears to be non-English
+// so spotlights, On Now, and Play Next feeds exclude non-English variants (e.g. TUDN / Telemundo).
+func IsNonEnglishChannel(name, category, title string) bool {
+	combined := strings.TrimSpace(name + " " + category + " " + title)
+	if combined == "" {
+		return false
+	}
+	if nonEnglishNetworkRe.MatchString(combined) {
+		return true
+	}
+	if explicitEnglishNetRe.MatchString(name) {
+		return false
+	}
+	return nonEnglishTokenRe.MatchString(combined) && !explicitEnglishTokRe.MatchString(name)
+}
+
 // MatchChartsAndSportsToChannels matches BARB Top 50, Nielsen Top 10, TVMaze Popular Networks,
 // and major European Football / F1 / Boxing / Fights / Wrestling / Tennis events against ONLY available channels.
 func MatchChartsAndSportsToChannels(
@@ -745,8 +768,8 @@ func MatchChartsAndSportsToChannels(
 	sort.SliceStable(rankedCandidates, func(i, j int) bool {
 		fi, _, _ := ClassifyChannelFamily(rankedCandidates[i].Name)
 		fj, _, _ := ClassifyChannelFamily(rankedCandidates[j].Name)
-		si := ScoreChannelVariantPopularity(fi, rankedCandidates[i].Name, rankedCandidates[i].PopularityScore, rankedCandidates[i].Tracked, rankedCandidates[i].NowPlaying != "" || len(rankedCandidates[i].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[i].Provider, "viu"), 45)
-		sj := ScoreChannelVariantPopularity(fj, rankedCandidates[j].Name, rankedCandidates[j].PopularityScore, rankedCandidates[j].Tracked, rankedCandidates[j].NowPlaying != "" || len(rankedCandidates[j].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[j].Provider, "viu"), 45)
+		si := ScoreChannelVariantPopularity(fi, rankedCandidates[i].Name, rankedCandidates[i].PopularityScore, rankedCandidates[i].Tracked, rankedCandidates[i].NowPlaying != "" || len(rankedCandidates[i].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[i].Provider, "viu"), 45) - boolBoost(IsNonEnglishChannel(rankedCandidates[i].Name, rankedCandidates[i].Category, ""), 200)
+		sj := ScoreChannelVariantPopularity(fj, rankedCandidates[j].Name, rankedCandidates[j].PopularityScore, rankedCandidates[j].Tracked, rankedCandidates[j].NowPlaying != "" || len(rankedCandidates[j].Slots) > 0) + boolBoost(strings.EqualFold(rankedCandidates[j].Provider, "viu"), 45) - boolBoost(IsNonEnglishChannel(rankedCandidates[j].Name, rankedCandidates[j].Category, ""), 200)
 		return si > sj
 	})
 
@@ -803,7 +826,11 @@ func MatchChartsAndSportsToChannels(
 	var results []LivePopularUpcomingDTO
 	seen := make(map[string]bool)
 	addResult := func(dto LivePopularUpcomingDTO) {
-		key := strings.ToLower(dto.ChannelID + "|" + normalizeChartTitle(dto.Title))
+		tNorm := normalizeChartTitle(dto.Title)
+		key := tNorm
+		if key == "" {
+			key = strings.ToLower(dto.ChannelID + "|" + dto.Title)
+		}
 		if seen[key] {
 			return
 		}

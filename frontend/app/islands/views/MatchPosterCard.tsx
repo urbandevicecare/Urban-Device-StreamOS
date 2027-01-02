@@ -82,7 +82,7 @@ export default function MatchPosterCard({
   const primaryCover = resolvedShowCover || usableInitialCover
   const rawDisplayCover = primaryCover || (fallbackCoverUrl && !sameAssetUrl(fallbackCoverUrl, effectiveLogo) ? fallbackCoverUrl : '')
   const resolvedCover = rawDisplayCover
-    ? (wide || resolvedShowCover ? upgradeHeroImageUrl(rawDisplayCover) : sanitizeImageUrl(rawDisplayCover))
+    ? upgradeHeroImageUrl(rawDisplayCover)
     : ''
   const showChannelLiveBadge = Boolean(channelLogo)
 

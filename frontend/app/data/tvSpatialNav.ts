@@ -1015,6 +1015,22 @@ export function installTvSpatialNav(): void {
     return false
   }
 
+  // Clamp scroll to top whenever any hero button/control receives focus so long copy never clips the top edge
+  document.addEventListener('focusin', (e: FocusEvent) => {
+    const el = e.target as HTMLElement | null
+    if (!el?.closest?.('.hero, .tv-css-hero, .hulu-live-hero')) return
+    if (window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'auto' })
+    window.requestAnimationFrame(() => {
+      if (
+        window.scrollY > 0 &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement.closest('.hero, .tv-css-hero, .hulu-live-hero')
+      ) {
+        window.scrollTo({ top: 0, behavior: 'auto' })
+      }
+    })
+  })
+
   // Expose direct D-Pad entrypoint for Android KeyHandler.kt so WebView never triggers native page scroll
   const ARROW_KEY_MAP: Record<SpatialDirection, { key: string; keyCode: number }> = {
     up: { key: 'ArrowUp', keyCode: 38 },

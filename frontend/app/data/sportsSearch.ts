@@ -95,7 +95,7 @@ function stripChannelStreamTags(rawName: string): { display: string; variantTag:
     .trim()
   for (let i = 0; i < 4; i++) {
     const next = clean
-      .replace(/(?:\||•|\/)\s*(?:uk|us|usa|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|en|eng|(?:25|30|50|60)\s*fps|340p?|360p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|raw|vip|hevc|h\.?265|x265|hdr|hlg|low\s*latency|backup|bak|reserve|alt|s[1-9]|server\s*[1-9])\s*$/i, '')
+      .replace(/(?:\||•|\/)\s*(?:uk|us|usa|gb|ca|au|nz|ke|za|ng|fr|de|es|it|pt|en|eng|mx|mexico|latino|latam|espanol|(?:25|30|50|60)\s*fps|340p?|360p?|480p?|540p?|576p?|720p?|1080p?|2160p?|4k|8k|uhd|fhd|hd|sd|lq|raw|vip|hevc|h\.?265|x265|hdr|hlg|low\s*latency|backup|bak|reserve|alt|s[1-9]|server\s*[1-9])\s*$/i, '')
       .trim()
     if (next === clean) break
     clean = next
@@ -254,11 +254,23 @@ export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): 
     const affiliate = detectBroadcastAffiliateBrand(rawDisplay)
     const display = affiliate ? affiliate.label : rawDisplay
     const baseNorm = display.toLowerCase().replace(/[^a-z0-9]/g, '')
-    const key = affiliate
-      ? affiliate.key
-      : baseNorm && edition && !isSingleOriginBrand(baseNorm)
-        ? `${baseNorm}:${edition.toLowerCase()}`
-        : baseNorm || ch.id
+    const variantFamilyKey =
+      /\btudn\b/i.test(rawDisplay)
+        ? 'sport:tudn'
+        : /\bespn\s*deportes\b/i.test(rawDisplay)
+          ? 'sport:espndeportes'
+          : /\bfox\s*deportes\b/i.test(rawDisplay)
+            ? 'sport:foxdeportes'
+            : /\btyc\s*sports?\b/i.test(rawDisplay)
+              ? 'sport:tycsports'
+              : ''
+    const key = variantFamilyKey
+      ? variantFamilyKey
+      : affiliate
+        ? affiliate.key
+        : baseNorm && edition && !isSingleOriginBrand(baseNorm)
+          ? `${baseNorm}:${edition.toLowerCase()}`
+          : baseNorm || ch.id
 
     const sourceMirrors =
       ch.mirrors && ch.mirrors.length > 0

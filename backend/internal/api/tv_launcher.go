@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v6"
+	tvLauncherCacheKey       = "tv:launcher:trending:v7"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
@@ -408,6 +408,9 @@ func (s *Server) collectLiveTvLauncherItems(ctx context.Context) []TvLauncherIte
 	withRealArt := make([]TvLauncherItemDTO, 0, len(upcoming))
 	withoutRealArt := make([]TvLauncherItemDTO, 0, len(upcoming))
 	for _, it := range upcoming {
+		if iptv.IsNonEnglishChannel(it.ChannelName, it.Category, it.Title) {
+			continue
+		}
 		titleLow := strings.ToLower(strings.TrimSpace(it.Title))
 		if strings.Contains(titleLow, "full match replay") || strings.Contains(titleLow, "match replay") || strings.Contains(titleLow, "highlights") {
 			continue

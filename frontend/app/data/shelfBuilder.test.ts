@@ -252,4 +252,35 @@ test('buildLiveTvDiscoveryShelves and buildMyListUpcomingOnLiveTv bucket shows b
     nowMs,
   })
   assert.deepEqual(myListUpcoming.map((c) => c.title), ['Inception'])
+
+  const tudnVariants = [
+    { id: 'tudn-1', name: 'TUDN', logoText: 'TU', logoClass: 'c-blue', category: 'Sports' as const, dot: 'green' as const, active: true, streamUrl: 'https://a/1.m3u8' },
+    { id: 'tudn-2', name: 'TUDN MX', logoText: 'TU', logoClass: 'c-blue', category: 'Sports' as const, dot: 'green' as const, active: true, streamUrl: 'https://a/2.m3u8' },
+    { id: 'tudn-3', name: 'TUDN Latino', logoText: 'TU', logoClass: 'c-blue', category: 'Sports' as const, dot: 'green' as const, active: true, streamUrl: 'https://a/3.m3u8' },
+  ]
+  const tudnShelves = buildLiveTvDiscoveryShelves({
+    channels: tudnVariants,
+    epgRows: tudnVariants.map((ch, idx) => ({
+      channel: ch,
+      slots: [
+        {
+          id: `cd-${idx}`,
+          title: 'Contacto deportivo',
+          description: 'Deportes en vivo.',
+          category: 'Sports',
+          ambient: '',
+          startTime: '2026-12-28T18:30:00Z',
+          endTime: '2026-12-28T19:30:00Z',
+          startOffsetMins: 30,
+          durationMins: 60,
+          backdrop: '',
+          progressPct: 0,
+          isLiveNow: false,
+        },
+      ],
+    })),
+    popularUpcoming: [],
+    nowMs,
+  })
+  assert.equal(tudnShelves.upcomingSports24h.filter((c) => c.title === 'Contacto deportivo').length, 1)
 })

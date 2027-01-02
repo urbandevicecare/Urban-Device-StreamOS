@@ -4,6 +4,11 @@ import type {
   LiveChannelDTO,
   LivePopularUpcomingItemDTO,
 } from './apiClient.ts'
+import {
+  classifyLiveChannelFamily,
+  isNonEnglishBroadcastChannel,
+  scorePopularLiveChannel,
+} from './mediaSeparation.ts'
 import { isPlaceholderDescription } from './playerMeta.ts'
 import { cleanChannelDisplayName } from './sportsSearch.ts'
 
@@ -391,7 +396,7 @@ export interface LiveDiscoveryCard {
 }
 
 const PPV_CHANNEL_RE = /\b(ppv|pay[\s-]*per[\s-]*view|ufc|boxing|dazn|f1|formula\s*1|tennis|wwe|live\s*event|event\s*\d+)\b/i
-const SPORTS_CAT_RE = /\b(sport|football|soccer|premier|nba|nfl|mlb|nhl|cricket|rugby|golf|ufc|boxing|tennis|f1|formula|espn|sky sports|supersport|bein|tnt sports|peacock)\b/i
+const SPORTS_CAT_RE = /\b(sports?|football|soccer|premier|nba|nfl|mlb|nhl|cricket|rugby|golf|ufc|boxing|tennis|f1|formula|espn|sky sports|supersport|bein|tnt sports|peacock|tudn|deport(?:e|es|ivo))\b/i
 
 function formatClockFromMs(ms: number): string {
   try {
@@ -448,14 +453,34 @@ export function buildLiveTvDiscoveryShelves(opts: {
     if (ch.id) channelById.set(ch.id, ch)
   }
 
-  const allSlots: LiveDiscoveryCard[] = []
-  const seenShow = new Set<string>()
+  const bestByShowKey = new Map<string, { card: LiveDiscoveryCard; rank: number; order: number }>()
+  let pushSeq = 0
+
+  const isGenericCardTitle = (title: string, chName: string): boolean => {
+    const tLow = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const cLow = chName.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    return !tLow || tLow === 'live' || tLow === cLow || tLow === `${cLow} live`
+  }
 
   const pushCard = (card: LiveDiscoveryCard) => {
-    const key = normalizeShowKey(card.channelId, card.title)
-    if (!card.title.trim() || seenShow.has(key)) return
-    seenShow.add(key)
-    allSlots.push(card)
+    if (!card.title.trim()) return
+    const ch = channelById.get(card.channelId)
+    const titleNorm = card.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const dedupeKey = isGenericCardTitle(card.title, card.channelName)
+      ? `fam:${classifyLiveChannelFamily(card.channelName) || card.channelId}`
+      : `show:${titleNorm}:${card.isLiveNow ? 'live' : 'up'}`
+    const nonEng = isNonEnglishBroadcastChannel({ name: card.channelName, category: card.category, title: card.title })
+    const prov = (ch?.provider ?? '').toLowerCase()
+    const privBonus = prov === 'viu' || card.channelId.startsWith('viu_') ? 500 : prov === 'xtream' || prov === 'm3u' || prov === 'iptv' || card.channelId.startsWith('iptv_') ? 400 : 0
+    const artBonus = card.backdrop && card.backdrop !== card.channelLogo ? 80 : 0
+    const popRank = ch ? scorePopularLiveChannel(ch) : 0
+    const rank = (nonEng ? -1000 : 1000) + privBonus + artBonus + popRank
+    const prev = bestByShowKey.get(dedupeKey)
+    if (!prev) {
+      bestByShowKey.set(dedupeKey, { card, rank, order: pushSeq++ })
+    } else if (rank > prev.rank) {
+      bestByShowKey.set(dedupeKey, { card, rank, order: prev.order })
+    }
   }
 
   for (const row of opts.epgRows) {
@@ -564,7 +589,14 @@ export function buildLiveTvDiscoveryShelves(opts: {
   const liveSportsOnNow: LiveDiscoveryCard[] = []
   const upcomingSports24h: LiveDiscoveryCard[] = []
 
+  const allSlots = Array.from(bestByShowKey.values())
+    .sort((a, b) => a.order - b.order)
+    .map((x) => x.card)
+
   const sortedUpcoming = [...allSlots].sort((a, b) => {
+    const aNonEng = isNonEnglishBroadcastChannel({ name: a.channelName, category: a.category, title: a.title }) ? 1 : 0
+    const bNonEng = isNonEnglishBroadcastChannel({ name: b.channelName, category: b.category, title: b.title }) ? 1 : 0
+    if (aNonEng !== bNonEng) return aNonEng - bNonEng
     const aMs = a.startTime ? Date.parse(a.startTime) : Number.MAX_SAFE_INTEGER
     const bMs = b.startTime ? Date.parse(b.startTime) : Number.MAX_SAFE_INTEGER
     return aMs - bMs
@@ -592,7 +624,16 @@ export function buildLiveTvDiscoveryShelves(opts: {
     }
   }
 
-  const ppvChannels = opts.channels.filter((ch) => isPpvOrEventChannel(ch)).slice(0, maxPerRow)
+  const seenPpvFam = new Set<string>()
+  const ppvChannels: LiveChannelDTO[] = []
+  for (const ch of opts.channels) {
+    if (!isPpvOrEventChannel(ch)) continue
+    const fam = classifyLiveChannelFamily(ch.name) || ch.id
+    if (seenPpvFam.has(fam)) continue
+    seenPpvFam.add(fam)
+    ppvChannels.push(ch)
+    if (ppvChannels.length >= maxPerRow) break
+  }
 
   return {
     onNowMoviesSeries,
@@ -660,7 +701,8 @@ export function buildMyListUpcomingOnLiveTv(opts: {
   const seen = new Set<string>()
   for (const card of matched) {
     if (out.length >= limit) break
-    const key = normalizeShowKey(card.channelId, card.title)
+    const titleNorm = card.title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const key = titleNorm || normalizeShowKey(card.channelId, card.title)
     if (seen.has(key)) continue
     seen.add(key)
     out.push(card)

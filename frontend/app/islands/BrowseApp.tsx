@@ -2704,21 +2704,23 @@ export default function BrowseApp({
               {cardDesc && <div class="series-wide-desc">{cardDesc}</div>}
             </div>
           ) : (
-            <div class="hover-overlay">
-              <div class="hover-overlay-meta">
-                {item.year} • {item.rating}
+            <>
+              <div class="poster-cover-title-bar">
+                <span class="poster-cover-title">{item.title}</span>
               </div>
-              <div class="hover-overlay-sub">
-                {(item.genres ?? []).join(' • ')} • {detailText}
+              <div class="hover-overlay">
+                <div class="hover-overlay-meta">
+                  {item.year} • {item.rating}
+                </div>
+                <div class="hover-overlay-sub">
+                  {(item.genres ?? []).join(' • ')} • {detailText}
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
-        {!opts.showSeriesOverlay && !isNetflixExpand && (
-          <>
-            <div class="poster-name">{item.title}</div>
-            {cardDesc && <div class="poster-desc">{cardDesc}</div>}
-          </>
+        {!opts.showSeriesOverlay && !isNetflixExpand && cardDesc && (
+          <div class="poster-desc">{cardDesc}</div>
         )}
       </a>
     )

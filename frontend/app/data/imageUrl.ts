@@ -1,9 +1,22 @@
 const PROXY_IMAGE_HOST_RE = /(?:^|\.)(?:fetchtv\.com\.au|tvguide\.com|luciferdonghua\.in|animexin\.dev|animeheaven\.me)$/i
 const TMDB_SMALL_SIZE_RE = /\/t\/p\/w(?:92|154|185|300|342|500|780)\//i
+const TMDB_POSTER_SMALL_RE = /\/t\/p\/w(?:92|154|185|300|342|500)\//i
 const YT_THUMB_RE = /\/(?:default|mqdefault|hqdefault|sddefault)\.jpg$/i
 const TVMAZE_MEDIUM_RE = /\/uploads\/images\/medium_(?:portrait|landscape)\//i
 const MAL_SMALL_THUMB_RE = /(\d+)(?:t|m)\.(jpg|jpeg|webp)$/i
 const WP_DIM_SUFFIX_RE = /-(\d{2,4})x(\d{2,4})(?=\.(?:jpe?g|png|webp)$)/i
+
+function unwrapProxyImageUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  if (!trimmed.startsWith('/api/v1/image/proxy?')) return trimmed
+  try {
+    const parsed = new URL(trimmed, 'https://streamos.local')
+    const inner = parsed.searchParams.get('url')
+    return inner && /^https?:\/\//i.test(inner) ? inner : trimmed
+  } catch {
+    return trimmed
+  }
+}
 
 /**
  * Normalizes image URLs for HTTPS pages so insecure http:// logos/icons/posters
@@ -36,7 +49,7 @@ export function sanitizeImageUrl(rawUrl?: string | null): string {
  * to crisp HD variants for hero carousels, backdrops, and large featured covers.
  */
 export function upgradeHeroImageUrl(rawUrl?: string | null): string {
-  const trimmed = (rawUrl ?? '').trim()
+  const trimmed = unwrapProxyImageUrl(rawUrl ?? '')
   if (!trimmed) return ''
   if (trimmed.startsWith('/') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
     return trimmed
@@ -86,6 +99,60 @@ export function upgradeHeroImageUrl(rawUrl?: string | null): string {
 }
 
 /**
+ * Upgrades card/poster thumbnails (TMDB, YouTube, TVMaze, MAL, WordPress) to crisp HD
+ * sizes so posters render sharply on large 1080p/4K TV screens.
+ */
+export function upgradePosterImageUrl(rawUrl?: string | null): string {
+  const trimmed = unwrapProxyImageUrl(rawUrl ?? '')
+  if (!trimmed) return ''
+  if (trimmed.startsWith('/') || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) {
+    return trimmed
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return sanitizeImageUrl(trimmed)
+  }
+  const host = parsed.hostname.toLowerCase()
+  if (host === 'image.tmdb.org' || host.endsWith('.tmdb.org')) {
+    parsed.pathname = parsed.pathname.replace(TMDB_POSTER_SMALL_RE, '/t/p/w780/')
+  } else if (host === 'i.ytimg.com' || host === 'img.youtube.com') {
+    parsed.pathname = parsed.pathname.replace(YT_THUMB_RE, '/hq720.jpg')
+  } else if (host === 'static.tvmaze.com') {
+    parsed.pathname = parsed.pathname.replace(TVMAZE_MEDIUM_RE, '/uploads/images/original_untouched/')
+  } else if (host === 'cdn.myanimelist.net') {
+    parsed.pathname = parsed.pathname.replace(MAL_SMALL_THUMB_RE, '$1l.$2')
+  } else {
+    const dimMatch = parsed.pathname.match(WP_DIM_SUFFIX_RE)
+    if (dimMatch) {
+      const w = Number.parseInt(dimMatch[1], 10)
+      const h = Number.parseInt(dimMatch[2], 10)
+      if ((Number.isFinite(w) && w < 700) || (Number.isFinite(h) && h < 700)) {
+        parsed.pathname = parsed.pathname.replace(WP_DIM_SUFFIX_RE, '')
+      }
+    }
+    for (const key of ['w', 'width']) {
+      const val = parsed.searchParams.get(key)
+      if (val && /^\d+$/.test(val)) {
+        const n = Number.parseInt(val, 10)
+        if (n > 0 && n <= 640) {
+          parsed.searchParams.set(key, '780')
+        }
+      }
+    }
+    const resizeVal = parsed.searchParams.get('resize')
+    if (resizeVal) {
+      const parts = resizeVal.split(',').map((p) => Number.parseInt(p.trim(), 10))
+      if (parts.length >= 1 && Number.isFinite(parts[0]) && parts[0] > 0 && parts[0] <= 640) {
+        parsed.searchParams.delete('resize')
+      }
+    }
+  }
+  return sanitizeImageUrl(parsed.toString())
+}
+
+/**
  * Falls back once to the original sanitized URL if an upgraded HD image returns 404.
  */
 export function fallbackToOriginalImageOnError(
@@ -114,10 +181,18 @@ export function fallbackImageWithProxyOnError(
   img: HTMLImageElement,
   rawUrl?: string | null,
 ): void {
-  const trimmed = (rawUrl ?? '').trim()
-  if (!img.dataset.proxyFallback && /^https?:\/\//i.test(trimmed)) {
-    const proxied = `/api/v1/image/proxy?url=${encodeURIComponent(trimmed)}`
-    const curSrc = img.getAttribute('src') || img.src || ''
+  const unwrapped = unwrapProxyImageUrl(rawUrl ?? '')
+  const curSrc = img.getAttribute('src') || img.src || ''
+  if (!img.dataset.hdFallback && unwrapped) {
+    img.dataset.hdFallback = '1'
+    const originalSanitized = sanitizeImageUrl(unwrapped)
+    if (originalSanitized && curSrc !== originalSanitized) {
+      img.src = originalSanitized
+      return
+    }
+  }
+  if (!img.dataset.proxyFallback && /^https?:\/\//i.test(unwrapped)) {
+    const proxied = `/api/v1/image/proxy?url=${encodeURIComponent(unwrapped)}`
     if (!curSrc.includes('/api/v1/image/proxy?')) {
       img.dataset.proxyFallback = '1'
       img.src = proxied

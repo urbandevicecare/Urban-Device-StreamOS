@@ -11,6 +11,7 @@ import {
   findBestPlayableSearchMatch,
   interleaveAllSources,
   isLocalLiveChannel,
+  isNonEnglishBroadcastChannel,
   matchesNavSearchFilter,
   normalizeCatalogTitle,
   rankAllChannelsWithPriority,
@@ -672,5 +673,31 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(matchesNavSearchFilter(movie, 'all'), true)
     assert.equal(matchesNavSearchFilter(series, 'all'), true)
     assert.equal(matchesNavSearchFilter(anime, 'all'), true)
+  })
+
+  it('groups TUDN regional/language variants and flags non-English channels for spotlight exclusion', () => {
+    assert.equal(classifyLiveChannelFamily('TUDN'), 'sport:tudn')
+    assert.equal(classifyLiveChannelFamily('TUDN MX'), 'sport:tudn')
+    assert.equal(classifyLiveChannelFamily('TUDN Latino'), 'sport:tudn')
+    const grouped = dedupeChannelsByFamily([
+      { id: 'tudn_1', name: 'TUDN', category: 'Sports', popularityScore: 60 },
+      { id: 'tudn_2', name: 'TUDN MX', category: 'Sports', popularityScore: 55 },
+      { id: 'tudn_3', name: 'TUDN Latino', category: 'Sports', popularityScore: 50 },
+    ] as Array<{ id: string; name: string; category: string; popularityScore: number }>)
+    assert.equal(grouped.length, 1)
+
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'TUDN', title: 'Contacto deportivo' }), true)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'TUDN MX' }), true)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'ESPN Deportes' }), true)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'Telemundo' }), true)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'Canal+' }), true)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'beIN Sports AR' }), true)
+
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'Sky Sports Premier League' }), false)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'ESPN' }), false)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'TNT Sports 1' }), false)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'BBC One' }), false)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'France 24 English' }), false)
+    assert.equal(isNonEnglishBroadcastChannel({ name: 'SuperSport Premier League' }), false)
   })
 })

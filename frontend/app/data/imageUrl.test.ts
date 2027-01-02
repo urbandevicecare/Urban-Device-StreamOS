@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fallbackImageWithProxyOnError, sanitizeImageUrl, upgradeHeroImageUrl } from './imageUrl.ts'
+import { fallbackImageWithProxyOnError, sanitizeImageUrl, upgradeHeroImageUrl, upgradePosterImageUrl } from './imageUrl.ts'
 
 test('sanitizeImageUrl proxies http:// and fetchtv.com.au URLs while leaving safe HTTPS and local paths untouched', () => {
   assert.equal(sanitizeImageUrl(''), '')
@@ -96,4 +96,19 @@ test('fallbackImageWithProxyOnError retries once via image proxy then hides', ()
 
   fallbackImageWithProxyOnError(el, 'https://cdn.example.com/poster.jpg')
   assert.equal(img.style.display, 'none')
+})
+
+test('upgradeHeroImageUrl and upgradePosterImageUrl unwrap proxied URLs and upgrade TMDB poster sizes', () => {
+  assert.equal(
+    upgradeHeroImageUrl('/api/v1/image/proxy?url=https%3A%2F%2Fimage.tmdb.org%2Ft%2Fp%2Fw500%2Fabc.jpg'),
+    'https://image.tmdb.org/t/p/w1280/abc.jpg',
+  )
+  assert.equal(
+    upgradePosterImageUrl('https://image.tmdb.org/t/p/w342/poster.jpg'),
+    'https://image.tmdb.org/t/p/w780/poster.jpg',
+  )
+  assert.equal(
+    upgradePosterImageUrl('/api/v1/image/proxy?url=https%3A%2F%2Fanimexin.dev%2Fwp-content%2Fuploads%2F2023%2F06%2Fsl-300x450.jpg'),
+    '/api/v1/image/proxy?url=https%3A%2F%2Fanimexin.dev%2Fwp-content%2Fuploads%2F2023%2F06%2Fsl.jpg',
+  )
 })

@@ -248,4 +248,11 @@ test('buildHeroDescription preserves real synopses and synthesizes readable fall
   assert.ok(seriesFallback.includes('Tales of Herding Gods'))
   assert.ok(seriesFallback.includes('115 episodes'))
   assert.ok(seriesFallback.includes('LuciferDonghua'))
+
+  const longDesc =
+    'A sprawling cultivation epic following a young hero across ten vast kingdoms as he unlocks ancient martial secrets, battles celestial sects, and fights to protect everyone he loves.'
+  const truncated = buildHeroDescription({ title: 'Epic', desc: longDesc }, 95)
+  assert.ok(truncated.length <= 95, `expected <= 95 chars, got ${truncated.length}: ${truncated}`)
+  assert.ok(truncated.endsWith('…'))
+  assert.equal(buildHeroDescription({ title: 'Short', desc: 'Crisp summary.' }, 95), 'Crisp summary.')
 })

@@ -393,12 +393,26 @@ export interface HeroDescriptionLike {
 }
 
 /**
+ * Truncates hero copy cleanly at a word boundary so TV hero slides never overflow
+ * vertically or force the viewport to scroll past the top edge when Play is focused.
+ */
+export function truncateHeroDescription(text: string, maxChars = 155): string {
+  const clean = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (!clean || maxChars <= 0 || clean.length <= maxChars) return clean
+  const slice = clean.slice(0, Math.max(1, maxChars - 1))
+  const lastSpace = slice.lastIndexOf(' ')
+  const cut = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice
+  return `${cut.replace(/[.,;:!\-\u2013\u2014]+$/, '').trim()}…`
+}
+
+/**
  * Guarantees every hero carousel slide displays a readable description,
  * returning the real synopsis when present or a concise fallback summary.
  */
-export function buildHeroDescription(item: HeroDescriptionLike): string {
+export function buildHeroDescription(item: HeroDescriptionLike, maxChars?: number): string {
+  const finalize = (s: string) => (maxChars && maxChars > 0 ? truncateHeroDescription(s, maxChars) : s)
   if (!isPlaceholderDescription(item.desc)) {
-    return (item.desc ?? '').trim()
+    return finalize((item.desc ?? '').trim())
   }
   const title = (item.title ?? '').trim() || 'this title'
   const genres = (item.genres ?? [])
@@ -415,9 +429,9 @@ export function buildHeroDescription(item: HeroDescriptionLike): string {
     (item.type ?? '').toLowerCase() === 'anime'
   if (isSeries) {
     const epCount = typeof item.episodesCount === 'number' && item.episodesCount > 1 ? ` (${item.episodesCount} episodes)` : ''
-    return `Stream ${title} in ${quality} — ${genrePhrase}series${epCount}${studioPhrase} with instant episode playback.`
+    return finalize(`Stream ${title} in ${quality} — ${genrePhrase}series${epCount}${studioPhrase} with instant episode playback.`)
   }
   const yearPhrase = typeof item.year === 'number' && item.year > 1900 ? ` (${item.year})` : ''
-  return `Watch ${title}${yearPhrase} in ${quality} — ${genrePhrase}feature film${studioPhrase}, ready to stream on demand.`
+  return finalize(`Watch ${title}${yearPhrase} in ${quality} — ${genrePhrase}feature film${studioPhrase}, ready to stream on demand.`)
 }
 

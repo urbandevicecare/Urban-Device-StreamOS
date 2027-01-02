@@ -652,13 +652,34 @@ export interface LiveChannelLike {
 
 const CHANNEL_FAMILY_CLEAN_RE = /\[[^\]]*\]|\([^\)]*\)/g
 const CHANNEL_FAMILY_CALLSIGN_RE = /\b[wk][a-z]{3}\b/g
-const CHANNEL_FAMILY_REGION_RE = /\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b/g
-const CHANNEL_FAMILY_STRIP_RE = /\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|midlands|hd|fhd|uhd|sd|4k|8k|live)\b/g
+const CHANNEL_FAMILY_REGION_RE = /\b(?:us|usa|uk|gb|ca|au|de|es|it|fr|pt|br|nz|za|ke|en|eng|mx|mexico|latino|latam|espanol|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|hd|fhd|uhd|sd|4k|8k|tv)\b/g
+const CHANNEL_FAMILY_STRIP_RE = /\b(?:uk|us|usa|gb|ca|au|za|ke|en|eng|mx|mexico|latino|latam|espanol|vip|raw|hevc|50fps|60fps|backup|reserve|alt|east|west|pacific|central|mountain|world|international|global|europe|asia|africa|americas|arabia|balkans|london|scotland|wales|northern|ireland|granada|midlands|hd|fhd|uhd|sd|4k|8k|live)\b/g
 const CHANNEL_PREFIX_RE = /^(?:us|uk|ca|ke|za|ea|af|int|vip|raw|hd)\s*[:|\-]\s*/i
 const CHANNEL_COUNTRY_PRE_RE = /^(us|usa|uk|gb|ca|au|nz|ke|za)\s*[:|\-]\s*/i
 const CHANNEL_COUNTRY_TOK_RE = /(?:^|[\s\[\(\|:/-])(uk|gb|us|usa|ca|au|nz|ke|kenya|za)(?:$|[\s\]\)\|:/-])/gi
 const CHANNEL_ENGLISH_TOK_RE = /(?:^|[\s\[\(\|:/-])(en|eng|english|uk|gb|us|usa|ca|au|nz|ie|ke|kenya|za|ng|gh)(?:$|[\s\]\)\|:/-])/i
-const CHANNEL_NON_ENGLISH_TOK_RE = /(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|latino|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|gr|ru|hu|cz|bg|rs|hr|al|ir|farsi|pk|urdu|hindi|tamil|telugu|bangla)(?:$|[\s\]\)\|:/-])/i
+const CHANNEL_NON_ENGLISH_TOK_RE = /(?:^|[\s\[\(\|:/-])(fr|french|de|german|es|spanish|espanol|español|latino|latam|mx|mexico|it|italian|pt|portuguese|br|brazil|ar|arabic|tr|turkish|pl|polish|nl|dutch|ro|gr|ru|hu|cz|bg|rs|hr|al|ir|farsi|pk|urdu|hindi|tamil|telugu|bangla)(?:$|[\s\]\)\|:/-])/i
+const NON_ENGLISH_NETWORK_RE =
+  /(?:^|[\s\[\(\|:/-])(?:tudn|deportes|telemundo|univision|unimas|universo|latino|latam|espanol|español|contacto\s+deportivo|canal\s*\+|movistar|rmc\s+sport|sport\s+tv|match\s+tv|trt\s+spor|ziggo\s+sport|polsat\s+sport|tyc\s+sports|dazn\s+(?:es|it|de|fr)|sky\s+(?:sport\s+)?(?:de|it)|bein\s+sports?\s*(?:ar|fr|es|tr|ñ))(?=$|[\s\]\)\|:/\-.,])/i
+const EXPLICIT_ENGLISH_NETWORK_RE =
+  /\b(?:english|eng|bbc|sky\s+sports\s+uk|tnt\s+sports|supersport|citizen|ntv|ktn|k24|tv47|france\s+24\s+english|al\s+jazeera\s+english|dw\s+english)\b/i
+
+/**
+ * Identifies non-English broadcast channels/shows so they can be excluded from
+ * spotlights, Home On Now, and Play Next feeds.
+ */
+export function isNonEnglishBroadcastChannel(ch: { name?: string; category?: string; title?: string }): boolean {
+  const name = (ch.name ?? '').trim()
+  const title = (ch.title ?? '').trim()
+  const combined = `${name} ${ch.category ?? ''} ${title}`.trim()
+  if (!combined) return false
+  if (NON_ENGLISH_NETWORK_RE.test(combined)) return true
+  if (EXPLICIT_ENGLISH_NETWORK_RE.test(name)) return false
+  if (CHANNEL_NON_ENGLISH_TOK_RE.test(combined) && !CHANNEL_ENGLISH_TOK_RE.test(name)) {
+    return true
+  }
+  return false
+}
 
 const US_STATE_OR_CITY_RE = /\b(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new\s*hampshire|new\s*jersey|new\s*mexico|new\s*york|north\s*carolina|north\s*dakota|ohio|oklahoma|oregon|pennsylvania|rhode\s*island|south\s*carolina|south\s*dakota|tennessee|texas|utah|vermont|virginia|washington|west\s*virginia|wisconsin|wyoming|miami|tampa|orlando|jacksonville|dallas|houston|austin|los\s*angeles|san\s*francisco|san\s*diego|chicago|boston|philadelphia|atlanta|seattle|phoenix|denver|detroit|minneapolis|cleveland|charlotte|portland|baltimore|nashville|las\s*vegas|new\s*orleans|anchorage|honolulu|wcbs|kcbs|wbbm|kyw|wbz|wfor|ktvt|kiro|wnbc|knbc|wmaq|wcau|wtvj|wxia|king|wabc|kabc|wls|wpvi|wcvb|wplg|wfaa|wsb|komo|wnyw|kttv|wfld|wtxf|wfxt|wsvn|kdfw|waga|kcpq|wttg)\b/i
 
@@ -706,6 +727,15 @@ export function classifyLiveChannelFamily(name: string): string {
 
   const usAff = detectUsStateAffiliateFamily(cleaned)
   if (usAff) return usAff
+
+  if (/\btudn\b/i.test(cleaned)) return 'sport:tudn'
+  if (/\bespn\s+deportes\b/i.test(cleaned)) return 'sport:espndeportes'
+  if (/\bfox\s+deportes\b/i.test(cleaned)) return 'sport:foxdeportes'
+  if (/\btyc\s+sports?\b/i.test(cleaned)) return 'sport:tycsports'
+  if (/\bgol\s*tv\b|^gol\b/i.test(cleaned)) return 'sport:gol'
+  if (/\btelemundo\b/i.test(cleaned)) return 'net:telemundo'
+  if (/\bunivision\b/i.test(cleaned)) return 'net:univision'
+  if (/\bunimas\b/i.test(cleaned)) return 'net:unimas'
 
   const stripped = cleaned
     .replace(CHANNEL_FAMILY_CALLSIGN_RE, ' ')
@@ -867,7 +897,7 @@ export function dedupeChannelsByFamily<T extends LiveChannelLike>(
 export function dedupeLiveHighlightsByFamily<
   T extends { channelId?: string; channelName?: string; title?: string; isLiveNow?: boolean; popularity?: number },
 >(items: readonly T[], channelById?: ReadonlyMap<string, LiveChannelLike>, excludedFamilies?: ReadonlySet<string>): T[] {
-  const bestByFamily = new Map<string, { item: T; score: number; order: number }>()
+  const bestByKey = new Map<string, { item: T; score: number; order: number }>()
   const outOrder: Array<{ key: string; passthrough?: T }> = []
 
   items.forEach((item, idx) => {
@@ -875,25 +905,53 @@ export function dedupeLiveHighlightsByFamily<
     const nameForFamily = ch?.name || item.channelName || item.title || ''
     const fam = classifyLiveChannelFamily(nameForFamily) || (item.channelId ?? '')
     if (fam && excludedFamilies?.has(fam)) return
-    if (!fam) {
+    const titleNorm = (item.title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const isGenericShow = !titleNorm || titleNorm === 'live' || titleNorm === (ch?.name ?? item.channelName ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' live'
+    const dedupeKey = fam || (!isGenericShow ? `show:${titleNorm}` : '')
+    if (!dedupeKey) {
       outOrder.push({ key: `__raw_${idx}`, passthrough: item })
       return
     }
     const repScore = ch
       ? scoreChannelFamilyRepresentative(ch)
       : scoreChannelFamilyRepresentative({ name: item.channelName ?? '', hasLiveEpg: item.isLiveNow, nowPlaying: item.title })
-    const itemScore = (item.isLiveNow ? 10_000 : 0) + (typeof item.popularity === 'number' ? item.popularity * 10 : 0) + repScore
+    const itemScore =
+      (item.isLiveNow ? 10_000 : 0) +
+      (isNonEnglishBroadcastChannel({ name: nameForFamily, title: item.title }) ? -5_000 : 0) +
+      (typeof item.popularity === 'number' ? item.popularity * 10 : 0) +
+      repScore
 
-    const prev = bestByFamily.get(fam)
+    const prevTitleKey = !isGenericShow ? `show:${titleNorm}` : ''
+    const matchedKey = bestByKey.has(dedupeKey)
+      ? dedupeKey
+      : prevTitleKey && bestByKey.has(prevTitleKey)
+        ? prevTitleKey
+        : dedupeKey
+
+    const prev = bestByKey.get(matchedKey)
     if (!prev) {
-      bestByFamily.set(fam, { item, score: itemScore, order: idx })
-      outOrder.push({ key: fam })
+      bestByKey.set(matchedKey, { item, score: itemScore, order: idx })
+      if (prevTitleKey && prevTitleKey !== matchedKey) {
+        bestByKey.set(prevTitleKey, { item, score: itemScore, order: idx })
+      }
+      outOrder.push({ key: matchedKey })
     } else if (itemScore > prev.score) {
-      bestByFamily.set(fam, { item, score: itemScore, order: prev.order })
+      bestByKey.set(matchedKey, { item, score: itemScore, order: prev.order })
+      if (prevTitleKey && prevTitleKey !== matchedKey) {
+        bestByKey.set(prevTitleKey, { item, score: itemScore, order: prev.order })
+      }
     }
   })
 
-  return outOrder.map((slot) => (slot.passthrough ? slot.passthrough : bestByFamily.get(slot.key)!.item))
+  const emitted = new Set<T>()
+  const out: T[] = []
+  for (const slot of outOrder) {
+    const val = slot.passthrough ? slot.passthrough : bestByKey.get(slot.key)?.item
+    if (!val || emitted.has(val)) continue
+    emitted.add(val)
+    out.push(val)
+  }
+  return out
 }
 
 const LOCAL_CHANNEL_RE =
