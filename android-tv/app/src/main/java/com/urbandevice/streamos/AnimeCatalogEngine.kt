@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.util.Log
 import java.io.BufferedReader

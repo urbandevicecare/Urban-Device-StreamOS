@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.content.Context
 import androidx.work.Worker
@@ -10,7 +10,7 @@ class TvChannelSyncWorker(
 ) : Worker(appContext, params) {
 
     override fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences("youtube_tv_prefs", Context.MODE_PRIVATE)
+        val prefs = applicationContext.getSharedPreferences("streamos_tv_prefs", Context.MODE_PRIVATE)
         val baseUrl = prefs.getString("streamos_hub_url", null)
             ?.trim()
             ?.takeIf { it.isNotEmpty() }

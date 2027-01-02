@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import org.json.JSONArray
 import org.json.JSONObject

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">YouTube+</string>
+    <string name="app_name">StreamOS</string>
     <string name="exit_prompt">Press Back again to exit</string>
     <string name="bg_audio_channel_name">Background Audio</string>
-    <string name="bg_audio_channel_desc">Shows live YouTube playback controls and keeps audio playing in the background.</string>
-    <string name="bg_audio_title">YouTube+ Playing Audio</string>
+    <string name="bg_audio_channel_desc">Shows live StreamOS playback controls and keeps audio playing in the background.</string>
+    <string name="bg_audio_title">StreamOS Playing Audio</string>
     <string name="bg_audio_sub_normal">Background Play enabled • Select to return</string>
     <string name="bg_audio_sub_paused">Paused • Select to return</string>
     <string name="bg_audio_sub_audio_only">Audio-Only mode active • Select to return</string>

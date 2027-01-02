@@ -34,15 +34,15 @@ val hasReleaseSigning = releaseKeystoreFile != null &&
     releaseKeyPassword != null
 
 android {
-    namespace = "com.youtubetv.web"
+    namespace = "com.urbandevice.streamos"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.youtubetv.web"
+        applicationId = "com.urbandevice.streamos"
         minSdk = 24
         targetSdk = 34
-        versionCode = 50
-        versionName = "1.2.45"
+        versionCode = 51
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

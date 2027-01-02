@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.content.Context
 import android.graphics.Rect
@@ -8,12 +8,10 @@ import android.view.WindowInsets
 import android.webkit.WebView
 
 /**
- * Custom WebView tuned for Android TV Leanback living-room UIs.
+ * Custom WebView tuned for Android TV living-room UIs.
  *
- * When [lockScrollToOrigin] is enabled (used for https://www.youtube.com/tv),
- * prevents Chromium focus-scrolling or over-scrolling from shifting the fixed
- * 100vh YouTube TV viewport vertically (which would clip the top of the UI and
- * leave a black strip at the bottom).
+ * When [lockScrollToOrigin] is enabled, prevents Chromium focus-scrolling or
+ * over-scrolling from shifting a fixed 100vh viewport vertically.
  */
 class TvWebView @JvmOverloads constructor(
     context: Context,

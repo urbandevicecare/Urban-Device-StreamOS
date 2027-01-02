@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.app.Activity
 import android.content.Context
@@ -213,7 +213,7 @@ class AppUpdateManager {
 
     companion object {
         const val RELEASES_API_URL =
-            "https://api.github.com/repos/urbandevicecare/YouTube-Premium/releases/latest"
+            "https://api.github.com/repos/urbandevicecare/StreamOS/releases/latest"
 
         fun isNewerVersion(latestTag: String, currentVersion: String): Boolean {
             val latestParts = parseNumericVersion(latestTag)

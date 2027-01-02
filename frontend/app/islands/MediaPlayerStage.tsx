@@ -2429,7 +2429,7 @@ export default function MediaPlayerStage({
       : opts.ready
         ? `${formatMediaClock(opts.curSec)} / ${opts.durSec > 0 ? formatMediaClock(opts.durSec) : '--:--'}`
         : opts.disableCenterShield
-          ? 'YouTube HUD'
+          ? 'Player HUD'
           : 'Loading…'
 
     const handleScrubberClick = (e: MouseEvent) => {
@@ -3327,7 +3327,7 @@ export default function MediaPlayerStage({
               sendIframeCommand('ping')
             }}
           >
-            ← YouTube Controls
+            ← Player Controls
           </button>
         )}
 

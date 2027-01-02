@@ -16,20 +16,10 @@
         app:surface_type="surface_view"
         app:use_controller="false" />
 
-    <com.youtubetv.web.TvWebView
-        android:id="@+id/web_view"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:overScrollMode="never"
-        android:scrollbars="none"
-        android:focusable="true"
-        android:focusableInTouchMode="true" />
-
-    <com.youtubetv.web.TvWebView
+    <com.urbandevice.streamos.TvWebView
         android:id="@+id/streamos_web_view"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:visibility="gone"
         android:overScrollMode="never"
         android:scrollbars="none"
         android:focusable="true"
@@ -68,7 +58,7 @@
             android:id="@+id/offline_subtitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Could not reach YouTube TV. Check your TV Wi-Fi or jump to the offline Anime Hub."
+            android:text="Could not reach StreamOS. Check your TV Wi-Fi or configure your Server URL."
             android:textColor="#B0FFFFFF"
             android:textSize="15sp"
             android:gravity="center"
@@ -103,7 +93,7 @@
                 android:id="@+id/btn_offline_anime"
                 android:layout_width="270dp"
                 android:layout_height="52dp"
-                android:text="Live TV &amp; Entertainment"
+                android:text="Set Server URL"
                 android:textAllCaps="false"
                 android:textSize="15sp"
                 android:textStyle="bold"

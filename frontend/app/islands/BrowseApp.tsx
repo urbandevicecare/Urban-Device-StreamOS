@@ -39,7 +39,6 @@ import {
   isDesktopViewport,
   isTvEnvironment,
   resolveTopbarVisibilityOnScroll,
-  switchToYouTubeTvApp,
   tvScrollBehavior,
 } from '../data/tvEnv'
 import { fallbackToOriginalImageOnError, hideIfFallbackImage, sanitizeImageUrl, upgradeHeroImageUrl } from '../data/imageUrl'
@@ -3207,17 +3206,6 @@ export default function BrowseApp({
                 <span class="tv-rail-label">{label}</span>
               </button>
             ))}
-            {inAndroidHub && (
-              <button
-                type="button"
-                class="tv-rail-item"
-                aria-label="Switch to YouTube"
-                onClick={() => switchToYouTubeTvApp()}
-              >
-                <span class="tv-rail-icon">{renderTvRailIcon('yt')}</span>
-                <span class="tv-rail-label">YouTube</span>
-              </button>
-            )}
             <button
               type="button"
               class={`tv-rail-item tv-rail-account${nav === 'account' ? ' active' : ''}`}
@@ -3333,19 +3321,6 @@ export default function BrowseApp({
                 {label}
               </a>
             ))}
-            {inAndroidHub && (
-              <button
-                type="button"
-                class="nav-pill yt-switch-pill"
-                aria-label="Switch to YouTube"
-                onClick={() => {
-                  switchToYouTubeTvApp()
-                }}
-              >
-                <span class="yt-switch-icon" aria-hidden="true">⇄</span>
-                <span>YT</span>
-              </button>
-            )}
           </div>
         </nav>
 

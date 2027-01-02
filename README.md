@@ -1,54 +1,50 @@
-# YouTube+ for Android TV — SmartTube Alternative (Urban Device StreamOS)
+# Urban Device StreamOS — BYOP IPTV & Media Player
 
-[![Download Android TV APK](https://img.shields.io/github/v/release/urbandevicecare/YouTube-Premium?label=Download%20YouTube%2B%20APK&color=ef4444&style=for-the-badge)](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)
-[![Releases Page](https://img.shields.io/badge/All%20Releases-Android%20TV%20APK-2563eb?style=for-the-badge)](https://github.com/urbandevicecare/YouTube-Premium/releases)
+[![Download Android TV APK](https://img.shields.io/github/v/release/urbandevicecare/StreamOS?label=Download%20StreamOS%20APK&color=2563eb&style=for-the-badge)](https://github.com/urbandevicecare/StreamOS/releases/latest)
+[![Releases Page](https://img.shields.io/badge/All%20Releases-Android%20TV%20APK-0f172a?style=for-the-badge)](https://github.com/urbandevicecare/StreamOS/releases)
 
-**YouTube+** is a fast, lightweight **SmartTube alternative** built for **Android TV and Google TV** that brings an **ad-free, YouTube Premium-style living-room experience** straight to your TV — complete with **background audio**, **audio-only mode**, **YouTube Music**, **smooth hardware-safe audio/video playback**, **in-app updates**, and **Android TV Home Screen Play Next cards**.
+**Urban Device StreamOS** is a fast, lightweight **Bring Your Own Playlist (BYOP) IPTV & Media Player** built for **Android TV, Google TV, Hisense VIDAA, and desktop/mobile browsers**. Connect your own Xtream Codes / SkyCast server, M3U/M3U8 playlist, or VOD account and enjoy a clean living-room interface with a 6-hour XMLTV EPG guide, native hardware-accelerated **ExoPlayer** playback, **Android TV Home Screen Play Next cards**, and **in-app updates**.
 
-It also ships with **Urban Device StreamOS** built right in — an optional companion **Live TV, Sports, Anime & Donghua, Series, and Movies** portal accessible straight from the app's side navigation links, powered by the HonoX/Cloudflare edge frontend and Go backend in this monorepo.
+> **Bring Your Own Media:** StreamOS is a standalone media player client. This repository does **not** include, host, sell, or distribute IPTV playlists, channels, streams, or copyrighted content.
 
 ---
 
-## Download & Install YouTube+ on Android TV
+## Download & Install StreamOS on Android TV
 
-> **Get the latest signed release APK (`v1.2.39` and newer):**
-> **[Download from GitHub Releases → Latest](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)**
+> **Get the latest signed release APK (`v1.3.0` and newer):**
+> **[Download from GitHub Releases → Latest](https://github.com/urbandevicecare/StreamOS/releases/latest)**
+>
+> *Note: `v1.3.0` uses the standalone package ID `com.urbandevice.streamos`. If upgrading from an older pre-`v1.3.0` build, install `v1.3.0` as a fresh app — subsequent releases update in-place automatically.*
 
 ### Option 1 — Install Directly on Your TV (Downloader App / USB)
-1. Download **`StreamOS-AndroidTV-v*.apk`** from **[GitHub Releases → Latest](https://github.com/urbandevicecare/YouTube-Premium/releases/latest)**.
+1. Download **`StreamOS-AndroidTV-v*.apk`** from **[GitHub Releases → Latest](https://github.com/urbandevicecare/StreamOS/releases/latest)**.
 2. Open the `.apk` using the **Downloader** app, a TV file manager, or a USB drive, and enable **Install unknown apps** when prompted.
-3. Open **YouTube+** from your Android TV / Google TV app row.
+3. Open **StreamOS** from your Android TV / Google TV app row.
 
 ### Option 2 — Sideload Over Wi-Fi via ADB
 ```bash
 adb connect <YOUR_TV_IP>:5555
-adb install -r StreamOS-AndroidTV-v1.2.39.apk
+adb install -r StreamOS-AndroidTV-v1.3.0.apk
 ```
 
 ### Automatic Updates
-**YouTube+** checks GitHub Releases for newer signed builds and prompts you directly inside the TV app when an update is available — no manual sideloading required after first install.
+**StreamOS** checks GitHub Releases for newer signed builds and prompts you directly inside the TV app when an update is available.
 
 ---
 
-## Why YouTube+ (SmartTube Alternative for Premium YouTube on TV)
+## Key Features
 
-- **Ad-Free Living-Room YouTube TV UI:** Uses the official Leanback `youtube.com/tv` interface with network-level and script-level ad pruning (`adblock.js`) — clean, familiar navigation with your remote.
-- **Smooth, TV-Safe Audio & Video Playback:** Enforces hardware-friendly H.264 video (up to 1080p@30fps) and clean stereo AAC-LC audio to prevent stuttering, pauses, and audio crackling on low-power TV chipsets.
-- **Background Audio & Audio-Only Mode:** Keep music and podcasts playing when leaving the screen via a foreground `BackgroundAudioService`, or toggle Audio-Only mode to save bandwidth and power.
-- **YouTube Music Mode:** Switch straight into YouTube Music inside the same TV app without installing a second client.
-- **Android TV Home Screen & Play Next Integration:** Publishes rich full-bleed `1280×720` HD cards to your TV launcher with large readable titles, descriptions, team crests for live sports, and live green channel badges.
-- **Fast, Deterministic Remote Navigation:** Snappy D-Pad response with scroll-locked YouTube TV viewport, key-down activation, media key forwarding (`Play/Pause`, `Rewind -10s`, `Fast-Forward +10s`), and crash-safe WebView recovery (`onRenderProcessGone`).
-- **Built-In Live TV & Entertainment Companion (Optional):** Jump instantaneously between **YouTube+** and **StreamOS** (Live TV, Sports, Movies, Series, Anime & Donghua) using the dedicated **Live TV** / **YouTube** switch links on each side — plus cross-origin `iframe_bridge.js` remote controls for embedded video players.
+- **Bring Your Own Playlist (BYOP):** Plug in private **Xtream Codes / SkyCast** servers, **M3U / M3U8** playlist URLs, or personal VOD sources — credentials and streams remain private to your account.
+- **Native ExoPlayer Playback on Android TV:** Direct HLS/MP4 playback powered by AndroidX Media3/ExoPlayer for smooth hardware-decoded video, selectable audio/subtitle tracks, and low buffering.
+- **Living-Room TV Interface (`/tv` & `/vidaa`):** Floating rounded-pill icons-only side menu (labels reveal on focus), rotating hero carousel, horizontal discovery shelves, and fast deterministic D-Pad navigation (`tvSpatialNav.ts`).
+- **Live TV & 6-Hour XMLTV EPG Guide:** Deduplicated channel variants with selectable mirrors, green `● LIVE` badges, show artwork enrichment, and upcoming schedule reminders converted to local time.
+- **Sports Matchday & Replays:** Europe's Big 5 leagues & UEFA competitions spotlight with live scores, broadcast channel matching, and fresh matchday highlights.
+- **Android TV Home Screen & Play Next Integration:** Full-bleed `1280×720` HD unfiltered artwork cards for Live TV, Movies, Series, and Watch Next with real synopses and automatic duplicate cleanup.
+- **Custom Server URL Support:** Point the Android TV APK to your own Cloudflare Worker URL (`https://...`), LAN server (`http://192.168.1.2:8787`), or emulator (`http://10.0.2.2:8787`) at runtime — no rebuild required.
 
 ---
 
 ## Screenshots
-
-> Inside the APK, **YouTube+** opens directly into the ad-free living-room `youtube.com/tv` experience (with **YouTube Music** built in), plus one-click switching to the companion **StreamOS** views shown below.
-
-| YouTube TV Home (Ad-Free) | YouTube Music on TV (Ad-Free) |
-| :---: | :---: |
-| ![YouTube TV Home Ad-Free](docs/screenshots/youtube-tv-home.png) | ![YouTube Music on TV Ad-Free](docs/screenshots/youtube-tv-music.png) |
 
 | StreamOS TV Home & Channels Strip | Vertical Pill Icons-Only TV Menu |
 | :---: | :---: |
@@ -60,54 +56,41 @@ adb install -r StreamOS-AndroidTV-v1.2.39.apk
 
 ---
 
-## BYOP — Bring Your Own Playlist
+## How to Connect Your Playlist
 
-Urban Device StreamOS supports **BYOP (Bring Your Own Playlist)** so you can plug in your own private IPTV, VOD, or Live TV provider directly inside the companion app — **your streams stay private to your account only** and are never shared with other users.
-
-### Supported Sources
-- **Xtream Codes / SkyCast:** Connect with your server host URL, username, and password to automatically pull Live TV channels, movies, and series.
-- **M3U / M3U8 Playlist URLs:** Paste any valid remote M3U/SkyCast playlist URL for custom live channels and VOD rows.
-- **Viu Accounts:** Link a personal Viu account to unlock Viu Spotlight / Noteworthy shelves and real VOD libraries scoped to your profile (with optional proxy fallback for Smart TV browsers where needed).
-
-### How to Connect Your Playlist
-1. Open the companion **StreamOS** view (from **YouTube+** via the **Live TV** link, or in any browser).
-2. Go to **Account → Connections** (**Private IPTV & Viu Accounts**).
-3. Choose **Xtream / SkyCast**, **M3U URL**, or **Viu**, enter your provider details (and an optional custom label), and save.
-4. Your channels and VOD libraries immediately appear across **Home**, **Live TV**, **Sports**, **Movies**, and **Series** with automatic EPG & show-cover matching where available.
-
-> **Bring your own media:** This repository does not include or distribute copyrighted playlists or paid IPTV credentials. Streams are played directly between your device and your configured provider wherever supported.
+1. Open **StreamOS** on your Android TV, VIDAA TV, or web browser and sign in.
+2. Navigate to **Account → Connections** (**Private IPTV & VOD Accounts**).
+3. Select **Xtream / SkyCast** or **M3U URL** (or a supported personal VOD connection), enter your credentials, and save.
+4. Your channels, EPG schedule, movies, and series populate across **Home**, **Live TV**, **Sports**, **Movies**, and **Series** automatically.
 
 ---
 
-## Using the Remote Inside YouTube+
+## Using the Remote on Android TV
 
-- **Browse YouTube TV:** Opens straight into the full interactive living-room YouTube TV UI with your standard D-Pad and `OK` / `BACK` buttons.
-- **Playback Keys:** Hardware `Play/Pause`, `Rewind (-10s)`, and `Fast-Forward (+10s)` keys work natively across YouTube TV, YouTube Music, and StreamOS players.
-- **Switch Between YouTube & Live TV:** Use the **Live TV** and **YouTube** links in each view's navigation to flip back and forth instantly.
-- **Custom StreamOS Server URL:** Point the companion Live TV portal to your own Cloudflare Worker URL (`https://...`), LAN server (`http://192.168.1.2:8787`), or emulator (`http://10.0.2.2:8787`) at runtime — no APK rebuild needed.
+- **Navigate:** Standard D-Pad (`Up`/`Down`/`Left`/`Right`) and `OK` / `BACK`.
+- **Playback Keys:** Hardware `Play/Pause`, `Rewind (-10s)`, and `Fast-Forward (+10s)` keys work natively across ExoPlayer and embedded players.
+- **Side Menu:** Press `BACK` from a browse page root or press `MENU` (or long-press `BACK`) to open the side navigation rail.
+- **Server Settings:** Configure your custom StreamOS Server URL anytime from the offline overlay or app settings dialog.
 
 ---
 
 ## Ecosystem Overview
 
-**YouTube+ (`android-tv/`)** is the entry point of this monorepo, supported by three companion components:
-
 | Directory | Role | Stack |
 | --- | --- | --- |
-| **`android-tv/`** | **Centerpiece — YouTube+ APK** (SmartTube alternative + Play Next launcher + companion StreamOS shell) | Kotlin, AndroidX, WebView, Java 17, Gradle |
-| **`frontend/`** | Companion **StreamOS** web UI (dedicated fast TV shell at `/tv`, desktop app, and `/vidaa`) | HonoX, Vite, TypeScript, Cloudflare Workers |
-| **`backend/`** | Companion API server (IPTV/XMLTV EPG, AnimeXin/AnimeHeaven/HiAnime engine, auth, optional Trakt sync) | Go 1.24 (`net/http`), PostgreSQL, optional Redis |
+| **`android-tv/`** | **Standalone StreamOS IPTV Player APK** (`com.urbandevice.streamos`, ExoPlayer, Play Next launcher, in-app updates) | Kotlin, AndroidX, Media3/ExoPlayer, WebView, Java 17, Gradle |
+| **`frontend/`** | **StreamOS** web & TV UI (fast TV shell at `/tv`, desktop app, and `/vidaa`) | HonoX, Vite, TypeScript, Cloudflare Workers |
+| **`backend/`** | **StreamOS** API server (IPTV/XMLTV EPG, catalog metadata, auth, optional Trakt sync) | Go 1.24 (`net/http`), PostgreSQL, optional Redis |
 | **`vidaa/`** | Hisense VIDAA Smart TV web-app setup & guide | See [`vidaa/README.md`](vidaa/README.md) |
 
 ```mermaid
 flowchart LR
-    TV["YouTube+ Android TV APK (android-tv/)\nSmartTube Alternative + Play Next + StreamOS Shell"] -->|"Ad-Free Living-Room UI"| YT["YouTube TV & YouTube Music"]
-    TV -->|"Built-in Switch Link"| CF["StreamOS TV Web Shell (frontend/)\nCloudflare Workers + HonoX"]
+    TV["StreamOS Android TV APK (android-tv/)\nStandalone BYOP IPTV Player + ExoPlayer + Play Next"] -->|"HTTPS"| CF["StreamOS TV Web Shell (frontend/)\nCloudflare Workers + HonoX"]
     Browser["Desktop / Mobile / VIDAA TV"] -->|"HTTPS"| CF
     CF -->|"SSR & /api/v1/* Proxy"| API["Go API Server (backend/)\nnet/http + Background Workers"]
     API --> PG[("PostgreSQL\nCatalog, EPG, Users, Trakt")]
     API -.->|"Optional Cache & OTP"| RD[("Redis / Memory Cache")]
-    TV -.->|"Direct Video / HLS / Embeds"| CDN["Upstream CDNs & Embeds"]
+    TV -.->|"Direct HLS / MP4 / IPTV"| CDN["User-Configured Streams"]
 ```
 
 ---
@@ -116,34 +99,34 @@ flowchart LR
 
 ```text
 Urban Device StreamOS/
-├── android-tv/                        # YouTube+ Android TV APK (primary project)
-│   ├── app/src/main/java/com/youtubetv/web/
-│   │   ├── MainActivity.kt            # Dual WebView host (YouTube+ & StreamOS), URL dialog, updates
-│   │   ├── AdBlockEngine.kt           # Ad filtering + adblock.js & iframe_bridge.js injection
+├── android-tv/                        # Standalone StreamOS Android TV IPTV Player APK
+│   ├── app/src/main/java/com/urbandevice/streamos/
+│   │   ├── StreamOsApp.kt             # Startup warmup
+│   │   ├── MainActivity.kt            # WebView + ExoPlayer host, URL dialog, updates
+│   │   ├── AdBlockEngine.kt           # Embed ad/popup filtering & iframe_bridge.js loader
 │   │   ├── KeyHandler.kt              # Fast D-Pad, media keys & spatial-nav routing
-│   │   ├── TvWebView.kt               # Scroll-locked TV WebView & background playback lifecycle
-│   │   ├── BackgroundAudioService.kt  # Foreground service for background & audio-only playback
-│   │   ├── TvLauncherManager.kt       # Android TV Home / Play Next channel sync
-│   │   ├── TvLauncherCardRenderer.kt  # Full-bleed 1280×720 HD launcher card renderer
+│   │   ├── TvWebView.kt               # TV-tuned WebView wrapper
+│   │   ├── BackgroundAudioService.kt  # Optional foreground audio playback service
+│   │   ├── TvLauncherManager.kt       # Android TV Home & Play Next channel sync
+│   │   ├── TvLauncherCardRenderer.kt  # Full-bleed 1280×720 HD unfiltered card renderer
 │   │   └── AppUpdateManager.kt        # In-app GitHub Releases updater
 │   └── app/src/main/assets/
-│       ├── adblock.js                 # YouTube TV ad pruning & H.264/AAC codec guard
 │       └── iframe_bridge.js           # Cross-origin media remote bridge for embedded players
 │
-├── frontend/                          # Companion StreamOS web & TV UI (Cloudflare Workers)
+├── frontend/                          # StreamOS web & TV UI (Cloudflare Workers)
 │   ├── app/islands/
-│   │   ├── TvBrowseShell.tsx          # Lightweight TV shell (/tv & /vidaa) + vertical pill menu
+│   │   ├── TvBrowseShell.tsx          # Lightweight TV shell (/tv & /vidaa)
 │   │   ├── BrowseApp.tsx              # Desktop / mobile browse shell
 │   │   ├── DetailApp.tsx              # Title details, seasons & episode picker
 │   │   ├── WatchPlayerView.tsx        # Cinema player + 6h EPG timeline
-│   │   └── MediaPlayerStage.tsx       # HLS.js / HTML5 / synced TV iframe HUD
+│   │   └── MediaPlayerStage.tsx       # HLS.js / HTML5 / ExoPlayer / TV HUD
 │   └── public/static/styles.css       # Unified dark cinema & TV D-Pad theme
 │
-├── backend/                           # Companion Go 1.24 API & catalog harvesters
+├── backend/                           # Go 1.24 API & catalog services
 │   ├── cmd/server/main.go             # HTTP server, warmup & scheduled monitors
 │   └── internal/
-│       ├── animeengine/               # AnimeXin (primary donghua), AnimeHeaven, HiAnime & LuciferDonghua fallback
-│       ├── iptv/                      # Stream validation, XMLTV EPG & show artwork enrichment
+│       ├── iptv/                      # Stream validation, XMLTV EPG & artwork enrichment
+│       ├── sportsengine/              # Big 5 & UEFA fixtures, replays & highlights
 │       ├── metadata/                  # AniList, Jikan, TVMaze, TMDB & optional Trakt.tv client
 │       ├── api/                       # REST routes, TV launcher feed, auth & admin handlers
 │       ├── auth/                      # JWT cookies, CSRF, OTP & Supabase verification
@@ -153,40 +136,27 @@ Urban Device StreamOS/
 ├── vidaa/                             # Hisense VIDAA Smart TV packaging & install guide
 └── .github/workflows/
     ├── ci.yml                         # Automated Android TV, HonoX & Go checks
+    ├── deploy.yml                     # Frontend & Backend deployment workflow
     └── release-apk.yml                # Signed release APK build & GitHub Release publishing
 ```
-
----
-
-## Companion Platform Highlights
-
-### StreamOS TV & Web UI (`frontend/`)
-- **Dedicated TV Shell (`/tv`, `/vidaa`):** Floating rounded-pill icons-only side menu (labels reveal on focus), CSS-only rotating hero carousel, full-width horizontal shelves, and deterministic D-Pad spatial navigation (`tvSpatialNav.ts`).
-- **Live TV, Sports, VOD & My List:** 6-hour XMLTV EPG timeline, live & upcoming sports cards with real show artwork and green `● LIVE` channel badges, Viu-curated and deduplicated VOD shelves, and auth-protected My List / Favorites / Continue Watching.
-
-### Go API Backend (`backend/`)
-- **Multi-Source Anime & Donghua Engine:** AnimeXin (primary donghua with English Dailymotion/Odysee/Ok.ru/Rumble priority), AnimeHeaven, HiAnime, and LuciferDonghua fallback with exact-episode cross-search matching.
-- **TV Launcher Feed & Artwork Enrichment:** `/api/v1/tv-launcher/trending` prioritizes live/upcoming entertainment and matches enriched with TMDB/TVMaze artwork for Android TV Home Screen cards.
-- **Optional 3-Tier Trakt.tv Sync:** Disabled by default; supports Public API trending/cross-ID enrichment or full OAuth 2.0 Device Flow (`trakt.tv/activate`) for two-way watchlists, scrobbling, and ratings.
 
 ---
 
 ## Building from Source
 
 ### Prerequisites
-- **Java 17 & Android SDK 34** (for the YouTube+ Android TV APK)
+- **Java 17 & Android SDK 34** (for the Android TV APK)
 - **Node.js 22+ & npm** (for `frontend/`)
 - **Go 1.24+ & PostgreSQL 16+** (for `backend/`)
 
-### 1. Build the YouTube+ Android TV APK (`android-tv/`)
+### 1. Build the StreamOS Android TV APK (`android-tv/`)
 ```bash
 cd android-tv
-# Ensure local.properties points to your Android SDK (e.g. sdk.dir=/path/to/Android/sdk)
 ./gradlew testReleaseUnitTest lintRelease assembleRelease
 # Output: android-tv/app/build/outputs/apk/release/app-release.apk
 ```
 
-### 2. Run the Companion Frontend (`frontend/`)
+### 2. Run the Frontend (`frontend/`)
 ```bash
 cd frontend
 npm install
@@ -195,7 +165,7 @@ npm run preview
 # Listens on http://0.0.0.0:8787
 ```
 
-### 3. Run the Companion Go Backend (`backend/`)
+### 3. Run the Go Backend (`backend/`)
 ```bash
 cd backend
 cp .env.example .env
@@ -212,21 +182,14 @@ go run ./cmd/server
 Push a `v*` tag to trigger `.github/workflows/release-apk.yml`, which runs unit tests, lint, assembles the signed release APK, and publishes **`StreamOS-AndroidTV-<tag>.apk`** to GitHub Releases:
 
 ```bash
-git tag -a v1.2.40 -m "Release v1.2.40"
-git push origin v1.2.40
+git tag -a v1.3.0 -m "StreamOS Android TV v1.3.0"
+git push origin v1.3.0
 ```
-
----
-
-## Production Deployment (Companion Backend & Frontend)
-
-1. **Go Backend (`backend/`):** Build with `go build -o bin/streamflix-api ./cmd/server`, configure `backend/.env`, and expose behind **Cloudflare Tunnel**, **Caddy**, or **Nginx** over HTTPS.
-2. **Cloudflare Workers (`frontend/`):** Set `GO_API_URL` in `frontend/wrangler.jsonc` (or via `npx wrangler secret put GO_API_URL`) and run `cd frontend && npm run deploy`.
 
 ---
 
 ## Attribution & Privacy
 
-- YouTube+ is an independent Android TV client and is not affiliated with, endorsed by, or certified by YouTube, Google, or SmartTube.
+- StreamOS is an independent BYOP IPTV & media player client and does not host or distribute media streams.
 - Urban Device StreamOS uses Trakt but is not endorsed or certified by Trakt.
 - Privacy Policy: https://streamos.urbandevicecare.co.uk/privacy

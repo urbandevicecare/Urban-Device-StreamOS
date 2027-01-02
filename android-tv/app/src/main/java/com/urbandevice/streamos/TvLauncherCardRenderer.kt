@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.content.Context
 import android.graphics.Bitmap

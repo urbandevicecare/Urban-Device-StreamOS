@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.content.Context
 import android.net.Uri
@@ -12,30 +12,18 @@ import java.nio.charset.StandardCharsets
 
 /**
  * AdBlockEngine handles:
- * 1. Low-level HTTP / HTTPS request filtering (Layer 2)
- * 2. In-memory caching and injection of the adblock.js script (Layer 1)
+ * 1. Low-level HTTP / HTTPS ad & popup domain filtering for embedded players
+ * 2. In-memory caching of the cross-origin iframe_bridge.js script
  */
 class AdBlockEngine(private val context: Context) {
 
-    private var cachedAdBlockJs: String? = null
     private var cachedIframeBridgeJs: String? = null
-    private var lastCapsJson: String? = null
-    private var cachedFullScript: String? = null
 
     init {
         loadScript()
     }
 
     private fun loadScript() {
-        try {
-            context.assets.open("adblock.js").use { inputStream: InputStream ->
-                val bytes = inputStream.readBytes()
-                cachedAdBlockJs = String(bytes, StandardCharsets.UTF_8)
-            }
-            Log.d(TAG, "adblock.js successfully loaded into memory (${cachedAdBlockJs?.length} chars).")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to load adblock.js from assets: ${e.message}", e)
-        }
         try {
             context.assets.open("iframe_bridge.js").use { inputStream: InputStream ->
                 val bytes = inputStream.readBytes()
@@ -61,30 +49,8 @@ class AdBlockEngine(private val context: Context) {
     }
 
     /**
-     * Returns the full injection script prepended with runtime hardware codec capabilities.
-     */
-    fun buildInjectionScript(hwCapsJson: String): String? {
-        val base = cachedAdBlockJs ?: return null
-        if (hwCapsJson == lastCapsJson && cachedFullScript != null) {
-            return cachedFullScript
-        }
-        val combined = "window.__yt_hw_caps = $hwCapsJson;\n$base"
-        lastCapsJson = hwCapsJson
-        cachedFullScript = combined
-        return combined
-    }
-
-    /**
-     * Injects the ad-blocking JS into the WebView if not already present on the current document.
-     */
-    fun inject(webView: WebView, hwCapsJson: String = "{}") {
-        val script = buildInjectionScript(hwCapsJson) ?: return
-        webView.evaluateJavascript(script, null)
-    }
-
-    /**
      * Intercepts network requests from WebViewClient.shouldInterceptRequest.
-     * Returns an empty 200 OK WebResourceResponse for ad/tracking endpoints,
+     * Returns an empty 204 No Content response for known ad/tracking endpoints,
      * or null to allow native Chromium network handling.
      */
     fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
@@ -109,7 +75,7 @@ class AdBlockEngine(private val context: Context) {
         val allowHeaders = if (!requestedHeaders.isNullOrBlank()) {
             requestedHeaders
         } else {
-            "x-goog-visitor-id, content-type, authorization"
+            "content-type, authorization"
         }
         val headers = if (!origin.isNullOrBlank()) {
             mapOf(
@@ -144,21 +110,17 @@ class AdBlockEngine(private val context: Context) {
             val host = hostRaw.lowercase()
             val path = pathRaw.lowercase()
 
-            // 1. Critical Playback & Auth Whitelist: Never block streaming media, core TV APIs, or Google Auth
+            // Never block auth or core streaming CDN domains
             if (host.contains("googlevideo.com") ||
-                host.contains("i.ytimg.com") ||
-                host.contains("ytimg.com") ||
                 host.contains("accounts.google.com") ||
                 host.contains("oauth2.googleapis.com") ||
                 host.contains("myaccount.google.com") ||
-                host.contains("play.google.com") ||
-                path.startsWith("/youtubei/v1/player") && !path.contains("ad_break") ||
-                (path.startsWith("/youtubei/v1/") && !path.contains("/ad") && !path.contains("ad_break"))
+                host.contains("play.google.com")
             ) {
                 return false
             }
 
-            // 2. Blacklisted Ad Telemetry, VAST/IMA & Popunder Domains / Paths
+            // Blacklisted Ad Telemetry, VAST/IMA & Popunder Domains / Paths
             val isAdHost = host.contains("doubleclick.net") ||
                 host.contains("googlesyndication.com") ||
                 host.contains("googleadservices.com") ||
@@ -222,7 +184,6 @@ class AdBlockEngine(private val context: Context) {
                 path.contains("/pagead/") ||
                 path.contains("/ptracking") ||
                 path.contains("/get_midroll_info") ||
-                path.contains("/youtubei/v1/player/ad_break") ||
                 path.contains("/popunder") ||
                 path.contains("/prebid") ||
                 path.contains("/vast/") ||

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.1.0)'
+        description: 'Release tag name (e.g. v1.3.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.3.0'
 
 permissions:
   contents: write
@@ -77,7 +77,9 @@ jobs:
           make_latest: true
           files: ${{ steps.pkg.outputs.apk }}
           body: |
-            ## Urban Device StreamOS — Android TV APK (${{ steps.pkg.outputs.tag }})
+            ## Urban Device StreamOS — Android TV IPTV Player (${{ steps.pkg.outputs.tag }})
+
+            Standalone Bring Your Own Playlist (BYOP) IPTV & media player for Android TV and Google TV (`com.urbandevice.streamos`).
 
             ### Direct APK Download & Install on Android TV
             1. Download **`${{ steps.pkg.outputs.apk }}`** from the **Assets** section below.
@@ -88,11 +90,10 @@ jobs:
                  adb connect <TV_IP_ADDRESS>:5555
                  adb install -r ${{ steps.pkg.outputs.apk }}
                  ```
-            3. Launch **YouTube+** on your TV:
-               - **Double-press `BACK`** (or long-press `BACK`) to open the side-drawer and select **Live TV & Entertainment** to launch **StreamOS**.
-               - Open **StreamOS Server URL** in the drawer anytime to point the TV app to your VPS/Cloudflare deployment or local LAN server.
+            3. Open **StreamOS**, sign in, and connect your own Xtream Codes / SkyCast server or M3U playlist under **Account → Connections**.
 
             ### Included Highlights
-            - Hardware-accelerated YouTube TV Leanback wrapper (`adblock.js` + H.264/AAC codec guard + Background Audio).
-            - Integrated **StreamOS Live TV & Entertainment** hub (`frontend/` + `backend/`).
-            - Cross-origin **Iframe Media Bridge** (`iframe_bridge.js`) syncing D-Pad / TV remote Play, Pause, Rewind, Fast-Forward, and Scrubber controls to embedded players cleanly.
+            - Native **ExoPlayer / Media3** HLS & MP4 playback with hardware decoding and selectable audio/subtitle tracks.
+            - **6-hour XMLTV EPG** guide, deduplicated channels, and Europe's Big 5 / UEFA sports spotlight.
+            - **Android TV Home Screen & Play Next** `1280×720` HD unfiltered artwork cards with real synopses.
+            - Fast D-Pad navigation, runtime custom Server URL configuration, and automatic in-app updates.

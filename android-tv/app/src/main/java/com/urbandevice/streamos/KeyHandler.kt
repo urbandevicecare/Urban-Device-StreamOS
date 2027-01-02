@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.app.Activity
 import android.os.Handler
@@ -9,8 +9,8 @@ import android.webkit.WebView
 import android.widget.Toast
 
 /**
- * Handles Android TV remote D-Pad, Media keys, Hub Switcher triggers, and Back navigation.
- * Translates Android TV key events to Cobalt/HTML5 Leanback inputs.
+ * Handles Android TV remote D-Pad, Media keys, side-rail menu triggers, and Back navigation
+ * for StreamOS.
  */
 class KeyHandler(
     private val activity: Activity,
@@ -22,7 +22,6 @@ class KeyHandler(
     var isOfflineOverlayOpen: (() -> Boolean)? = null
     var isStreamOsActive: (() -> Boolean)? = null
     var isIframePassthroughActive: (() -> Boolean)? = null
-    var isMusicModeActive: (() -> Boolean)? = null
 
     fun updateWebView(newWebView: WebView) {
         this.webView = newWebView
@@ -39,7 +38,7 @@ class KeyHandler(
         backLongPressTriggered = true
         lastBackPressTime = 0L
         backToast?.cancel()
-        onOpenSidebar?.invoke(false)
+        onOpenSidebar?.invoke(true)
     }
 
     /**
@@ -95,30 +94,17 @@ class KeyHandler(
                 return true
             }
 
-            KeyEvent.KEYCODE_DPAD_CENTER -> {
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
                 if (isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) {
                     return dispatchStreamOsActivate(action, event)
                 }
-                if (isMusicModeActive?.invoke() == true) {
-                    return dispatchMusicActivate(action, event)
-                }
-                // Remap DPAD_CENTER to KEYCODE_ENTER (scanCode = 0) for reliable selection in Leanback
-                val remappedEvent = KeyEvent(
-                    event.downTime,
-                    event.eventTime,
-                    action,
-                    KeyEvent.KEYCODE_ENTER,
-                    event.repeatCount,
-                    event.metaState,
-                    event.deviceId,
-                    0,
-                    event.flags,
-                    event.source
-                )
-                webView.dispatchKeyEvent(remappedEvent)
+                webView.dispatchKeyEvent(event)
                 return true
             }
 
@@ -145,8 +131,8 @@ class KeyHandler(
                 return true
             }
 
-            // Directional D-pad: on StreamOS use deterministic JS spatial nav so WebView never raw-scrolls
-            // and virtual remotes (Google Home) always get symmetric DOWN/UP consumption without stuck repeats.
+            // Directional D-pad: use deterministic JS spatial nav so WebView never raw-scrolls
+            // and virtual remotes always get symmetric DOWN/UP consumption without stuck repeats.
             KeyEvent.KEYCODE_DPAD_RIGHT,
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_DPAD_DOWN,
@@ -154,7 +140,7 @@ class KeyHandler(
                 if (isOfflineOverlayOpen?.invoke() == true) {
                     return false
                 }
-                if ((isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) || isMusicModeActive?.invoke() == true) {
+                if (isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) {
                     if (action == KeyEvent.ACTION_UP || event.isCanceled) {
                         if (lastDpadKeyCode == keyCode) {
                             lastDpadKeyCode = 0
@@ -167,7 +153,6 @@ class KeyHandler(
                             lastDpadKeyCode = keyCode
                             lastDpadStepMs = now
                         } else {
-                            // Throttle repeats and guard against runaway virtual-remote stuck repeats
                             if (event.repeatCount > 120 || now - lastDpadStepMs < DPAD_REPEAT_INTERVAL_MS) {
                                 return true
                             }
@@ -179,26 +164,9 @@ class KeyHandler(
                             KeyEvent.KEYCODE_DPAD_LEFT -> "left"
                             else -> "right"
                         }
-                        val fn = if (isMusicModeActive?.invoke() == true) "__ytm_dpad" else "__streamos_dpad"
-                        webView.evaluateJavascript("window.$fn && window.$fn('$dir');", null)
+                        webView.evaluateJavascript("window.__streamos_dpad && window.__streamos_dpad('$dir');", null)
                     }
                     return true
-                }
-                webView.dispatchKeyEvent(event)
-                return true
-            }
-
-            KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_NUMPAD_ENTER,
-            KeyEvent.KEYCODE_BUTTON_A -> {
-                if (isOfflineOverlayOpen?.invoke() == true) {
-                    return false
-                }
-                if (isStreamOsActive?.invoke() == true && isIframePassthroughActive?.invoke() != true) {
-                    return dispatchStreamOsActivate(action, event)
-                }
-                if (isMusicModeActive?.invoke() == true) {
-                    return dispatchMusicActivate(action, event)
                 }
                 webView.dispatchKeyEvent(event)
                 return true
@@ -214,17 +182,8 @@ class KeyHandler(
      * KEYCODE_ENTER only for editable controls (<input>/<select>/<textarea>).
      */
     private fun dispatchStreamOsActivate(action: Int, event: KeyEvent): Boolean {
-        return dispatchJsActivate("window.__streamos_activate ? window.__streamos_activate() : 'native'", action, event)
-    }
-
-    private fun dispatchMusicActivate(action: Int, event: KeyEvent): Boolean {
-        return dispatchJsActivate("window.__ytm_activate ? window.__ytm_activate() : 'native'", action, event)
-    }
-
-    private fun dispatchJsActivate(jsExpr: String, action: Int, event: KeyEvent): Boolean {
-        // Activate on key DOWN (not UP): saves the whole press duration (~80-150 ms) of perceived latency.
         if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            webView.evaluateJavascript(jsExpr) { res ->
+            webView.evaluateJavascript("window.__streamos_activate ? window.__streamos_activate() : 'native'") { res ->
                 if (res?.trim('"') == "native") {
                     val now = SystemClock.uptimeMillis()
                     webView.dispatchKeyEvent(
@@ -240,59 +199,19 @@ class KeyHandler(
     }
 
     /**
-     * Back button logic (single IPC round-trip for instant response):
-     * 1. If Anime Hub player or custom modal is open -> close it immediately.
-     * 2. If in a YouTube TV sub-view or dialog -> send synthetic Escape to go back.
-     * 3. At root:
-     *    - On YouTube TV: focus left sidebar (no double-Back app switching; use the sidebar link).
-     *    - On StreamOS: focus left TV side rail (no double-Back app switching; use the rail link).
+     * Back button logic:
+     * 1. If player HUD / modal / history back handles it -> return handled.
+     * 2. At root -> focus left TV side rail.
+     * 3. Double-Back while rail is exhausted -> exit app.
      */
     private fun handleBackPress() {
         val jsBack = """
             (function() {
-                const isYoutubeHost = window.location.hostname.includes('youtube.com');
                 if (typeof window.handleBack === 'function') {
                     if (window.handleBack()) {
                         return 'handled';
                     }
-                    if (!isYoutubeHost) {
-                        return 'exit';
-                    }
-                }
-                const hash = window.location.hash || '';
-                const isSubView = hash.startsWith('#/watch') ||
-                    hash.includes('search') ||
-                    hash.includes('results') ||
-                    hash.includes('shorts') ||
-                    hash.includes('settings');
-                const hasDialog = !!document.querySelector('ytlr-dialog, ytlr-overlay-stage[open], [role="dialog"]');
-                if (isSubView || hasDialog) {
-                    document.dispatchEvent(new KeyboardEvent('keydown', {
-                        key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
-                    }));
-                    document.dispatchEvent(new KeyboardEvent('keyup', {
-                        key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
-                    }));
-                    return 'handled';
-                }
-                if (isYoutubeHost) {
-                    const active = document.activeElement;
-                    const inGuideOrPicker = !!(
-                        document.querySelector('ytlr-guide-response:not(.jrEMd)') ||
-                        (active && active.closest(
-                            'ytlr-guide-entry-renderer, ytlr-who-is-watching, ytlr-account-selector, ytlr-tile-renderer'
-                        ))
-                    );
-                    if (!inGuideOrPicker) {
-                        document.dispatchEvent(new KeyboardEvent('keydown', {
-                            key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
-                        }));
-                        document.dispatchEvent(new KeyboardEvent('keyup', {
-                            key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true
-                        }));
-                        return 'handled';
-                    }
-                    return 'at_root';
+                    return 'exit';
                 }
                 const rail = document.querySelector('.tv-side-rail');
                 if (rail && (!document.activeElement || !rail.contains(document.activeElement))) {
@@ -332,9 +251,6 @@ class KeyHandler(
         }
     }
 
-    /**
-     * Toggles play/pause state of the active HTML5 video element.
-     */
     private fun togglePlayPause() {
         val js = """
             (function() {
@@ -355,9 +271,6 @@ class KeyHandler(
         webView.evaluateJavascript(js, null)
     }
 
-    /**
-     * Seeks relative by seconds (positive or negative).
-     */
     private fun seekRelative(seconds: Int) {
         val js = """
             (function() {

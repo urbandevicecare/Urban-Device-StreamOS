@@ -4,4 +4,4 @@
 }
 
 # Keep models/engine
--keep class com.youtubetv.web.** { *; }
+-keep class com.urbandevice.streamos.** { *; }

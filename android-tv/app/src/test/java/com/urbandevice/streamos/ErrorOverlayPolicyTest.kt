@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,20 +24,7 @@ class ErrorOverlayPolicyTest {
     }
 
     @Test
-    fun detectsYouTubeAndStreamOsHubUrlsAcrossRedirectsAndLanHosts() {
-        assertTrue(MainActivity.isYouTubeHostUrl("https://www.youtube.com/tv#/watch?v=123"))
-        assertTrue(MainActivity.isYouTubeHostUrl("https://youtube.com/tv"))
-        assertTrue(MainActivity.isYouTubeHostUrl("https://music.youtube.com/"))
-        assertTrue(MainActivity.isYouTubeHostUrl("https://youtu.be/123"))
-        assertFalse(MainActivity.isYouTubeHostUrl("https://streamos.urbandevicecare.co.uk/live-tv"))
-
-        assertTrue(MainActivity.isYouTubeMusicUrl("https://music.youtube.com/"))
-        assertTrue(MainActivity.isYouTubeMusicUrl("https://music.youtube.com/watch?v=abc"))
-        assertFalse(MainActivity.isYouTubeMusicUrl("https://www.youtube.com/tv"))
-        assertTrue(MainActivity.isYouTubeTvUrl("https://www.youtube.com/tv"))
-        assertFalse(MainActivity.isYouTubeTvUrl("https://music.youtube.com/"))
-
-        // Production Cloudflare domain recognized even when configured URL is default LAN or parent/www domain
+    fun detectsStreamOsHubUrlsAcrossRedirectsAndLanHosts() {
         assertTrue(
             MainActivity.isStreamOsHubUrl(
                 "https://streamos.urbandevicecare.co.uk/live-tv",
@@ -50,7 +37,6 @@ class ErrorOverlayPolicyTest {
                 "https://example-stream.tv"
             )
         )
-        // Any private LAN IP on StreamOS dev/preview ports 8787 or 5173
         assertTrue(
             MainActivity.isStreamOsHubUrl(
                 "http://192.168.0.44:8787/live-tv",
@@ -61,14 +47,6 @@ class ErrorOverlayPolicyTest {
             MainActivity.isStreamOsHubUrl(
                 "http://10.0.2.2:8787/",
                 "http://10.0.2.2:8787"
-            )
-        )
-
-        // Never classify YouTube or OAuth identity hosts as StreamOS hub
-        assertFalse(
-            MainActivity.isStreamOsHubUrl(
-                "https://www.youtube.com/tv",
-                "https://streamos.urbandevicecare.co.uk"
             )
         )
         assertFalse(

@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.content.ContentProvider
 import android.content.ContentValues

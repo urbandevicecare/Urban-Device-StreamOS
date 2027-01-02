@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.annotation.SuppressLint
 import android.content.ContentUris
@@ -44,7 +44,7 @@ import java.util.concurrent.TimeUnit
 object TvLauncherManager {
 
     private const val TAG = "TvLauncherManager"
-    private const val PREFS_NAME = "youtube_tv_prefs"
+    private const val PREFS_NAME = "streamos_tv_prefs"
     private const val KEY_CHANNEL_ID = "tv_launcher_trending_channel_id"
     private const val KEY_DISMISSED_PREVIEW_IDS = "tv_launcher_dismissed_preview_ids"
     private const val KEY_DISMISSED_WATCH_NEXT_IDS = "tv_launcher_dismissed_watch_next_ids"

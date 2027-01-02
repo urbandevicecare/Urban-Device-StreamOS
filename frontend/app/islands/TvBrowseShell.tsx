@@ -94,7 +94,7 @@ import {
   orderMirrorsForQualityPreference,
 } from '../data/qualityPreference'
 import { cleanChannelDisplayName, isDedicatedSportsChannel } from '../data/sportsSearch'
-import { switchToYouTubeTvApp, tvScrollBehavior } from '../data/tvEnv'
+import { tvScrollBehavior } from '../data/tvEnv'
 import { resolveTvBackAction } from '../data/tvBackNav'
 import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpaCache'
@@ -3592,17 +3592,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                 <span class="tv-rail-label">{label}</span>
               </button>
             ))}
-            {inAndroidHub ? (
-              <button
-                type="button"
-                class="tv-rail-item"
-                aria-label="Switch to YouTube"
-                onClick={() => switchToYouTubeTvApp()}
-              >
-                <span class="tv-rail-icon">{renderRailIcon('yt')}</span>
-                <span class="tv-rail-label">YouTube</span>
-              </button>
-            ) : (
+            {!inAndroidHub && (
               <button
                 type="button"
                 class="tv-rail-item"

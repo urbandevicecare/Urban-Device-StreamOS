@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

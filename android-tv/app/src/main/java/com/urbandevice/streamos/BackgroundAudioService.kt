@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -26,7 +26,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Keeps YouTube playback alive via a foreground mediaPlayback service with MediaSession,
+ * Keeps StreamOS audio playback alive via a foreground mediaPlayback service with MediaSession,
  * live artwork/title/channel MediaStyle notification controls, and CPU/Wi-Fi locks.
  */
 class BackgroundAudioService : Service() {
@@ -194,7 +194,7 @@ class BackgroundAudioService : Service() {
 
     private fun ensureMediaSession() {
         if (mediaSession != null) return
-        mediaSession = MediaSession(this, "YouTubePlusBgAudio").apply {
+        mediaSession = MediaSession(this, "StreamOSBgAudio").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     currentIsPlaying = true
@@ -297,7 +297,7 @@ class BackgroundAudioService : Service() {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             wakeLock = pm?.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
-                "YoutubeTVWeb:BackgroundAudioWake"
+                "StreamOS:BackgroundAudioWake"
             )?.apply { setReferenceCounted(false) }
         }
         if (wakeLock?.isHeld == false) {
@@ -312,7 +312,7 @@ class BackgroundAudioService : Service() {
                 @Suppress("DEPRECATION")
                 WifiManager.WIFI_MODE_FULL_HIGH_PERF
             }
-            wifiLock = wm?.createWifiLock(mode, "YoutubeTVWeb:BackgroundAudioWifi")
+            wifiLock = wm?.createWifiLock(mode, "StreamOS:BackgroundAudioWifi")
                 ?.apply { setReferenceCounted(false) }
         }
         if (wifiLock?.isHeld == false) {
@@ -429,14 +429,14 @@ class BackgroundAudioService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "youtube_bg_audio"
+        private const val CHANNEL_ID = "streamos_bg_audio"
         private const val NOTIFICATION_ID = 2042
 
-        const val ACTION_START = "com.youtubetv.web.action.BG_AUDIO_START"
-        const val ACTION_UPDATE = "com.youtubetv.web.action.BG_AUDIO_UPDATE"
-        const val ACTION_STOP = "com.youtubetv.web.action.BG_AUDIO_STOP"
-        const val ACTION_TOGGLE_PLAY = "com.youtubetv.web.action.BG_AUDIO_TOGGLE"
-        const val ACTION_CONTROL_BROADCAST = "com.youtubetv.web.BG_AUDIO_CONTROL"
+        const val ACTION_START = "com.urbandevice.streamos.action.BG_AUDIO_START"
+        const val ACTION_UPDATE = "com.urbandevice.streamos.action.BG_AUDIO_UPDATE"
+        const val ACTION_STOP = "com.urbandevice.streamos.action.BG_AUDIO_STOP"
+        const val ACTION_TOGGLE_PLAY = "com.urbandevice.streamos.action.BG_AUDIO_TOGGLE"
+        const val ACTION_CONTROL_BROADCAST = "com.urbandevice.streamos.BG_AUDIO_CONTROL"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
         const val EXTRA_ARTWORK_URL = "extra_artwork_url"

@@ -1,4 +1,4 @@
-package com.youtubetv.web
+package com.urbandevice.streamos
 
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -15,28 +15,20 @@ class AdBlockEngineTest {
     }
 
     @Test
-    fun blocksKnownAdPathsOnYouTube() {
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/api/stats/ads"))
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/api/stats/playback/ad"))
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/pagead/adview"))
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/ptracking"))
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube-nocookie.com", "/api/stats/ads"))
-        assertTrue(AdBlockEngine.isBlockedAdUrl("www.youtube-nocookie.com", "/youtubei/v1/player/ad_break"))
+    fun blocksKnownEmbedAdPaths() {
         assertTrue(AdBlockEngine.isBlockedAdUrl("imasdk.googleapis.com", "/js/sdkloader/ima3.js"))
         assertTrue(AdBlockEngine.isBlockedAdUrl("i.doodcdn.io", "/ads/ad.js"))
         assertTrue(AdBlockEngine.isBlockedAdUrl("rokavitynagejy.com", "/api/v1/direct/123"))
         assertTrue(AdBlockEngine.isBlockedAdUrl("mxdrop.click", "/xads.js"))
+        assertTrue(AdBlockEngine.isBlockedAdUrl("player.example.com", "/api/stats/ads"))
     }
 
     @Test
     fun allowsCoreMediaAuthAndApiRoutes() {
         assertFalse(AdBlockEngine.isBlockedAdUrl("rr1---sn-abc.googlevideo.com", "/videoplayback"))
-        assertFalse(AdBlockEngine.isBlockedAdUrl("i.ytimg.com", "/vi/abc/hqdefault.jpg"))
         assertFalse(AdBlockEngine.isBlockedAdUrl("accounts.google.com", "/ServiceLogin"))
         assertFalse(AdBlockEngine.isBlockedAdUrl("oauth2.googleapis.com", "/token"))
-        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/youtubei/v1/player"))
-        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/youtubei/v1/browse"))
-        assertFalse(AdBlockEngine.isBlockedAdUrl("www.youtube.com", "/tv"))
+        assertFalse(AdBlockEngine.isBlockedAdUrl("streamos.urbandevicecare.co.uk", "/live-tv"))
     }
 
     @Test

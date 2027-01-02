@@ -11,7 +11,6 @@ declare module 'hono' {
 }
 
 export interface AndroidHubBridge {
-  switchToYouTubeTV?: () => void
   exitApp?: () => void
   openSwitcher?: () => void
   tapPlayerCenter?: () => void
