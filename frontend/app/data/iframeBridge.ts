@@ -51,6 +51,28 @@ export function isCineHdEmbedHost(rawUrl: string): boolean {
 }
 
 /**
+ * Returns true only when StreamOS can genuinely drive an iframe's playback controls
+ * (injected Android WebView bridge, CineSrc's command postMessage API, or TV CineHD/YouTube).
+ * Prevents passive third-party postMessage telemetry (e.g. ok.ru, rumble.com, filemoon.sx)
+ * from showing a broken custom HUD or locking out native controls on desktop browsers.
+ */
+export function canDriveIframeCustomControls(opts: {
+  rawUrl: string
+  hasAndroidHubBridge: boolean
+  telemetrySource?: IframeTelemetry['source']
+  tvMode: boolean
+}): boolean {
+  const trimmed = (opts.rawUrl ?? '').trim()
+  if (!trimmed) return false
+  if (opts.telemetrySource === 'webview-bridge' || opts.hasAndroidHubBridge) return true
+  if (/cinesrc\./i.test(trimmed)) return true
+  if (opts.tvMode && (isCineHdEmbedHost(trimmed) || /youtube(?:-nocookie)?\.com\/embed\//i.test(trimmed))) {
+    return true
+  }
+  return false
+}
+
+/**
  * Returns true for third-party iframe hosts (Dailymotion, Rumble, OK.ru, Lulustream/luplaylu,
  * AnimeGG, etc.) that should keep their default native controls visible & D-Pad-operable on TV
  * browsers without `AndroidHub` script injection (e.g. VIDAA).

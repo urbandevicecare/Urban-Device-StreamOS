@@ -18,6 +18,7 @@ import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
 import { dedupeSameChannelVariants, findMatchingChannelsForQuery, isDedicatedSportsChannel, normalizeTeamKey, prioritizeViuChannels } from '../../data/sportsSearch'
+import { dedupeChannelsByFamily, isNonEnglishBroadcastChannel } from '../../data/mediaSeparation'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
@@ -144,7 +145,10 @@ export default function SportsView({
   const allLivePlayableChannels = dedupeSameChannelVariants(
     prioritizeViuChannels((liveChannels ?? []).filter((ch) => Boolean(ch.streamUrl))),
   )
-  const liveSportsChannels = allLivePlayableChannels.filter((ch) => isDedicatedSportsChannel(ch))
+  const liveSportsChannels = dedupeChannelsByFamily(
+    allLivePlayableChannels.filter((ch) => isDedicatedSportsChannel(ch)),
+    [],
+  )
 
   const hasLiveFeeds = liveSportsChannels.length > 0
 
@@ -234,7 +238,13 @@ export default function SportsView({
   ]
   const fixtureCarousel = useRotatingSpotlight(prioritizedFixtures.slice(0, 6), 8000)
   const featuredFixture = fixtureCarousel.activeItem ?? activeFixtures[0]
-  const channelCarousel = useRotatingSpotlight(liveSportsChannels.slice(0, 6), 8000)
+  const englishSportsChannels = liveSportsChannels.filter(
+    (ch) => !isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: ch.nowPlaying }),
+  )
+  const channelCarousel = useRotatingSpotlight(
+    (englishSportsChannels.length > 0 ? englishSportsChannels : liveSportsChannels).slice(0, 6),
+    8000,
+  )
   const featuredChannel = channelCarousel.activeItem ?? liveSportsChannels[0]
 
   const launchMatchedBroadcastChannel = (ch: MatchedBroadcastChannelDTO, fx: MatchFixtureDTO) => {

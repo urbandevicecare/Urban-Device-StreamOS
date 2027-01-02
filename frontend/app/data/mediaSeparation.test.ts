@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, it } from 'node:test'
-import type { ApiMediaItem } from './apiClient.ts'
+import { fileURLToPath } from 'node:url'
+import type { ApiMediaItem, LiveChannelDTO } from './apiClient.ts'
 import type { TitleItem } from './catalog.ts'
+import { dedupeSameChannelVariants } from './sportsSearch.ts'
 import {
   classifyLiveChannelFamily,
   classifyLiveChannelTabCategory,
@@ -699,5 +703,103 @@ describe('mediaSeparation & Trakt-prioritized Viu/SkyCast routing', () => {
     assert.equal(isNonEnglishBroadcastChannel({ name: 'BBC One' }), false)
     assert.equal(isNonEnglishBroadcastChannel({ name: 'France 24 English' }), false)
     assert.equal(isNonEnglishBroadcastChannel({ name: 'SuperSport Premier League' }), false)
+  })
+
+  it('collapses TUDN, Telemundo, Univision, UniMas, and Gol TV variants and wires Live TV & Sports dedupe', () => {
+    const merged = dedupeSameChannelVariants([
+      {
+        id: 'tudn_1',
+        name: 'TUDN',
+        category: 'Sports',
+        streamUrl: 'https://example.com/tudn1.m3u8',
+        sourceType: 'hls',
+        mirrors: [{ label: 'TUDN', streamUrl: 'https://example.com/tudn1.m3u8', sourceType: 'hls' }],
+      },
+      {
+        id: 'tudn_2',
+        name: 'TUDN MX',
+        category: 'Sports',
+        streamUrl: 'https://example.com/tudn2.m3u8',
+        sourceType: 'hls',
+        mirrors: [{ label: 'TUDN MX', streamUrl: 'https://example.com/tudn2.m3u8', sourceType: 'hls' }],
+      },
+      {
+        id: 'tudn_3',
+        name: 'TUDN Latino',
+        category: 'Sports',
+        streamUrl: 'https://example.com/tudn3.m3u8',
+        sourceType: 'hls',
+        mirrors: [{ label: 'TUDN Latino', streamUrl: 'https://example.com/tudn3.m3u8', sourceType: 'hls' }],
+      },
+      {
+        id: 'tele_1',
+        name: 'Telemundo',
+        category: 'Entertainment',
+        streamUrl: 'https://example.com/tele1.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'tele_2',
+        name: 'Telemundo East',
+        category: 'Entertainment',
+        streamUrl: 'https://example.com/tele2.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'uni_1',
+        name: 'Univision',
+        category: 'Entertainment',
+        streamUrl: 'https://example.com/uni1.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'uni_2',
+        name: 'Univisión Deportes',
+        category: 'Sports',
+        streamUrl: 'https://example.com/uni2.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'unimas_1',
+        name: 'UniMas',
+        category: 'Entertainment',
+        streamUrl: 'https://example.com/unimas1.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'unimas_2',
+        name: 'UniMás HD',
+        category: 'Entertainment',
+        streamUrl: 'https://example.com/unimas2.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'gol_1',
+        name: 'Gol TV',
+        category: 'Sports',
+        streamUrl: 'https://example.com/gol1.m3u8',
+        sourceType: 'hls',
+      },
+      {
+        id: 'gol_2',
+        name: 'GolTV Español',
+        category: 'Sports',
+        streamUrl: 'https://example.com/gol2.m3u8',
+        sourceType: 'hls',
+      },
+    ] as LiveChannelDTO[])
+    assert.equal(merged.length, 5)
+    assert.equal(merged.find((c) => /tudn/i.test(c.name))?.mirrors?.length, 3)
+    assert.equal(merged.find((c) => /telemundo/i.test(c.name))?.mirrors?.length, 2)
+    assert.equal(merged.find((c) => /univisi/i.test(c.name))?.mirrors?.length, 2)
+    assert.equal(merged.find((c) => /unim/i.test(c.name))?.mirrors?.length, 2)
+    assert.equal(merged.find((c) => /gol\s*tv/i.test(c.name))?.mirrors?.length, 2)
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const liveTvSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/LiveTvView.tsx'), 'utf8')
+    const sportsSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/SportsView.tsx'), 'utf8')
+    assert.ok(liveTvSrc.includes('dedupeKeepPinned'), 'LiveTvView directoryPool must dedupe non-pinned channels by family')
+    assert.ok(sportsSrc.includes('dedupeChannelsByFamily('), 'SportsView must dedupe liveSportsChannels by family')
+    assert.ok(sportsSrc.includes('!isNonEnglishBroadcastChannel('), 'SportsView channelCarousel must exclude non-English channels when English exist')
   })
 })

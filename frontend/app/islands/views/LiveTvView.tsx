@@ -661,16 +661,37 @@ export default function LiveTvView({
         profile.topChannels,
       ).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
     }
+    const dedupeKeepPinned = (list: LiveChannelDTO[]) => {
+      const pinnedSet = new Set(pinnedChannelIds)
+      const pinned = list.filter((c) => pinnedSet.has(c.id))
+      const pinnedFamilies = new Set(
+        pinned.map((c) => classifyLiveChannelFamily(c.name ?? c.id)).filter(Boolean),
+      )
+      const rest = dedupeChannelsByFamily(
+        list.filter((c) => !pinnedSet.has(c.id)),
+        profile.topChannels,
+      ).filter((c) => {
+        const fam = classifyLiveChannelFamily(c.name ?? c.id)
+        return !fam || !pinnedFamilies.has(fam)
+      })
+      return [...pinned, ...rest]
+    }
     if (activeTab === 'recent') {
-      return selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+      return dedupeKeepPinned(
+        selectRecentChannels(effectiveChannels, profile.topChannels, pinnedChannelIds) as LiveChannelDTO[],
+      ).slice(0, DIRECTORY_MAX_CHANNELS)
     }
     if (activeTab === 'all') {
-      const ranked = rankAllChannelsWithPriority(effectiveChannels, pinnedChannelIds, profile.topChannels)
-      return (hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+      const ranked = rankAllChannelsWithPriority(effectiveChannels, pinnedChannelIds, profile.topChannels) as LiveChannelDTO[]
+      return dedupeKeepPinned(
+        hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked,
+      ).slice(0, DIRECTORY_MAX_CHANNELS)
     }
     const filtered = effectiveChannels.filter((ch) => classifyLiveChannelTabCategory(ch) === activeTab)
-    const ranked = rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels)
-    return (hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked).slice(0, DIRECTORY_MAX_CHANNELS) as LiveChannelDTO[]
+    const ranked = rankDirectoryChannels(filtered, pinnedChannelIds, profile.topChannels) as LiveChannelDTO[]
+    return dedupeKeepPinned(
+      hasViuLive ? prioritizeViuChannels(ranked, pinnedChannelIds) : ranked,
+    ).slice(0, DIRECTORY_MAX_CHANNELS)
   }, [effectiveChannels, activeTab, pinnedChannelIds, profile.topChannels, hasViuLive])
 
   const visibleEpgRows = epgRows

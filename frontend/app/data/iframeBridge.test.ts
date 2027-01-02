@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import {
   buildIframeCommandMessages,
+  canDriveIframeCustomControls,
   enhanceIframeEmbedUrl,
   inferMediaSourceType,
   isCineHdEmbedHost,
@@ -764,6 +765,87 @@ describe('End-to-End Iframe Bridge (iframe_bridge.js <-> iframeBridge.ts)', () =
     assert.ok(
       posted.some((m) => (m as { __streamos_iframe_telemetry?: { duration?: number } }).__streamos_iframe_telemetry?.duration === 996),
       'Expected real telemetry duration=996 from <video id="video">',
+    )
+  })
+
+  it('prevents custom HUD from obstructing non-bridged third-party embeds on PC and PC fullscreen', () => {
+    const pcThirdPartyUrls = [
+      'https://ok.ru/videoembed/7034710002228',
+      'https://rumble.com/embed/v3wwj21/?pub=2lg4eg',
+      'https://filemoon.sx/e/k4x75h8kd50o/AnimeXin_vip_soul_land_movie_eng',
+      'https://geo.dailymotion.com/player/xhojl.html?video=k3THya19aNOP9YOh0lk',
+    ]
+
+    for (const url of pcThirdPartyUrls) {
+      assert.equal(
+        canDriveIframeCustomControls({
+          rawUrl: url,
+          hasAndroidHubBridge: false,
+          telemetrySource: 'embed-api',
+          tvMode: false,
+        }),
+        false,
+        `PC inline must not show custom HUD over ${url}`,
+      )
+      assert.equal(
+        canDriveIframeCustomControls({
+          rawUrl: url,
+          hasAndroidHubBridge: false,
+          telemetrySource: 'embed-api',
+          tvMode: true,
+        }),
+        false,
+        `PC fullscreen without AndroidHub must not lock ${url}`,
+      )
+      assert.equal(
+        canDriveIframeCustomControls({
+          rawUrl: url,
+          hasAndroidHubBridge: true,
+          tvMode: true,
+        }),
+        true,
+        `Android TV APK must keep custom HUD for ${url}`,
+      )
+      assert.equal(
+        canDriveIframeCustomControls({
+          rawUrl: url,
+          hasAndroidHubBridge: false,
+          telemetrySource: 'webview-bridge',
+          tvMode: true,
+        }),
+        true,
+        `WebView-bridged embed must allow custom HUD for ${url}`,
+      )
+    }
+
+    assert.equal(
+      canDriveIframeCustomControls({
+        rawUrl: 'https://cinesrc.st/embed/movie/550',
+        hasAndroidHubBridge: false,
+        tvMode: false,
+      }),
+      true,
+      'CineSrc supports command postMessage API on PC',
+    )
+    assert.equal(
+      canDriveIframeCustomControls({
+        rawUrl: 'https://www.youtube.com/embed/dQw4w9WgXcQ',
+        hasAndroidHubBridge: false,
+        tvMode: true,
+      }),
+      true,
+      'YouTube embed in TV mode keeps custom HUD support',
+    )
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+    assert.ok(
+      stageSrc.includes('const showYoutubeHud = !passthroughMode && canControlCustomHud && (tvMode || isCineHd || bridgeReady)'),
+      'showYoutubeHud must be gated by canControlCustomHud',
+    )
+    assert.ok(
+      stageSrc.includes('const lockIframeSurface = (tvMode && !passthroughMode && canControlCustomHud) || skipShieldActive || (showYoutubeHud && bridgeReady)'),
+      'lockIframeSurface must be gated by canControlCustomHud',
     )
   })
 })

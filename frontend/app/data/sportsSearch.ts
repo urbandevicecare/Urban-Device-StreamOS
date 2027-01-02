@@ -263,7 +263,15 @@ export function dedupeSameChannelVariants(channels: readonly LiveChannelDTO[]): 
             ? 'sport:foxdeportes'
             : /\btyc\s*sports?\b/i.test(rawDisplay)
               ? 'sport:tycsports'
-              : ''
+              : /\btelemundo\b/i.test(rawDisplay)
+                ? 'net:telemundo'
+                : /\bunivisi[oó]n\b/i.test(rawDisplay)
+                  ? 'net:univision'
+                  : /\bunim[aá]s\b/i.test(rawDisplay)
+                    ? 'net:unimas'
+                    : /\bgol\s*tv\b/i.test(rawDisplay)
+                      ? 'sport:goltv'
+                      : ''
     const key = variantFamilyKey
       ? variantFamilyKey
       : affiliate

@@ -3,6 +3,7 @@ import { ApiClient, type ApiMediaItem } from '../data/apiClient'
 import type { Episode } from '../data/catalog'
 import {
   buildIframeCommandMessages,
+  canDriveIframeCustomControls,
   enhanceIframeEmbedUrl,
   formatMediaClock,
   isCineHdEmbedHost,
@@ -333,6 +334,15 @@ export default function MediaPlayerStage({
 
   const tvMode = Boolean(isTV) || isTvEnvironment()
   const hasAndroidHubBridge = Boolean(typeof window !== 'undefined' && window.AndroidHub)
+  const canControlCustomHud =
+    playerData?.sourceType === 'iframe' && playerData?.streamUrl
+      ? canDriveIframeCustomControls({
+          rawUrl: playerData.streamUrl,
+          hasAndroidHubBridge,
+          telemetrySource: iframeTelemetry?.source,
+          tvMode,
+        })
+      : true
   const isDefaultNativeIframe = Boolean(
     tvMode &&
       playerData?.sourceType === 'iframe' &&
@@ -352,14 +362,14 @@ export default function MediaPlayerStage({
   useEffect(() => {
     const iframe = iframeRef.current
     if (!iframe) return
-    if (tvMode && !passthroughMode) {
+    if (tvMode && !passthroughMode && canControlCustomHud) {
       iframe.setAttribute('inert', '')
       iframe.tabIndex = -1
     } else {
       iframe.removeAttribute('inert')
       iframe.tabIndex = 0
     }
-  }, [tvMode, passthroughMode, playerData?.streamUrl, playerData?.sourceType])
+  }, [tvMode, passthroughMode, canControlCustomHud, playerData?.streamUrl, playerData?.sourceType])
 
   // Expose fullscreen HUD dismiss-first hook so WatchPlayerView / DetailApp Back hides controls before exiting
   useEffect(() => {
@@ -2823,8 +2833,8 @@ export default function MediaPlayerStage({
     const shouldSandbox = shouldSandboxIframeEmbed(rawIframeUrl, isSportsContext, tvMode)
     const bridgeReady = Boolean(iframeTelemetry?.ready)
     const isCineHd = isCineHdEmbedHost(rawIframeUrl)
-    const showYoutubeHud = !passthroughMode && (tvMode || isCineHd || bridgeReady)
-    const lockIframeSurface = (tvMode && !passthroughMode) || skipShieldActive || (showYoutubeHud && bridgeReady)
+    const showYoutubeHud = !passthroughMode && canControlCustomHud && (tvMode || isCineHd || bridgeReady)
+    const lockIframeSurface = (tvMode && !passthroughMode && canControlCustomHud) || skipShieldActive || (showYoutubeHud && bridgeReady)
     const curSec = iframeTelemetry?.currentTime ?? 0
     const durSec = iframeTelemetry?.duration ?? 0
     const fillPct = durSec > 0 ? Math.max(0, Math.min(100, (curSec / durSec) * 100)) : 0
@@ -2838,7 +2848,7 @@ export default function MediaPlayerStage({
         onMouseEnter={() => bumpTvHud(true)}
         onMouseMove={() => bumpTvHud(true)}
         onKeyDown={(e) => {
-          if (tvMode || passthroughMode) return
+          if (tvMode || passthroughMode || !canControlCustomHud) return
           const activeTag = (document.activeElement as HTMLElement | null)?.tagName
           if (activeTag === 'INPUT' || activeTag === 'SELECT' || activeTag === 'TEXTAREA') return
           if (e.key === ' ' || e.key === 'k') {
@@ -2958,7 +2968,7 @@ export default function MediaPlayerStage({
             flashCustomToast(label === 'Skip Outro' ? 'Skipped Outro' : 'Skipped Intro')
           })}
 
-        {passthroughMode && !isDefaultNativeIframe && (tvMode || isCineHd || bridgeReady) && (
+        {passthroughMode && !isDefaultNativeIframe && canControlCustomHud && (tvMode || isCineHd || bridgeReady) && (
           <button
             type="button"
             class="player-tv-btn primary player-passthrough-exit"
