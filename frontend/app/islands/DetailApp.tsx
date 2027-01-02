@@ -46,6 +46,7 @@ import {
   type EpisodeMetaResponseDTO,
 } from '../data/playerMeta'
 import { computeTasteProfile, loadWatchPrefs, rankSimilarDetailTitles } from '../data/personalization'
+import { applyOnboardingToWatchPrefs, loadLocalUserPreferences } from '../data/userPreferences'
 import {
   buildPreloadKey,
   consumePreloadedEpisode,
@@ -183,7 +184,7 @@ export default function DetailApp({
       }
     }
     setAmbient(item.ambient || 'rgba(88, 108, 148, 0.28)')
-    const prefs = loadWatchPrefs()
+    const prefs = applyOnboardingToWatchPrefs(loadWatchPrefs(), loadLocalUserPreferences(), suggestions)
     if (suggestions.length > 1) {
       const localProfile = computeTasteProfile(suggestions, prefs, [], [], [])
       setRankedSuggestions(rankSimilarDetailTitles(item, suggestions, localProfile))
@@ -239,7 +240,13 @@ export default function DetailApp({
             ...initialSeasons.map((s) => s.mediaItemId),
             ...suggestions.map((s) => s.id),
           ])
-          const enrichedProfile = computeTasteProfile(allItems, prefs, [], myListIds, favIds)
+          const enrichedProfile = computeTasteProfile(
+            allItems,
+            applyOnboardingToWatchPrefs(loadWatchPrefs(), loadLocalUserPreferences(), allItems),
+            [],
+            myListIds,
+            favIds,
+          )
           const remaining = rankSimilarDetailTitles(
             item,
             allItems.filter((s) => !seen.has(s.id)),

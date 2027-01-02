@@ -302,6 +302,12 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("isEffectiveBgPlay"))
         assertTrue(script.contains("isEffectiveAudioOnly"))
         assertTrue(script.contains("__yt_openStreamOsSettings"))
+        assertTrue(script.contains("data-streamos-settings-detail"))
+        assertTrue(script.contains("background:#0f0f0f;color:#f1f1f1;font-family:Roboto,Arial,sans-serif;"))
+        assertFalse(
+            "YouTube+ settings must use native YouTube TV 2-column layout instead of glass popup",
+            script.contains("backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +\n            'border:1px solid rgba(255,255,255,0.16);border-radius:14px;")
+        )
         assertTrue(script.contains("__ytm_dpad"))
         assertTrue(script.contains("__ytm_activate"))
         assertTrue(script.contains("__yt_openSidebar"))

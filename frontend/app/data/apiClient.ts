@@ -1410,4 +1410,50 @@ export const ApiClient = {
       method: 'POST',
       body: JSON.stringify({ url, referer, mode }),
     }),
+  getUserPreferences: () =>
+    apiFetch<{
+      ok: boolean
+      preferences: {
+        onboardingCompleted: boolean
+        onboardingSkipped: boolean
+        enabledPages: Array<'movies' | 'series' | 'anime' | 'channels' | 'sports'>
+        preferredGenres: string[]
+        likedTitleIds: string[]
+        preferredSports: string[]
+        preferredLeagues: string[]
+        favoriteTeams: string[]
+        pinnedChannelIds: string[]
+        showAnimeOnHome: boolean
+      }
+    }>('/api/v1/user/preferences'),
+  saveUserPreferences: (prefs: {
+    onboardingCompleted: boolean
+    onboardingSkipped: boolean
+    enabledPages: Array<'movies' | 'series' | 'anime' | 'channels' | 'sports'>
+    preferredGenres: string[]
+    likedTitleIds: string[]
+    preferredSports: string[]
+    preferredLeagues: string[]
+    favoriteTeams: string[]
+    pinnedChannelIds: string[]
+    showAnimeOnHome: boolean
+  }) =>
+    apiFetch<{
+      ok: boolean
+      preferences: {
+        onboardingCompleted: boolean
+        onboardingSkipped: boolean
+        enabledPages: Array<'movies' | 'series' | 'anime' | 'channels' | 'sports'>
+        preferredGenres: string[]
+        likedTitleIds: string[]
+        preferredSports: string[]
+        preferredLeagues: string[]
+        favoriteTeams: string[]
+        pinnedChannelIds: string[]
+        showAnimeOnHome: boolean
+      }
+    }>('/api/v1/user/preferences', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    }),
 }

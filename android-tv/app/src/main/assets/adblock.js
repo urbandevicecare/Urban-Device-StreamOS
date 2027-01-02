@@ -1463,41 +1463,47 @@
                 id: 'server_url',
                 title: 'StreamOS Server URL',
                 subtitle: getStreamOsServerUrlLabel(),
+                description: 'Configure the StreamOS web endpoint opened when switching to Live TV & Entertainment.',
                 badge: 'Edit',
                 active: false
             },
             {
                 id: 'bg_play',
                 title: 'Background Play',
-                subtitle: 'YouTube Music only (music.youtube.com)',
-                badge: bgPlayEnabled ? 'ON' : 'OFF',
+                subtitle: 'YouTube TV & Music',
+                description: 'Keep audio playing with a live notification bar when you leave the app on YouTube TV or YouTube Music. Auto-stops when another app requests audio.',
+                badge: bgPlayEnabled ? 'On' : 'Off',
                 active: bgPlayEnabled
             },
             {
                 id: 'audio_only',
                 title: 'Music Only',
-                subtitle: 'Audio-only mode on YouTube Music (music.youtube.com)',
-                badge: audioOnlyEnabled ? 'ON' : 'OFF',
+                subtitle: 'YouTube Music audio-only mode',
+                description: 'Hide the video surface on music.youtube.com to reduce bandwidth and keep focus on audio playback.',
+                badge: audioOnlyEnabled ? 'On' : 'Off',
                 active: audioOnlyEnabled
             },
             {
                 id: 'no_webaudio',
                 title: 'Direct Audio (No WebAudio)',
-                subtitle: 'Fixes crackle & pauses on YouTube TV (reloads)',
-                badge: NO_WEBAUDIO ? 'ON' : 'OFF',
+                subtitle: 'Fixes crackle & pauses (reloads)',
+                description: 'Bypass WebAudio routing so 1080p/4K streams output straight through the TV hardware audio decoder.',
+                badge: NO_WEBAUDIO ? 'On' : 'Off',
                 active: NO_WEBAUDIO
             },
             {
                 id: 'allow_opus',
                 title: 'Allow Opus 48 kHz Audio',
-                subtitle: 'A/B test 48 kHz Opus vs AAC-LC (reloads)',
-                badge: ALLOW_OPUS ? 'ON' : 'OFF',
+                subtitle: 'A/B test Opus vs AAC-LC (reloads)',
+                description: 'Allow 48 kHz Opus audio streams instead of forcing AAC-LC. Reloads YouTube TV to apply.',
+                badge: ALLOW_OPUS ? 'On' : 'Off',
                 active: ALLOW_OPUS
             },
             {
                 id: 'update_app',
                 title: 'Update App',
-                subtitle: 'Check for the latest StreamOS TV release',
+                subtitle: 'Check for latest YouTube+ release',
+                description: 'Check GitHub releases for a newer YouTube+ Android TV APK and download it directly.',
                 badge: 'Check',
                 active: false
             }
@@ -1514,29 +1520,25 @@
             streamOsSettingsOverlayEl.removeChild(streamOsSettingsOverlayEl.firstChild);
         }
 
+        // Native YouTube TV 2-column full-screen settings layout (#0f0f0f surface, flat rows + right detail pane)
         const panel = document.createElement('div');
         panel.setAttribute('data-streamos-settings-panel', '1');
         panel.style.cssText =
-            'width:min(560px,88vw);background:rgba(14,16,22,0.92);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +
-            'border:1px solid rgba(255,255,255,0.16);border-radius:14px;padding:24px 26px;color:#fff;' +
-            'box-shadow:0 24px 64px rgba(0,0,0,0.65);font-family:Roboto,Inter,-apple-system,sans-serif;';
+            'width:100%;height:100%;display:flex;box-sizing:border-box;' +
+            'background:#0f0f0f;color:#f1f1f1;font-family:Roboto,Arial,sans-serif;';
 
-        const header = document.createElement('div');
-        header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;';
-        const titleWrap = document.createElement('div');
-        const h = document.createElement('div');
-        h.textContent = 'StreamOS Settings';
-        h.style.cssText = 'font-size:22px;font-weight:700;letter-spacing:-0.01em;color:#ffffff;';
-        const sub = document.createElement('div');
-        sub.textContent = 'Press Up/Down to navigate, OK to select, Back to close';
-        sub.style.cssText = 'font-size:12px;color:rgba(255,255,255,0.58);margin-top:4px;';
-        titleWrap.appendChild(h);
-        titleWrap.appendChild(sub);
-        header.appendChild(titleWrap);
-        panel.appendChild(header);
+        const leftCol = document.createElement('div');
+        leftCol.style.cssText =
+            'width:38%;max-width:440px;min-width:300px;height:100%;box-sizing:border-box;' +
+            'padding:52px 24px 44px 64px;display:flex;flex-direction:column;overflow-y:auto;';
+
+        const heading = document.createElement('div');
+        heading.textContent = 'YouTube+ Settings';
+        heading.style.cssText = 'font-size:28px;font-weight:500;letter-spacing:-0.01em;color:#f1f1f1;margin:0 0 28px 16px;';
+        leftCol.appendChild(heading);
 
         const list = document.createElement('div');
-        list.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
+        list.style.cssText = 'display:flex;flex-direction:column;gap:4px;';
 
         items.forEach((item, idx) => {
             const focused = idx === streamOsSettingsFocusIdx;
@@ -1545,34 +1547,24 @@
             row.setAttribute('data-streamos-setting-id', item.id);
             row.setAttribute('data-focused', focused ? '1' : '0');
             row.style.cssText =
-                'display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;text-align:left;' +
-                'padding:14px 16px;border-radius:10px;cursor:pointer;outline:none;' +
-                'border:1px solid ' + (focused ? '#ffffff' : 'rgba(255,255,255,0.12)') + ';' +
-                'background:' + (focused ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.06)') + ';' +
-                'color:' + (focused ? '#0b0d12' : '#f4f5f7') + ';';
+                'display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;text-align:left;' +
+                'padding:15px 18px;border-radius:10px;cursor:pointer;outline:none;border:0;box-sizing:border-box;' +
+                'background:' + (focused ? '#f1f1f1' : 'transparent') + ';' +
+                'color:' + (focused ? '#0f0f0f' : '#c8c8c8') + ';';
 
-            const left = document.createElement('div');
-            left.style.cssText = 'display:flex;flex-direction:column;min-width:0;';
-            const rowTitle = document.createElement('div');
+            const rowTitle = document.createElement('span');
             rowTitle.textContent = item.title;
-            rowTitle.style.cssText = 'font-size:16px;font-weight:700;line-height:1.25;';
-            const rowSub = document.createElement('div');
-            rowSub.textContent = item.subtitle;
-            rowSub.style.cssText =
-                'font-size:12px;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:360px;' +
-                'color:' + (focused ? 'rgba(11,13,18,0.72)' : 'rgba(255,255,255,0.6)') + ';';
-            left.appendChild(rowTitle);
-            left.appendChild(rowSub);
+            rowTitle.style.cssText =
+                'font-size:17px;font-weight:' + (focused ? '500' : '400') + ';line-height:1.25;' +
+                'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
 
             const badge = document.createElement('span');
             badge.textContent = item.badge;
             badge.style.cssText =
-                'flex-shrink:0;font-size:12px;font-weight:700;letter-spacing:0.04em;padding:5px 10px;border-radius:6px;' +
-                (item.active
-                    ? (focused ? 'background:#16a34a;color:#fff;' : 'background:rgba(34,197,94,0.22);color:#86efac;')
-                    : (focused ? 'background:rgba(11,13,18,0.12);color:#0b0d12;' : 'background:rgba(255,255,255,0.1);color:rgba(255,255,255,0.8);'));
+                'flex-shrink:0;font-size:14px;font-weight:500;' +
+                'color:' + (focused ? '#0f0f0f' : (item.active ? '#f1f1f1' : '#888888')) + ';';
 
-            row.appendChild(left);
+            row.appendChild(rowTitle);
             row.appendChild(badge);
             row.addEventListener('click', (ev) => {
                 ev.preventDefault();
@@ -1583,7 +1575,42 @@
             list.appendChild(row);
         });
 
-        panel.appendChild(list);
+        leftCol.appendChild(list);
+
+        const activeItem = items[streamOsSettingsFocusIdx];
+        const detailCol = document.createElement('div');
+        detailCol.setAttribute('data-streamos-settings-detail', '1');
+        detailCol.style.cssText =
+            'flex:1;height:100%;box-sizing:border-box;padding:108px 72px 48px 52px;' +
+            'border-left:1px solid rgba(255,255,255,0.08);display:flex;flex-direction:column;justify-content:flex-start;';
+
+        const detailTitle = document.createElement('div');
+        detailTitle.textContent = activeItem.title;
+        detailTitle.style.cssText = 'font-size:32px;font-weight:500;line-height:1.2;color:#f1f1f1;';
+        detailCol.appendChild(detailTitle);
+
+        const detailStatus = document.createElement('div');
+        detailStatus.textContent =
+            activeItem.id === 'server_url'
+                ? 'Current: ' + activeItem.subtitle
+                : activeItem.id === 'update_app'
+                    ? activeItem.subtitle
+                    : 'Status: ' + (activeItem.active ? 'Enabled' : 'Disabled');
+        detailStatus.style.cssText = 'font-size:15px;font-weight:500;color:' + (activeItem.active ? '#4ade80' : '#aaaaaa') + ';margin-top:12px;';
+        detailCol.appendChild(detailStatus);
+
+        const detailDesc = document.createElement('div');
+        detailDesc.textContent = activeItem.description || activeItem.subtitle;
+        detailDesc.style.cssText = 'font-size:17px;line-height:1.5;color:#aaaaaa;margin-top:20px;max-width:540px;';
+        detailCol.appendChild(detailDesc);
+
+        const detailHint = document.createElement('div');
+        detailHint.textContent = 'Press OK to select  •  Press Back or Left to close';
+        detailHint.style.cssText = 'font-size:13px;color:#717171;margin-top:32px;';
+        detailCol.appendChild(detailHint);
+
+        panel.appendChild(leftCol);
+        panel.appendChild(detailCol);
         streamOsSettingsOverlayEl.appendChild(panel);
     }
 
@@ -1593,8 +1620,7 @@
             const overlay = document.createElement('div');
             overlay.id = 'streamos-settings-overlay';
             overlay.style.cssText =
-                'position:fixed;inset:0;z-index:2147483640;display:flex;align-items:center;justify-content:center;' +
-                'background:rgba(0,0,0,0.62);';
+                'position:fixed;inset:0;z-index:2147483640;display:flex;background:#0f0f0f;';
             overlay.addEventListener('click', (ev) => {
                 if (ev.target === overlay) closeStreamOsSettingsModal();
             });

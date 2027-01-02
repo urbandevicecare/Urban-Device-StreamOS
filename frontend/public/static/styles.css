@@ -8549,4 +8549,312 @@ html.tv-mode .hulu-live-hero + .content-section {
   margin-top: 8px !important;
 }
 
+/* First-Login Personalized Setup Wizard (Desktop & TV D-Pad) */
+.onboarding-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2400;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(7, 9, 14, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.onboarding-card {
+  width: min(980px, 95vw);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 32px;
+  border-radius: 20px;
+  background: rgba(15, 18, 26, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 32px 84px rgba(0, 0, 0, 0.72);
+  color: #f4f6fb;
+}
+
+.onboarding-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.onboarding-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.onboarding-progress-dot {
+  width: 28px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.onboarding-progress-dot.is-done {
+  background: rgba(255, 255, 255, 0.56);
+}
+
+.onboarding-progress-dot.is-active {
+  width: 44px;
+  background: #ffffff;
+}
+
+.onboarding-skip-btn {
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.onboarding-skip-btn:hover,
+.onboarding-skip-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0d12;
+  outline: none;
+}
+
+.onboarding-title {
+  font-size: clamp(1.45rem, 2.5vw, 2.1rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 4px 0 6px;
+  color: #ffffff;
+}
+
+.onboarding-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.68);
+  max-width: 720px;
+}
+
+.onboarding-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 2px 8px;
+}
+
+.onboarding-page-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.onboarding-page-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #f4f6fb;
+  text-align: left;
+  cursor: pointer;
+}
+
+.onboarding-page-tile.is-selected {
+  border-color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.onboarding-page-tile:hover,
+.onboarding-page-tile:focus-visible {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0d12;
+  outline: none;
+}
+
+.onboarding-page-tile:hover .onboarding-page-sub,
+.onboarding-page-tile:focus-visible .onboarding-page-sub {
+  color: rgba(11, 13, 18, 0.72);
+}
+
+.onboarding-page-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.onboarding-page-label {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.onboarding-check-pill {
+  min-width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.onboarding-page-tile.is-selected .onboarding-check-pill {
+  background: #ffffff;
+  color: #0b0d12;
+}
+
+.onboarding-page-sub {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.65);
+  line-height: 1.35;
+}
+
+.onboarding-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.onboarding-chip {
+  padding: 10px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.onboarding-chip.is-selected {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0b0d12;
+}
+
+.onboarding-chip:hover,
+.onboarding-chip:focus-visible {
+  background: rgba(255, 255, 255, 0.92);
+  color: #0b0d12;
+  outline: none;
+}
+
+.onboarding-titles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+  gap: 12px;
+}
+
+.onboarding-title-card {
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #f4f6fb;
+  overflow: hidden;
+  text-align: left;
+  cursor: pointer;
+}
+
+.onboarding-title-card.is-selected {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.onboarding-title-card:focus-visible {
+  border-color: #ffffff;
+  outline: none;
+}
+
+.onboarding-title-art {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.onboarding-title-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.onboarding-title-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(9, 11, 16, 0.84);
+  color: #ffffff;
+}
+
+.onboarding-title-card.is-selected .onboarding-title-badge {
+  background: #ffffff;
+  color: #0b0d12;
+}
+
+.onboarding-title-name {
+  padding: 7px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.onboarding-live-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.onboarding-section-label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.56);
+  margin-bottom: 10px;
+}
+
+.onboarding-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.onboarding-footer-meta {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+html.tv-mode .onboarding-overlay {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(7, 9, 14, 0.96);
+}
+
+html.tv-mode .onboarding-card {
+  padding: 24px 30px;
+  border-radius: 16px;
+}
+
+
 

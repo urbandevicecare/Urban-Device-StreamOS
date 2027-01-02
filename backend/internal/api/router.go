@@ -19,6 +19,8 @@ func NewRouter(s *Server) http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/me", s.HandleAuthMe)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.HandleLogout)
 	mux.Handle("PATCH /api/v1/profile", auth.RequireAuth(http.HandlerFunc(s.HandleProfileUpdate)))
+	mux.Handle("GET /api/v1/user/preferences", auth.RequireAuth(http.HandlerFunc(s.HandleGetUserPreferences)))
+	mux.Handle("PUT /api/v1/user/preferences", auth.RequireApproved(http.HandlerFunc(s.HandleSaveUserPreferences)))
 	mux.Handle("GET /api/v1/invites", auth.RequireAuth(http.HandlerFunc(s.HandleListInvites)))
 	mux.Handle("POST /api/v1/invites", auth.RequireApproved(http.HandlerFunc(s.HandleCreateInvite)))
 	mux.Handle("DELETE /api/v1/invites/{id}", auth.RequireAuth(http.HandlerFunc(s.HandleDeleteInvite)))

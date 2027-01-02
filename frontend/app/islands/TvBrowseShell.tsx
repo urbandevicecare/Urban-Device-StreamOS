@@ -107,6 +107,19 @@ import {
 import type { ActivePlayerPayload } from './MediaPlayerStage'
 import type { PlayerLaunchPayload } from './views/LiveTvView'
 import MatchPosterCard from './views/MatchPosterCard'
+import OnboardingWizard from './views/OnboardingWizard'
+import {
+  ALL_CONFIGURABLE_PAGES,
+  applyOnboardingToWatchPrefs,
+  defaultUserPreferences,
+  filterVisibleNavTabs,
+  isConfigurablePageEnabled,
+  loadLocalUserPreferences,
+  saveLocalUserPreferences,
+  shouldShowOnboardingWizard,
+  USER_PREFS_EVENT,
+  type UserOnboardingPreferences,
+} from '../data/userPreferences'
 
 const MAX_TV_ROW_ITEMS = 20
 
@@ -504,6 +517,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [inAndroidHub, setInAndroidHub] = useState<boolean>(false)
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [homeSectionPrefs, setHomeSectionPrefs] = useState<HomeSectionPrefs>({ showAnimeOnHome: false })
+  const [userPrefs, setUserPrefs] = useState<UserOnboardingPreferences | null>(null)
+  const [forceSetupOpen, setForceSetupOpen] = useState<boolean>(false)
+  const [savingPrefs, setSavingPrefs] = useState<boolean>(false)
   const [searchOpen, setSearchOpen] = useState<boolean>(false)
   const [searchQuery, setSearchQuery] = useState<string>('')
   const [searchLoading, setSearchLoading] = useState<boolean>(false)
@@ -1597,10 +1613,100 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     return () => window.clearTimeout(timer)
   }, [nav, effectiveCatalog.length, mergedLiveChannels.length])
 
-  const tasteProfile = useMemo(
-    () => computeTasteProfile(effectiveCatalog, watchPrefs, continueWatching, myList, favorites),
-    [effectiveCatalog, watchPrefs, continueWatching, myList, favorites],
+  useEffect(() => {
+    const onUserPrefsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<UserOnboardingPreferences>).detail
+      if (detail) setUserPrefs(detail)
+    }
+    window.addEventListener(USER_PREFS_EVENT, onUserPrefsChanged)
+    return () => window.removeEventListener(USER_PREFS_EVENT, onUserPrefsChanged)
+  }, [])
+
+  useEffect(() => {
+    if (!currentUser || currentUser.status !== 'approved') {
+      setUserPrefs(null)
+      setForceSetupOpen(false)
+      return
+    }
+    const local = loadLocalUserPreferences(currentUser.id)
+    if (local) {
+      setUserPrefs(local)
+      setHomeSectionPrefs({ showAnimeOnHome: local.showAnimeOnHome })
+      if (local.pinnedChannelIds.length > 0) {
+        setPinnedChannelIds((prev) => Array.from(new Set([...local.pinnedChannelIds, ...prev])))
+      }
+    }
+    let cancelled = false
+    void ApiClient.getUserPreferences()
+      .then((res) => {
+        if (cancelled || !res?.ok || !res.preferences) return
+        const remote = res.preferences
+        setUserPrefs(remote)
+        saveLocalUserPreferences(remote, currentUser.id)
+        setHomeSectionPrefs({ showAnimeOnHome: remote.showAnimeOnHome })
+        if (remote.pinnedChannelIds.length > 0) {
+          setPinnedChannelIds((prev) => Array.from(new Set([...remote.pinnedChannelIds, ...prev])))
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !local) setUserPrefs(defaultUserPreferences())
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser?.id, currentUser?.status])
+
+  const persistUserPrefs = async (next: UserOnboardingPreferences) => {
+    const uid = currentUser?.id
+    const normalized = saveLocalUserPreferences(next, uid)
+    setUserPrefs(normalized)
+    setHomeSectionPrefs({ showAnimeOnHome: normalized.showAnimeOnHome })
+    if (normalized.pinnedChannelIds.length > 0) {
+      setPinnedChannelIds((prev) => Array.from(new Set([...normalized.pinnedChannelIds, ...prev])))
+    }
+    if (
+      (nav === 'movies' || nav === 'series' || nav === 'anime' || nav === 'channels' || nav === 'sports') &&
+      !normalized.enabledPages.includes(nav)
+    ) {
+      switchNav('all')
+    }
+    if (!currentUser || currentUser.status !== 'approved') return
+    setSavingPrefs(true)
+    try {
+      const res = await ApiClient.saveUserPreferences(normalized)
+      if (res?.ok && res.preferences) {
+        const saved = saveLocalUserPreferences(res.preferences, uid)
+        setUserPrefs(saved)
+      }
+      if (normalized.favoriteTeams.length > 0) {
+        void ApiClient.getSportsPreferences()
+          .then((sp) => {
+            if (sp?.ok && Array.isArray(sp.favoriteTeams)) setFavoriteTeams(sp.favoriteTeams)
+          })
+          .catch(() => {})
+      }
+    } catch {
+      // Keep local preference state active
+    } finally {
+      setSavingPrefs(false)
+    }
+  }
+
+  const effectiveWatchPrefs = useMemo(
+    () => applyOnboardingToWatchPrefs(watchPrefs, userPrefs, effectiveCatalog),
+    [watchPrefs, userPrefs, effectiveCatalog],
   )
+  const tasteProfile = useMemo(
+    () => computeTasteProfile(effectiveCatalog, effectiveWatchPrefs, continueWatching, myList, favorites),
+    [effectiveCatalog, effectiveWatchPrefs, continueWatching, myList, favorites],
+  )
+  const enabledPages = userPrefs?.enabledPages ?? ALL_CONFIGURABLE_PAGES
+  const showMoviesPage = isConfigurablePageEnabled('movies', enabledPages)
+  const showSeriesPage = isConfigurablePageEnabled('series', enabledPages)
+  const showAnimePage = isConfigurablePageEnabled('anime', enabledPages)
+  const showChannelsPage = isConfigurablePageEnabled('channels', enabledPages)
+  const showSportsPage = isConfigurablePageEnabled('sports', enabledPages)
+  const visibleTvNavItems = filterVisibleNavTabs(TV_NAV_ITEMS, enabledPages)
   const watchHistoryMap = useMemo(() => readWatchHistoryMap(), [continueWatching, activeWatch])
   const inProgressIdSet = useMemo(() => new Set(continueWatching.map((c) => c.id)), [continueWatching])
   const hasConnectedPrivateVod = privateIptvVod.length > 0
@@ -2521,6 +2627,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
             traktOAuthEnabled={traktOAuthEnabled}
             catalog={effectiveCatalog}
             topGenres={tasteProfile.topGenres}
+            userPrefs={userPrefs}
+            onUpdateUserPrefs={persistUserPrefs}
+            onOpenSetupWizard={() => setForceSetupOpen(true)}
             onAuthChange={(u) => {
               void syncUserState(u)
             }}
@@ -2544,7 +2653,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       return (
         <main class="view-container">
           <TvCssHeroCarousel key={`tv-hero-${nav}`} slides={makeMediaHeroSlides(heroCandidates)} />
-          {homePinnedChannels.length > 0 && (
+          {showChannelsPage && homePinnedChannels.length > 0 && (
             <section class="content-section">
               <div class="section-header">
                 <h2 class="section-title">My Channels &amp; Live TV</h2>
@@ -2609,7 +2718,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               })}
             </TvShelf>
           )}
-          {homeCombinedTvFootballRow.length > 0 && (
+          {(showChannelsPage || showSportsPage) && homeCombinedTvFootballRow.length > 0 && (
             <TvShelf title="On TV & Football • Live, Upcoming & Replays" eyebrow="ON NOW • UPCOMING • FOOTBALL">
               {homeCombinedTvFootballRow.map((card, idx) => {
                 if (card.kind === 'fixture') {
@@ -2781,21 +2890,21 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     ))}
                   </TvShelf>
                 )}
-                {newMovieArrivals.length > 0 && (
+                {showMoviesPage && newMovieArrivals.length > 0 && (
                   <TvShelf title="New Movie Arrivals" eyebrow="FRESH RELEASES">
                     {newMovieArrivals.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
                     ))}
                   </TvShelf>
                 )}
-                {recentlyAddedMovies.length > 0 && (
+                {showMoviesPage && recentlyAddedMovies.length > 0 && (
                   <TvShelf title="Recently Added Movies" eyebrow="JUST ADDED">
                     {recentlyAddedMovies.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
                     ))}
                   </TvShelf>
                 )}
-                {recentEpisodes.length > 0 && (
+                {showSeriesPage && recentEpisodes.length > 0 && (
                   <TvShelf title="Recent Episodes" eyebrow="NEW EPISODES">
                     {recentEpisodes.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
@@ -2823,21 +2932,21 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     ))}
                   </TvShelf>
                 )}
-                {homeSeriesRow.length > 0 && (
+                {showSeriesPage && homeSeriesRow.length > 0 && (
                   <TvShelf title="Series" eyebrow="POPULAR SERIES">
                     {homeSeriesRow.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
                     ))}
                   </TvShelf>
                 )}
-                {homeMoviesRow.length > 0 && (
+                {showMoviesPage && homeMoviesRow.length > 0 && (
                   <TvShelf title="Movies" eyebrow="FEATURE FILMS">
                     {homeMoviesRow.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
                     ))}
                   </TvShelf>
                 )}
-                {animeRow.length > 0 && (
+                {showAnimePage && animeRow.length > 0 && (
                   <TvShelf title="Trending Anime & Donghua" eyebrow="ANIME">
                     {animeRow.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
@@ -3071,7 +3180,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               <span class="tv-rail-icon">{renderRailIcon('search')}</span>
               <span class="tv-rail-label">Search</span>
             </button>
-            {TV_NAV_ITEMS.map(([key, label]) => (
+            {visibleTvNavItems.map(([key, label]) => (
               <button
                 key={key}
                 type="button"
@@ -3195,6 +3304,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
         />
       ) : (
         renderMainContent()
+      )}
+      {isApproved && (forceSetupOpen || shouldShowOnboardingWizard(currentUser, userPrefs)) && (
+        <OnboardingWizard
+          initialPrefs={userPrefs ?? defaultUserPreferences()}
+          catalog={effectiveCatalog}
+          liveChannels={mergedLiveChannels}
+          saving={savingPrefs}
+          onComplete={(next) => {
+            void persistUserPrefs(next)
+            setForceSetupOpen(false)
+          }}
+          onSkip={() => {
+            const base = userPrefs ?? defaultUserPreferences()
+            void persistUserPrefs({ ...base, onboardingSkipped: true })
+            setForceSetupOpen(false)
+          }}
+        />
       )}
     </>
   )

@@ -26,6 +26,13 @@ import {
   saveHomeSectionPrefs,
   type HomeSectionPrefs,
 } from '../../data/shelfBuilder'
+import { isTvEnvironment } from '../../data/tvEnv'
+import {
+  ALL_CONFIGURABLE_PAGES,
+  ONBOARDING_PAGE_OPTIONS,
+  type ConfigurablePageKey,
+  type UserOnboardingPreferences,
+} from '../../data/userPreferences'
 
 interface AccountViewProps {
   user: AuthUser | null
@@ -36,6 +43,9 @@ interface AccountViewProps {
   catalog: ApiMediaItem[]
   topGenres: string[]
   loginPrompt?: string
+  userPrefs?: UserOnboardingPreferences | null
+  onUpdateUserPrefs?: (next: UserOnboardingPreferences) => void | Promise<void>
+  onOpenSetupWizard?: () => void
   onAuthChange: (user: AuthUser | null) => void
   onTraktConfigChange?: () => void
   onCatalogRefresh: () => Promise<void>
@@ -50,6 +60,9 @@ export default function AccountView({
   catalog,
   topGenres,
   loginPrompt,
+  userPrefs,
+  onUpdateUserPrefs,
+  onOpenSetupWizard,
   onAuthChange,
   onTraktConfigChange,
   onCatalogRefresh,
@@ -67,8 +80,9 @@ export default function AccountView({
   const [profUsername, setProfUsername] = useState(user?.username ?? '')
   const [profTrakt, setProfTrakt] = useState(user?.traktUsername ?? '')
 
-  // Master Admin state (only loaded/used when user.role === 'admin')
-  const isAdmin = Boolean(user && user.role === 'admin' && user.status === 'approved')
+  // Master Admin state (strictly disabled on TV APK / TV browsers)
+  const isTvUi = isTvEnvironment()
+  const isAdmin = Boolean(!isTvUi && user && user.role === 'admin' && user.status === 'approved')
   const [adminUsers, setAdminUsers] = useState<AuthUser[]>([])
   const [adminStatusMsg, setAdminStatusMsg] = useState('')
   const [selectedMediaId, setSelectedMediaId] = useState(catalog[0]?.id ?? 'berserk')
@@ -1219,6 +1233,83 @@ export default function AccountView({
               </button>
             </div>
           </div>
+
+          {onUpdateUserPrefs && (
+            <div class="settings-quality-block">
+              <div class="settings-section-head">
+                <div class="eyebrow-tag">PAGES &amp; PERSONALIZATION</div>
+                <div class="admin-user-sub">
+                  Show or hide pages across your navigation menu and Home screen. Hidden pages can be re-enabled anytime.
+                </div>
+              </div>
+              <div class="settings-quality-options" role="group" aria-label="Visible pages">
+                {ONBOARDING_PAGE_OPTIONS.map((opt) => {
+                  const activePages: readonly ConfigurablePageKey[] =
+                    userPrefs?.enabledPages && userPrefs.enabledPages.length > 0
+                      ? userPrefs.enabledPages
+                      : ALL_CONFIGURABLE_PAGES
+                  const isEnabled = activePages.includes(opt.key)
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={isEnabled}
+                      class={`settings-square-opt${isEnabled ? ' active' : ''}`}
+                      onClick={() => {
+                        const base: UserOnboardingPreferences = userPrefs ?? {
+                          onboardingCompleted: true,
+                          onboardingSkipped: false,
+                          enabledPages: [...ALL_CONFIGURABLE_PAGES],
+                          preferredGenres: [],
+                          likedTitleIds: [],
+                          preferredSports: [],
+                          preferredLeagues: [],
+                          favoriteTeams: [],
+                          pinnedChannelIds: [],
+                          showAnimeOnHome: homePrefs.showAnimeOnHome,
+                        }
+                        const current = base.enabledPages.length > 0 ? base.enabledPages : [...ALL_CONFIGURABLE_PAGES]
+                        let nextPages: ConfigurablePageKey[]
+                        if (current.includes(opt.key)) {
+                          if (current.length <= 1) return
+                          nextPages = current.filter((p) => p !== opt.key)
+                        } else {
+                          nextPages = [...current, opt.key]
+                        }
+                        void onUpdateUserPrefs({
+                          ...base,
+                          enabledPages: nextPages,
+                        })
+                      }}
+                    >
+                      {isEnabled ? `✓ ${opt.label}` : `+ ${opt.label}`}
+                    </button>
+                  )
+                })}
+              </div>
+              {((userPrefs?.preferredGenres?.length ?? 0) > 0 || (userPrefs?.favoriteTeams?.length ?? 0) > 0) && (
+                <div class="admin-user-sub" style="margin-top: 8px">
+                  {[
+                    userPrefs?.preferredGenres?.length ? `Genres: ${userPrefs.preferredGenres.slice(0, 5).join(', ')}` : '',
+                    userPrefs?.favoriteTeams?.length ? `Teams: ${userPrefs.favoriteTeams.slice(0, 5).join(', ')}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' • ')}
+                </div>
+              )}
+              {onOpenSetupWizard && (
+                <div style="margin-top: 10px">
+                  <button
+                    type="button"
+                    class="btn-secondary compact-btn"
+                    onClick={onOpenSetupWizard}
+                  >
+                    Re-run Setup Wizard
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {topGenres.length > 0 && (
             <div class="taste-dna-row">

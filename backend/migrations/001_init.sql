@@ -389,3 +389,11 @@ CREATE TABLE IF NOT EXISTS user_match_reminders (
 CREATE INDEX IF NOT EXISTS idx_user_match_reminders_due
   ON user_match_reminders (kickoff_at ASC)
   WHERE notified_15m_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+  user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  onboarding_completed BOOLEAN NOT NULL DEFAULT FALSE,
+  onboarding_skipped BOOLEAN NOT NULL DEFAULT FALSE,
+  prefs_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -134,8 +134,21 @@ import LiveTvView, { type PlayerLaunchPayload } from './views/LiveTvView'
 import MatchPosterCard from './views/MatchPosterCard'
 import MoviesView from './views/MoviesView'
 import MyListView from './views/MyListView'
+import OnboardingWizard from './views/OnboardingWizard'
 import SeriesView from './views/SeriesView'
 import SportsView from './views/SportsView'
+import {
+  ALL_CONFIGURABLE_PAGES,
+  applyOnboardingToWatchPrefs,
+  defaultUserPreferences,
+  filterVisibleNavTabs,
+  isConfigurablePageEnabled,
+  loadLocalUserPreferences,
+  saveLocalUserPreferences,
+  shouldShowOnboardingWizard,
+  USER_PREFS_EVENT,
+  type UserOnboardingPreferences,
+} from '../data/userPreferences'
 
 export type NavTab = 'all' | 'channels' | 'sports' | 'anime' | 'series' | 'movies' | 'mylist' | 'account'
 
@@ -262,6 +275,9 @@ export default function BrowseApp({
   const isApproved = Boolean(currentUser && currentUser.status === 'approved')
   const [watchPrefs, setWatchPrefs] = useState<WatchPrefs>(emptyWatchPrefs)
   const [homeSectionPrefs, setHomeSectionPrefs] = useState<HomeSectionPrefs>({ showAnimeOnHome: false })
+  const [userPrefs, setUserPrefs] = useState<UserOnboardingPreferences | null>(null)
+  const [forceSetupOpen, setForceSetupOpen] = useState<boolean>(false)
+  const [savingPrefs, setSavingPrefs] = useState<boolean>(false)
   const [clock, setClock] = useState('')
   const [activeGenreIdx, setActiveGenreIdx] = useState<number>(0)
   const [genreDir, setGenreDir] = useState<'next' | 'prev'>('next')
@@ -1837,10 +1853,97 @@ export default function BrowseApp({
     })
   }
 
+  // Hydrate and sync per-account onboarding & page visibility preferences after login/approval
+  useEffect(() => {
+    const onUserPrefsChanged = (ev: Event) => {
+      const detail = (ev as CustomEvent<UserOnboardingPreferences>).detail
+      if (detail) setUserPrefs(detail)
+    }
+    window.addEventListener(USER_PREFS_EVENT, onUserPrefsChanged)
+    return () => window.removeEventListener(USER_PREFS_EVENT, onUserPrefsChanged)
+  }, [])
+
+  useEffect(() => {
+    if (!currentUser || currentUser.status !== 'approved') {
+      setUserPrefs(null)
+      setForceSetupOpen(false)
+      return
+    }
+    const local = loadLocalUserPreferences(currentUser.id)
+    if (local) {
+      setUserPrefs(local)
+      setHomeSectionPrefs({ showAnimeOnHome: local.showAnimeOnHome })
+      if (local.pinnedChannelIds.length > 0) {
+        setPinnedChannelIds((prev) => Array.from(new Set([...local.pinnedChannelIds, ...prev])))
+      }
+    }
+    let cancelled = false
+    void ApiClient.getUserPreferences()
+      .then((res) => {
+        if (cancelled || !res?.ok || !res.preferences) return
+        const remote = res.preferences
+        setUserPrefs(remote)
+        saveLocalUserPreferences(remote, currentUser.id)
+        setHomeSectionPrefs({ showAnimeOnHome: remote.showAnimeOnHome })
+        if (remote.pinnedChannelIds.length > 0) {
+          setPinnedChannelIds((prev) => Array.from(new Set([...remote.pinnedChannelIds, ...prev])))
+        }
+      })
+      .catch(() => {
+        if (!cancelled && !local) setUserPrefs(defaultUserPreferences())
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentUser?.id, currentUser?.status])
+
+  const persistUserPrefs = async (next: UserOnboardingPreferences) => {
+    const uid = currentUser?.id
+    const normalized = saveLocalUserPreferences(next, uid)
+    setUserPrefs(normalized)
+    setHomeSectionPrefs({ showAnimeOnHome: normalized.showAnimeOnHome })
+    if (normalized.pinnedChannelIds.length > 0) {
+      setPinnedChannelIds((prev) => Array.from(new Set([...normalized.pinnedChannelIds, ...prev])))
+    }
+    if (
+      (nav === 'movies' || nav === 'series' || nav === 'anime' || nav === 'channels' || nav === 'sports') &&
+      !normalized.enabledPages.includes(nav)
+    ) {
+      switchNav('all')
+    }
+    if (!currentUser || currentUser.status !== 'approved') return
+    setSavingPrefs(true)
+    try {
+      const res = await ApiClient.saveUserPreferences(normalized)
+      if (res?.ok && res.preferences) {
+        const saved = saveLocalUserPreferences(res.preferences, uid)
+        setUserPrefs(saved)
+      }
+      if (normalized.favoriteTeams.length > 0) {
+        void ApiClient.getSportsPreferences()
+          .then((sp) => {
+            if (sp?.ok && Array.isArray(sp.favoriteTeams)) setFavoriteTeams(sp.favoriteTeams)
+          })
+          .catch(() => {})
+      }
+    } catch {
+      // Keep local preference state active even if network temporarily fails
+    } finally {
+      setSavingPrefs(false)
+    }
+  }
+
   const realReferenceCatalog = withResolvedDescriptions(mergeCatalogExtras(catalog, traktTrendingItems))
   const resolvedPrivateVod = withResolvedDescriptions(privateIptvVod)
   const effectiveCatalog = deduplicateCatalogItems(mergeCatalogExtras(realReferenceCatalog, resolvedPrivateVod))
-  const tasteProfile = computeTasteProfile(effectiveCatalog, watchPrefs, continueWatching, myList, favorites)
+  const effectiveWatchPrefs = applyOnboardingToWatchPrefs(watchPrefs, userPrefs, effectiveCatalog)
+  const tasteProfile = computeTasteProfile(effectiveCatalog, effectiveWatchPrefs, continueWatching, myList, favorites)
+  const enabledPages = userPrefs?.enabledPages ?? ALL_CONFIGURABLE_PAGES
+  const showMoviesPage = isConfigurablePageEnabled('movies', enabledPages)
+  const showSeriesPage = isConfigurablePageEnabled('series', enabledPages)
+  const showAnimePage = isConfigurablePageEnabled('anime', enabledPages)
+  const showChannelsPage = isConfigurablePageEnabled('channels', enabledPages)
+  const showSportsPage = isConfigurablePageEnabled('sports', enabledPages)
   const hasPrivateVodAccount = resolvedPrivateVod.length > 0
   const homePopularConnected = hasPrivateVodAccount
     ? selectPopularConnectedForHome(realReferenceCatalog, resolvedPrivateVod, tasteProfile)
@@ -2801,7 +2904,7 @@ export default function BrowseApp({
   }
 
   const hideTopbarForTvPlayer = Boolean(activeWatch && (inAndroidHub || isTvUi))
-  const navTabs = [
+  const allNavTabs = [
     ['all', 'Home'],
     ['channels', 'Live TV'],
     ['sports', 'Sports'],
@@ -2810,6 +2913,7 @@ export default function BrowseApp({
     ['movies', 'Movies'],
     ...(isLoggedIn ? ([['mylist', 'My List']] as const) : []),
   ] as const
+  const navTabs = filterVisibleNavTabs(allNavTabs, enabledPages)
 
   const renderTvRailIcon = (kind: string) => {
     switch (kind) {
@@ -3093,7 +3197,7 @@ export default function BrowseApp({
             }}
           >
             {currentUser ? (currentUser.displayName || currentUser.email.split('@')[0]) : 'Sign In'}
-            {currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
+            {!isTvUi && !isTvEnvironment() && currentUser?.role === 'admin' && <span class="admin-dot" title="Master Admin" />}
             {providerAlerts.length > 0 && !providerAlertDismissed && (
               <span class="account-notif-bubble" title={`${providerAlerts.length} provider connection alert`}>
                 {providerAlerts.length}
@@ -3154,7 +3258,7 @@ export default function BrowseApp({
             relatedItems={effectiveCatalog.filter((c) => c.id !== activeWatch.mediaItemId)}
             isLoggedIn={isLoggedIn}
             inMyList={Boolean(activeWatch.mediaItemId && myList.includes(activeWatch.mediaItemId))}
-            isAdmin={Boolean(currentUser && currentUser.role === 'admin' && currentUser.status === 'approved')}
+            isAdmin={Boolean(!isTvUi && !isTvEnvironment() && currentUser && currentUser.role === 'admin' && currentUser.status === 'approved')}
             onToggleMyList={toggleMyList}
             onSelectChannel={(ch) =>
               openPlayer({
@@ -3613,7 +3717,7 @@ export default function BrowseApp({
         )}
 
         {/* My Channels & Live TV (Hidden until user pins/favourites at least one channel) */}
-        {homeChannels.length > 0 && nav === 'all' && !q && (
+        {showChannelsPage && homeChannels.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">My Channels &amp; Live TV</h2>
@@ -3739,7 +3843,7 @@ export default function BrowseApp({
         )}
 
         {/* Option A: Single Balanced Live & Upcoming TV + European Football Row */}
-        {homeCombinedTvFootballRow.length > 0 && nav === 'all' && !q && (
+        {(showChannelsPage || showSportsPage) && homeCombinedTvFootballRow.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -3947,7 +4051,7 @@ export default function BrowseApp({
         )}
 
         {/* New Movie Arrivals */}
-        {homeNewMovieArrivals.length > 0 && nav === 'all' && !q && (
+        {showMoviesPage && homeNewMovieArrivals.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -3962,7 +4066,7 @@ export default function BrowseApp({
         )}
 
         {/* Recently Added Movies */}
-        {homeRecentlyAddedMovies.length > 0 && nav === 'all' && !q && (
+        {showMoviesPage && homeRecentlyAddedMovies.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -3977,7 +4081,7 @@ export default function BrowseApp({
         )}
 
         {/* Recent Episodes */}
-        {homeRecentEpisodes.length > 0 && nav === 'all' && !q && (
+        {showSeriesPage && homeRecentEpisodes.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <div>
@@ -4039,7 +4143,7 @@ export default function BrowseApp({
         )}
 
         {/* Series (Wide 16:9 Cards) */}
-        {homeUniqueSeries.length > 0 && nav === 'all' && !q && (
+        {showSeriesPage && homeUniqueSeries.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Series</h2>
@@ -4053,7 +4157,7 @@ export default function BrowseApp({
           )}
 
         {/* Movies (Tall Theatrical 2:3 Posters) */}
-        {homeUniqueMovies.length > 0 && nav === 'all' && !q && (
+        {showMoviesPage && homeUniqueMovies.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Movies</h2>
@@ -4065,7 +4169,7 @@ export default function BrowseApp({
           )}
 
         {/* Trending Anime & Donghua (hidden on Home by default; toggle in Account -> Home Sections) */}
-        {homeSectionPrefs.showAnimeOnHome && homeUniqueAnime.length > 0 && nav === 'all' && !q && (
+        {showAnimePage && homeSectionPrefs.showAnimeOnHome && homeUniqueAnime.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Trending Anime &amp; Donghua</h2>
@@ -4293,6 +4397,9 @@ export default function BrowseApp({
               catalog={effectiveCatalog}
               topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
               loginPrompt={loginPrompt || 'Sign in to view and manage My List.'}
+              userPrefs={userPrefs}
+              onUpdateUserPrefs={persistUserPrefs}
+              onOpenSetupWizard={() => setForceSetupOpen(true)}
               onAuthChange={(u) => void syncUserState(u)}
               onTraktConfigChange={() => void refreshAuthConfig()}
               onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
@@ -4310,6 +4417,9 @@ export default function BrowseApp({
             catalog={effectiveCatalog}
             topGenres={recTopGenres.length > 0 ? recTopGenres : tasteProfile.topGenres}
             loginPrompt={loginPrompt}
+            userPrefs={userPrefs}
+            onUpdateUserPrefs={persistUserPrefs}
+            onOpenSetupWizard={() => setForceSetupOpen(true)}
             onAuthChange={(u) => void syncUserState(u)}
             onTraktConfigChange={() => void refreshAuthConfig()}
             onCatalogRefresh={() => Promise.all([refreshBackendCatalog(), refreshPrivateIPTV()]).then(() => {})}
@@ -4318,6 +4428,24 @@ export default function BrowseApp({
         </div>
         )}
       </main>
+
+      {isApproved && (forceSetupOpen || shouldShowOnboardingWizard(currentUser, userPrefs)) && (
+        <OnboardingWizard
+          initialPrefs={userPrefs ?? defaultUserPreferences()}
+          catalog={effectiveCatalog}
+          liveChannels={mergedLiveChannels}
+          saving={savingPrefs}
+          onComplete={(next) => {
+            void persistUserPrefs(next)
+            setForceSetupOpen(false)
+          }}
+          onSkip={() => {
+            const base = userPrefs ?? defaultUserPreferences()
+            void persistUserPrefs({ ...base, onboardingSkipped: true })
+            setForceSetupOpen(false)
+          }}
+        />
+      )}
 
       {/* Add Channel Dialog */}
       <dialog ref={channelDialogRef} class="modal-dialog channel-dialog" closedby="any" aria-labelledby="channelDialogTitle">
