@@ -111,7 +111,7 @@ func normalizePrefTeamKey(name string) string {
 func (s *Server) HandleGetUserPreferences(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
-		auth.WriteError(w, http.StatusUnauthorized, "Authentication required")
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Authentication required"})
 		return
 	}
 
@@ -163,20 +163,20 @@ func (s *Server) HandleGetUserPreferences(w http.ResponseWriter, r *http.Request
 func (s *Server) HandleSaveUserPreferences(w http.ResponseWriter, r *http.Request) {
 	claims, ok := auth.ClaimsFromContext(r.Context())
 	if !ok {
-		auth.WriteError(w, http.StatusUnauthorized, "Authentication required")
+		auth.WriteJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "Authentication required"})
 		return
 	}
 
 	var req UserPreferencesDTO
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
-		auth.WriteError(w, http.StatusBadRequest, "Invalid preferences payload")
+		auth.WriteJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "Invalid preferences payload"})
 		return
 	}
 
 	prefs := normalizeUserPreferences(req)
 	payloadBytes, err := json.Marshal(prefs)
 	if err != nil {
-		auth.WriteError(w, http.StatusInternalServerError, "Failed to serialize preferences")
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to serialize preferences"})
 		return
 	}
 
@@ -189,7 +189,7 @@ func (s *Server) HandleSaveUserPreferences(w http.ResponseWriter, r *http.Reques
 			prefs_json = EXCLUDED.prefs_json,
 			updated_at = NOW()
 	`, claims.UserID, prefs.OnboardingCompleted, prefs.OnboardingSkipped, string(payloadBytes)); err != nil {
-		auth.WriteError(w, http.StatusInternalServerError, "Failed to save preferences")
+		auth.WriteJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "Failed to save preferences"})
 		return
 	}
 
