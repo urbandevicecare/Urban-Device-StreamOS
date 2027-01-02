@@ -5,6 +5,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { ApiMediaItem, EpgRowDTO, LiveChannelDTO } from './apiClient.ts'
 import {
+  buildHomeExploreGenreBuckets,
   buildLiveTvDiscoveryShelves,
   buildMyListUpcomingOnLiveTv,
   buildUniqueGenreShelves,
@@ -17,6 +18,7 @@ import {
   selectViuSpotlightRow,
   takeUniqueShelfItems,
 } from './shelfBuilder.ts'
+import { orderByPreferredGenresFirst } from './userPreferences.ts'
 
 function makeItem(overrides: Partial<ApiMediaItem>): ApiMediaItem {
   return {
@@ -326,4 +328,49 @@ test('Upcoming Matchweek cards, floating TV reminder, and player overlay D-Pad g
   assert.equal(accountSrc.includes('tabIndex={activeSection ==='), false, 'AccountView tabs must remain directly focusable for TV D-Pad')
   assert.ok(navSrc.includes('.onboarding-overlay'), 'tvSpatialNav must scope focus inside onboarding overlay')
   assert.ok(navSrc.includes('.onboarding-word-wall'), 'tvSpatialNav must auto-scroll endless word wall on D-Pad Down')
+})
+
+test('buildHomeExploreGenreBuckets matches Fantasy, Animation, Sci-Fi, Romance, prioritizes Viu, and drops empty tabs', () => {
+  const items = [
+    makeItem({ id: 'fan-1', title: 'Arcane Realm', genres: ['Fantasy'], provider: 'cinehd' }),
+    makeItem({ id: 'fan-viu', title: 'Dragon Crown', genres: ['Fantasy'], provider: 'iptv', studio: 'Viu' }),
+    makeItem({ id: 'sci-1', title: 'Starline Zero', genres: ['Sci-Fi'], provider: 'cinehd' }),
+    makeItem({ id: 'rom-1', title: 'Autumn Love', genres: ['Romance'], provider: 'cinehd' }),
+    makeItem({ id: 'ani-1', title: 'Renegade Immortal', origin: 'anime', category: 'anime', provider: 'ld', genres: ['Donghua'] }),
+  ]
+
+  const buckets = buildHomeExploreGenreBuckets({
+    items,
+    showAnime: true,
+    includeLocal: false,
+    effectiveRegion: 'global',
+    rotationEpoch: 0,
+    limit: 20,
+  })
+  const byLabel = new Map(buckets.map((b) => [b.label, b]))
+
+  assert.ok(byLabel.has('Dark Fantasy & Action'), 'Fantasy item must populate Dark Fantasy & Action tab')
+  assert.equal(byLabel.get('Dark Fantasy & Action')?.items[0].id, 'fan-viu', 'Connected Viu/IPTV item should lead bucket')
+  assert.ok(byLabel.has('Sci-Fi & Thriller'), 'Sci-Fi item must populate Sci-Fi & Thriller tab')
+  assert.ok(byLabel.has('Romance & Drama'), 'Romance item must populate Romance & Drama tab')
+  assert.ok(byLabel.has('Top Rated Animation'), 'Anime item must populate Top Rated Animation tab')
+  assert.equal(byLabel.has('Comedy & Feel-Good'), false, 'Empty genre tabs must be omitted')
+  assert.equal(byLabel.has('Documentaries & True Stories'), false, 'Empty genre tabs must be omitted')
+})
+
+test('selectViuSpotlightRow with orderByPreferredGenresFirst preserves all Viu Noteworthy items', () => {
+  const items = [
+    makeItem({ id: 'viu-n1', title: 'Note One', provider: 'iptv', studio: 'Viu', badge: 'Noteworthy', genres: ['Noteworthy', 'Movie'] }),
+    makeItem({ id: 'viu-n2', title: 'Note Two', provider: 'iptv', studio: 'Viu', badge: 'Noteworthy', genres: ['Noteworthy', 'Sci-Fi'] }),
+    makeItem({ id: 'viu-n3', title: 'Note Three', provider: 'iptv', studio: 'Viu', badge: 'Noteworthy', genres: ['Noteworthy', 'Movie'] }),
+    makeItem({ id: 'viu-n4', title: 'Note Four', provider: 'iptv', studio: 'Viu', badge: 'Noteworthy', genres: ['Noteworthy', 'Movie'] }),
+  ]
+  const ordered = orderByPreferredGenresFirst(items, ['Sci-Fi'])
+  assert.equal(ordered[0].id, 'viu-n2', 'Preferred genre match should be ordered first')
+  assert.equal(ordered.length, 4, 'Non-matching Viu Noteworthy items must be preserved')
+
+  const spotlight = selectViuSpotlightRow(ordered, new Set<string>(), 20)
+  assert.ok(spotlight, 'Viu Spotlight row should be built')
+  assert.equal(spotlight?.items.length, 4, 'All 4 Viu Noteworthy items should appear in spotlight')
+  assert.equal(spotlight?.items[0].id, 'viu-n2')
 })

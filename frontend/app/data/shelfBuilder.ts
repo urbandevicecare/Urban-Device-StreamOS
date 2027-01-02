@@ -6,7 +6,11 @@ import type {
 } from './apiClient.ts'
 import {
   classifyLiveChannelFamily,
+  interleaveAllSources,
+  isAfricanSpotlightItem,
   isNonEnglishBroadcastChannel,
+  isPrivateAccountItem,
+  matchesGenreKeywords,
   scorePopularLiveChannel,
 } from './mediaSeparation.ts'
 import { computePersonalTasteBonus, type TasteProfile } from './personalization.ts'
@@ -261,12 +265,13 @@ export const ANIME_GENRE_SHELVES: readonly GenreShelfSpec[] = [
 ]
 
 export const HOME_GENRE_SHELVES: readonly GenreShelfSpec[] = [
-  { key: 'hm-action', title: 'Action & Adventure', eyebrow: 'EXPLORE BY GENRE', keywords: ['action', 'adventure', 'martial'] },
-  { key: 'hm-thriller', title: 'Thriller & Crime', eyebrow: 'EXPLORE BY GENRE', keywords: ['thriller', 'crime', 'mystery', 'horror'] },
-  { key: 'hm-comedy', title: 'Comedy', eyebrow: 'EXPLORE BY GENRE', keywords: ['comedy'] },
-  { key: 'hm-scifi', title: 'Sci-Fi & Fantasy', eyebrow: 'EXPLORE BY GENRE', keywords: ['sci-fi', 'science fiction', 'fantasy'] },
-  { key: 'hm-drama', title: 'Drama', eyebrow: 'EXPLORE BY GENRE', keywords: ['drama', 'romance'] },
-  { key: 'hm-docs', title: 'Documentaries', eyebrow: 'EXPLORE BY GENRE', keywords: ['documentary', 'docuseries'] },
+  { key: 'hm-action', title: 'Action & Adventure', eyebrow: 'EXPLORE BY GENRE', keywords: ['action', 'adventure', 'martial', 'fantasy', 'dark fantasy', 'supernatural', 'magic', 'isekai', 'cultivation', 'superhero'] },
+  { key: 'hm-thriller', title: 'Thriller & Crime', eyebrow: 'EXPLORE BY GENRE', keywords: ['thriller', 'crime', 'mystery', 'horror', 'suspense', 'psychological', 'cyberpunk'] },
+  { key: 'hm-comedy', title: 'Comedy', eyebrow: 'EXPLORE BY GENRE', keywords: ['comedy', 'sitcom', 'family', 'stand-up'] },
+  { key: 'hm-scifi', title: 'Sci-Fi & Fantasy', eyebrow: 'EXPLORE BY GENRE', keywords: ['sci-fi', 'science fiction', 'scifi', 'fantasy', 'dark fantasy', 'cyberpunk', 'supernatural', 'magic', 'isekai'] },
+  { key: 'hm-drama', title: 'Drama', eyebrow: 'EXPLORE BY GENRE', keywords: ['drama', 'romance', 'romantic', 'k-drama', 'kdrama', 'j-drama', 'c-drama', 'slice of life', 'melodrama'] },
+  { key: 'hm-animation', title: 'Top Rated Animation', eyebrow: 'EXPLORE BY GENRE', keywords: ['animation', 'animated', 'anime', 'donghua'] },
+  { key: 'hm-docs', title: 'Documentaries', eyebrow: 'EXPLORE BY GENRE', keywords: ['documentary', 'docuseries', 'true crime', 'history', 'biography'] },
 ]
 
 function itemMatchesKeywords(item: ApiMediaItem, keywords: readonly string[]): boolean {
@@ -745,4 +750,146 @@ export function buildMyListUpcomingOnLiveTv(opts: {
     out.push(card)
   }
   return out
+}
+
+export interface HomeExploreGenreBucket<T extends ApiMediaItem> {
+  label: string
+  keywords: readonly string[]
+  items: T[]
+}
+
+function rotateSliceLocal<T>(items: readonly T[], windowIndex: number, pinFirst = 2, step = 3, windowCap = 30): T[] {
+  if (items.length <= 1) return [...items]
+  const safePin = Math.max(0, Math.min(pinFirst, items.length))
+  const safeCap = Math.max(safePin, Math.min(windowCap, items.length))
+  const head = items.slice(0, safePin)
+  const pool = items.slice(safePin, safeCap)
+  const tail = items.slice(safeCap)
+  if (pool.length <= 1) return [...items]
+  const offset = (((windowIndex * step) % pool.length) + pool.length) % pool.length
+  if (offset === 0) return [...head, ...pool, ...tail]
+  return [...head, ...pool.slice(offset), ...pool.slice(0, offset), ...tail]
+}
+
+export function buildHomeExploreGenreBuckets<T extends ApiMediaItem>(opts: {
+  items: readonly T[]
+  preferredGenres?: readonly string[]
+  includeLocal?: boolean
+  effectiveRegion?: string
+  showAnime?: boolean
+  rotationEpoch?: number
+  limit?: number
+  isLocalItem?: (item: T) => boolean
+}): HomeExploreGenreBucket<T>[] {
+  const {
+    items,
+    preferredGenres = [],
+    includeLocal = false,
+    effectiveRegion = 'global',
+    showAnime = false,
+    rotationEpoch = 0,
+    limit = 20,
+    isLocalItem,
+  } = opts
+
+  const prefLow = preferredGenres.map((g) => g.trim().toLowerCase()).filter(Boolean)
+  const includeAnimation = showAnime || prefLow.some((g) => g.includes('anim') || g.includes('donghua'))
+
+  const candidateSpecs: Array<{
+    label: string
+    keywords: string[]
+    match: (i: T) => boolean
+  }> = [
+    ...(includeLocal && effectiveRegion && effectiveRegion !== 'global'
+      ? [
+          {
+            label: 'Trending Near You',
+            keywords: [] as string[],
+            match: (i: T) =>
+              (isLocalItem ? isLocalItem(i) : false) ||
+              (effectiveRegion === 'ke_ea' && isAfricanSpotlightItem(i)),
+          },
+        ]
+      : []),
+    {
+      label: 'Dark Fantasy & Action',
+      keywords: ['dark fantasy', 'fantasy', 'action', 'adventure', 'cultivation', 'xianxia', 'wuxia', 'magic', 'supernatural', 'isekai', 'martial', 'superhero'],
+      match: (i: T) => matchesGenreKeywords(i, ['dark fantasy', 'fantasy', 'action', 'adventure', 'cultivation', 'xianxia', 'wuxia', 'magic', 'supernatural', 'isekai', 'martial', 'superhero']),
+    },
+    {
+      label: 'Sci-Fi & Thriller',
+      keywords: ['sci-fi', 'science fiction', 'scifi', 'thriller', 'mystery', 'crime', 'suspense', 'cyberpunk', 'horror', 'psychological'],
+      match: (i: T) => matchesGenreKeywords(i, ['sci-fi', 'science fiction', 'scifi', 'thriller', 'mystery', 'crime', 'suspense', 'cyberpunk', 'horror', 'psychological']),
+    },
+    {
+      label: 'Romance & Drama',
+      keywords: ['romance', 'romantic', 'drama', 'k-drama', 'kdrama', 'j-drama', 'c-drama', 'slice of life', 'melodrama', 'biography', 'history'],
+      match: (i: T) => matchesGenreKeywords(i, ['romance', 'romantic', 'drama', 'k-drama', 'kdrama', 'j-drama', 'c-drama', 'slice of life', 'melodrama', 'biography', 'history']),
+    },
+    {
+      label: 'Comedy & Feel-Good',
+      keywords: ['comedy', 'sitcom', 'family', 'stand-up'],
+      match: (i: T) => matchesGenreKeywords(i, ['comedy', 'sitcom', 'family', 'stand-up']),
+    },
+    ...(includeAnimation
+      ? [
+          {
+            label: 'Top Rated Animation',
+            keywords: ['animation', 'animated', 'anime', 'donghua'],
+            match: (i: T) =>
+              i.origin === 'anime' ||
+              i.category === 'anime' ||
+              matchesGenreKeywords(i, ['animation', 'animated', 'anime', 'donghua']),
+          },
+        ]
+      : []),
+    {
+      label: 'Documentaries & True Stories',
+      keywords: ['documentary', 'docuseries', 'true crime', 'history', 'biography'],
+      match: (i: T) => matchesGenreKeywords(i, ['documentary', 'docuseries', 'true crime', 'history', 'biography']),
+    },
+    {
+      label: 'Critically Acclaimed',
+      keywords: [],
+      match: (i: T) => parseNumericRating(i.rating) >= 7.5 || i.year >= 2023,
+    },
+    {
+      label: 'All Sources Featured',
+      keywords: [],
+      match: () => true,
+    },
+  ]
+
+  const orderedSpecs = (() => {
+    if (prefLow.length === 0) return candidateSpecs
+    const matched = candidateSpecs.filter((b) =>
+      b.keywords.some((kw) => prefLow.some((pg) => kw.includes(pg) || pg.includes(kw))),
+    )
+    if (matched.length === 0) return candidateSpecs
+    const seenLabels = new Set(matched.map((b) => b.label))
+    const extras = candidateSpecs.filter(
+      (b) => !seenLabels.has(b.label) && (b.label === 'Trending Near You' || b.label === 'All Sources Featured'),
+    )
+    return [...matched, ...extras]
+  })()
+
+  const buckets: HomeExploreGenreBucket<T>[] = []
+  for (const spec of orderedSpecs) {
+    const matched = items.filter((it) => spec.match(it))
+    if (matched.length === 0) continue
+    const privateItems = matched.filter((it) => isPrivateAccountItem(it))
+    const otherItems = matched.filter((it) => !isPrivateAccountItem(it))
+    const ordered =
+      privateItems.length > 0 && otherItems.length > 0
+        ? [...privateItems.slice(0, Math.min(8, privateItems.length)), ...interleaveAllSources([...privateItems.slice(Math.min(8, privateItems.length)), ...otherItems])]
+        : interleaveAllSources(matched)
+    const rotated = rotateSliceLocal(ordered, rotationEpoch, 2, 3, Math.max(30, limit)).slice(0, limit)
+    if (rotated.length === 0) continue
+    buckets.push({
+      label: spec.label,
+      keywords: spec.keywords,
+      items: rotated,
+    })
+  }
+  return buckets
 }

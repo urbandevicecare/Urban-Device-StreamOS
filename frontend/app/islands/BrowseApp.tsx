@@ -51,6 +51,7 @@ import { buildHeroDescription, formatCardSummary, isPlaceholderDescription } fro
 import {
   HOME_SECTIONS_EVENT,
   HOME_SECTIONS_STORAGE_KEY,
+  buildHomeExploreGenreBuckets,
   loadHomeSectionPrefs,
   selectCriticallyAcclaimed,
   selectNewMovieArrivals,
@@ -146,8 +147,10 @@ import {
   filterVisibleNavTabs,
   getRegionLabel,
   isConfigurablePageEnabled,
+  isItemLocalForRegion,
   loadLocalUserPreferences,
   normalizeUserPreferences,
+  orderByPreferredGenresFirst,
   prioritizeAndFilterByPreferredGenres,
   resolveEffectiveRegion,
   saveLocalUserPreferences,
@@ -2168,34 +2171,50 @@ export default function BrowseApp({
   const homeCatalog = effectiveCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
   const homeReferenceCatalog = realReferenceCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
 
+  const fullHomeSeriesPool = showSeriesPage
+    ? (selectRealSeriesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile).items.filter(
+        (item) => !shouldHideFromHomeCatalog(item),
+      ) as ApiMediaItem[])
+    : []
+  const orderedFullSeriesPool = orderByPreferredGenresFirst(fullHomeSeriesPool, prefGenres)
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
-    : selectRealSeriesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+    : { mode: 'trakt_preview' as const, items: fullHomeSeriesPool }
   const filteredSeriesBase = showSeriesPage
     ? prioritizeAndFilterByPreferredGenres(homeSeriesSelection.items, prefGenres)
     : []
   const filteredSeriesRaw =
-    homeSeriesSelection.mode === 'connected'
-      ? filteredSeriesBase
-      : rankTitlesByTaste(filteredSeriesBase, tasteProfile)
+    filteredSeriesBase.length >= 12
+      ? homeSeriesSelection.mode === 'connected'
+        ? filteredSeriesBase
+        : rankTitlesByTaste(filteredSeriesBase, tasteProfile)
+      : orderedFullSeriesPool
   const seriesItems = composeBalancedAdaptiveRow(
     rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 40),
     { profile: tasteProfile, preferredGenres: prefGenres, limit: 20 },
   )
 
+  const fullHomeMoviesPool = showMoviesPage
+    ? (selectRealMoviesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile).items.filter(
+        (item) => !shouldHideFromHomeCatalog(item),
+      ) as ApiMediaItem[])
+    : []
+  const orderedFullMoviesPool = orderByPreferredGenresFirst(fullHomeMoviesPool, prefGenres)
   const homeMoviesSelection = homePopularConnected
     ? {
         mode: 'connected' as const,
         items: homePopularConnected.popularMovies.filter((item) => !shouldHideFromHomeCatalog(item)),
       }
-    : selectRealMoviesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+    : { mode: 'trakt_preview' as const, items: fullHomeMoviesPool }
   const filteredMoviesBase = showMoviesPage
     ? prioritizeAndFilterByPreferredGenres(homeMoviesSelection.items, prefGenres)
     : []
   const filteredMoviesRaw =
-    homeMoviesSelection.mode === 'connected'
-      ? filteredMoviesBase
-      : rankTitlesByTaste(filteredMoviesBase, tasteProfile)
+    filteredMoviesBase.length >= 12
+      ? homeMoviesSelection.mode === 'connected'
+        ? filteredMoviesBase
+        : rankTitlesByTaste(filteredMoviesBase, tasteProfile)
+      : orderedFullMoviesPool
   const movieItems = composeBalancedAdaptiveRow(
     rotateWindowSlice(filteredMoviesRaw, rotationEpoch, adaptivePinFirst, 3, 40),
     { profile: tasteProfile, preferredGenres: prefGenres, limit: 20 },
@@ -2213,36 +2232,44 @@ export default function BrowseApp({
   }
 
   const homeDedupSeen = new Set<string>()
-  const homeNonAnimePool = [
-    ...(showMoviesPage ? (filteredMoviesRaw as ApiMediaItem[]) : []),
-    ...(showSeriesPage ? (filteredSeriesRaw as ApiMediaItem[]) : []),
-  ].filter((it) => it.category !== 'anime' && it.origin !== 'anime')
+  const fullHomeNonAnimePool = [...orderedFullMoviesPool, ...orderedFullSeriesPool].filter(
+    (it) => it.category !== 'anime' && it.origin !== 'anime',
+  )
+  const homeNonAnimePool =
+    fullHomeNonAnimePool.length > 0
+      ? fullHomeNonAnimePool
+      : [
+          ...(showMoviesPage ? (filteredMoviesRaw as ApiMediaItem[]) : []),
+          ...(showSeriesPage ? (filteredSeriesRaw as ApiMediaItem[]) : []),
+        ].filter((it) => it.category !== 'anime' && it.origin !== 'anime')
 
-  const africanRaw = selectRegionalItemsForUser(homeNonAnimePool, {
+  const africanCandidates = selectRegionalItemsForUser(fullHomeNonAnimePool, {
     region: effectiveRegion,
     includeLocalContent: includeLocal,
     limit: 30,
     excludeKeys: globalTop5Keys,
     profile: tasteProfile,
-  }).filter((i) => !isUnplayableVerifiedPreview(i))
+  })
+  const africanPlayable = africanCandidates.filter((i) => !isUnplayableVerifiedPreview(i))
+  const africanRaw = africanPlayable.length >= 6 ? africanPlayable : africanCandidates
   const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, adaptivePinFirst, 3, 30).slice(0, 20)
 
-  const netflixRaw = selectNetflixTopRatedForHome(homeNonAnimePool, 24, tasteProfile).filter(
-    (i) => !isUnplayableVerifiedPreview(i),
-  )
+  const netflixCandidates = selectNetflixTopRatedForHome(fullHomeNonAnimePool, 24, tasteProfile)
+  const netflixPlayable = netflixCandidates.filter((i) => !isUnplayableVerifiedPreview(i))
+  const netflixRaw = netflixPlayable.length >= 6 ? netflixPlayable : netflixCandidates
   const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
 
-  const homeViuSpotlight = selectViuSpotlightRow(homeNonAnimePool, homeDedupSeen, 20)
+  const homeViuSpotlight = selectViuSpotlightRow(fullHomeNonAnimePool, homeDedupSeen, 20)
   const homeNewMovieArrivals = showMoviesPage
-    ? selectNewMovieArrivals(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    ? selectNewMovieArrivals(orderedFullMoviesPool, homeDedupSeen, 20, tasteProfile)
     : []
   const homeRecentlyAddedMovies = showMoviesPage
-    ? selectRecentlyAddedMovies(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    ? selectRecentlyAddedMovies(orderedFullMoviesPool, homeDedupSeen, 20, tasteProfile)
     : []
   const homeRecentEpisodes = showSeriesPage
-    ? selectRecentEpisodesSeries(filteredSeriesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    ? selectRecentEpisodesSeries(orderedFullSeriesPool, homeDedupSeen, 20, tasteProfile)
     : []
-  const homeCriticallyAcclaimed = selectCriticallyAcclaimed(homeNonAnimePool, homeDedupSeen, 20, tasteProfile)
+  const homeCriticallyAcclaimed = selectCriticallyAcclaimed(fullHomeNonAnimePool, homeDedupSeen, 20, tasteProfile)
   const homeUniqueAfrican = takeUniqueShelfItems(africanItems as ApiMediaItem[], homeDedupSeen, 20)
   const homeUniqueNetflix = takeUniqueShelfItems(netflixItems as ApiMediaItem[], homeDedupSeen, 20)
   const homeUniqueSeries = showSeriesPage
@@ -2377,41 +2404,26 @@ export default function BrowseApp({
                 ? 'FEATURED ANIME'
                 : 'FEATURED SERIES'
 
-  const rawGenreBuckets = [
-    ...(includeLocal && effectiveRegion !== 'global'
-      ? [{ label: 'Trending Near You', keywords: [] as string[], match: (i: TitleItem) => isAfricanSpotlightItem(i) }]
-      : []),
-    { label: 'Dark Fantasy & Action', keywords: ['dark fantasy', 'action', 'adventure', 'fantasy'], match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
-    { label: 'Sci-Fi & Thriller', keywords: ['sci-fi', 'thriller', 'mystery', 'crime'], match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
-    { label: 'Critically Acclaimed', keywords: [] as string[], match: (i: TitleItem) => i.year >= 2023 },
-    ...(showAnimePage || prefGenres.some((g) => g.toLowerCase().includes('anim'))
-      ? [{ label: 'Top Rated Animation', keywords: ['animation', 'anime', 'donghua'], match: (i: TitleItem) => i.origin === 'anime' || matchesGenreKeywords(i, ['animation', 'anime', 'donghua']) }]
-      : []),
-    { label: 'Romance & Drama', keywords: ['romance', 'drama'], match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
-    { label: 'All Sources Featured', keywords: [] as string[], match: () => true },
-  ]
-  const genreBuckets = (() => {
-    if (prefGenres.length === 0) return rawGenreBuckets
-    const prefLow = prefGenres.map((g) => g.trim().toLowerCase()).filter(Boolean)
-    const matched = rawGenreBuckets.filter((b) =>
-      b.keywords.some((kw) => prefLow.some((pg) => kw.includes(pg) || pg.includes(kw))),
-    )
-    if (matched.length === 0) return rawGenreBuckets
-    return [
-      ...matched,
-      ...rawGenreBuckets.filter((b) => b.label === 'Trending Near You' || b.label === 'All Sources Featured'),
-    ]
-  })()
-  const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
-  const genreSourcePool =
-    homeNonAnimePool.length > 0 ? homeNonAnimePool : showAnimePage ? trendingRaw : homeCatalog
-  const genreItems = rotateWindowSlice(
-    interleaveAllSources(genreSourcePool.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
+  const fullGenreSourcePool = deduplicateCatalogItems([
+    ...fullHomeMoviesPool,
+    ...fullHomeSeriesPool,
+    ...(showAnimePage ? effectiveCatalog.filter((it) => it.origin === 'anime') : []),
+    ...homeReferenceCatalog.filter((it) =>
+      it.origin === 'anime' ? showAnimePage : it.format === 'movie' ? showMoviesPage : showSeriesPage,
+    ),
+  ])
+  const genreBuckets = buildHomeExploreGenreBuckets({
+    items: fullGenreSourcePool,
+    preferredGenres: prefGenres,
+    includeLocal,
+    effectiveRegion,
+    showAnime: showAnimePage,
     rotationEpoch,
-    2,
-    3,
-    30,
-  ).slice(0, 20)
+    limit: 20,
+    isLocalItem: (it) => isItemLocalForRegion(it, effectiveRegion),
+  })
+  const safeGenreIdx = genreBuckets.length > 0 ? activeGenreIdx % genreBuckets.length : 0
+  const currentGenre = genreBuckets[safeGenreIdx]
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.AndroidHub?.syncWatchNextMyList) return
@@ -4334,7 +4346,7 @@ export default function BrowseApp({
           )}
 
         {/* Explore by Genre Row (with Genre Pills + Cycle Controls) */}
-        {nav === 'all' && !q && (
+        {nav === 'all' && !q && genreBuckets.length > 0 && currentGenre && (
           <section class="content-section">
             <div class="section-header explore-genre-header">
               <h2 class="section-title">Explore by Genre</h2>
@@ -4344,7 +4356,7 @@ export default function BrowseApp({
                   class="genre-cycle-btn"
                   aria-label="Previous genre"
                   onClick={() => {
-                    const nextIdx = (activeGenreIdx - 1 + genreBuckets.length) % genreBuckets.length
+                    const nextIdx = (safeGenreIdx - 1 + genreBuckets.length) % genreBuckets.length
                     setGenreDir('prev')
                     setActiveGenreIdx(nextIdx)
                     window.requestAnimationFrame(() => scrollGenreOptionIntoView(nextIdx))
@@ -4360,11 +4372,11 @@ export default function BrowseApp({
                       key={g.label}
                       type="button"
                       role="tab"
-                      aria-selected={idx === activeGenreIdx ? 'true' : 'false'}
-                      class={`filter-btn${idx === activeGenreIdx ? ' active' : ''}`}
+                      aria-selected={idx === safeGenreIdx ? 'true' : 'false'}
+                      class={`filter-btn${idx === safeGenreIdx ? ' active' : ''}`}
                       onFocus={(e) => scrollGenreOptionIntoView(e.currentTarget as HTMLElement)}
                       onClick={(e) => {
-                        setGenreDir(idx >= activeGenreIdx ? 'next' : 'prev')
+                        setGenreDir(idx >= safeGenreIdx ? 'next' : 'prev')
                         setActiveGenreIdx(idx)
                         scrollGenreOptionIntoView(e.currentTarget as HTMLElement)
                       }}
@@ -4378,7 +4390,7 @@ export default function BrowseApp({
                   class="genre-cycle-btn"
                   aria-label="Next genre"
                   onClick={() => {
-                    const nextIdx = (activeGenreIdx + 1) % genreBuckets.length
+                    const nextIdx = (safeGenreIdx + 1) % genreBuckets.length
                     setGenreDir('next')
                     setActiveGenreIdx(nextIdx)
                     window.requestAnimationFrame(() => scrollGenreOptionIntoView(nextIdx))
@@ -4392,7 +4404,7 @@ export default function BrowseApp({
             </div>
             <div key={currentGenre.label} class={genreDir === 'next' ? 'genre-stage-next' : 'genre-stage-prev'}>
               <ScrollableRow label={currentGenre.label}>
-                {genreItems.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
+                {currentGenre.items.map((item) => renderPosterCard(item, { frameClass: 'movie-tall-frame' }))}
               </ScrollableRow>
             </div>
           </section>

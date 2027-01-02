@@ -21,11 +21,13 @@ import {
   getAdaptiveTeamsPool,
   getExpandedGenresForPages,
   isConfigurablePageEnabled,
+  orderByPreferredGenresFirst,
   pickNextAdaptiveGenre,
   pickNextAdaptiveLeague,
   pickNextAdaptiveTeam,
   pickNextAdaptiveTitle,
   pickOnboardingSeedTitles,
+  prioritizeAndFilterByPreferredGenres,
   selectRegionalItemsForUser,
   shouldShowOnboardingWizard,
 } from './userPreferences.ts'
@@ -280,5 +282,49 @@ describe('userPreferences & onboarding wizard', () => {
     assert.ok(wizardSrc.includes('onboarding-word-wall'), 'OnboardingWizard must use edge-to-edge editorial word wall')
     assert.ok(wizardSrc.includes('onboarding-word-item'), 'OnboardingWizard must render middot typographic word items')
     assert.equal(wizardSrc.includes('More options'), false, 'OnboardingWizard must not contain primitive More options buttons')
+  })
+
+  it('orders preferred genres first non-destructively and raises strict filter floor to 24', () => {
+    const items = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `viu-${i}`,
+        title: `Viu Noteworthy ${i}`,
+        genres: ['Noteworthy', 'Movie'],
+        badge: 'Noteworthy',
+        type: 'Movie',
+      })),
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `sci-${i}`,
+        title: `Sci-Fi Hit ${i}`,
+        genres: ['Sci-Fi'],
+        badge: 'New',
+        type: 'Movie',
+      })),
+    ]
+
+    const nonDestructive = orderByPreferredGenresFirst(items, ['Sci-Fi'])
+    assert.equal(nonDestructive.length, 20)
+    assert.equal(nonDestructive[0].id, 'sci-0')
+    assert.equal(nonDestructive[10].id, 'viu-0')
+
+    // With 10 matching (< 24 default minStrictCount), items are reordered rather than dropped.
+    const softFiltered = prioritizeAndFilterByPreferredGenres(items, ['Sci-Fi'])
+    assert.equal(softFiltered.length, 20)
+    assert.equal(softFiltered[0].id, 'sci-0')
+
+    // With >= 24 matching, strict filtering still applies.
+    const largeItems = [
+      ...items,
+      ...Array.from({ length: 15 }, (_, i) => ({
+        id: `sci-extra-${i}`,
+        title: `Sci-Fi Extra ${i}`,
+        genres: ['Sci-Fi'],
+        badge: '',
+        type: 'Movie',
+      })),
+    ]
+    const strictFiltered = prioritizeAndFilterByPreferredGenres(largeItems, ['Sci-Fi'])
+    assert.equal(strictFiltered.length, 25)
+    assert.ok(strictFiltered.every((it) => it.genres.includes('Sci-Fi')))
   })
 })

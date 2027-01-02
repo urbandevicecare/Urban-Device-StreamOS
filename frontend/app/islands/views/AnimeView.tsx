@@ -5,6 +5,7 @@ import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems } from '../../data/mediaSeparation'
 import {
   composeBalancedAdaptiveRow,
+  orderByPreferredGenresFirst,
   prioritizeAndFilterByPreferredGenres,
   type UserOnboardingPreferences,
 } from '../../data/userPreferences'
@@ -66,6 +67,7 @@ export default function AnimeView({
 }: AnimeViewProps) {
   const animeRaw = deduplicateCatalogItems(catalog.filter((item) => item.origin === 'anime')) as ApiMediaItem[]
   const prefGenres = userPrefs?.preferredGenres ?? []
+  const orderedAnime = orderByPreferredGenresFirst(animeRaw, prefGenres)
   const filteredAnime = prioritizeAndFilterByPreferredGenres(animeRaw, prefGenres)
   const animeAll = rankTitlesByTaste(filteredAnime, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
@@ -96,15 +98,15 @@ export default function AnimeView({
 
   const donghuaRow = takeUniqueShelfItems(
     rankLatestAndPopular(
-      filteredAnime.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
+      orderedAnime.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
       profile,
     ),
     seen,
     18,
   )
-  const topRatedAnimeRow = selectCriticallyAcclaimed(filteredAnime, seen, 18, profile)
+  const topRatedAnimeRow = selectCriticallyAcclaimed(orderedAnime, seen, 18, profile)
 
-  const viuAnimeShelves = buildViuCuratedShelves(filteredAnime, seen, {
+  const viuAnimeShelves = buildViuCuratedShelves(orderedAnime, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,

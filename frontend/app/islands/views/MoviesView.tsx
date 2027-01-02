@@ -10,6 +10,7 @@ import {
 import {
   composeBalancedAdaptiveRow,
   getRegionLabel,
+  orderByPreferredGenresFirst,
   prioritizeAndFilterByPreferredGenres,
   resolveEffectiveRegion,
   selectRegionalItemsForUser,
@@ -82,6 +83,7 @@ export default function MoviesView({
   const prefGenres = userPrefs?.preferredGenres ?? []
   const effectiveRegion = resolveEffectiveRegion(userPrefs)
   const includeLocal = userPrefs?.includeLocalContent !== false
+  const orderedMovies = orderByPreferredGenresFirst(rawMovies, prefGenres)
   const filteredMovies = prioritizeAndFilterByPreferredGenres(rawMovies, prefGenres)
   const allMovies = selection.mode === 'connected' ? filteredMovies : rankTitlesByTaste(filteredMovies, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
@@ -111,7 +113,7 @@ export default function MoviesView({
   const globalTopKeys = new Set<string>(latestPopularMovies.slice(0, 5).map((i) => `movie:${i.title.toLowerCase()}`))
   const localMovies = takeUniqueShelfItems(
     rotateWindowSlice(
-      selectRegionalItemsForUser(filteredMovies, {
+      selectRegionalItemsForUser(orderedMovies, {
         region: effectiveRegion,
         includeLocalContent: includeLocal,
         limit: 36,
@@ -128,7 +130,7 @@ export default function MoviesView({
   )
 
   const netflixTopMovies = takeUniqueShelfItems(
-    rotateWindowSlice(selectNetflixTopRatedForHome(filteredMovies, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(selectNetflixTopRatedForHome(orderedMovies, 36, profile), epoch, adaptivePinFirst, 3, 36),
     seen,
     18,
   )
@@ -139,7 +141,7 @@ export default function MoviesView({
       : takeUniqueShelfItems(
           rotateWindowSlice(
             rankLatestAndPopular(
-              filteredMovies.filter((i) => !isAfricanSpotlightItem(i)),
+              orderedMovies.filter((i) => !isAfricanSpotlightItem(i)),
               profile,
             ),
             epoch,
@@ -151,7 +153,7 @@ export default function MoviesView({
           18,
         )
 
-  const viuMovieShelves = buildViuCuratedShelves(filteredMovies, seen, {
+  const viuMovieShelves = buildViuCuratedShelves(orderedMovies, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,

@@ -504,12 +504,18 @@ export function isChannelLocalForRegion(
 }
 
 const GENRE_SYNONYM_GROUPS: readonly (readonly string[])[] = [
-  ['sci-fi', 'science fiction', 'scifi'],
-  ['shounen', 'shonen'],
+  ['fantasy', 'dark fantasy', 'magic', 'supernatural', 'isekai', 'mythology'],
+  ['romance', 'romantic', 'rom-com', 'melodrama'],
+  ['drama', 'k-drama', 'kdrama', 'j-drama', 'c-drama', 'slice of life'],
+  ['animation', 'animated', 'anime', 'donghua'],
+  ['action', 'adventure', 'martial arts', 'superhero'],
+  ['sci-fi', 'science fiction', 'scifi', 'cyberpunk', 'space opera'],
+  ['thriller', 'suspense', 'psychological', 'horror'],
+  ['crime', 'mystery', 'detective', 'noir', 'heist'],
+  ['comedy', 'sitcom', 'stand-up', 'family'],
+  ['documentary', 'docuseries', 'docs', 'true crime', 'biography', 'history'],
+  ['shounen', 'shonen', 'seinen', 'josei'],
   ['cultivation', 'xianxia', 'wuxia', 'martial arts', 'martial', 'donghua'],
-  ['thriller', 'suspense'],
-  ['crime', 'mystery', 'detective'],
-  ['documentary', 'docuseries', 'docs'],
 ]
 
 function expandGenreTokens(raw: string): string[] {
@@ -533,6 +539,24 @@ export function itemMatchesAnyGenre(
 }
 
 /**
+ * Non-destructively puts items matching `preferredGenres` first while preserving
+ * all remaining items (e.g. Viu curated-header shelves like "Noteworthy").
+ */
+export function orderByPreferredGenresFirst<T extends Pick<TitleItem, 'genres' | 'badge' | 'type'>>(
+  items: readonly T[],
+  preferredGenres: readonly string[],
+): T[] {
+  if (!preferredGenres || preferredGenres.length === 0 || items.length <= 1) return [...items]
+  const matching: T[] = []
+  const nonMatching: T[] = []
+  for (const item of items) {
+    if (itemMatchesAnyGenre(item, preferredGenres)) matching.push(item)
+    else nonMatching.push(item)
+  }
+  return matching.length > 0 ? [...matching, ...nonMatching] : [...items]
+}
+
+/**
  * Prevents pages from being saturated by genres the user did not select:
  * if enough genre-matched items exist (>= minStrictCount), returns only matched items;
  * otherwise puts all matched items first so sparse catalogs stay populated.
@@ -540,7 +564,7 @@ export function itemMatchesAnyGenre(
 export function prioritizeAndFilterByPreferredGenres<T extends Pick<TitleItem, 'genres' | 'badge' | 'type'>>(
   items: readonly T[],
   preferredGenres: readonly string[],
-  minStrictCount = 8,
+  minStrictCount = 24,
 ): T[] {
   if (!preferredGenres || preferredGenres.length === 0 || items.length === 0) return [...items]
   const matching: T[] = []

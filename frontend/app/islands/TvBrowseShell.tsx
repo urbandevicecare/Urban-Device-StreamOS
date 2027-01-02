@@ -121,6 +121,7 @@ import {
   isConfigurablePageEnabled,
   loadLocalUserPreferences,
   normalizeUserPreferences,
+  orderByPreferredGenresFirst,
   prioritizeAndFilterByPreferredGenres,
   resolveEffectiveRegion,
   saveLocalUserPreferences,
@@ -1751,41 +1752,44 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const watchHistoryMap = useMemo(() => readWatchHistoryMap(), [continueWatching, activeWatch])
   const inProgressIdSet = useMemo(() => new Set(continueWatching.map((c) => c.id)), [continueWatching])
   const hasConnectedPrivateVod = privateIptvVod.length > 0
-  const moviesPool = useMemo(
+  const rawMoviesPool = useMemo(
     () =>
-      prioritizeAndFilterByPreferredGenres(
-        filterUnwatchedTimelineItems(
-          selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-          watchHistoryMap,
-          inProgressIdSet,
-        ),
-        prefGenres,
+      filterUnwatchedTimelineItems(
+        selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+        watchHistoryMap,
+        inProgressIdSet,
       ),
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet, prefGenres],
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
+  )
+  const moviesPool = useMemo(
+    () => prioritizeAndFilterByPreferredGenres(rawMoviesPool, prefGenres),
+    [rawMoviesPool, prefGenres],
+  )
+  const rawSeriesPool = useMemo(
+    () =>
+      filterUnwatchedTimelineItems(
+        selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+        watchHistoryMap,
+        inProgressIdSet,
+      ),
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
   )
   const seriesPool = useMemo(
+    () => prioritizeAndFilterByPreferredGenres(rawSeriesPool, prefGenres),
+    [rawSeriesPool, prefGenres],
+  )
+  const rawAnimePool = useMemo(
     () =>
-      prioritizeAndFilterByPreferredGenres(
-        filterUnwatchedTimelineItems(
-          selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-          watchHistoryMap,
-          inProgressIdSet,
-        ),
-        prefGenres,
+      filterUnwatchedTimelineItems(
+        effectiveCatalog.filter((i) => i.category === 'anime'),
+        watchHistoryMap,
+        inProgressIdSet,
       ),
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet, prefGenres],
+    [effectiveCatalog, watchHistoryMap, inProgressIdSet],
   )
   const animePool = useMemo(
-    () =>
-      prioritizeAndFilterByPreferredGenres(
-        filterUnwatchedTimelineItems(
-          effectiveCatalog.filter((i) => i.category === 'anime'),
-          watchHistoryMap,
-          inProgressIdSet,
-        ),
-        prefGenres,
-      ),
-    [effectiveCatalog, watchHistoryMap, inProgressIdSet, prefGenres],
+    () => prioritizeAndFilterByPreferredGenres(rawAnimePool, prefGenres),
+    [rawAnimePool, prefGenres],
   )
   const savedPool = useMemo(
     () => myList.map((id) => effectiveCatalog.find((x) => x.id === id)).filter((x): x is ApiMediaItem => Boolean(x)),
@@ -2955,24 +2959,23 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           )}
           {(() => {
             const homeSeen = new Set<string>()
-            const nonAnimeVod = [
-              ...(showMoviesPage ? moviesPool : []),
-              ...(showSeriesPage ? seriesPool : []),
-            ]
+            const fullOrderedMovies = showMoviesPage ? orderByPreferredGenresFirst(rawMoviesPool, prefGenres) : []
+            const fullOrderedSeries = showSeriesPage ? orderByPreferredGenresFirst(rawSeriesPool, prefGenres) : []
+            const fullNonAnimeVod = [...fullOrderedMovies, ...fullOrderedSeries]
             const myFavorites = isLoggedIn ? favoritesPool.slice(0, MAX_TV_ROW_ITEMS) : []
-            const viuSpotlight = selectViuSpotlightRow(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
+            const viuSpotlight = selectViuSpotlightRow(fullNonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
             const newMovieArrivals = showMoviesPage
-              ? selectNewMovieArrivals(moviesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              ? selectNewMovieArrivals(fullOrderedMovies, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
               : []
             const recentlyAddedMovies = showMoviesPage
-              ? selectRecentlyAddedMovies(moviesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              ? selectRecentlyAddedMovies(fullOrderedMovies, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
               : []
             const recentEpisodes = showSeriesPage
-              ? selectRecentEpisodesSeries(seriesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              ? selectRecentEpisodesSeries(fullOrderedSeries, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
               : []
-            const criticallyAcclaimed = selectCriticallyAcclaimed(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+            const criticallyAcclaimed = selectCriticallyAcclaimed(fullNonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
             const trendingNearYou = takeUniqueShelfItems(
-              selectRegionalItemsForUser(nonAnimeVod, {
+              selectRegionalItemsForUser(fullNonAnimeVod, {
                 region: effectiveRegion,
                 includeLocalContent: includeLocal,
                 limit: 30,
@@ -2982,7 +2985,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               MAX_TV_ROW_ITEMS,
             )
             const netflixTopRated = takeUniqueShelfItems(
-              selectNetflixTopRatedForHome(nonAnimeVod, 24, tasteProfile) as ApiMediaItem[],
+              selectNetflixTopRatedForHome(fullNonAnimeVod, 24, tasteProfile) as ApiMediaItem[],
               homeSeen,
               MAX_TV_ROW_ITEMS,
             )
@@ -3007,12 +3010,17 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   MAX_TV_ROW_ITEMS,
                 )
               : []
-            const exploreGenreShelves = buildUniqueGenreShelves(nonAnimeVod, HOME_GENRE_SHELVES, homeSeen, {
-              maxShelves: 6,
-              maxItems: MAX_TV_ROW_ITEMS,
-              minItems: 4,
-              preferredGenres: prefGenres,
-            })
+            const exploreGenreShelves = buildUniqueGenreShelves(
+              [...fullNonAnimeVod, ...(showAnimePage ? orderByPreferredGenresFirst(rawAnimePool, prefGenres) : [])],
+              HOME_GENRE_SHELVES,
+              homeSeen,
+              {
+                maxShelves: 6,
+                maxItems: MAX_TV_ROW_ITEMS,
+                minItems: 4,
+                preferredGenres: prefGenres,
+              },
+            )
             return (
               <>
                 {myFavorites.length > 0 && (
@@ -3191,6 +3199,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     }
 
     const sectionLabel = nav === 'movies' ? 'Movies' : nav === 'series' ? 'Series' : 'Anime & Donghua'
+    const rawCategoryPool = nav === 'movies' ? rawMoviesPool : nav === 'series' ? rawSeriesPool : rawAnimePool
+    const orderedCategoryPool = orderByPreferredGenresFirst(rawCategoryPool, prefGenres)
     const catSeen = new Set<string>()
     const likedSet = new Set<string>([...myList, ...favorites])
     const catLatestPopular = takeUniqueShelfItems(
@@ -3212,7 +3222,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       MAX_TV_ROW_ITEMS,
     )
     const catNearYou = takeUniqueShelfItems(
-      selectRegionalItemsForUser(activeCategoryPool, {
+      selectRegionalItemsForUser(orderedCategoryPool, {
         region: effectiveRegion,
         includeLocalContent: includeLocal,
         limit: 36,
@@ -3222,22 +3232,22 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       MAX_TV_ROW_ITEMS,
     )
     const catGlobalTop = takeUniqueShelfItems(
-      selectNetflixTopRatedForHome(activeCategoryPool, 36, tasteProfile),
+      selectNetflixTopRatedForHome(orderedCategoryPool, 36, tasteProfile),
       catSeen,
       MAX_TV_ROW_ITEMS,
     )
     const catGlobalFallback =
       catGlobalTop.length > 0
         ? catGlobalTop
-        : selectCriticallyAcclaimed(activeCategoryPool, catSeen, MAX_TV_ROW_ITEMS, tasteProfile)
-    const catViuShelves = buildViuCuratedShelves(activeCategoryPool, catSeen, {
+        : selectCriticallyAcclaimed(orderedCategoryPool, catSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+    const catViuShelves = buildViuCuratedShelves(orderedCategoryPool, catSeen, {
       maxShelves: 4,
       maxItems: MAX_TV_ROW_ITEMS,
       minItems: 4,
     })
     const catGenreSpecs =
       nav === 'movies' ? MOVIE_GENRE_SHELVES : nav === 'series' ? SERIES_GENRE_SHELVES : ANIME_GENRE_SHELVES
-    const catGenreShelves = buildUniqueGenreShelves(activeCategoryPool, catGenreSpecs, catSeen, {
+    const catGenreShelves = buildUniqueGenreShelves(orderedCategoryPool, catGenreSpecs, catSeen, {
       maxItems: MAX_TV_ROW_ITEMS,
       minItems: 4,
       preferredGenres: prefGenres,

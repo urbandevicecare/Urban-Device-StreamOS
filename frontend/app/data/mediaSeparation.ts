@@ -404,7 +404,7 @@ export function interleaveAllSources<T extends TitleItem>(items: T[]): T[] {
 
 export function matchesGenreKeywords(item: TitleItem, keywords: string[]): boolean {
   const genresText = Array.isArray(item.genres) ? item.genres.join(' ') : ''
-  const haystack = `${genresText} ${item.badge ?? ''} ${item.desc ?? ''} ${item.studio ?? ''}`.toLowerCase()
+  const haystack = `${genresText} ${item.badge ?? ''} ${item.type ?? ''} ${item.desc ?? ''} ${item.studio ?? ''}`.toLowerCase()
   return keywords.some((kw) => haystack.includes(kw.toLowerCase()))
 }
 

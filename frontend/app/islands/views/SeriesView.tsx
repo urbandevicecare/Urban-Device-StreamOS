@@ -10,6 +10,7 @@ import {
 import {
   composeBalancedAdaptiveRow,
   getRegionLabel,
+  orderByPreferredGenresFirst,
   prioritizeAndFilterByPreferredGenres,
   resolveEffectiveRegion,
   selectRegionalItemsForUser,
@@ -82,6 +83,7 @@ export default function SeriesView({
   const prefGenres = userPrefs?.preferredGenres ?? []
   const effectiveRegion = resolveEffectiveRegion(userPrefs)
   const includeLocal = userPrefs?.includeLocalContent !== false
+  const orderedSeries = orderByPreferredGenresFirst(rawSeries, prefGenres)
   const filteredSeries = prioritizeAndFilterByPreferredGenres(rawSeries, prefGenres)
   const allSeries = selection.mode === 'connected' ? filteredSeries : rankTitlesByTaste(filteredSeries, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
@@ -111,7 +113,7 @@ export default function SeriesView({
   const globalTopKeys = new Set<string>(latestPopularSeries.slice(0, 5).map((i) => `series:${i.title.toLowerCase()}`))
   const localSeries = takeUniqueShelfItems(
     rotateWindowSlice(
-      selectRegionalItemsForUser(filteredSeries, {
+      selectRegionalItemsForUser(orderedSeries, {
         region: effectiveRegion,
         includeLocalContent: includeLocal,
         limit: 36,
@@ -128,7 +130,7 @@ export default function SeriesView({
   )
 
   const netflixTopSeries = takeUniqueShelfItems(
-    rotateWindowSlice(selectNetflixTopRatedForHome(filteredSeries, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(selectNetflixTopRatedForHome(orderedSeries, 36, profile), epoch, adaptivePinFirst, 3, 36),
     seen,
     18,
   )
@@ -139,7 +141,7 @@ export default function SeriesView({
       : takeUniqueShelfItems(
           rotateWindowSlice(
             rankLatestAndPopular(
-              filteredSeries.filter((i) => !isAfricanSpotlightItem(i)),
+              orderedSeries.filter((i) => !isAfricanSpotlightItem(i)),
               profile,
             ),
             epoch,
@@ -151,7 +153,7 @@ export default function SeriesView({
           18,
         )
 
-  const viuSeriesShelves = buildViuCuratedShelves(filteredSeries, seen, {
+  const viuSeriesShelves = buildViuCuratedShelves(orderedSeries, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,
