@@ -111,7 +111,13 @@ export function isPlaceholderDescription(value?: string): boolean {
   const trimmed = (value ?? '').replace(/\s+/g, ' ').trim()
   if (!trimmed) return true
   const norm = trimmed.toLowerCase()
-  if (norm === 'live broadcast' || norm === 'no description available.') return true
+  if (
+    norm === 'live broadcast' ||
+    norm === 'no description available.' ||
+    norm === 'full-length donghua movie available in hd.'
+  ) {
+    return true
+  }
   return /—\s*private\s*library\s*$/i.test(trimmed)
 }
 
@@ -433,5 +439,21 @@ export function buildHeroDescription(item: HeroDescriptionLike, maxChars?: numbe
   }
   const yearPhrase = typeof item.year === 'number' && item.year > 1900 ? ` (${item.year})` : ''
   return finalize(`Watch ${title}${yearPhrase} in ${quality} — ${genrePhrase}feature film${studioPhrase}, ready to stream on demand.`)
+}
+
+/**
+ * Produces a short, neat card summary prioritizing real non-placeholder description copy
+ * and falling back to compact metadata only when no description is available.
+ */
+export function formatCardSummary(opts: {
+  desc?: string
+  fallbackMeta?: string
+  maxChars?: number
+}): string {
+  const maxChars = opts.maxChars ?? 92
+  if (!isPlaceholderDescription(opts.desc)) {
+    return truncateHeroDescription(opts.desc ?? '', maxChars)
+  }
+  return truncateHeroDescription(opts.fallbackMeta ?? '', maxChars)
 }
 

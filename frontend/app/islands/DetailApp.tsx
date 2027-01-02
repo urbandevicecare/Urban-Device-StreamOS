@@ -40,6 +40,7 @@ import { focusInitialTvTarget } from '../data/tvSpatialNav'
 import { resolveManualServerSelection, shouldAutoSwitchServer } from '../data/serverSwitch'
 import { loadAutoSkipPref, saveAutoSkipPref, type SkipIntervalDTO } from '../data/skipTimes'
 import {
+  formatCardSummary,
   isPlaceholderDescription,
   resolveVodHudMetadata,
   type EpisodeMetaResponseDTO,
@@ -1796,7 +1797,7 @@ export default function DetailApp({
           </div>
           <div class="suggestions-grid related-movies-grid">
             {relatedMovies.map((mov) => {
-              const movDesc = isPlaceholderDescription(mov.desc) ? '' : (mov.desc ?? '').replace(/\s+/g, ' ').trim()
+              const movDesc = formatCardSummary({ desc: mov.desc, maxChars: 96 })
               return (
                 <a
                   key={mov.id}
@@ -1836,7 +1837,7 @@ export default function DetailApp({
         <div class="suggestions-grid">
           {rankedSuggestions.map((sug) => {
             const detailText = sug.episodesCount > 1 ? `${sug.episodesCount} Episodes` : sug.duration || sug.type
-            const sugDesc = isPlaceholderDescription(sug.desc) ? '' : (sug.desc ?? '').replace(/\s+/g, ' ').trim()
+            const sugDesc = formatCardSummary({ desc: sug.desc, maxChars: 96 })
             return (
               <a
                 key={sug.id}

@@ -1329,38 +1329,42 @@ input:focus-visible,
   overflow: hidden;
 }
 
-/* Series Wide Resting Overlay */
+/* Series Wide Resting Overlay — compact bottom scrim so cover artwork stays open */
 .series-wide-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(9, 10, 13, 0.9) 0%, rgba(9, 10, 13, 0.15) 55%, transparent 100%);
+  background: linear-gradient(to top, rgba(9, 10, 13, 0.88) 0%, rgba(9, 10, 13, 0.42) 34%, transparent 58%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 18px 20px;
+  padding: 10px 14px;
 }
 
 .series-wide-title {
-  font-size: 17px;
+  font-size: 14.5px;
   font-weight: 700;
+  line-height: 1.22;
   color: #ffffff;
-}
-
-.series-wide-meta {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.68);
-  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .series-wide-desc {
   font-size: 11.5px;
-  line-height: 1.38;
-  color: rgba(255, 255, 255, 0.78);
-  margin-top: 5px;
+  line-height: 1.32;
+  color: rgba(255, 255, 255, 0.8);
+  margin-top: 3px;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.series-wide-card:hover .series-wide-desc,
+.series-wide-card:focus-visible .series-wide-desc {
+  -webkit-line-clamp: 2;
 }
 
 /* Badges — hidden at rest so artwork stays clean; revealed on hover/focus */
@@ -1952,19 +1956,19 @@ html.tv-mode .match-poster-card .sport-score-chip {
 .netflix-expand-overlay {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(9, 10, 13, 0.08) 12%, rgba(9, 10, 13, 0.72) 56%, rgba(9, 10, 13, 0.96) 100%);
+  background: linear-gradient(to top, rgba(9, 10, 13, 0.9) 0%, rgba(9, 10, 13, 0.42) 34%, transparent 58%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 14px 16px;
-  gap: 6px;
+  padding: 10px 14px;
+  gap: 4px;
 }
 
 .netflix-expand-title {
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 750;
   color: #ffffff;
-  line-height: 1.18;
+  line-height: 1.2;
   display: -webkit-box;
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
@@ -1973,8 +1977,18 @@ html.tv-mode .match-poster-card .sport-score-chip {
 
 .netflix-expand-sub {
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.7);
-  margin-top: 2px;
+  line-height: 1.32;
+  color: rgba(255, 255, 255, 0.8);
+  margin-top: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.netflix-expand-card:hover .netflix-expand-sub,
+.netflix-expand-card:focus-visible .netflix-expand-sub {
+  -webkit-line-clamp: 2;
 }
 
 .netflix-expand-details {
@@ -1989,7 +2003,7 @@ html.tv-mode .match-poster-card .sport-score-chip {
 
 .netflix-expand-card:hover .netflix-expand-details,
 .netflix-expand-card:focus-visible .netflix-expand-details {
-  max-height: 140px;
+  max-height: 44px;
   opacity: 1;
 }
 

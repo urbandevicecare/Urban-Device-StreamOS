@@ -47,7 +47,7 @@ import { preloadTvArtwork, readTvSpaCache, writeTvSpaCache } from '../data/tvSpa
 import { isItemComingSoon, shouldHideFromHomeCatalog } from '../data/comingSoon'
 import { computeHorizontalCenterScrollLeft, focusInitialTvTarget } from '../data/tvSpatialNav'
 import { resolveTvBackAction } from '../data/tvBackNav'
-import { buildHeroDescription, isPlaceholderDescription } from '../data/playerMeta'
+import { buildHeroDescription, formatCardSummary, isPlaceholderDescription } from '../data/playerMeta'
 import {
   HOME_SECTIONS_EVENT,
   HOME_SECTIONS_STORAGE_KEY,
@@ -2602,6 +2602,13 @@ export default function BrowseApp({
     const isWide = opts.showSeriesOverlay || opts.cardStyle === 'wide'
     const detailText = item.episodesCount > 1 ? `${item.episodesCount} Episodes` : item.duration || item.type
     const cardDesc = resolveItemDesc(item)
+    const genrePrimary = (item.genres ?? [])[0] ?? item.type
+    const compactWideFallback =
+      item.format === 'series' && (item.seasonsCount ?? 0) > 0
+        ? `${genrePrimary} • ${item.seasonsCount} Season${(item.seasonsCount ?? 1) > 1 ? 's' : ''}`
+        : [genrePrimary, item.year > 1900 ? String(item.year) : ''].filter(Boolean).join(' • ')
+    const wideSummary = formatCardSummary({ desc: cardDesc, fallbackMeta: compactWideFallback, maxChars: 92 })
+    const portraitSummary = formatCardSummary({ desc: cardDesc, maxChars: 96 })
     const isTraktPreview = (item as ApiMediaItem).provider === 'trakt_preview'
     const shouldResolvePrivate = isTraktPreview && hasPrivateVodAccount
     const detailHref = isTraktPreview || (item as ApiMediaItem).provider === 'cinehd'
@@ -2682,9 +2689,7 @@ export default function BrowseApp({
             <div class="netflix-expand-overlay">
               <div class="netflix-expand-rest">
                 <div class="netflix-expand-title">{item.title}</div>
-                <div class="netflix-expand-sub">
-                  {item.year} • {item.quality} • {(item.genres ?? []).slice(0, 2).join(' • ') || detailText}
-                </div>
+                {wideSummary && <div class="netflix-expand-sub">{wideSummary}</div>}
               </div>
               <div class="netflix-expand-details">
                 <div class="netflix-expand-actions">
@@ -2692,16 +2697,12 @@ export default function BrowseApp({
                   <span class="nf-mini-pill">{item.rating || item.year}</span>
                   <span class="nf-mini-pill">{detailText}</span>
                 </div>
-                {cardDesc && <div class="netflix-expand-desc">{cardDesc}</div>}
               </div>
             </div>
           ) : isWide ? (
             <div class="series-wide-overlay">
               <div class="series-wide-title">{item.title}</div>
-              <div class="series-wide-meta">
-                {(item.genres ?? [])[0] ?? item.type} • {item.seasonsCount} Season{(item.seasonsCount ?? 1) > 1 ? 's' : ''} • {item.episodesCount} Episodes
-              </div>
-              {cardDesc && <div class="series-wide-desc">{cardDesc}</div>}
+              {wideSummary && <div class="series-wide-desc">{wideSummary}</div>}
             </div>
           ) : (
             <>
@@ -2719,8 +2720,8 @@ export default function BrowseApp({
             </>
           )}
         </div>
-        {!opts.showSeriesOverlay && !isNetflixExpand && cardDesc && (
-          <div class="poster-desc">{cardDesc}</div>
+        {!isWide && !isNetflixExpand && portraitSummary && (
+          <div class="poster-desc">{portraitSummary}</div>
         )}
       </a>
     )

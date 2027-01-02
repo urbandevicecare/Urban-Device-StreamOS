@@ -1,8 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   buildHeroDescription,
   decideHudAutoHideAction,
+  formatCardSummary,
   formatLiveTimeWindowLabel,
   formatMinutesLeftLabel,
   resolveLiveBackdropArt,
@@ -255,4 +259,37 @@ test('buildHeroDescription preserves real synopses and synthesizes readable fall
   assert.ok(truncated.length <= 95, `expected <= 95 chars, got ${truncated.length}: ${truncated}`)
   assert.ok(truncated.endsWith('…'))
   assert.equal(buildHeroDescription({ title: 'Short', desc: 'Crisp summary.' }, 95), 'Crisp summary.')
+})
+
+test('formatCardSummary prioritizes short non-placeholder descriptions and removes duplicate wide-meta/desc', () => {
+  const longDesc =
+    'A brilliant young tactician uncovers a hidden conspiracy threatening the entire kingdom and must forge unlikely alliances to survive the coming war.'
+  const trimmed = formatCardSummary({ desc: longDesc, fallbackMeta: 'Drama • 2 Seasons', maxChars: 92 })
+  assert.ok(trimmed.length <= 92, `expected <= 92 chars, got ${trimmed.length}: ${trimmed}`)
+  assert.ok(trimmed.endsWith('…'))
+  assert.ok(trimmed.startsWith('A brilliant young tactician'))
+
+  assert.equal(
+    formatCardSummary({ desc: 'Short crisp plot.', fallbackMeta: 'Action • 2026', maxChars: 92 }),
+    'Short crisp plot.',
+  )
+  assert.equal(
+    formatCardSummary({ desc: '', fallbackMeta: 'Fantasy • 3 Seasons', maxChars: 92 }),
+    'Fantasy • 3 Seasons',
+  )
+  assert.equal(
+    formatCardSummary({ desc: 'Full-length donghua movie available in HD.', fallbackMeta: 'Donghua • 2025', maxChars: 92 }),
+    'Donghua • 2025',
+  )
+
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const browseSrc = fs.readFileSync(path.resolve(testDir, '../islands/BrowseApp.tsx'), 'utf8')
+  assert.equal(browseSrc.includes('series-wide-meta'), false, 'series-wide-meta must be removed from BrowseApp.tsx')
+  assert.equal(browseSrc.includes('netflix-expand-desc'), false, 'duplicate netflix-expand-desc must be removed from BrowseApp.tsx')
+  assert.ok(
+    browseSrc.includes('{!isWide && !isNetflixExpand && portraitSummary && ('),
+    'bottom poster-desc must never duplicate overlay description on wide or netflix-expand cards',
+  )
+  const cssSrc = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+  assert.equal(cssSrc.includes('.series-wide-meta'), false, 'unused .series-wide-meta CSS rule must be removed')
 })
