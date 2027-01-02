@@ -374,3 +374,14 @@ test('selectViuSpotlightRow with orderByPreferredGenresFirst preserves all Viu N
   assert.equal(spotlight?.items.length, 4, 'All 4 Viu Noteworthy items should appear in spotlight')
   assert.equal(spotlight?.items[0].id, 'viu-n2')
 })
+
+test('MyListView overlays compact top-right remove x button on saved cards and hides it on TV', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const myListSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/MyListView.tsx'), 'utf8')
+  const cssSrc = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+
+  assert.equal((myListSrc.match(/class="saved-remove-x"/g) ?? []).length, 2, 'Both Saved Movies and Saved Series & Anime should use .saved-remove-x')
+  assert.ok(cssSrc.includes('.saved-remove-x {'), 'styles.css must define .saved-remove-x overlay')
+  assert.ok(cssSrc.includes('.saved-card-wrap:has(.saved-remove-x) .poster-badge'), 'styles.css must shift badges away from top-right remove button')
+  assert.ok(cssSrc.includes('html.tv-mode .saved-remove-x'), 'styles.css must hide .saved-remove-x in TV mode')
+})

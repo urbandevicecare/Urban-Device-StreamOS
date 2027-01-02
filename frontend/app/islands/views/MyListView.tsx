@@ -216,10 +216,16 @@ export default function MyListView({
                   <button
                     type="button"
                     tabIndex={-1}
-                    class="saved-remove-pill"
-                    onClick={() => onToggleMyList(item.id)}
+                    class="saved-remove-x"
+                    title={`Remove ${item.title} from My List`}
+                    aria-label={`Remove ${item.title} from My List`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onToggleMyList(item.id)
+                    }}
                   >
-                    Remove
+                    ×
                   </button>
                 )}
               </div>
@@ -245,10 +251,16 @@ export default function MyListView({
                   <button
                     type="button"
                     tabIndex={-1}
-                    class="saved-remove-pill"
-                    onClick={() => onToggleMyList(item.id)}
+                    class="saved-remove-x"
+                    title={`Remove ${item.title} from My List`}
+                    aria-label={`Remove ${item.title} from My List`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      onToggleMyList(item.id)
+                    }}
                   >
-                    Remove
+                    ×
                   </button>
                 )}
               </div>

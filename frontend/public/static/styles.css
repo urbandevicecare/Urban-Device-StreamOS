@@ -3097,10 +3097,61 @@ img.mini-logo {
 }
 
 .saved-card-wrap {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.saved-remove-x {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 6;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(9, 10, 13, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.34);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 16px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.2s ease, background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+}
+
+.saved-card-wrap:hover .saved-remove-x,
+.saved-card-wrap:focus-within .saved-remove-x {
+  opacity: 1;
+}
+
+.saved-remove-x:hover,
+.saved-remove-x:focus-visible {
+  background: rgba(239, 68, 68, 0.82);
+  border-color: rgba(255, 255, 255, 0.36);
+  color: #ffffff;
+  transform: scale(1.06);
+}
+
+.saved-card-wrap:has(.saved-remove-x) .poster-badge,
+.saved-card-wrap:has(.saved-remove-x) .heart-badge {
+  left: 10px;
+  right: auto;
+}
+
+@media (hover: none) {
+  .saved-remove-x {
+    opacity: 0.86;
+  }
 }
 
 .saved-remove-pill {
@@ -8797,6 +8848,7 @@ html.tv-mode .spotlight-controls,
 html.tv-mode .hulu-hero-switcher,
 html.tv-mode .row-arrow,
 html.tv-mode .saved-remove-pill,
+html.tv-mode .saved-remove-x,
 html.tv-mode .cw-remove-btn,
 html.tv-mode .channel-remove-btn,
 html.tv-mode .genre-cycle-btn,
