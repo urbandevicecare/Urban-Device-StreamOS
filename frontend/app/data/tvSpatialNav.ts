@@ -834,11 +834,17 @@ function findActiveTvPlayerScrubber(): HTMLElement | null {
 function findActiveTvPlayerTarget(): HTMLElement | null {
   if (typeof document === 'undefined') return null
   if (document.querySelector('.player-passthrough-exit')) return null
-  const scrubber = findActiveTvPlayerScrubber()
-  if (scrubber) return scrubber
+  const hudHidden = Boolean(
+    document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden, .cinema-theater-wrap.is-fullscreen .player-tv-hud.is-hidden'),
+  )
   const shield = document.querySelector<HTMLElement>(
     '.watch-tv-fullscreen .player-tv-shield, .player-stage .player-tv-shield',
   )
+  if (hudHidden && shield && !shield.closest('[hidden], .detail-player-drawer:not(.is-open)')) {
+    return shield
+  }
+  const scrubber = findActiveTvPlayerScrubber()
+  if (scrubber) return scrubber
   if (shield && !shield.closest('[hidden], .detail-player-drawer:not(.is-open)')) {
     return shield
   }
@@ -1086,8 +1092,11 @@ export function installTvSpatialNav(): void {
 
   window.__streamos_dpad = (dir: SpatialDirection): boolean => {
     let active = syncFocusToVisibleHeroSlide(document.activeElement as HTMLElement | null)
-    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
-    const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
+    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen, .cinema-theater-wrap.is-fullscreen')
+    const hudIsHidden = Boolean(
+      fullscreenEl &&
+        document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden, .cinema-theater-wrap.is-fullscreen .player-tv-hud.is-hidden'),
+    )
     const playerTarget = findActiveTvPlayerTarget()
     if (hudIsHidden) {
       const spec = ARROW_KEY_MAP[dir]
@@ -1131,8 +1140,11 @@ export function installTvSpatialNav(): void {
   window.__streamos_activate = (): 'activated' | 'native' | 'none' => {
     releaseIframeFocus()
     let active = syncFocusToVisibleHeroSlide(document.activeElement as HTMLElement | null)
-    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen')
-    const hudIsHidden = Boolean(fullscreenEl && document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden'))
+    const fullscreenEl = document.querySelector<HTMLElement>('.watch-tv-fullscreen, .cinema-theater-wrap.is-fullscreen')
+    const hudIsHidden = Boolean(
+      fullscreenEl &&
+        document.querySelector('.watch-tv-fullscreen .player-tv-hud.is-hidden, .cinema-theater-wrap.is-fullscreen .player-tv-hud.is-hidden'),
+    )
     const playerTarget = findActiveTvPlayerTarget()
     if (hudIsHidden) {
       if (typeof window.hubTogglePlayPause === 'function') {

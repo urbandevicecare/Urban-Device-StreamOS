@@ -229,4 +229,66 @@ describe('homeSpotlight & channel deduplication', () => {
     assert.equal(mixedRow[0].kind, 'live_show')
     assert.ok(mixedRow.some((c) => c.kind === 'football_replay'))
   })
+
+  it('rejects non-European or amateur Champions League fixtures from spotlight', () => {
+    const nowMs = Date.UTC(2027, 0, 2, 12, 0, 0)
+    const chineseCL: MatchFixtureDTO = {
+      id: 'fx_cn_cl',
+      title: 'Gaozhou United vs Wuhua Huajing',
+      homeTeam: 'Gaozhou United',
+      awayTeam: 'Wuhua Huajing',
+      competition: 'Chinese Champions League',
+      matchTime: Math.floor(nowMs / 1000),
+      kickoffIso: new Date(nowMs).toISOString(),
+      dateLabel: '02 Jan',
+      timeLabel: '12:00 UTC',
+      isLive: true,
+      isUcl: true,
+      statusText: 'LIVE',
+      priorityScore: 900,
+      provider: 'camel',
+    }
+    const spoofedUcl: MatchFixtureDTO = {
+      ...chineseCL,
+      id: 'fx_cn_spoof',
+      competition: 'UEFA Champions League',
+    }
+    const realUcl: MatchFixtureDTO = {
+      id: 'fx_ars_rma',
+      title: 'Arsenal vs Real Madrid',
+      homeTeam: 'Arsenal',
+      awayTeam: 'Real Madrid',
+      competition: 'UEFA Champions League',
+      matchTime: Math.floor(nowMs / 1000),
+      kickoffIso: new Date(nowMs).toISOString(),
+      dateLabel: '02 Jan',
+      timeLabel: '12:00 UTC',
+      isLive: true,
+      isUcl: true,
+      statusText: 'LIVE',
+      priorityScore: 1800,
+      provider: 'camel',
+    }
+    const realEpl: MatchFixtureDTO = {
+      id: 'fx_liv_che',
+      title: 'Liverpool vs Chelsea',
+      homeTeam: 'Liverpool',
+      awayTeam: 'Chelsea',
+      competition: 'Premier League',
+      matchTime: Math.floor(nowMs / 1000),
+      kickoffIso: new Date(nowMs).toISOString(),
+      dateLabel: '02 Jan',
+      timeLabel: '12:00 UTC',
+      isLive: true,
+      isEpl: true,
+      statusText: 'LIVE',
+      priorityScore: 1900,
+      provider: 'camel',
+    }
+
+    assert.equal(isTopFlightMatchdayFixture(chineseCL, nowMs), false)
+    assert.equal(isTopFlightMatchdayFixture(spoofedUcl, nowMs), false)
+    assert.equal(isTopFlightMatchdayFixture(realUcl, nowMs), true)
+    assert.equal(isTopFlightMatchdayFixture(realEpl, nowMs), true)
+  })
 })

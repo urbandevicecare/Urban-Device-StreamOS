@@ -789,12 +789,14 @@ class MainActivity : Activity() {
                 subIdx += 1
             }
         }
+        val isPaused = !player.playWhenReady
+        val effectivePlaying = isPlaying || (player.playWhenReady && playbackState == Player.STATE_READY)
         val payload = JSONObject().apply {
             put("currentTime", currentTimeSec)
             put("duration", durationSec)
             put("buffered", bufferedSec)
-            put("isPlaying", isPlaying)
-            put("paused", !isPlaying && playbackState != Player.STATE_BUFFERING)
+            put("isPlaying", effectivePlaying)
+            put("paused", isPaused)
             put("ended", playbackState == Player.STATE_ENDED)
             put("ready", isReady)
             put("isLive", nativeStreamIsLive || player.isCurrentMediaItemLive)

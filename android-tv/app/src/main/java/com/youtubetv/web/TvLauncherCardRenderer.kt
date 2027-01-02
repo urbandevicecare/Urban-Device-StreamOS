@@ -43,7 +43,7 @@ object TvLauncherCardRenderer {
     private const val MIN_VALID_JPEG_BYTES = 1024L
     private const val HTTP_TIMEOUT_MS = 5000
     private const val MAX_IMAGE_DOWNLOAD_BYTES = 6 * 1024 * 1024
-    private const val CACHE_KEY_PREFIX = "card_v4_"
+    internal const val CACHE_KEY_PREFIX = "card_v5_"
     private const val FOOTBALL_FALLBACK_ASSET = "football-poster.jpg"
 
     fun clearLegacyCachedCards(context: Context) {
@@ -465,36 +465,6 @@ object TvLauncherCardRenderer {
         val dst = RectF(left, top, left + drawW, top + drawH)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(src, null, dst, paint)
-
-        val bottomScrim = Paint().apply {
-            shader = LinearGradient(
-                0f, 150f, 0f, CARD_HEIGHT.toFloat(),
-                intArrayOf(0x00080A10, 0x99080A10.toInt(), 0xF2080A10.toInt()),
-                floatArrayOf(0f, 0.48f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 150f, CARD_WIDTH.toFloat(), CARD_HEIGHT.toFloat(), bottomScrim)
-
-        val leftVignette = Paint().apply {
-            shader = LinearGradient(
-                0f, 0f, 920f, 0f,
-                intArrayOf(0xD8080A10.toInt(), 0x66080A10, 0x00080A10),
-                floatArrayOf(0f, 0.56f, 1f),
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, 920f, CARD_HEIGHT.toFloat(), leftVignette)
-
-        val topVignette = Paint().apply {
-            shader = LinearGradient(
-                0f, 0f, 0f, 150f,
-                0x99080A10.toInt(),
-                0x00080A10,
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(0f, 0f, CARD_WIDTH.toFloat(), 150f, topVignette)
     }
 
     private fun drawContainedBadgeLayout(canvas: Canvas, _unused: Bitmap?, isSports: Boolean) {

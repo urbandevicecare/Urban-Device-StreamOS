@@ -1708,7 +1708,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           kind: it.format === 'movie' ? 'movie' : 'series',
           title: it.title,
           subtitle: Array.isArray(it.genres) ? it.genres.slice(0, 3).join(' • ') : '',
-          description: it.desc || '',
+          description: buildHeroDescription(it, 180),
           rating: it.rating || 'MY LIST',
           imageUrl: absImg,
           deepLinkPath: buildTitleDetailUrl(it, true),

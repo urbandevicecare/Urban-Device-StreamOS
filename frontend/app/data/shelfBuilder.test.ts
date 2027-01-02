@@ -413,3 +413,29 @@ test('MyListView overlays compact top-right remove x button on saved cards and h
   assert.ok(cssSrc.includes('html.tv-mode .yt-settings-glass-menu'), 'styles.css must keep .yt-settings-glass-menu intact')
   assert.ok(cssSrc.lastIndexOf('html.tv-mode .poster-card.is-tv-remove-mode:focus .card-frame') > cssSrc.lastIndexOf('html.tv-mode .poster-card:focus .card-frame'), 'My List red remove focus border must override white focus border')
 })
+
+test('MediaPlayerStage TV HUD removes dedicated CC button, stabilizes refs, gates iframe blur rescue, and parks focus outside hidden HUD', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const playerSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+
+  assert.equal(playerSrc.includes('yt-cc-btn'), false, 'Dedicated CC button must not appear in main player HUD bar')
+  assert.equal(playerSrc.includes('handleQuickToggleCc'), false, 'Dedicated CC toggle handler must be removed')
+  assert.ok(playerSrc.includes('const onPreviousRef = useRef'), 'onPrevious must be stored in ref')
+  assert.ok(playerSrc.includes('const onNextRef = useRef'), 'onNext must be stored in ref')
+  assert.ok(
+    playerSrc.includes('[tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, inlineFocusScope, isFullscreen]'),
+    'TV keydown/focus effect must not depend on inline onPrevious/onNext callbacks',
+  )
+  assert.ok(
+    playerSrc.includes("const isIframeSource = st === 'iframe'"),
+    'Iframe focus rescue must be strictly gated to iframe sourceType',
+  )
+  assert.ok(
+    playerSrc.includes("if (isIframeSource) {\n      window.addEventListener('blur', onWindowBlurRescue)\n    }"),
+    'window blur rescue listener must only attach for iframe sources',
+  )
+  assert.ok(
+    playerSrc.includes("if (action === 'hide') {\n        suppressHudFocusBumpRef.current = true\n        updateHudVisible(false)\n        if (active && active.closest('.player-tv-hud, .player-tv-controls-row, .cinema-topbar, .skip-oped-bar')) {\n          const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current"),
+    'Auto-hide must park focus on tvShieldRef outside .player-tv-hud (never tvPlayBtnRef)',
+  )
+})

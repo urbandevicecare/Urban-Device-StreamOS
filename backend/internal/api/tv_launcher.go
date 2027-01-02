@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v8"
+	tvLauncherCacheKey       = "tv:launcher:trending:v9"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
@@ -348,6 +348,9 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 
 	addFixture := func(fx sportsengine.MatchFixture) {
 		if fx.ID == "" || fx.Title == "" || seen[fx.ID] {
+			return
+		}
+		if !sportsengine.IsMajorEuropeanCompetition(fx.CompetitionID, fx.Competition) {
 			return
 		}
 		if !fx.IsLive && isEndedFixtureStatus(fx.StatusText) {
@@ -691,17 +694,49 @@ func (s *Server) loadUserMyListLauncherItems(ctx context.Context, userID string,
 		if it.Format == "movie" {
 			kind = "movie"
 		}
+		subtitle := strings.Join(it.Genres, " • ")
+		desc := strings.TrimSpace(it.Desc)
+		if desc == "" {
+			desc = subtitle
+		}
 		out = append(out, TvLauncherItemDTO{
 			ID:           it.ID,
 			Kind:         kind,
 			Title:        it.Title,
-			Subtitle:     strings.Join(it.Genres, " • "),
-			Description:  it.Desc,
+			Subtitle:     subtitle,
+			Description:  desc,
 			ImageURL:     img,
 			DeepLinkPath: buildTitleDeepLink(it),
 			Year:         it.Year,
 			Rating:       firstNonEmptyString(it.Rating, "MY LIST"),
 		})
+	}
+	return out
+}
+
+func dedupeWatchNextAgainstMyList(trending []TvLauncherItemDTO, myList []TvLauncherItemDTO) []TvLauncherItemDTO {
+	if len(trending) == 0 || len(myList) == 0 {
+		return trending
+	}
+	seenIDs := make(map[string]bool, len(myList))
+	seenTitles := make(map[string]bool, len(myList))
+	for _, it := range myList {
+		if it.ID != "" {
+			seenIDs[it.ID] = true
+		}
+		if tKey := normalizeLauncherTitleKey(it.Title); tKey != "" {
+			seenTitles[tKey] = true
+		}
+	}
+	out := make([]TvLauncherItemDTO, 0, len(trending))
+	for _, it := range trending {
+		if it.ID != "" && seenIDs[it.ID] {
+			continue
+		}
+		if tKey := normalizeLauncherTitleKey(it.Title); tKey != "" && seenTitles[tKey] {
+			continue
+		}
+		out = append(out, it)
 	}
 	return out
 }
@@ -790,12 +825,17 @@ func (s *Server) HandleTvLauncherTrending(w http.ResponseWriter, r *http.Request
 				if !strings.HasPrefix(img, "http") {
 					continue
 				}
+				subtitle := strings.Join(item.Genres, " • ")
+				desc := strings.TrimSpace(item.Desc)
+				if desc == "" {
+					desc = subtitle
+				}
 				out = append(out, TvLauncherItemDTO{
 					ID:           item.ID,
 					Kind:         format,
 					Title:        item.Title,
-					Subtitle:     strings.Join(item.Genres, " • "),
-					Description:  item.Desc,
+					Subtitle:     subtitle,
+					Description:  desc,
 					ImageURL:     img,
 					DeepLinkPath: buildTitleDeepLink(item),
 					Year:         item.Year,
@@ -881,6 +921,7 @@ func (s *Server) HandleTvLauncherTrending(w http.ResponseWriter, r *http.Request
 		}
 		if myList := s.loadUserMyListLauncherItems(ctx, claims.UserID, completed); len(myList) > 0 {
 			watchNextMyList = myList
+			watchNextTrending = dedupeWatchNextAgainstMyList(watchNextTrending, watchNextMyList)
 		}
 	}
 	if items == nil {

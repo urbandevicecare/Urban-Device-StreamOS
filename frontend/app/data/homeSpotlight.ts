@@ -11,6 +11,9 @@ import type { TasteProfile } from './personalization'
 import { isNonEnglishBroadcastChannel } from './mediaSeparation.ts'
 import { cleanChannelDisplayName, isViuChannel, normalizeTeamKey } from './sportsSearch.ts'
 
+const NON_EUROPEAN_OR_LOWER_COMP_RE =
+  /\b(china|chinese|afc|asian|asia|caf|african|africa|concacaf|conmebol|ofc|oceania|arab|gulf|women|wsl|ladies|u17|u18|u19|u20|u21|u23|youth|reserve|academy|friendly|amateur|futsal|esport|virtual)\b/i
+
 const TOP_FLIGHT_POPULAR_CLUB_KEYS = new Set<string>([
   'arsenal',
   'liverpool',
@@ -20,17 +23,47 @@ const TOP_FLIGHT_POPULAR_CLUB_KEYS = new Set<string>([
   'tottenhamhotspur',
   'newcastleunited',
   'astonvilla',
+  'westhamunited',
+  'brighton',
+  'crystalpalace',
+  'everton',
+  'nottinghamforest',
+  'fulham',
+  'brentford',
+  'bournemouth',
+  'wolverhampton',
+  'wolves',
+  'leicestercity',
   'realmadrid',
   'barcelona',
   'atleticomadrid',
+  'sevilla',
+  'athleticbilbao',
+  'athleticclub',
+  'villarreal',
+  'realsociedad',
   'bayernmunich',
   'dortmund',
   'borussiadortmund',
+  'bayerleverkusen',
+  'rbleipzig',
   'parissaintgermain',
+  'marseille',
+  'olympiquedemarseille',
+  'lyon',
+  'olympiquelyonnais',
+  'monaco',
+  'asmonaco',
+  'lille',
   'intermilan',
   'milan',
   'juventus',
   'napoli',
+  'asroma',
+  'roma',
+  'lazio',
+  'atalanta',
+  'fiorentina',
 ])
 
 const POPULAR_ENTERTAINMENT_CHANNEL_KEYS = new Set<string>([
@@ -92,12 +125,30 @@ function isGenericSlotTitle(title?: string, channelName?: string): boolean {
 }
 
 export function isTopFlightMatchdayFixture(fx: MatchFixtureDTO, nowMs = Date.now()): boolean {
-  const compLow = (fx.competition ?? '').toLowerCase()
-  const isEplOrUcl =
+  const compLow = (fx.competition ?? '').trim().toLowerCase()
+  if (NON_EUROPEAN_OR_LOWER_COMP_RE.test(compLow)) return false
+
+  const isMajorComp =
     Boolean(fx.isEpl || fx.isUcl) ||
-    compLow.includes('premier league') ||
-    compLow.includes('champions league')
-  if (!isEplOrUcl) return false
+    compLow === 'premier league' ||
+    compLow === 'english premier league' ||
+    compLow === 'la liga' ||
+    compLow === 'spanish la liga' ||
+    compLow === 'bundesliga' ||
+    compLow === 'german bundesliga' ||
+    compLow === 'serie a' ||
+    compLow === 'italian serie a' ||
+    compLow === 'ligue 1' ||
+    compLow === 'french ligue 1' ||
+    compLow.includes('uefa champions league') ||
+    compLow.includes('uefa europa league') ||
+    compLow === 'fa cup' ||
+    compLow === 'carabao cup' ||
+    compLow === 'copa del rey' ||
+    compLow === 'coppa italia' ||
+    compLow === 'dfb-pokal' ||
+    compLow === 'coupe de france'
+  if (!isMajorComp) return false
 
   const hKey = normalizeTeamKey(fx.homeTeam)
   const aKey = normalizeTeamKey(fx.awayTeam)

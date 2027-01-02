@@ -314,7 +314,7 @@ func buildCamelFixtureWithWindow(m camelMatchRaw, comp camelCompetition, groupWe
 	lowerComp := strings.ToLower(compName)
 	isMajorEur := IsMajorEuropeanCompetition(comp.ID, compName)
 	isEPL := isMajorEur && (strings.Contains(lowerComp, "english premier league") || lowerComp == "premier league" || comp.ID == "jednm9whz0ryox8")
-	isUCL := isMajorEur && (strings.Contains(lowerComp, "champions league") || comp.ID == "z8yomo4h7wq0j6l")
+	isUCL := isMajorEur && (comp.ID == "z8yomo4h7wq0j6l" || strings.Contains(lowerComp, "uefa champions league") || strings.Contains(lowerComp, "european champions league"))
 	switch {
 	case isEPL:
 		compName = "Premier League"
@@ -454,6 +454,11 @@ func IsMajorEuropeanCompetition(compID string, compName string) bool {
 		"aus ", "australia", "azerbaijan", "bangladesh", "cambodia", "egypt", "ethiopia", "ghana", "ind-", "india",
 		"indonesia", "israel", "kenya", "liberia", "malaysia", "myanmar", "philippines", "vietnam", "saudi", "mexico",
 		"afc", "caf", "concacaf", "conmebol", "russian", "austrian", "ecuador", "brazil", "alg ", "algeria",
+		"china", "chinese", "asian", "asia", "arab ", "arabian", "arab club", "arab cup", "arab champions", "gulf", "ofc", "oceania", "africa", "african",
+		"south america", "north america", "caribbean", "futsal", "beach", "esport", "e-soccer", "virtual", "simulated", "cyber",
+		"3x3", "indoors", "indoor", "super league", "csl", "j-league", "j1", "k-league", "mls", "liga mx", "saudi pro",
+		"turkish", "scottish", "dutch", "belgian", "portuguese", "greek", "polish", "czech", "swedish", "norwegian", "danish", "swiss", "ukrainian",
+		"championship", "league one", "league two", "national league",
 	}
 	for _, bad := range excludedTokens {
 		if strings.Contains(lower, bad) {
@@ -470,13 +475,17 @@ func IsMajorEuropeanCompetition(compID string, compName string) bool {
 		"fa cup", "english fa cup",
 		"efl cup", "carabao cup", "community shield",
 		"copa del rey", "coppa italia", "dfb-pokal", "dfb pokal", "coupe de france",
+		"uefa champions league", "european champions league",
+		"uefa europa league", "uefa conference league", "uefa europa conference league",
 		"uefa nations league", "uefa super cup", "uefa euro", "european championship":
 		return true
 	}
 
-	return strings.Contains(lower, "champions league") ||
-		strings.Contains(lower, "europa league") ||
-		strings.Contains(lower, "conference league") ||
+	return strings.Contains(lower, "uefa champions league") ||
+		strings.Contains(lower, "european champions league") ||
+		strings.Contains(lower, "uefa europa league") ||
+		strings.Contains(lower, "uefa conference league") ||
+		strings.Contains(lower, "uefa europa conference league") ||
 		strings.Contains(lower, "uefa euro")
 }
 

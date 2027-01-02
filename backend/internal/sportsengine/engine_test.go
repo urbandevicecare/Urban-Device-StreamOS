@@ -450,3 +450,50 @@ func TestCarabaoCupRankingRecencyMergeAndExcludesWSL(t *testing.T) {
 		t.Fatalf("expected 4-day-old EPL highlight behind today/yesterday games, got %+v", rankedHL[2])
 	}
 }
+
+func TestIsMajorEuropeanCompetitionRejectsNonEuropeanChampionsLeagues(t *testing.T) {
+	rejected := []struct {
+		id   string
+		name string
+	}{
+		{"", "Chinese Champions League"},
+		{"", "AFC Champions League"},
+		{"", "CAF Champions League"},
+		{"", "CONCACAF Champions League"},
+		{"", "OFC Champions League"},
+		{"", "Arab Champions League"},
+		{"", "Champions League"},
+		{"", "China Super League"},
+		{"", "Asian Cup"},
+		{"", "EFL Championship"},
+		{"", "UEFA Women's Champions League"},
+	}
+	for _, tc := range rejected {
+		if IsMajorEuropeanCompetition(tc.id, tc.name) {
+			t.Fatalf("expected IsMajorEuropeanCompetition(%q, %q) to be false", tc.id, tc.name)
+		}
+	}
+
+	accepted := []struct {
+		id   string
+		name string
+	}{
+		{"", "UEFA Champions League"},
+		{"z8yomo4h7wq0j6l", "Champions League"},
+		{"", "UEFA Europa League"},
+		{"", "UEFA Conference League"},
+		{"", "Premier League"},
+		{"", "English Premier League"},
+		{"", "La Liga"},
+		{"", "Bundesliga"},
+		{"", "Serie A"},
+		{"", "Ligue 1"},
+		{"", "FA Cup"},
+		{"", "Carabao Cup"},
+	}
+	for _, tc := range accepted {
+		if !IsMajorEuropeanCompetition(tc.id, tc.name) {
+			t.Fatalf("expected IsMajorEuropeanCompetition(%q, %q) to be true", tc.id, tc.name)
+		}
+	}
+}

@@ -321,6 +321,10 @@ export default function MediaPlayerStage({
   const hlsManagedRef = useRef<boolean>(false)
   const onEndedRef = useRef<(() => void) | undefined>(onEnded)
   onEndedRef.current = onEnded
+  const onPreviousRef = useRef<(() => void) | undefined>(onPrevious)
+  onPreviousRef.current = onPrevious
+  const onNextRef = useRef<(() => void) | undefined>(onNext)
+  onNextRef.current = onNext
   const activeMediaSessionRef = useRef<{ season: number; episode: number; streamUrl: string } | null>(null)
   const lastPlaybackPosRef = useRef<{ identity: string; seconds: number }>({ identity: '', seconds: 0 })
   const latchedIframeResumeRef = useRef<{ mountKey: string; seconds: number }>({ mountKey: '', seconds: 0 })
@@ -425,13 +429,12 @@ export default function MediaPlayerStage({
           hudTimerRef.current = null
         }
         suppressHudFocusBumpRef.current = true
-        try {
-          updateHudVisible(false)
-          const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
-          fallbackTarget?.focus({ preventScroll: true })
-        } finally {
+        updateHudVisible(false)
+        const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
+        fallbackTarget?.focus({ preventScroll: true })
+        window.requestAnimationFrame(() => {
           suppressHudFocusBumpRef.current = false
-        }
+        })
         return true
       }
       return false
@@ -577,18 +580,15 @@ export default function MediaPlayerStage({
         videoPlaying: Boolean(v && v.readyState >= 1 && !v.paused && !v.ended),
       })
       if (action === 'hide') {
+        suppressHudFocusBumpRef.current = true
         updateHudVisible(false)
-        if (active && active.closest('.player-tv-controls-row, .cinema-topbar, .skip-oped-bar')) {
-          const fallbackTarget = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
-          if (fallbackTarget) {
-            suppressHudFocusBumpRef.current = true
-            try {
-              fallbackTarget.focus({ preventScroll: true })
-            } finally {
-              suppressHudFocusBumpRef.current = false
-            }
-          }
+        if (active && active.closest('.player-tv-hud, .player-tv-controls-row, .cinema-topbar, .skip-oped-bar')) {
+          const fallbackTarget = tvShieldRef.current ?? tvScrubberRef.current
+          fallbackTarget?.focus({ preventScroll: true })
         }
+        window.requestAnimationFrame(() => {
+          suppressHudFocusBumpRef.current = false
+        })
       } else if (action === 'retry') {
         scheduleHudHideCheck(1500)
       }
@@ -601,7 +601,7 @@ export default function MediaPlayerStage({
       window.clearTimeout(hudTimerRef.current)
       hudTimerRef.current = null
     }
-    if (autoHide) {
+    if (autoHide && !settingsOpenRef.current) {
       scheduleHudHideCheck(delayMs)
     }
   }
@@ -640,27 +640,31 @@ export default function MediaPlayerStage({
   const focusTopbarButton = (preferRight = false): boolean => {
     const stageEl = findPlayerStageContainer()
     if (!stageEl) return false
+    bumpTvHud(true, 6500)
     const skipBtn = stageEl.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
     if (!preferRight && skipBtn && isVisibleFocusable(skipBtn)) {
-      focusHudControl(skipBtn)
+      focusHudControl(skipBtn, 6500)
       return true
     }
     const topbarButtons = Array.from(
       stageEl.querySelectorAll<HTMLElement>('.cinema-topbar button:not(:disabled), .cinema-topbar a[href]'),
-    ).filter(isVisibleFocusable)
+    ).filter((el) => window.getComputedStyle(el).display !== 'none')
     if (topbarButtons.length === 0) {
       if (skipBtn && isVisibleFocusable(skipBtn)) {
-        focusHudControl(skipBtn)
+        focusHudControl(skipBtn, 6500)
         return true
       }
       return false
     }
     const myListBtn = topbarButtons.find((el) => el.classList.contains('cinema-mylist-icon-btn')) ?? null
     const target = preferRight ? (myListBtn ?? topbarButtons[topbarButtons.length - 1]) : topbarButtons[0]
-    bumpTvHud(true, 6500)
     target.focus({ preventScroll: true })
     if (typeof window !== 'undefined') {
-      window.requestAnimationFrame(() => target.focus({ preventScroll: true }))
+      window.requestAnimationFrame(() => {
+        if (hudVisibleRef.current && !settingsOpenRef.current) {
+          target.focus({ preventScroll: true })
+        }
+      })
     }
     return true
   }
@@ -1114,21 +1118,27 @@ export default function MediaPlayerStage({
     if (nativeActiveRef.current) {
       const hub = window.AndroidHub
       if (!hub?.controlNativeStream) return
-      bumpTvHud(true)
-      const isPaused = nativeStateRef.current ? Boolean(nativeStateRef.current.paused) : true
-      userPausedRef.current = !isPaused
-      hub.controlNativeStream(isPaused ? 'play' : 'pause', 0)
+      const isPaused = nativeStateRef.current ? Boolean(nativeStateRef.current.paused) : userPausedRef.current
+      const nextPaused = !isPaused
+      userPausedRef.current = nextPaused
+      if (nativeStateRef.current) {
+        nativeStateRef.current = { ...nativeStateRef.current, paused: nextPaused, isPlaying: !nextPaused }
+      }
+      setVideoState((prev) => ({ ...prev, paused: nextPaused }))
+      bumpTvHud(!nextPaused, 3800)
+      hub.controlNativeStream(nextPaused ? 'pause' : 'play', 0)
       return
     }
     const v = videoRef.current
     if (!v) return
-    bumpTvHud(true)
     if (v.paused || v.ended) {
       userPausedRef.current = false
+      bumpTvHud(true, 3800)
       void v.play().catch(() => {})
     } else {
       userPausedRef.current = true
       v.pause()
+      bumpTvHud(false)
     }
   }
 
@@ -1536,6 +1546,19 @@ export default function MediaPlayerStage({
     }
   }, [playerData?.streamUrl, playerData?.sourceType, playerData?.activeSeasonNum, playerData?.activeEpNum, tvMode, isDefaultNativeIframe])
 
+  // Pause HUD auto-hide while the Settings menu is open and re-arm on close
+  useEffect(() => {
+    if (!tvMode) return
+    if (settingsOpen) {
+      if (hudTimerRef.current !== null) {
+        window.clearTimeout(hudTimerRef.current)
+        hudTimerRef.current = null
+      }
+    } else if (hudVisibleRef.current && !userPausedRef.current) {
+      scheduleHudHideCheck(3800)
+    }
+  }, [tvMode, settingsOpen])
+
   // Close the glassy settings menu when clicking/tapping outside it
   useEffect(() => {
     if (!settingsOpen || typeof document === 'undefined') return
@@ -1556,7 +1579,6 @@ export default function MediaPlayerStage({
     if (!playerData?.streamUrl) return
 
     window.hubTogglePlayPause = () => {
-      bumpTvHud(true)
       if (st === 'iframe') {
         toggleIframePlayPause()
       } else {
@@ -1596,6 +1618,11 @@ export default function MediaPlayerStage({
   useEffect(() => {
     if (!tvMode || loading || !playerData?.streamUrl || passthroughMode) return
     const focusScrubberOrControl = () => {
+      if (!hudVisibleRef.current || settingsOpenRef.current) return
+      const active = document.activeElement as HTMLElement | null
+      if (active?.closest('.player-tv-hud, .cinema-topbar, .skip-oped-bar, .yt-settings-glass-menu')) {
+        return
+      }
       const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
       target?.focus({ preventScroll: true })
     }
@@ -1603,12 +1630,13 @@ export default function MediaPlayerStage({
     const focusTimer = window.setTimeout(focusScrubberOrControl, 80)
 
     const st = playerData.sourceType
+    const isIframeSource = st === 'iframe'
     const focusFirstTopbarAction = () => {
       focusTopbarButton(false)
     }
 
     const rescueTrappedIframeFocus = () => {
-      if (!tvMode || passthroughMode) return
+      if (!isIframeSource || !tvMode || passthroughMode) return
       const activeEl = document.activeElement as HTMLElement | null
       if (!activeEl || activeEl.tagName === 'IFRAME') {
         const target = tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current
@@ -1618,7 +1646,7 @@ export default function MediaPlayerStage({
 
     const onWindowKeyDown = (e: KeyboardEvent) => {
       const active = document.activeElement as HTMLElement | null
-      if (active?.tagName === 'IFRAME') {
+      if (isIframeSource && active?.tagName === 'IFRAME') {
         rescueTrappedIframeFocus()
       }
       if (active) {
@@ -1629,7 +1657,7 @@ export default function MediaPlayerStage({
           return
         }
         if (active.closest('.yt-settings-glass-menu')) {
-          bumpTvHud(true)
+          bumpTvHud(false)
           if (e.key === 'Escape' || (e.key === 'ArrowLeft' && settingsViewRef.current !== 'main')) {
             e.preventDefault()
             e.stopPropagation()
@@ -1709,6 +1737,15 @@ export default function MediaPlayerStage({
               e.preventDefault()
               e.stopPropagation()
               stepHorizontalFocus(tvControlsRowRef.current, active, e.key === 'ArrowRight' ? 1 : -1)
+            } else if (e.key === 'ArrowUp' && !settingsOpenRef.current) {
+              e.preventDefault()
+              e.stopPropagation()
+              const preferRight = Boolean(active.closest('.yt-controls-right'))
+              if (tvScrubberRef.current && !preferRight) {
+                focusHudControl(tvScrubberRef.current, 6500)
+              } else if (!focusTopbarButton(preferRight) && tvScrubberRef.current) {
+                focusHudControl(tvScrubberRef.current, 6500)
+              }
             }
           }
           return
@@ -1732,14 +1769,18 @@ export default function MediaPlayerStage({
         bumpTvHud(true)
         if (st === 'iframe') {
           sendIframeCommand('play')
+        } else if (nativeActiveRef.current) {
+          if (nativeStateRef.current?.paused || userPausedRef.current) toggleVideoPlayPause()
         } else if (videoRef.current?.paused) {
           toggleVideoPlayPause()
         }
       } else if (e.key === 'MediaPause' || e.keyCode === 19) {
         e.preventDefault()
-        bumpTvHud(true)
+        bumpTvHud(false)
         if (st === 'iframe') {
           sendIframeCommand('pause')
+        } else if (nativeActiveRef.current) {
+          if (!nativeStateRef.current?.paused && !userPausedRef.current) toggleVideoPlayPause()
         } else if (videoRef.current && !videoRef.current.paused) {
           toggleVideoPlayPause()
         }
@@ -1750,14 +1791,14 @@ export default function MediaPlayerStage({
         e.preventDefault()
         if (st === 'iframe') toggleIframePlayPause()
         else toggleVideoPlayPause()
-      } else if (e.key === 'MediaTrackPrevious' && onPrevious) {
+      } else if (e.key === 'MediaTrackPrevious' && onPreviousRef.current) {
         e.preventDefault()
         bumpTvHud(true)
-        onPrevious()
-      } else if (e.key === 'MediaTrackNext' && onNext) {
+        onPreviousRef.current()
+      } else if (e.key === 'MediaTrackNext' && onNextRef.current) {
         e.preventDefault()
         bumpTvHud(true)
-        onNext()
+        onNextRef.current()
       } else if (e.key === 'ArrowDown') {
         e.preventDefault()
         focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current)
@@ -1770,7 +1811,7 @@ export default function MediaPlayerStage({
     const onHudFocusIn = (e: FocusEvent) => {
       if (suppressHudFocusBumpRef.current) return
       const target = e.target as HTMLElement | null
-      if (target?.tagName === 'IFRAME') {
+      if (isIframeSource && target?.tagName === 'IFRAME') {
         rescueTrappedIframeFocus()
         return
       }
@@ -1791,15 +1832,19 @@ export default function MediaPlayerStage({
 
     document.addEventListener('focusin', onHudFocusIn)
     window.addEventListener('keydown', onWindowKeyDown)
-    window.addEventListener('blur', onWindowBlurRescue)
+    if (isIframeSource) {
+      window.addEventListener('blur', onWindowBlurRescue)
+    }
     return () => {
       window.cancelAnimationFrame(focusRaf)
       window.clearTimeout(focusTimer)
       document.removeEventListener('focusin', onHudFocusIn)
       window.removeEventListener('keydown', onWindowKeyDown)
-      window.removeEventListener('blur', onWindowBlurRescue)
+      if (isIframeSource) {
+        window.removeEventListener('blur', onWindowBlurRescue)
+      }
     }
-  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, onPrevious, onNext, inlineFocusScope, isFullscreen])
+  }, [tvMode, loading, playerData?.streamUrl, playerData?.sourceType, passthroughMode, inlineFocusScope, isFullscreen])
 
   useEffect(() => {
     setAbrFallbackUrl('')
@@ -1974,7 +2019,7 @@ export default function MediaPlayerStage({
           reportOkOnce(url)
           recordPlaybackPosSample(cur, dur)
           emitProgress('start', true, session)
-          if (state.isPlaying && hudVisibleRef.current && hudTimerRef.current === null) {
+          if (state.isPlaying && !state.paused && !userPausedRef.current && !settingsOpenRef.current && hudVisibleRef.current && hudTimerRef.current === null) {
             scheduleHudHideCheck(3800)
           }
         }
@@ -2620,36 +2665,6 @@ export default function MediaPlayerStage({
                   : subsLoading
                     ? 'Loading…'
                     : 'None'
-              const handleQuickToggleCc = () => {
-                bumpTvHud(true, 6500)
-                if (activeSubTrack) {
-                  void selectExternalSubtitle(null)
-                  if (activeSubTrack.kind === 'embedded') selectSubtitleTrack(-1, 'Off')
-                  return
-                }
-                if (unifiedSubtitleTracks.length === 0) {
-                  flashCustomToast(subsLoading ? 'Loading subtitles…' : 'No subtitles found')
-                  return
-                }
-                const pref = ccPref.toLowerCase()
-                const pick =
-                  (pref !== 'off'
-                    ? unifiedSubtitleTracks.find((t) => t.language === pref || t.label.toLowerCase().includes(pref))
-                    : undefined) ??
-                  unifiedSubtitleTracks.find((t) => t.language === 'en' || t.label.toLowerCase().startsWith('english')) ??
-                  unifiedSubtitleTracks[0]
-                if (pick.kind === 'external' && pick.url) {
-                  void selectExternalSubtitle({
-                    id: pick.id,
-                    label: pick.label,
-                    language: pick.language,
-                    url: pick.url,
-                    source: pick.source,
-                  })
-                } else if (pick.kind === 'embedded' && typeof pick.embeddedIndex === 'number') {
-                  selectSubtitleTrack(pick.embeddedIndex, pick.label)
-                }
-              }
               const activeAudioLabel = nativeAudioTracks.find((t) => t.selected)?.label || 'Default'
               const serverSummary = serverLocked
                 ? `Pinned S${activeMirrorIdx + 1}`
@@ -2666,24 +2681,12 @@ export default function MediaPlayerStage({
                 })
               }
               const goSettingsView = (next: 'main' | 'quality' | 'subtitles' | 'audio' | 'server' | 'playback') => {
-                bumpTvHud(true)
+                bumpTvHud(false)
                 setSettingsView(next)
                 focusFirstMenuBtn()
               }
               return (
                 <div class="yt-controls-right">
-                  {hasSubtitleSection && (
-                    <button
-                      type="button"
-                      class={`yt-tv-icon-btn yt-cc-btn${activeSubTrack ? ' is-active' : ''}`}
-                      aria-label={activeSubTrack ? `Subtitles On: ${activeSubTrack.label}` : 'Turn on Subtitles / CC'}
-                      aria-pressed={Boolean(activeSubTrack)}
-                      title={activeSubTrack ? `CC: ${activeSubTrack.label}` : 'Subtitles / CC'}
-                      onClick={handleQuickToggleCc}
-                    >
-                      <span class="yt-cc-label">CC</span>
-                    </button>
-                  )}
                   {showFullscreenIcon && onToggleFullscreen && (
                     <button
                       type="button"

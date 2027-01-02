@@ -164,12 +164,13 @@ func TestCollectSportsLauncherSlicesFiltersEndedFixturesAndSetsTimestamps(t *tes
 				CoverURL:   "https://img/past.jpg",
 			},
 			{
-				ID:         "upcoming_ok",
-				Title:      "Arsenal vs Liverpool",
-				StatusText: "Today 20:00",
-				KickoffISO: now.Add(2 * time.Hour).Format(time.RFC3339),
-				CoverURL:   "https://img/ars.jpg",
-				IsEPL:      true,
+				ID:          "upcoming_ok",
+				Title:       "Arsenal vs Liverpool",
+				Competition: "Premier League",
+				StatusText:  "Today 20:00",
+				KickoffISO:  now.Add(2 * time.Hour).Format(time.RFC3339),
+				CoverURL:    "https://img/ars.jpg",
+				IsEPL:       true,
 			},
 		},
 	}
@@ -254,5 +255,48 @@ func TestFilterLauncherByEnabledPages(t *testing.T) {
 	}
 	if len(filteredWN) != 1 || filteredWN[0].ID != "m1" {
 		t.Fatalf("expected only movie in watchNext, got %+v", filteredWN)
+	}
+}
+
+func TestCollectSportsLauncherSlicesRejectsChineseChampionsLeagueAndDedupesWatchNextByTitle(t *testing.T) {
+	now := time.Now().UTC()
+	rep := sportsengine.ReplaysResponse{
+		Fixtures: []sportsengine.MatchFixture{
+			{
+				ID:            "fx_cn",
+				Title:         "Gaozhou United vs Wuhua Huajing",
+				Competition:   "Chinese Champions League",
+				KickoffISO:    now.Add(10 * time.Minute).Format(time.RFC3339),
+				IsLive:        true,
+				IsUCL:         true,
+				PriorityScore: 1400,
+			},
+			{
+				ID:            "fx_epl",
+				Title:         "Arsenal vs Liverpool",
+				Competition:   "Premier League",
+				KickoffISO:    now.Add(10 * time.Minute).Format(time.RFC3339),
+				IsLive:        true,
+				IsEPL:         true,
+				PriorityScore: 1500,
+			},
+		},
+	}
+
+	fixtures, _, _ := collectSportsLauncherSlices(rep)
+	if len(fixtures) != 1 || fixtures[0].ID != "sport:fx_epl" {
+		t.Fatalf("expected only Premier League fixture, got %+v", fixtures)
+	}
+
+	myList := []TvLauncherItemDTO{
+		{ID: "viu_series_1", Kind: "series", Title: "Solo Leveling", ImageURL: "https://img/1.jpg"},
+	}
+	trending := []TvLauncherItemDTO{
+		{ID: "tmdb_series_99", Kind: "series", Title: "Solo Leveling", ImageURL: "https://img/2.jpg"},
+		{ID: "tmdb_movie_42", Kind: "movie", Title: "Dune Part Two", ImageURL: "https://img/3.jpg"},
+	}
+	deduped := dedupeWatchNextAgainstMyList(trending, myList)
+	if len(deduped) != 1 || deduped[0].ID != "tmdb_movie_42" {
+		t.Fatalf("expected duplicate title to be removed from watchNextTrending, got %+v", deduped)
 	}
 }

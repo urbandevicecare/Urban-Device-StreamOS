@@ -51,7 +51,7 @@ object TvLauncherManager {
     private const val KEY_WATCHED_COMPLETED_IDS = "tv_launcher_watched_completed_ids"
     private const val KEY_LAST_SYNC_TS = "tv_launcher_last_sync_ts"
     private const val KEY_CARD_RENDER_VERSION = "tv_launcher_card_render_version"
-    private const val CARD_RENDER_SCHEMA_VERSION = 6
+    internal const val CARD_RENDER_SCHEMA_VERSION = 7
     private const val MAX_STORED_IDS = 200
     private const val MIN_THROTTLED_SYNC_MS = 15L * 60L * 1000L
     private const val CHANNEL_INTERNAL_PROVIDER_ID = "streamos_trending"
@@ -403,13 +403,58 @@ object TvLauncherManager {
         )
     }
 
-    private fun buildFocusedDescription(card: LauncherCard): String {
+    private val TITLE_TAG_RE = Regex("""\([^)]*\)|\[[^\]]*]""")
+    private val NON_ALNUM_RE = Regex("""[^a-z0-9]+""")
+
+    internal fun normalizeLauncherTitleKey(title: String): String {
+        val cleaned = TITLE_TAG_RE.replace(title, " ").lowercase(Locale.ROOT)
+        return NON_ALNUM_RE.replace(cleaned, " ").trim()
+    }
+
+    internal fun deduplicateLauncherCards(
+        cards: List<LauncherCard>,
+        reservedIds: Set<String> = emptySet(),
+        reservedTitleKeys: Set<String> = emptySet()
+    ): List<LauncherCard> {
+        if (cards.isEmpty()) return emptyList()
+        val seenIds = HashSet<String>(reservedIds)
+        val seenTitles = HashSet<String>(reservedTitleKeys)
+        val out = ArrayList<LauncherCard>(cards.size)
+        for (card in cards) {
+            if (card.id.isBlank() || card.id in seenIds) continue
+            val tKey = normalizeLauncherTitleKey(card.title)
+            if (tKey.isNotEmpty() && tKey in seenTitles) continue
+            seenIds.add(card.id)
+            if (tKey.isNotEmpty()) seenTitles.add(tKey)
+            out.add(card)
+        }
+        return out
+    }
+
+    internal fun buildFocusedDescription(card: LauncherCard): String {
         val sub = card.subtitle.trim()
         val desc = card.description.trim()
         val combined = when {
-            sub.isNotEmpty() && desc.isNotEmpty() && !sub.equals(desc, ignoreCase = true) -> "$sub — $desc"
+            sub.isNotEmpty() && desc.isNotEmpty() && !sub.equals(desc, ignoreCase = true) -> {
+                if (desc.startsWith(sub, ignoreCase = true)) desc else "$sub — $desc"
+            }
+            desc.isNotEmpty() -> desc
             sub.isNotEmpty() -> sub
-            else -> desc
+            else -> {
+                val kindLabel = when (card.kind.lowercase(Locale.ROOT)) {
+                    "movie" -> "Movie"
+                    "sports" -> "Sports"
+                    "live_tv" -> "Live TV"
+                    else -> "Series"
+                }
+                val parts = ArrayList<String>(3)
+                parts.add(kindLabel)
+                if (card.year > 1900) parts.add(card.year.toString())
+                if (card.rating.isNotBlank() && !card.rating.equals("MY LIST", ignoreCase = true)) {
+                    parts.add(card.rating.trim())
+                }
+                parts.joinToString(" • ")
+            }
         }
         return combined.take(200)
     }
@@ -458,7 +503,9 @@ object TvLauncherManager {
         val payload = parseLauncherFeedJson(rawBody.orEmpty())
         val dismissedPreview = readIdSet(context, KEY_DISMISSED_PREVIEW_IDS)
         val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
-        val previewCards = filterVisibleCards(payload.previewItems, dismissedPreview, watchedIds)
+        val previewCards = deduplicateLauncherCards(
+            filterVisibleCards(payload.previewItems, dismissedPreview, watchedIds)
+        )
 
         var inserted = 0
         if (previewCards.isNotEmpty()) {
@@ -507,6 +554,7 @@ object TvLauncherManager {
 
                         if (desc.isNotBlank()) {
                             builder.setDescription(desc)
+                            builder.setLongDescription(desc)
                         }
                         if (card.kind == "sports") {
                             builder.setGenre("Football")
@@ -550,35 +598,59 @@ object TvLauncherManager {
         val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
         val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
 
-        val visibleMyList = filterVisibleCards(myListCards, dismissedWatchNext, watchedIds)
+        val visibleMyList = deduplicateLauncherCards(
+            filterVisibleCards(myListCards, dismissedWatchNext, watchedIds)
+        )
         val myListIdSet = visibleMyList.map { it.id }.toSet()
-        val visibleTrending = filterVisibleCards(trendingCards, dismissedWatchNext, watchedIds)
-            .filter { it.id !in myListIdSet }
-            .take(6)
+        val myListTitleKeys = visibleMyList.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
+        val visibleTrending = deduplicateLauncherCards(
+            filterVisibleCards(trendingCards, dismissedWatchNext, watchedIds),
+            reservedIds = myListIdSet,
+            reservedTitleKeys = myListTitleKeys
+        ).take(6)
 
         val desiredIds = LinkedHashSet<String>()
-        visibleMyList.forEach { desiredIds.add(it.id) }
-        visibleTrending.forEach { desiredIds.add(it.id) }
+        val desiredTitleKeys = LinkedHashSet<String>()
+        visibleMyList.forEach {
+            desiredIds.add(it.id)
+            val tKey = normalizeLauncherTitleKey(it.title)
+            if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
+        }
+        visibleTrending.forEach {
+            desiredIds.add(it.id)
+            val tKey = normalizeLauncherTitleKey(it.title)
+            if (tKey.isNotEmpty()) desiredTitleKeys.add(tKey)
+        }
 
         val existing = queryAllWatchNextRows(context)
+        val existingByTitle = HashMap<String, Pair<String, ExistingWatchNextRow>>(existing.size)
+        for ((provId, row) in existing) {
+            if (row.titleKey.isNotEmpty()) {
+                val prev = existingByTitle[row.titleKey]
+                if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.second.watchNextType)) {
+                    existingByTitle[row.titleKey] = provId to row
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         val resolver = context.contentResolver
 
         try {
-            // Upsert My List cards (WATCH_NEXT_TYPE_WATCHLIST) without clobbering active Continue Watching
+            // Upsert My List cards (WATCH_NEXT_TYPE_NEXT to avoid Android TV's hardcoded "Added to Play Next" caption)
             visibleMyList.forEachIndexed { idx, card ->
-                val row = existing[card.id]
+                val tKey = normalizeLauncherTitleKey(card.title)
+                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
                 if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
                     return@forEachIndexed
                 }
                 val values = buildWatchNextCardValues(
                     context = context,
                     card = card,
-                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
+                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
                     engagementTimeMs = now - (idx * 1000L)
                 )
                 if (row != null) {
-                    if (forceReRender) {
+                    if (forceReRender || row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
                         resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
                         resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                     } else {
@@ -592,7 +664,8 @@ object TvLauncherManager {
             // Upsert Trending cards (WATCH_NEXT_TYPE_NEW) without clobbering Continue Watching or My List
             val trendingBaseTime = now - (visibleMyList.size + 10) * 1000L
             visibleTrending.forEachIndexed { idx, card ->
-                val row = existing[card.id]
+                val tKey = normalizeLauncherTitleKey(card.title)
+                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey]?.second else null
                 if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
                     return@forEachIndexed
                 }
@@ -614,14 +687,16 @@ object TvLauncherManager {
                 }
             }
 
-            // Remove stale/dismissed/completed non-CONTINUE rows
+            // Remove stale/dismissed/completed non-CONTINUE rows (including legacy WATCH_NEXT_TYPE_WATCHLIST rows)
             for ((internalId, row) in existing) {
                 val isAutoRow = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW ||
+                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
                     row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
                 if (!isAutoRow) continue
+                val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
                 val shouldPrune = internalId in dismissedWatchNext ||
                     internalId in watchedIds ||
-                    (desiredIds.isNotEmpty() && internalId !in desiredIds)
+                    (desiredIds.isNotEmpty() && !inDesired)
                 if (shouldPrune) {
                     resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
                 }
@@ -641,34 +716,53 @@ object TvLauncherManager {
         }
         val dismissedWatchNext = readIdSet(context, KEY_DISMISSED_WATCH_NEXT_IDS)
         val watchedIds = readIdSet(context, KEY_WATCHED_COMPLETED_IDS)
-        val visible = filterVisibleCards(cards, dismissedWatchNext, watchedIds)
+        val visible = deduplicateLauncherCards(
+            filterVisibleCards(cards, dismissedWatchNext, watchedIds)
+        )
         val desiredIds = visible.map { it.id }.toSet()
+        val desiredTitleKeys = visible.map { normalizeLauncherTitleKey(it.title) }.filter { it.isNotEmpty() }.toSet()
         val existing = queryAllWatchNextRows(context)
+        val existingByTitle = HashMap<String, ExistingWatchNextRow>(existing.size)
+        for ((_, row) in existing) {
+            if (row.titleKey.isNotEmpty()) {
+                val prev = existingByTitle[row.titleKey]
+                if (prev == null || watchNextTypePriority(row.watchNextType) > watchNextTypePriority(prev.watchNextType)) {
+                    existingByTitle[row.titleKey] = row
+                }
+            }
+        }
         val now = System.currentTimeMillis()
         val resolver = context.contentResolver
 
         try {
             visible.forEachIndexed { idx, card ->
-                val row = existing[card.id]
+                val tKey = normalizeLauncherTitleKey(card.title)
+                val row = existing[card.id] ?: if (tKey.isNotEmpty()) existingByTitle[tKey] else null
                 if (row != null && row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE) {
                     return@forEachIndexed
                 }
                 val values = buildWatchNextCardValues(
                     context = context,
                     card = card,
-                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST,
+                    watchNextType = TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT,
                     engagementTimeMs = now - (idx * 1000L)
                 )
                 if (row != null) {
-                    resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    if (row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST) {
+                        resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
+                        resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
+                    } else {
+                        resolver.update(TvContractCompat.buildWatchNextProgramUri(row.rowId), values, null, null)
+                    }
                 } else {
                     resolver.insert(TvContractCompat.WatchNextPrograms.CONTENT_URI, values)
                 }
             }
             for ((internalId, row) in existing) {
-                if (row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST &&
-                    internalId !in desiredIds
-                ) {
+                val isMyListType = row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT ||
+                    row.watchNextType == TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST
+                val inDesired = internalId in desiredIds || (row.titleKey.isNotEmpty() && row.titleKey in desiredTitleKeys)
+                if (isMyListType && !inDesired) {
                     resolver.delete(TvContractCompat.buildWatchNextProgramUri(row.rowId), null, null)
                 }
             }
@@ -731,6 +825,7 @@ object TvLauncherManager {
         val desc = buildFocusedDescription(localized)
         if (desc.isNotBlank()) {
             builder.setDescription(desc)
+            builder.setLongDescription(desc)
         }
         if (localized.year > 1900) {
             builder.setReleaseDate(localized.year.toString())
@@ -799,7 +894,9 @@ object TvLauncherManager {
                 .setInternalProviderId(internalId)
 
             if (enrichedSubtitle.isNotBlank()) {
-                builder.setDescription(enrichedSubtitle.take(200))
+                val safeDesc = enrichedSubtitle.take(200)
+                builder.setDescription(safeDesc)
+                builder.setLongDescription(safeDesc)
             }
             if (imageUrl.isNotBlank() || title.isNotBlank()) {
                 val posterUri = TvLauncherCardRenderer.renderCardUri(
@@ -830,18 +927,35 @@ object TvLauncherManager {
         }
     }
 
-    private data class ExistingWatchNextRow(val rowId: Long, val watchNextType: Int)
+    private data class ExistingWatchNextRow(
+        val rowId: Long,
+        val watchNextType: Int,
+        val titleKey: String
+    )
+
+    private fun watchNextTypePriority(type: Int): Int {
+        return when (type) {
+            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE -> 4
+            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEXT -> 3
+            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_NEW -> 2
+            TvContractCompat.WatchNextPrograms.WATCH_NEXT_TYPE_WATCHLIST -> 1
+            else -> 0
+        }
+    }
 
     @SuppressLint("RestrictedApi")
     private fun queryAllWatchNextRows(context: Context): Map<String, ExistingWatchNextRow> {
         val map = LinkedHashMap<String, ExistingWatchNextRow>()
+        val titleToProv = HashMap<String, String>()
+        val resolver = context.contentResolver
         try {
-            context.contentResolver.query(
+            resolver.query(
                 TvContractCompat.WatchNextPrograms.CONTENT_URI,
                 arrayOf(
                     TvContractCompat.WatchNextPrograms._ID,
                     TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID,
-                    TvContractCompat.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE
+                    TvContractCompat.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE,
+                    TvContractCompat.WatchNextPrograms.COLUMN_TITLE
                 ),
                 null,
                 null,
@@ -850,11 +964,47 @@ object TvLauncherManager {
                 val idCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms._ID)
                 val provCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID)
                 val typeCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_WATCH_NEXT_TYPE)
+                val titleCol = cursor.getColumnIndex(TvContractCompat.WatchNextPrograms.COLUMN_TITLE)
                 while (cursor.moveToNext()) {
                     if (idCol < 0 || provCol < 0 || typeCol < 0) continue
                     val prov = cursor.getString(provCol) ?: continue
                     if (prov.isBlank()) continue
-                    map[prov] = ExistingWatchNextRow(cursor.getLong(idCol), cursor.getInt(typeCol))
+                    val rowId = cursor.getLong(idCol)
+                    val rowType = cursor.getInt(typeCol)
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol).orEmpty() else ""
+                    val titleKey = normalizeLauncherTitleKey(rawTitle)
+                    val candidate = ExistingWatchNextRow(rowId, rowType, titleKey)
+
+                    val dupById = map[prov]
+                    if (dupById != null) {
+                        if (watchNextTypePriority(rowType) > watchNextTypePriority(dupById.watchNextType)) {
+                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(dupById.rowId), null, null)
+                            map[prov] = candidate
+                            if (titleKey.isNotEmpty()) titleToProv[titleKey] = prov
+                        } else {
+                            resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
+                        }
+                        continue
+                    }
+
+                    if (titleKey.isNotEmpty()) {
+                        val existingProvForTitle = titleToProv[titleKey]
+                        val dupByTitle = if (existingProvForTitle != null) map[existingProvForTitle] else null
+                        if (dupByTitle != null && existingProvForTitle != null) {
+                            if (watchNextTypePriority(rowType) > watchNextTypePriority(dupByTitle.watchNextType)) {
+                                resolver.delete(TvContractCompat.buildWatchNextProgramUri(dupByTitle.rowId), null, null)
+                                map.remove(existingProvForTitle)
+                                map[prov] = candidate
+                                titleToProv[titleKey] = prov
+                            } else {
+                                resolver.delete(TvContractCompat.buildWatchNextProgramUri(rowId), null, null)
+                            }
+                            continue
+                        }
+                    }
+
+                    map[prov] = candidate
+                    if (titleKey.isNotEmpty()) titleToProv[titleKey] = prov
                 }
             }
         } catch (_: Exception) {

@@ -128,7 +128,7 @@ func ParseYouTubeHighlightsFeed(rawXML string, src HighlightFeedSource, now time
 		embedURL := "https://www.youtube-nocookie.com/embed/" + videoID + "?autoplay=1&rel=0&modestbranding=1&iv_load_policy=3"
 		lowerLeague := strings.ToLower(league)
 		isEPL := strings.Contains(lowerLeague, "premier league")
-		isUCL := strings.Contains(lowerLeague, "champions league")
+		isUCL := IsMajorEuropeanCompetition("", league) && strings.Contains(lowerLeague, "champions league")
 
 		out = append(out, MatchHighlight{
 			ID:          "hl_" + videoID,
@@ -210,7 +210,7 @@ func ParseInvidiousSearchHighlights(rawJSON string, defaultLeague string, now ti
 		league := inferHighlightLeague(lower, defaultLeague)
 		lowerLeague := strings.ToLower(league)
 		isEPL := strings.Contains(lowerLeague, "premier league")
-		isUCL := strings.Contains(lowerLeague, "champions league")
+		isUCL := IsMajorEuropeanCompetition("", league) && strings.Contains(lowerLeague, "champions league")
 		channel := strings.TrimSpace(it.Author)
 		if channel == "" {
 			channel = "Official Broadcast"

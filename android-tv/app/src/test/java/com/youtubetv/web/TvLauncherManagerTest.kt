@@ -316,4 +316,58 @@ class TvLauncherManagerTest {
         assertTrue("Expected Nairobi local time 11:30 PM, got: ${nairobiShow.subtitle}", nairobiShow.subtitle.contains("11:30 PM"))
         assertTrue("Expected no UTC in show description, got: ${nairobiShow.description}", !nairobiShow.description.contains("UTC"))
     }
+
+    @Test
+    fun deduplicateLauncherCardsDropsDuplicateTitlesAcrossProviderIds() {
+        val myList = TvLauncherManager.LauncherCard(
+            id = "viu_series_1",
+            kind = "series",
+            title = "Solo Leveling",
+            subtitle = "Anime • Action",
+            description = "Weakest hunter rises.",
+            imageUrl = "https://cdn.example.com/solo1.jpg",
+            deepLinkPath = "/title/viu_series_1?autoplay=1",
+            year = 2024,
+            rating = "MY LIST",
+            isLive = false
+        )
+        val tmdbDup = myList.copy(
+            id = "tmdb_series_99",
+            title = "Solo Leveling (2024)"
+        )
+        val other = myList.copy(
+            id = "tmdb_movie_7",
+            kind = "movie",
+            title = "Dune: Part Two"
+        )
+
+        val deduped = TvLauncherManager.deduplicateLauncherCards(listOf(myList, tmdbDup, other))
+        assertEquals(listOf("viu_series_1", "tmdb_movie_7"), deduped.map { it.id })
+    }
+
+    @Test
+    fun buildFocusedDescriptionNeverReturnsBlankOrAddedPlaceholderAndSchemaVersionsAreBumped() {
+        val emptyMetaMovie = TvLauncherManager.LauncherCard(
+            id = "m_1",
+            kind = "movie",
+            title = "Inception",
+            subtitle = "",
+            description = "",
+            imageUrl = "https://cdn.example.com/inc.jpg",
+            deepLinkPath = "/title/m_1?autoplay=1",
+            year = 2010,
+            rating = "PG-13",
+            isLive = false
+        )
+        val desc = TvLauncherManager.buildFocusedDescription(emptyMetaMovie)
+        assertTrue("Expected non-blank fallback description, got: '$desc'", desc.isNotBlank())
+        assertTrue("Must never emit placeholder 'Added to Play Next'", !desc.contains("Added to Play Next", ignoreCase = true))
+        assertEquals("Movie • 2010 • PG-13", desc)
+
+        val richCard = emptyMetaMovie.copy(subtitle = "Sci-Fi • Thriller", description = "A thief steals corporate secrets through dream-sharing.")
+        assertEquals("Sci-Fi • Thriller — A thief steals corporate secrets through dream-sharing.", TvLauncherManager.buildFocusedDescription(richCard))
+
+        assertTrue(TvLauncherManager.CARD_RENDER_SCHEMA_VERSION >= 7)
+        assertEquals("card_v5_", TvLauncherCardRenderer.CACHE_KEY_PREFIX)
+    }
 }
