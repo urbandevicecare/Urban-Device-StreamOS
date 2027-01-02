@@ -447,7 +447,7 @@ function buildFocusMeta(scopeRoot: Document | Element): FocusMeta[] {
     if (!inCssCarouselCopy && !isElementFocusableVisible(el, false)) continue
     const rowTrackId = getContainerTag(
       el,
-      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row, .settings-tabs, .kickoff-alert-banner',
+      '.row-track, .epg-track-row, .home-guide-strip, .genre-filter-group, .channels-row, .settings-tabs, .channel-modal-cats, .kickoff-alert-banner',
       'track',
       persistentTrackMap,
     )
@@ -578,7 +578,7 @@ export function scrollFocusedTargetIntoView(target: HTMLElement): void {
 
   // 2b. Inner vertical scroll containers (endless word wall, poster wall, episodes list, fixture channels tab)
   const vScroll = target.closest(
-    '.onboarding-word-wall, .onboarding-titles-wall, .onboarding-body, .cinema-episodes-grid, .upcoming-fx-channels-panel',
+    '.onboarding-word-wall, .onboarding-titles-wall, .onboarding-body, .cinema-episodes-grid, .upcoming-fx-channels-panel, .channel-picker-list',
   ) as HTMLElement | null
   if (vScroll && vScroll.scrollHeight > vScroll.clientHeight) {
     const vr = vScroll.getBoundingClientRect()

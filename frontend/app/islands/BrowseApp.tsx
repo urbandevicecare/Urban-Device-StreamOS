@@ -4582,6 +4582,11 @@ export default function BrowseApp({
               }}
               onToggleMyList={toggleMyList}
               onToggleFavorite={toggleFavorite}
+              onManageChannels={() => {
+                setPinVisibleLimit(80)
+                channelDialogRef.current?.showModal()
+              }}
+              onTogglePinChannel={togglePinChannel}
               onDismissRecommendation={(id) => {
                 setDismissedIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
                 if (currentUser && currentUser.status !== 'rejected') {

@@ -40,6 +40,7 @@ import {
   findBestPlayableSearchMatch,
   isNonEnglishBroadcastChannel,
   matchesNavSearchFilter,
+  rankDirectoryChannels,
   resolveNavSearchConfig,
   selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
@@ -603,6 +604,8 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [myListEditMode, setMyListEditMode] = useState<boolean>(false)
   const [tvListToast, setTvListToast] = useState<string>('')
   const [pinnedChannelIds, setPinnedChannelIds] = useState<string[]>([])
+  const [pinCategoryFilter, setPinCategoryFilter] = useState<string>('All')
+  const [pinVisibleLimit, setPinVisibleLimit] = useState<number>(60)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authResolved, setAuthResolved] = useState<boolean>(false)
   const [supabaseEnabled, setSupabaseEnabled] = useState<boolean>(false)
@@ -648,6 +651,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const exitConfirmPendingRef = useRef<boolean>(false)
   const myListEditModeRef = useRef<boolean>(false)
   const tvListToastTimerRef = useRef<number | null>(null)
+  const channelDialogRef = useRef<HTMLDialogElement | null>(null)
   const focusArtTimerRef = useRef<number | null>(null)
   const idleWarmTimerRef = useRef<number | null>(null)
   const idleChunkTimerRef = useRef<number | null>(null)
@@ -1173,6 +1177,38 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       inMyList ? toggleMyList(item.id) : Promise.resolve(),
       inFavorites ? toggleFavorite(item.id) : Promise.resolve(),
     ])
+  }
+
+  const togglePinChannel = (id: string, displayName?: string) => {
+    setPinnedChannelIds((prev) => {
+      const wasPinned = prev.includes(id)
+      const next = wasPinned ? prev.filter((x) => x !== id) : [...prev, id]
+      try {
+        localStorage.setItem('streamos_pinned_channels_v1', JSON.stringify(next))
+      } catch {
+        // Ignore storage errors
+      }
+      if (displayName) {
+        showTvListToast(`${wasPinned ? 'Unpinned' : 'Pinned'} "${displayName}"`)
+      }
+      return next
+    })
+  }
+
+  const openChannelPicker = () => {
+    setPinVisibleLimit(60)
+    channelDialogRef.current?.showModal()
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => {
+        const dlg = channelDialogRef.current
+        if (!dlg) return
+        const target =
+          (dlg.querySelector('.channel-cat-tab.active') as HTMLElement | null) ??
+          (dlg.querySelector('.channel-cat-tab') as HTMLElement | null) ??
+          (dlg.querySelector('.channel-toggle-btn') as HTMLElement | null)
+        target?.focus({ preventScroll: true })
+      })
+    }
   }
 
   const handleToggleFavoriteTeam = async (teamName: string, teamLogo?: string) => {
@@ -3315,16 +3351,50 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               ))}
             </TvShelf>
           )}
-          {pinnedChannels.length > 0 && (
+          {(pinnedChannels.length > 0 || mergedLiveChannels.length > 0) && (
             <TvShelf title={`Pinned Live Channels (${pinnedChannels.length})`} eyebrow="QUICK TUNE">
+              <button
+                type="button"
+                tabIndex={0}
+                class="channel-tile"
+                aria-label="Add live channels to Pinned Live Channels"
+                onClick={openChannelPicker}
+              >
+                <div class="channel-box add-tile">+</div>
+                <div class="ch-name">Add Channel</div>
+              </button>
               {pinnedChannels.map((ch) => (
-                <button key={`tv-ml-pin-${ch.id}`} type="button" class="channel-tile" onClick={() => launchLiveChannelQuick(ch)}>
+                <button
+                  key={`tv-ml-pin-${ch.id}`}
+                  type="button"
+                  class={`channel-tile${effectiveEditMode ? ' is-tv-remove-mode' : ''}`}
+                  aria-label={effectiveEditMode ? `Unpin ${cleanChannelDisplayName(ch.name)}` : cleanChannelDisplayName(ch.name)}
+                  onClick={(e: Event) => {
+                    if (effectiveEditMode) {
+                      const tileEl = e.currentTarget as HTMLElement
+                      const nextFocus =
+                        (tileEl.nextElementSibling as HTMLElement | null) ??
+                        (tileEl.previousElementSibling as HTMLElement | null)
+                      togglePinChannel(ch.id, cleanChannelDisplayName(ch.name))
+                      if (nextFocus && typeof window !== 'undefined') {
+                        window.requestAnimationFrame(() => {
+                          if (nextFocus.isConnected) nextFocus.focus({ preventScroll: true })
+                        })
+                      }
+                      return
+                    }
+                    launchLiveChannelQuick(ch)
+                  }}
+                >
                   <div class="channel-box">
                     <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
                     {ch.logoUrl ? (
                       <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
                     ) : (
                       <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                    )}
+                    {effectiveEditMode && (
+                      <span class="tv-mylist-remove-badge" aria-hidden="true">× Unpin</span>
                     )}
                   </div>
                   <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
@@ -3728,6 +3798,107 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           }}
         />
       )}
+      <dialog ref={channelDialogRef} class="modal-dialog channel-dialog" closedby="any" aria-labelledby="tvChannelDialogTitle">
+        <div class="channel-modal-shell">
+          <div class="player-top">
+            <div>
+              <h2 class="player-title" id="tvChannelDialogTitle">
+                Manage Live Channels
+              </h2>
+              <div class="channel-modal-sub">
+                <span>{mergedLiveChannels.length} channels available · {pinnedChannelIds.length} pinned</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              class="icon-btn"
+              aria-label="Close channel manager"
+              onClick={() => channelDialogRef.current?.close()}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          </div>
+          <div class="channel-modal-toolbar">
+            <div class="channel-modal-cats" role="tablist" aria-label="Filter pin channels by group">
+              {(['All', 'Favourites', 'Entertainment', 'Sports', 'Kids', 'News', 'Movies', 'Documentary', 'Music'] as const).map((cat) => (
+                <button
+                  key={`tv-pin-cat-${cat}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={pinCategoryFilter === cat}
+                  class={`channel-cat-tab${pinCategoryFilter === cat ? ' active' : ''}`}
+                  onClick={() => {
+                    setPinCategoryFilter(cat)
+                    setPinVisibleLimit(60)
+                  }}
+                >
+                  {cat}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div class="channel-picker-list">
+            {(() => {
+              const filtered = rankDirectoryChannels(mergedLiveChannels, pinnedChannelIds, tasteProfile.topChannels).filter((ch) => {
+                const pinned = pinnedChannelIds.includes(ch.id)
+                if (pinCategoryFilter === 'Favourites' && !pinned) return false
+                if (pinCategoryFilter !== 'All' && pinCategoryFilter !== 'Favourites') {
+                  if (classifyLiveChannelTabCategory(ch) !== pinCategoryFilter) return false
+                }
+                return true
+              })
+              const shown = filtered.slice(0, pinVisibleLimit)
+              return (
+                <>
+                  {shown.length === 0 ? (
+                    <div class="cinema-epg-empty" style="padding: 18px 0">
+                      No stations in {pinCategoryFilter}.
+                    </div>
+                  ) : (
+                    shown.map((ch) => {
+                      const pinned = pinnedChannelIds.includes(ch.id)
+                      const tabCat = classifyLiveChannelTabCategory(ch)
+                      const cleanName = cleanChannelDisplayName(ch.name)
+                      return (
+                        <div key={`tv-pick-${ch.id}`} class="channel-picker-item">
+                          <div class="channel-picker-info">
+                            <span class="channel-picker-name">{cleanName}</span>
+                            <span class="channel-picker-meta">
+                              {tabCat}
+                              {ch.nowPlaying ? ` · ${ch.nowPlaying}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            class={`channel-toggle-btn${pinned ? ' active' : ''}`}
+                            onClick={() => togglePinChannel(ch.id, cleanName)}
+                          >
+                            {pinned ? 'Pinned ✓' : '+ Pin'}
+                          </button>
+                        </div>
+                      )
+                    })
+                  )}
+                  {filtered.length > pinVisibleLimit && (
+                    <div class="channel-picker-more">
+                      <button
+                        type="button"
+                        class="btn-secondary compact-btn"
+                        onClick={() => setPinVisibleLimit((c) => c + 60)}
+                      >
+                        Show More ({filtered.length - pinVisibleLimit} remaining)
+                      </button>
+                    </div>
+                  )}
+                </>
+              )
+            })()}
+          </div>
+        </div>
+      </dialog>
       {tvListToast && (
         <div class="tv-exit-toast" role="status" aria-live="polite">
           {tvListToast}

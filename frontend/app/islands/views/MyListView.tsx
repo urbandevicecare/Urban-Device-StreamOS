@@ -33,6 +33,8 @@ interface MyListViewProps {
   onRemoveContinueWatching?: (id: string) => void
   onToggleMyList: (id: string) => void
   onToggleFavorite?: (id: string) => void
+  onManageChannels?: () => void
+  onTogglePinChannel?: (id: string) => void
   onDismissRecommendation?: (id: string) => void
   onPlay: (payload: PlayerLaunchPayload, item?: TitleItem) => void
   onHoverAmbient?: (color: string) => void
@@ -55,6 +57,8 @@ export default function MyListView({
   profile,
   onToggleMyList,
   onToggleFavorite,
+  onManageChannels,
+  onTogglePinChannel,
   onDismissRecommendation,
   onPlay,
   renderCard,
@@ -279,7 +283,7 @@ export default function MyListView({
       )}
 
       {/* Pinned Live Channels */}
-      {pinnedChannels.length > 0 && (
+      {(pinnedChannels.length > 0 || (Boolean(onManageChannels) && liveChannels.length > 0)) && (
         <section class="content-section">
           <div class="section-header">
             <div>
@@ -288,36 +292,63 @@ export default function MyListView({
             </div>
           </div>
           <ScrollableRow label="Pinned Live Channels">
-            {pinnedChannels.map((ch) => (
+            {onManageChannels && (
               <button
-                key={`ml-pin-${ch.id}`}
                 type="button"
+                tabIndex={0}
                 class="channel-tile"
-                onClick={() =>
-                  onPlay({
-                    title: ch.nowPlaying || ch.name,
-                    subtitle: cleanChannelDisplayName(ch.name),
-                    backdrop: ch.nowIcon || ch.logoUrl || '',
-                    progress: ch.nowProgressPct ?? 100,
-                    timeText: 'LIVE',
-                    channelId: ch.id,
-                    streamUrl: ch.streamUrl,
-                    sourceType: ch.sourceType ?? 'hls',
-                    mirrors: ch.mirrors?.map((m) => m.streamUrl),
-                    mirrorLabels: ch.mirrors?.map((m) => m.label),
-                  })
-                }
+                aria-label="Add live channels to Pinned Live Channels"
+                onClick={onManageChannels}
               >
-                <div class="channel-box">
-                  <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
-                  {ch.logoUrl ? (
-                    <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
-                  ) : (
-                    <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
-                  )}
-                </div>
-                <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+                <div class="channel-box add-tile">+</div>
+                <div class="ch-name">Add Channel</div>
               </button>
+            )}
+            {pinnedChannels.map((ch) => (
+              <div key={`ml-pin-${ch.id}`} class="channel-tile-wrap">
+                <button
+                  type="button"
+                  class="channel-tile"
+                  onClick={() =>
+                    onPlay({
+                      title: ch.nowPlaying || ch.name,
+                      subtitle: cleanChannelDisplayName(ch.name),
+                      backdrop: ch.nowIcon || ch.logoUrl || '',
+                      progress: ch.nowProgressPct ?? 100,
+                      timeText: 'LIVE',
+                      channelId: ch.id,
+                      streamUrl: ch.streamUrl,
+                      sourceType: ch.sourceType ?? 'hls',
+                      mirrors: ch.mirrors?.map((m) => m.streamUrl),
+                      mirrorLabels: ch.mirrors?.map((m) => m.label),
+                    })
+                  }
+                >
+                  <div class="channel-box">
+                    <span class={`live-dot ${ch.dot === 'red' ? 'red' : ''}`} />
+                    {ch.logoUrl ? (
+                      <img src={sanitizeImageUrl(ch.logoUrl)} alt={ch.name} class="ch-logo-img" loading="lazy" decoding="async" />
+                    ) : (
+                      <div class={`ch-logo ${ch.logoClass}`}>{ch.logoText}</div>
+                    )}
+                  </div>
+                  <div class="ch-name">{cleanChannelDisplayName(ch.name)}</div>
+                </button>
+                {onTogglePinChannel && (
+                  <button
+                    type="button"
+                    class="channel-remove-btn"
+                    title={`Remove ${cleanChannelDisplayName(ch.name)} from Pinned Live Channels`}
+                    aria-label={`Remove ${cleanChannelDisplayName(ch.name)} from Pinned Live Channels`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onTogglePinChannel(ch.id)
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
             ))}
           </ScrollableRow>
         </section>

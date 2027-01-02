@@ -375,12 +375,17 @@ input:focus-visible,
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
-  transform: translate3d(calc(-100% - 36px), -50%, 0);
-  opacity: 0;
-  visibility: hidden;
+  transform: translate3d(calc(-100% - 11px), -50%, 0);
+  opacity: 0.45;
+  visibility: visible;
   pointer-events: none;
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0.22s;
+  will-change: transform, opacity;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease;
   overflow: visible;
+}
+
+.tv-side-rail:not(.is-open) .tv-rail-item {
+  opacity: 0.28;
 }
 
 .tv-side-rail.is-open {
@@ -389,6 +394,16 @@ input:focus-visible,
   visibility: visible;
   pointer-events: auto;
   transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0s;
+}
+
+.tv-side-rail.is-open .tv-rail-item {
+  opacity: 1;
+}
+
+body:has(.onboarding-overlay) .tv-side-rail:not(.is-open),
+body:has(dialog[open]) .tv-side-rail:not(.is-open) {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .tv-rail-item {
@@ -5214,10 +5229,11 @@ html.tv-mode .yt-settings-btn:focus:not(:disabled),
 html.tv-mode .yt-fullscreen-btn:hover:not(:disabled),
 html.tv-mode .yt-fullscreen-btn:focus-visible:not(:disabled),
 html.tv-mode .yt-fullscreen-btn:focus:not(:disabled) {
-  background: transparent;
-  border: none;
-  color: #ffffff;
-  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.9));
+  background: rgba(255, 255, 255, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.95) !important;
+  color: #0b0d12 !important;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
+  filter: none !important;
 }
 
 .yt-settings-btn svg {
@@ -6385,6 +6401,56 @@ html.tv-mode .filter-btn.active:focus {
   color: #0b0d12 !important;
 }
 
+html.tv-mode .yt-tv-icon-btn:focus-visible:not(:disabled),
+html.tv-mode .yt-tv-icon-btn:focus:not(:disabled),
+html.tv-mode .yt-tv-pill-btn:focus-visible,
+html.tv-mode .yt-tv-pill-btn:focus,
+html.tv-mode .yt-tv-server-chip:focus-visible,
+html.tv-mode .yt-tv-server-chip:focus,
+html.tv-mode .yt-cc-btn:focus-visible:not(:disabled),
+html.tv-mode .yt-cc-btn:focus:not(:disabled),
+html.tv-mode .cinema-server-trigger:focus-visible,
+html.tv-mode .cinema-server-trigger:focus,
+html.tv-mode .cinema-server-lock-btn:focus-visible,
+html.tv-mode .cinema-server-lock-btn:focus,
+html.tv-mode .cinema-server-reload-btn:focus-visible,
+html.tv-mode .cinema-server-reload-btn:focus,
+html.tv-mode .cinema-topbar .icon-btn:focus-visible,
+html.tv-mode .cinema-topbar .icon-btn:focus,
+html.tv-mode .cinema-topbar .back-btn:focus-visible,
+html.tv-mode .cinema-topbar .back-btn:focus,
+html.tv-mode .cinema-topbar .btn-ghost:focus-visible,
+html.tv-mode .cinema-topbar .btn-ghost:focus,
+html.tv-mode .player-tv-btn:focus-visible,
+html.tv-mode .player-tv-btn:focus,
+html.tv-mode .skip-oped-btn:focus-visible,
+html.tv-mode .skip-oped-btn:focus,
+html.tv-mode .skip-auto-chip:focus-visible,
+html.tv-mode .skip-auto-chip:focus {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0b0d12 !important;
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28) !important;
+  filter: none !important;
+}
+
+html.tv-mode .yt-settings-item:focus-visible:not(:disabled),
+html.tv-mode .yt-settings-item:focus:not(:disabled),
+html.tv-mode .yt-tv-server-dropup-item:focus-visible,
+html.tv-mode .yt-tv-server-dropup-item:focus,
+html.tv-mode .cinema-server-item:focus-visible,
+html.tv-mode .cinema-server-item:focus {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0b0d12 !important;
+  border-color: transparent !important;
+}
+
+html.tv-mode .yt-settings-item:focus-visible:not(:disabled) .yt-settings-pill,
+html.tv-mode .yt-settings-item:focus:not(:disabled) .yt-settings-pill {
+  background: rgba(11, 13, 18, 0.16) !important;
+  color: #0b0d12 !important;
+}
+
 html.tv-mode .nav-pill:focus-visible,
 html.tv-mode .nav-pill:focus,
 html.tv-mode .icon-btn:focus-visible,
@@ -6403,26 +6469,6 @@ html.tv-mode .home-guide-pill:focus-visible,
 html.tv-mode .home-guide-pill:focus,
 html.tv-mode .home-guide-more:focus-visible,
 html.tv-mode .home-guide-more:focus,
-html.tv-mode .yt-tv-icon-btn:focus-visible:not(:disabled),
-html.tv-mode .yt-tv-icon-btn:focus:not(:disabled),
-html.tv-mode .yt-tv-pill-btn:focus-visible,
-html.tv-mode .yt-tv-pill-btn:focus,
-html.tv-mode .yt-tv-server-chip:focus-visible,
-html.tv-mode .yt-tv-server-chip:focus,
-html.tv-mode .yt-tv-server-dropup-item:focus-visible,
-html.tv-mode .yt-tv-server-dropup-item:focus,
-html.tv-mode .cinema-server-trigger:focus-visible,
-html.tv-mode .cinema-server-trigger:focus,
-html.tv-mode .cinema-server-item:focus-visible,
-html.tv-mode .cinema-server-item:focus,
-html.tv-mode .cinema-server-lock-btn:focus-visible,
-html.tv-mode .cinema-server-lock-btn:focus,
-html.tv-mode .cinema-server-reload-btn:focus-visible,
-html.tv-mode .cinema-server-reload-btn:focus,
-html.tv-mode .skip-oped-btn:focus-visible,
-html.tv-mode .skip-oped-btn:focus,
-html.tv-mode .skip-auto-chip:focus-visible,
-html.tv-mode .skip-auto-chip:focus,
 html.tv-mode .genre-cycle-btn:focus-visible,
 html.tv-mode .genre-cycle-btn:focus,
 html.tv-mode .saved-remove-pill:focus-visible,
@@ -6441,13 +6487,23 @@ html.tv-mode .match-poster-card:focus .match-poster-scrim {
 
 html.tv-mode .match-poster-card:focus-visible,
 html.tv-mode .match-poster-card:focus {
-  border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  background-color: rgba(255, 255, 255, 0.14) !important;
+  border: 2px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22) !important;
+  transform: scale(1.025) !important;
+  background-color: rgba(255, 255, 255, 0.12) !important;
 }
 
 html.tv-mode .player-tv-scrubber.yt-scrubber:focus-visible .player-tv-scrubber-track.yt-track,
+html.tv-mode .player-tv-scrubber.yt-scrubber:focus .player-tv-scrubber-track.yt-track,
 html.tv-mode .player-tv-scrubber.yt-scrubber:hover .player-tv-scrubber-track.yt-track {
-  height: 6px !important;
+  height: 7px !important;
+}
+
+html.tv-mode .player-tv-scrubber.yt-scrubber:focus-visible .yt-scrubber-thumb,
+html.tv-mode .player-tv-scrubber.yt-scrubber:focus .yt-scrubber-thumb {
+  width: 16px !important;
+  height: 16px !important;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.35) !important;
 }
 
 html.tv-mode .yt-scrubber-thumb {
@@ -8889,6 +8945,11 @@ html.tv-mode *::after {
   transition: none !important;
   animation: none !important;
 }
+html.tv-mode .tv-side-rail {
+  background: rgba(14, 16, 22, 0.92);
+  border-color: rgba(255, 255, 255, 0.2);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s ease !important;
+}
 html.tv-mode .spotlight-controls,
 html.tv-mode .hulu-hero-switcher,
 html.tv-mode .row-arrow,
@@ -8963,11 +9024,32 @@ html.tv-mode .poster-card.is-tv-remove-mode:focus-visible .card-frame {
 html.tv-mode .poster-card:focus .card-frame,
 html.tv-mode .poster-card:focus-visible .card-frame,
 html.tv-mode .poster-card:hover .card-frame,
+html.tv-mode .cw-card:focus-within .cw-thumb,
+html.tv-mode .channel-tile:focus .channel-box,
+html.tv-mode .channel-tile:focus-visible .channel-box,
+html.tv-mode .sport-card:focus,
+html.tv-mode .sport-card:focus-visible,
+html.tv-mode .guide-card:focus,
+html.tv-mode .guide-card:focus-visible,
 html.tv-mode .channel-tile-expandable:focus,
 html.tv-mode .channel-tile-expandable:focus-visible {
-  box-shadow: none !important;
-  outline: 3px solid rgba(255, 255, 255, 0.96) !important;
-  outline-offset: 2px;
+  border: 2px solid rgba(255, 255, 255, 0.92) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22) !important;
+  outline: none !important;
+  transform: scale(1.025) !important;
+}
+html.tv-mode .poster-card:focus .poster-cover-title,
+html.tv-mode .poster-card:focus-visible .poster-cover-title,
+html.tv-mode .channel-tile:focus .ch-name,
+html.tv-mode .channel-tile:focus-visible .ch-name {
+  color: #ffffff !important;
+}
+html.tv-mode .poster-card.is-tv-remove-mode:focus .card-frame,
+html.tv-mode .poster-card.is-tv-remove-mode:focus-visible .card-frame {
+  border: 2px solid #ef4444 !important;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.45) !important;
+  outline: none !important;
+  transform: scale(1.025) !important;
 }
 html.tv-mode .btn-primary:focus,
 html.tv-mode .btn-primary:focus-visible,
@@ -8981,8 +9063,10 @@ html.tv-mode .filter-btn:focus,
 html.tv-mode .filter-btn:focus-visible,
 html.tv-mode .epg-program-cell:focus,
 html.tv-mode .epg-program-cell:focus-visible {
-  outline: 3px solid rgba(255, 255, 255, 0.96) !important;
-  outline-offset: 2px;
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #0b0d12 !important;
+  outline: none !important;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.26) !important;
 }
 /* Netflix-style compact TV hero so copy sits higher and the next row peeks in below */
 html.tv-mode .hero,

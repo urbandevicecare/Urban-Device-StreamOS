@@ -294,7 +294,10 @@ describe('SSR route scoping & slimming (browseProps)', () => {
     assert.ok(stylesSrc.includes('html.tv-mode .hero::after'), 'TV hero must render curved bottom-left scrim')
 
     const railOutlineBlockIdx = stylesSrc.indexOf('outline: 3px solid rgba(255, 255, 255, 0.96) !important;')
-    const railOutlineWindow = stylesSrc.slice(Math.max(0, railOutlineBlockIdx - 420), railOutlineBlockIdx)
+    const railOutlineWindow =
+      railOutlineBlockIdx >= 0
+        ? stylesSrc.slice(Math.max(0, railOutlineBlockIdx - 420), railOutlineBlockIdx)
+        : ''
     assert.equal(
       railOutlineWindow.includes('.tv-rail-item:focus'),
       false,
