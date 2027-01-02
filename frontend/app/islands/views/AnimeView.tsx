@@ -4,6 +4,11 @@ import type { ApiMediaItem } from '../../data/apiClient'
 import type { TitleItem } from '../../data/catalog'
 import { deduplicateCatalogItems } from '../../data/mediaSeparation'
 import {
+  composeBalancedAdaptiveRow,
+  prioritizeAndFilterByPreferredGenres,
+  type UserOnboardingPreferences,
+} from '../../data/userPreferences'
+import {
   balanceAnimeProviders,
   rankAdaptiveForYouTitles,
   rankLatestAndPopular,
@@ -34,6 +39,7 @@ import { ScrollableRow } from './ScrollableRow'
 interface AnimeViewProps {
   catalog: ApiMediaItem[]
   profile: TasteProfile
+  userPrefs?: UserOnboardingPreferences | null
   myList: string[]
   favorites?: string[]
   isLoggedIn?: boolean
@@ -49,6 +55,7 @@ interface AnimeViewProps {
 export default function AnimeView({
   catalog,
   profile,
+  userPrefs,
   myList,
   favorites = [],
   isLoggedIn = false,
@@ -58,47 +65,55 @@ export default function AnimeView({
   renderCard,
 }: AnimeViewProps) {
   const animeRaw = deduplicateCatalogItems(catalog.filter((item) => item.origin === 'anime')) as ApiMediaItem[]
-  const animeAll = rankTitlesByTaste(animeRaw, profile)
+  const prefGenres = userPrefs?.preferredGenres ?? []
+  const filteredAnime = prioritizeAndFilterByPreferredGenres(animeRaw, prefGenres)
+  const animeAll = rankTitlesByTaste(filteredAnime, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
 
   const epoch = getRotationEpoch()
   const adaptivePinFirst = (profile.signalStrength ?? 0) >= 6 ? 5 : 2
   const seen = new Set<string>()
 
-  const latestPopularPool = rankLatestAndPopular(animeRaw, profile)
+  const latestPopularPool = rankLatestAndPopular(filteredAnime, profile)
   const latestAnimeRow = takeUniqueShelfItems(
-    rotateWindowSlice(latestPopularPool, epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(latestPopularPool, epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
-  const adaptivePool = rankAdaptiveForYouTitles(animeRaw, profile, likedAndListed)
+  const adaptivePool = rankAdaptiveForYouTitles(filteredAnime, profile, likedAndListed)
   const forYouAnimeRow = takeUniqueShelfItems(
-    rotateWindowSlice(adaptivePool, epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(adaptivePool, epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
   const donghuaRow = takeUniqueShelfItems(
     rankLatestAndPopular(
-      animeRaw.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
+      filteredAnime.filter((i) => resolveAnimeProviderBucket(i as { provider?: string; studio?: string }) === 'ld' || (i.genres ?? []).some((g) => g.toLowerCase().includes('donghua'))),
       profile,
     ),
     seen,
     18,
   )
-  const topRatedAnimeRow = selectCriticallyAcclaimed(animeRaw, seen, 18)
+  const topRatedAnimeRow = selectCriticallyAcclaimed(filteredAnime, seen, 18, profile)
 
-  const viuAnimeShelves = buildViuCuratedShelves(animeRaw, seen, {
+  const viuAnimeShelves = buildViuCuratedShelves(filteredAnime, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,
   })
   const genreShelves = buildUniqueGenreShelves(
-    adaptivePool,
+    rankAdaptiveForYouTitles(animeRaw, profile, likedAndListed),
     ANIME_GENRE_SHELVES,
     seen,
-    { maxItems: 18, minItems: 4 },
+    { maxItems: 18, minItems: 4, preferredGenres: prefGenres },
   )
 
   // Rotate across balanced Popular Today / Latest Release Anime & Donghua

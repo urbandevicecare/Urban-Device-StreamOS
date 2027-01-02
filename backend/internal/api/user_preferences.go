@@ -20,6 +20,25 @@ type UserPreferencesDTO struct {
 	FavoriteTeams       []string `json:"favoriteTeams"`
 	PinnedChannelIDs    []string `json:"pinnedChannelIds"`
 	ShowAnimeOnHome     bool     `json:"showAnimeOnHome"`
+	Region              string   `json:"region"`
+	IncludeLocalContent *bool    `json:"includeLocalContent,omitempty"`
+}
+
+var allowedRegionCodes = map[string]bool{
+	"auto":   true,
+	"ke_ea":  true,
+	"za":     true,
+	"ng_wa":  true,
+	"uk":     true,
+	"us":     true,
+	"eu":     true,
+	"in":     true,
+	"asia":   true,
+	"global": true,
+}
+
+func boolPtr(v bool) *bool {
+	return &v
 }
 
 var defaultConfigurablePages = []string{"movies", "series", "anime", "channels", "sports"}
@@ -36,13 +55,15 @@ func defaultUserPreferencesDTO() UserPreferencesDTO {
 	pages := make([]string, len(defaultConfigurablePages))
 	copy(pages, defaultConfigurablePages)
 	return UserPreferencesDTO{
-		EnabledPages:     pages,
-		PreferredGenres:  []string{},
-		LikedTitleIDs:    []string{},
-		PreferredSports:  []string{},
-		PreferredLeagues: []string{},
-		FavoriteTeams:    []string{},
-		PinnedChannelIDs: []string{},
+		EnabledPages:        pages,
+		PreferredGenres:     []string{},
+		LikedTitleIDs:       []string{},
+		PreferredSports:     []string{},
+		PreferredLeagues:    []string{},
+		FavoriteTeams:       []string{},
+		PinnedChannelIDs:    []string{},
+		Region:              "auto",
+		IncludeLocalContent: boolPtr(true),
 	}
 }
 
@@ -71,6 +92,14 @@ func normalizeStringSlice(in []string, max int, lower bool) []string {
 }
 
 func normalizeUserPreferences(in UserPreferencesDTO) UserPreferencesDTO {
+	region := strings.ToLower(strings.TrimSpace(in.Region))
+	if !allowedRegionCodes[region] {
+		region = "auto"
+	}
+	includeLocal := true
+	if in.IncludeLocalContent != nil {
+		includeLocal = *in.IncludeLocalContent
+	}
 	out := UserPreferencesDTO{
 		OnboardingCompleted: in.OnboardingCompleted,
 		OnboardingSkipped:   in.OnboardingSkipped,
@@ -81,6 +110,8 @@ func normalizeUserPreferences(in UserPreferencesDTO) UserPreferencesDTO {
 		FavoriteTeams:       normalizeStringSlice(in.FavoriteTeams, 20, false),
 		PinnedChannelIDs:    normalizeStringSlice(in.PinnedChannelIDs, 30, false),
 		ShowAnimeOnHome:     in.ShowAnimeOnHome,
+		Region:              region,
+		IncludeLocalContent: boolPtr(includeLocal),
 	}
 
 	rawPages := normalizeStringSlice(in.EnabledPages, len(defaultConfigurablePages), true)

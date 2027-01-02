@@ -29,7 +29,11 @@ import {
 import { isTvEnvironment } from '../../data/tvEnv'
 import {
   ALL_CONFIGURABLE_PAGES,
+  defaultUserPreferences,
+  getRegionLabel,
   ONBOARDING_PAGE_OPTIONS,
+  REGION_OPTIONS,
+  resolveEffectiveRegion,
   type ConfigurablePageKey,
   type UserOnboardingPreferences,
 } from '../../data/userPreferences'
@@ -1257,15 +1261,8 @@ export default function AccountView({
                       class={`settings-square-opt${isEnabled ? ' active' : ''}`}
                       onClick={() => {
                         const base: UserOnboardingPreferences = userPrefs ?? {
+                          ...defaultUserPreferences(),
                           onboardingCompleted: true,
-                          onboardingSkipped: false,
-                          enabledPages: [...ALL_CONFIGURABLE_PAGES],
-                          preferredGenres: [],
-                          likedTitleIds: [],
-                          preferredSports: [],
-                          preferredLeagues: [],
-                          favoriteTeams: [],
-                          pinnedChannelIds: [],
                           showAnimeOnHome: homePrefs.showAnimeOnHome,
                         }
                         const current = base.enabledPages.length > 0 ? base.enabledPages : [...ALL_CONFIGURABLE_PAGES]
@@ -1297,6 +1294,55 @@ export default function AccountView({
                     .join(' • ')}
                 </div>
               )}
+              <div style="margin-top: 12px">
+                <div class="admin-user-sub" style="margin-bottom: 6px">
+                  Local &amp; Regional Spotlight ({getRegionLabel(resolveEffectiveRegion(userPrefs))})
+                </div>
+                <div class="settings-quality-options" role="group" aria-label="Region and local content">
+                  <button
+                    type="button"
+                    aria-pressed={userPrefs?.includeLocalContent !== false}
+                    class={`settings-square-opt${userPrefs?.includeLocalContent !== false ? ' active' : ''}`}
+                    onClick={() => {
+                      const base: UserOnboardingPreferences = userPrefs ?? {
+                        ...defaultUserPreferences(),
+                        onboardingCompleted: true,
+                        showAnimeOnHome: homePrefs.showAnimeOnHome,
+                      }
+                      void onUpdateUserPrefs({
+                        ...base,
+                        includeLocalContent: base.includeLocalContent === false,
+                      })
+                    }}
+                  >
+                    {userPrefs?.includeLocalContent !== false ? '✓ Local Content ON' : 'Local Content OFF'}
+                  </button>
+                  {REGION_OPTIONS.slice(0, 6).map((opt) => {
+                    const active = (userPrefs?.region ?? 'auto') === opt.code
+                    return (
+                      <button
+                        key={opt.code}
+                        type="button"
+                        aria-pressed={active}
+                        class={`settings-square-opt${active ? ' active' : ''}`}
+                        onClick={() => {
+                          const base: UserOnboardingPreferences = userPrefs ?? {
+                            ...defaultUserPreferences(),
+                            onboardingCompleted: true,
+                            showAnimeOnHome: homePrefs.showAnimeOnHome,
+                          }
+                          void onUpdateUserPrefs({
+                            ...base,
+                            region: opt.code,
+                          })
+                        }}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
               {onOpenSetupWizard && (
                 <div style="margin-top: 10px">
                   <button

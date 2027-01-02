@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FC } from 'hono/jsx'
 import {
   ApiClient,
+  buildHomepageFootballFeed,
   isExcludedFootballText,
   isFixtureLiveOrStartingSoon,
   isMajorEuropeanLeagueName,
   type ApiMediaItem,
   type AuthUser,
+  type DueMatchAlertDTO,
   type EpgRowDTO,
   type FavoriteTeamDTO,
   type LiveChannelDTO,
@@ -111,13 +113,21 @@ import OnboardingWizard from './views/OnboardingWizard'
 import {
   ALL_CONFIGURABLE_PAGES,
   applyOnboardingToWatchPrefs,
+  composeBalancedAdaptiveRow,
   defaultUserPreferences,
+  filterAndRankSportsByPreferences,
   filterVisibleNavTabs,
+  getRegionLabel,
   isConfigurablePageEnabled,
   loadLocalUserPreferences,
+  normalizeUserPreferences,
+  prioritizeAndFilterByPreferredGenres,
+  resolveEffectiveRegion,
   saveLocalUserPreferences,
+  selectRegionalItemsForUser,
   shouldShowOnboardingWizard,
   USER_PREFS_EVENT,
+  type RegionCode,
   type UserOnboardingPreferences,
 } from '../data/userPreferences'
 
@@ -162,7 +172,20 @@ function TvCssHeroCarousel({ slides }: { slides: TvHeroSlide[] }) {
   const shown = slides.slice(0, 4)
   const count = shown.length
   return (
-    <section class="hero tv-css-hero" aria-label="Featured">
+    <section
+      class="hero tv-css-hero"
+      aria-label="Featured"
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key === 'ArrowUp') {
+          const firstAlertBtn = document.querySelector<HTMLButtonElement>('.kickoff-alert-banner button:not(:disabled)')
+          if (firstAlertBtn) {
+            e.preventDefault()
+            e.stopPropagation()
+            firstAlertBtn.focus({ preventScroll: true })
+          }
+        }
+      }}
+    >
       <div class="hero-art tv-css-hero-slides" aria-hidden="true">
         {shown.map((slide, idx) =>
           slide.art ? (
@@ -502,6 +525,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   const [upcomingFixtures, setUpcomingFixtures] = useState<MatchFixtureDTO[]>([])
   const [favoriteTeams, setFavoriteTeams] = useState<FavoriteTeamDTO[]>([])
   const [matchReminders, setMatchReminders] = useState<MatchReminderDTO[]>([])
+  const [dueMatchAlerts, setDueMatchAlerts] = useState<DueMatchAlertDTO[]>([])
+  const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([])
+  const kickoffAlertRef = useRef<HTMLDivElement | null>(null)
   const [replayLeagues, setReplayLeagues] = useState<string[]>([])
   const [replaysRefreshing, setReplaysRefreshing] = useState<boolean>(false)
   const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>([])
@@ -806,6 +832,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       if (res?.ok) {
         if (Array.isArray(res.favoriteTeams)) setFavoriteTeams(res.favoriteTeams)
         if (Array.isArray(res.reminders)) setMatchReminders(res.reminders)
+        if (Array.isArray(res.dueAlerts)) setDueMatchAlerts(res.dueAlerts)
       }
     } catch {
       // ignore
@@ -826,6 +853,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       setProviderAlerts([])
       setFavoriteTeams([])
       setMatchReminders([])
+      setDueMatchAlerts([])
     }
   }
 
@@ -1640,7 +1668,10 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     void ApiClient.getUserPreferences()
       .then((res) => {
         if (cancelled || !res?.ok || !res.preferences) return
-        const remote = res.preferences
+        const remote = normalizeUserPreferences({
+          ...res.preferences,
+          region: res.preferences.region as RegionCode | undefined,
+        })
         setUserPrefs(remote)
         saveLocalUserPreferences(remote, currentUser.id)
         setHomeSectionPrefs({ showAnimeOnHome: remote.showAnimeOnHome })
@@ -1675,7 +1706,13 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     try {
       const res = await ApiClient.saveUserPreferences(normalized)
       if (res?.ok && res.preferences) {
-        const saved = saveLocalUserPreferences(res.preferences, uid)
+        const saved = saveLocalUserPreferences(
+          normalizeUserPreferences({
+            ...res.preferences,
+            region: res.preferences.region as RegionCode | undefined,
+          }),
+          uid,
+        )
         setUserPrefs(saved)
       }
       if (normalized.favoriteTeams.length > 0) {
@@ -1701,41 +1738,54 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     [effectiveCatalog, effectiveWatchPrefs, continueWatching, myList, favorites],
   )
   const enabledPages = userPrefs?.enabledPages ?? ALL_CONFIGURABLE_PAGES
+  const prefGenres = userPrefs?.preferredGenres ?? []
+  const effectiveRegion = resolveEffectiveRegion(userPrefs)
+  const includeLocal = userPrefs?.includeLocalContent !== false
   const showMoviesPage = isConfigurablePageEnabled('movies', enabledPages)
   const showSeriesPage = isConfigurablePageEnabled('series', enabledPages)
   const showAnimePage = isConfigurablePageEnabled('anime', enabledPages)
   const showChannelsPage = isConfigurablePageEnabled('channels', enabledPages)
   const showSportsPage = isConfigurablePageEnabled('sports', enabledPages)
+  const showAnimeOnTvHome = showAnimePage && (homeSectionPrefs.showAnimeOnHome || (!showMoviesPage && !showSeriesPage))
   const visibleTvNavItems = filterVisibleNavTabs(TV_NAV_ITEMS, enabledPages)
   const watchHistoryMap = useMemo(() => readWatchHistoryMap(), [continueWatching, activeWatch])
   const inProgressIdSet = useMemo(() => new Set(continueWatching.map((c) => c.id)), [continueWatching])
   const hasConnectedPrivateVod = privateIptvVod.length > 0
   const moviesPool = useMemo(
     () =>
-      filterUnwatchedTimelineItems(
-        selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-        watchHistoryMap,
-        inProgressIdSet,
+      prioritizeAndFilterByPreferredGenres(
+        filterUnwatchedTimelineItems(
+          selectRealMoviesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+          watchHistoryMap,
+          inProgressIdSet,
+        ),
+        prefGenres,
       ),
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet, prefGenres],
   )
   const seriesPool = useMemo(
     () =>
-      filterUnwatchedTimelineItems(
-        selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
-        watchHistoryMap,
-        inProgressIdSet,
+      prioritizeAndFilterByPreferredGenres(
+        filterUnwatchedTimelineItems(
+          selectRealSeriesForView(catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile).items as ApiMediaItem[],
+          watchHistoryMap,
+          inProgressIdSet,
+        ),
+        prefGenres,
       ),
-    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet],
+    [catalog, privateIptvVod, hasConnectedPrivateVod, tasteProfile, watchHistoryMap, inProgressIdSet, prefGenres],
   )
   const animePool = useMemo(
     () =>
-      filterUnwatchedTimelineItems(
-        effectiveCatalog.filter((i) => i.category === 'anime'),
-        watchHistoryMap,
-        inProgressIdSet,
+      prioritizeAndFilterByPreferredGenres(
+        filterUnwatchedTimelineItems(
+          effectiveCatalog.filter((i) => i.category === 'anime'),
+          watchHistoryMap,
+          inProgressIdSet,
+        ),
+        prefGenres,
       ),
-    [effectiveCatalog, watchHistoryMap, inProgressIdSet],
+    [effectiveCatalog, watchHistoryMap, inProgressIdSet, prefGenres],
   )
   const savedPool = useMemo(
     () => myList.map((id) => effectiveCatalog.find((x) => x.id === id)).filter((x): x is ApiMediaItem => Boolean(x)),
@@ -1750,51 +1800,85 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     [effectiveCatalog, watchHistoryMap, inProgressIdSet],
   )
   const homePinnedChannels = useMemo(() => {
+    if (!showChannelsPage) return []
     const pinned = pinnedChannelIds
       .map((id) => mergedLiveChannels.find((c) => c.id === id))
       .filter((c): c is LiveChannelDTO => Boolean(c))
     const seen = new Set(pinned.map((c) => c.id))
     const merged = [...pinned, ...mergedLiveChannels.filter((c) => !seen.has(c.id))]
     return merged.slice(0, MAX_TV_ROW_ITEMS)
-  }, [pinnedChannelIds, mergedLiveChannels])
+  }, [showChannelsPage, pinnedChannelIds, mergedLiveChannels])
+
+  const homeMatchFixtures = useMemo(
+    () =>
+      showSportsPage
+        ? filterAndRankSportsByPreferences(
+            matchFixtures,
+            (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+            userPrefs,
+            false,
+          )
+        : [],
+    [showSportsPage, matchFixtures, userPrefs],
+  )
+  const homeUpcomingFixtures = useMemo(
+    () =>
+      showSportsPage
+        ? filterAndRankSportsByPreferences(
+            upcomingFixtures,
+            (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+            userPrefs,
+            false,
+          )
+        : [],
+    [showSportsPage, upcomingFixtures, userPrefs],
+  )
 
   const homeOnNowItems = useMemo(
     () =>
       buildHomeOnNowStrip({
-        liveFixtures: matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
-        popularUpcoming: livePopularUpcoming,
-        epgRows: mergedEpgRows,
-        channels: mergedLiveChannels,
+        liveFixtures: homeMatchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
+        popularUpcoming: showChannelsPage ? livePopularUpcoming : [],
+        epgRows: showChannelsPage ? mergedEpgRows : [],
+        channels: showChannelsPage ? mergedLiveChannels : [],
         maxItems: 10,
       }),
-    [matchFixtures, livePopularUpcoming, mergedEpgRows, mergedLiveChannels],
+    [homeMatchFixtures, showChannelsPage, livePopularUpcoming, mergedEpgRows, mergedLiveChannels],
   )
 
   const homeCombinedTvFootballRow = useMemo(() => {
-    const footballEntries = [
-      ...matchReplays.slice(0, 10).map((rp) => ({ kind: 'replay' as const, id: `rp-${rp.id}`, item: rp })),
-      ...matchHighlights.slice(0, 10).map((hl) => ({ kind: 'highlight' as const, id: `hl-${hl.id}`, item: hl })),
-    ]
+    const footballEntries = showSportsPage
+      ? buildHomepageFootballFeed(
+          filterAndRankSportsByPreferences(matchHighlights, (hl) => ({ title: hl.title, league: hl.league }), userPrefs, false),
+          filterAndRankSportsByPreferences(matchReplays, (rp) => ({ title: rp.title, league: rp.league }), userPrefs, false),
+          6,
+          8,
+        ).map((e) => ({ ...e, id: `${e.kind}-${e.item.id}` }))
+      : []
     return buildBalancedLiveTvAndFootballRow({
-      liveFixtures: matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
-      upcomingFixtures,
-      popularUpcoming: livePopularUpcoming,
-      channels: mergedLiveChannels,
+      liveFixtures: homeMatchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
+      upcomingFixtures: homeUpcomingFixtures,
+      popularUpcoming: showChannelsPage ? livePopularUpcoming : [],
+      channels: showChannelsPage ? mergedLiveChannels : [],
       footballReplaysAndHighlights: footballEntries,
       tasteProfile,
       savedIds: new Set(myList),
       maxCards: MAX_TV_ROW_ITEMS,
     })
-  }, [matchFixtures, upcomingFixtures, livePopularUpcoming, mergedLiveChannels, matchReplays, matchHighlights, tasteProfile, myList])
+  }, [showSportsPage, showChannelsPage, homeMatchFixtures, homeUpcomingFixtures, livePopularUpcoming, mergedLiveChannels, matchReplays, matchHighlights, userPrefs, tasteProfile, myList])
 
   const activeCategoryPool: ApiMediaItem[] = useMemo(() => {
     if (nav === 'movies') return moviesPool
     if (nav === 'series') return seriesPool
     if (nav === 'anime') return animePool
     if (nav === 'mylist') return [...savedPool, ...favoritesPool]
-    const homeHeroSource = [...moviesPool, ...seriesPool]
+    const homeHeroSource = [
+      ...(showMoviesPage ? moviesPool : []),
+      ...(showSeriesPage ? seriesPool : []),
+      ...(showAnimePage && !showMoviesPage && !showSeriesPage ? animePool : []),
+    ]
     return homeHeroSource.length > 0 ? homeHeroSource : unwatchedCatalog
-  }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, unwatchedCatalog])
+  }, [nav, moviesPool, seriesPool, animePool, savedPool, favoritesPool, showMoviesPage, showSeriesPage, showAnimePage, unwatchedCatalog])
 
   const heroCandidates: ApiMediaItem[] = useMemo(
     () => activeCategoryPool.filter((i) => Boolean(i.backdrop || i.poster)).slice(0, 60),
@@ -2227,20 +2311,44 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
   }
 
   const renderTvSportsView = () => {
-    const activeFx = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
-    const upcomingFx = upcomingFixtures.filter(
-      (fx) => !fx.isLive && !isExcludedFootballText(`${fx.title} ${fx.competition}`),
+    const activeFx = filterAndRankSportsByPreferences(
+      matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx)),
+      (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+      userPrefs,
+      false,
     )
-    const replaysPool = (matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league)).length > 0
+    const upcomingFx = filterAndRankSportsByPreferences(
+      upcomingFixtures.filter((fx) => !fx.isLive && !isExcludedFootballText(`${fx.title} ${fx.competition}`)),
+      (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+      userPrefs,
+      false,
+    )
+    const replaysPoolBase = (matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league)).length > 0
       ? matchReplays.filter((r) => isMajorEuropeanLeagueName(r.league))
       : matchReplays
     ).filter((r) => !isExcludedFootballText(`${r.title} ${r.league}`))
-    const highlightsPool = matchHighlights.filter(
-      (hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`),
+    const replaysPool = filterAndRankSportsByPreferences(
+      replaysPoolBase,
+      (r) => ({ title: r.title, league: r.league }),
+      userPrefs,
+      false,
     )
-    const sportsChs = dedupeChannelsByFamily(
+    const highlightsPool = filterAndRankSportsByPreferences(
+      matchHighlights.filter((hl) => !isExcludedFootballText(`${hl.title} ${hl.league}`)),
+      (hl) => ({ title: hl.title, league: hl.league }),
+      userPrefs,
+      false,
+    )
+    const sportsChsRaw = dedupeChannelsByFamily(
       mergedLiveChannels.filter((ch) => Boolean(ch.streamUrl) && isDedicatedSportsChannel(ch)),
     )
+    const sportsChsMatched = filterAndRankSportsByPreferences(
+      sportsChsRaw,
+      (ch) => ({ channelName: ch.name, title: ch.nowPlaying, league: ch.category }),
+      userPrefs,
+      false,
+    )
+    const sportsChs = sportsChsMatched.length >= 4 ? sportsChsMatched : sportsChsRaw
 
     const heroSlides: TvHeroSlide[] = [...activeFx, ...upcomingFx].slice(0, 4).map((fx) => {
       const localClock = formatLocalClockTime(fx.kickoffIso || fx.matchTime, fx.timeLabel)
@@ -2847,15 +2955,29 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           )}
           {(() => {
             const homeSeen = new Set<string>()
-            const nonAnimeVod = [...moviesPool, ...seriesPool]
+            const nonAnimeVod = [
+              ...(showMoviesPage ? moviesPool : []),
+              ...(showSeriesPage ? seriesPool : []),
+            ]
             const myFavorites = isLoggedIn ? favoritesPool.slice(0, MAX_TV_ROW_ITEMS) : []
             const viuSpotlight = selectViuSpotlightRow(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
-            const newMovieArrivals = selectNewMovieArrivals(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
-            const recentlyAddedMovies = selectRecentlyAddedMovies(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
-            const recentEpisodes = selectRecentEpisodesSeries(seriesPool, homeSeen, MAX_TV_ROW_ITEMS)
-            const criticallyAcclaimed = selectCriticallyAcclaimed(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS)
+            const newMovieArrivals = showMoviesPage
+              ? selectNewMovieArrivals(moviesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              : []
+            const recentlyAddedMovies = showMoviesPage
+              ? selectRecentlyAddedMovies(moviesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              : []
+            const recentEpisodes = showSeriesPage
+              ? selectRecentEpisodesSeries(seriesPool, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
+              : []
+            const criticallyAcclaimed = selectCriticallyAcclaimed(nonAnimeVod, homeSeen, MAX_TV_ROW_ITEMS, tasteProfile)
             const trendingNearYou = takeUniqueShelfItems(
-              selectAfricanItemsForHome(nonAnimeVod, 30, new Set<string>(), tasteProfile) as ApiMediaItem[],
+              selectRegionalItemsForUser(nonAnimeVod, {
+                region: effectiveRegion,
+                includeLocalContent: includeLocal,
+                limit: 30,
+                profile: tasteProfile,
+              }) as ApiMediaItem[],
               homeSeen,
               MAX_TV_ROW_ITEMS,
             )
@@ -2864,15 +2986,32 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               homeSeen,
               MAX_TV_ROW_ITEMS,
             )
-            const homeSeriesRow = takeUniqueShelfItems(seriesPool, homeSeen, MAX_TV_ROW_ITEMS)
-            const homeMoviesRow = takeUniqueShelfItems(moviesPool, homeSeen, MAX_TV_ROW_ITEMS)
-            const animeRow = homeSectionPrefs.showAnimeOnHome
-              ? takeUniqueShelfItems(animePool, homeSeen, MAX_TV_ROW_ITEMS)
+            const homeSeriesRow = showSeriesPage
+              ? takeUniqueShelfItems(
+                  composeBalancedAdaptiveRow(seriesPool, { profile: tasteProfile, preferredGenres: prefGenres, limit: 32 }),
+                  homeSeen,
+                  MAX_TV_ROW_ITEMS,
+                )
+              : []
+            const homeMoviesRow = showMoviesPage
+              ? takeUniqueShelfItems(
+                  composeBalancedAdaptiveRow(moviesPool, { profile: tasteProfile, preferredGenres: prefGenres, limit: 32 }),
+                  homeSeen,
+                  MAX_TV_ROW_ITEMS,
+                )
+              : []
+            const animeRow = showAnimeOnTvHome
+              ? takeUniqueShelfItems(
+                  composeBalancedAdaptiveRow(animePool, { profile: tasteProfile, preferredGenres: prefGenres, limit: 28 }),
+                  homeSeen,
+                  MAX_TV_ROW_ITEMS,
+                )
               : []
             const exploreGenreShelves = buildUniqueGenreShelves(nonAnimeVod, HOME_GENRE_SHELVES, homeSeen, {
               maxShelves: 6,
               maxItems: MAX_TV_ROW_ITEMS,
               minItems: 4,
+              preferredGenres: prefGenres,
             })
             return (
               <>
@@ -2919,7 +3058,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                   </TvShelf>
                 )}
                 {trendingNearYou.length > 0 && (
-                  <TvShelf title="Trending Near You" eyebrow="LOCAL PULSE • POPULAR IN YOUR REGION">
+                  <TvShelf title="Trending Near You" eyebrow={`LOCAL PULSE • ${getRegionLabel(effectiveRegion).toUpperCase()}`}>
                     {trendingNearYou.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
                     ))}
@@ -2946,7 +3085,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
                     ))}
                   </TvShelf>
                 )}
-                {showAnimePage && animeRow.length > 0 && (
+                {showAnimeOnTvHome && animeRow.length > 0 && (
                   <TvShelf title="Trending Anime & Donghua" eyebrow="ANIME">
                     {animeRow.map((item) => (
                       <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
@@ -3055,17 +3194,30 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const catSeen = new Set<string>()
     const likedSet = new Set<string>([...myList, ...favorites])
     const catLatestPopular = takeUniqueShelfItems(
-      rankLatestAndPopular(activeCategoryPool, tasteProfile),
+      composeBalancedAdaptiveRow(rankLatestAndPopular(activeCategoryPool, tasteProfile), {
+        profile: tasteProfile,
+        preferredGenres: prefGenres,
+        limit: 32,
+      }),
       catSeen,
       MAX_TV_ROW_ITEMS,
     )
     const catRecommended = takeUniqueShelfItems(
-      rankAdaptiveForYouTitles(activeCategoryPool, tasteProfile, likedSet),
+      composeBalancedAdaptiveRow(rankAdaptiveForYouTitles(activeCategoryPool, tasteProfile, likedSet), {
+        profile: tasteProfile,
+        preferredGenres: prefGenres,
+        limit: 32,
+      }),
       catSeen,
       MAX_TV_ROW_ITEMS,
     )
     const catNearYou = takeUniqueShelfItems(
-      selectAfricanItemsForHome(activeCategoryPool, 36, new Set<string>(), tasteProfile),
+      selectRegionalItemsForUser(activeCategoryPool, {
+        region: effectiveRegion,
+        includeLocalContent: includeLocal,
+        limit: 36,
+        profile: tasteProfile,
+      }),
       catSeen,
       MAX_TV_ROW_ITEMS,
     )
@@ -3075,7 +3227,9 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
       MAX_TV_ROW_ITEMS,
     )
     const catGlobalFallback =
-      catGlobalTop.length > 0 ? catGlobalTop : selectCriticallyAcclaimed(activeCategoryPool, catSeen, MAX_TV_ROW_ITEMS)
+      catGlobalTop.length > 0
+        ? catGlobalTop
+        : selectCriticallyAcclaimed(activeCategoryPool, catSeen, MAX_TV_ROW_ITEMS, tasteProfile)
     const catViuShelves = buildViuCuratedShelves(activeCategoryPool, catSeen, {
       maxShelves: 4,
       maxItems: MAX_TV_ROW_ITEMS,
@@ -3086,6 +3240,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
     const catGenreShelves = buildUniqueGenreShelves(activeCategoryPool, catGenreSpecs, catSeen, {
       maxItems: MAX_TV_ROW_ITEMS,
       minItems: 4,
+      preferredGenres: prefGenres,
     })
 
     return (
@@ -3106,7 +3261,7 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
           </TvShelf>
         )}
         {catNearYou.length > 0 && (
-          <TvShelf title="Trending Near You" eyebrow="LOCAL PULSE">
+          <TvShelf title="Trending Near You" eyebrow={`LOCAL PULSE • ${getRegionLabel(effectiveRegion).toUpperCase()}`}>
             {catNearYou.map((item) => (
               <TvPosterCard key={item.id} item={item} onFocusArtwork={scheduleFocusArtworkPreload} />
             ))}
@@ -3255,6 +3410,83 @@ export default function TvBrowseShell({ initialNav = 'all' }: TvBrowseShellProps
               />
             </div>
           )}
+          {dueMatchAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).slice(0, 1).map((alert) => (
+            <div
+              key={alert.id}
+              ref={kickoffAlertRef}
+              class="kickoff-alert-banner"
+              role="status"
+              onKeyDown={(e: KeyboardEvent) => {
+                const container = kickoffAlertRef.current
+                if (!container) return
+                const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+                const active = document.activeElement as HTMLElement | null
+                const curIdx = active ? buttons.indexOf(active as HTMLButtonElement) : -1
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                  if (buttons.length > 0) {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    const delta = e.key === 'ArrowRight' ? 1 : -1
+                    const nextIdx = curIdx === -1 ? 0 : Math.max(0, Math.min(buttons.length - 1, curIdx + delta))
+                    buttons[nextIdx]?.focus({ preventScroll: true })
+                  }
+                } else if (e.key === 'ArrowDown' || e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const heroTarget = document.querySelector<HTMLElement>(
+                    '.hero .btn-primary, .hero button, main button:not(:disabled), main a[href]',
+                  )
+                  heroTarget?.focus({ preventScroll: true })
+                }
+              }}
+            >
+              <div class="provider-notif-copy">
+                <span class="kickoff-alert-pill">
+                  {alert.isLive ? '● KICKOFF NOW' : `⚽ IN ${Math.max(1, alert.minutesToKick)}M`}
+                </span>
+                <span>
+                  <strong>{alert.matchTitle}</strong> ({alert.competition})
+                  {alert.channelName ? ` • Watch on ${alert.channelName}` : ''}
+                </span>
+              </div>
+              <div class="provider-notif-actions">
+                {alert.channelId && alert.streamUrl ? (
+                  <button
+                    type="button"
+                    class="btn-primary compact-btn"
+                    onClick={() =>
+                      openPlayer({
+                        title: alert.channelName || alert.matchTitle,
+                        subtitle: `${alert.matchTitle} • ${alert.competition}`,
+                        backdrop: '',
+                        progress: 100,
+                        timeText: alert.isLive ? 'LIVE' : `IN ${Math.max(1, alert.minutesToKick)}M`,
+                        channelId: alert.channelId,
+                        league: alert.competition,
+                        streamUrl: alert.streamUrl,
+                        sourceType: (alert.sourceType as 'hls' | 'direct_url' | 'iframe' | undefined) ?? 'hls',
+                        autoFullscreen: true,
+                      })
+                    }
+                  >
+                    Watch Now
+                  </button>
+                ) : (
+                  <button type="button" class="btn-secondary compact-btn" onClick={() => switchNav('sports')}>
+                    Open Sports
+                  </button>
+                )}
+                <button
+                  type="button"
+                  class="btn-secondary compact-btn"
+                  aria-label="Dismiss kickoff reminder"
+                  onClick={() => setDismissedAlertIds((prev) => [...prev, alert.id])}
+                >
+                  Dismiss ✕
+                </button>
+              </div>
+            </div>
+          ))}
           {exitToastVisible && (
             <div class="tv-exit-toast" role="status" aria-live="polite">
               Press Back again to exit

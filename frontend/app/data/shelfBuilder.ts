@@ -9,6 +9,7 @@ import {
   isNonEnglishBroadcastChannel,
   scorePopularLiveChannel,
 } from './mediaSeparation.ts'
+import { computePersonalTasteBonus, type TasteProfile } from './personalization.ts'
 import { isPlaceholderDescription } from './playerMeta.ts'
 import { cleanChannelDisplayName } from './sportsSearch.ts'
 
@@ -277,14 +278,45 @@ export function buildUniqueGenreShelves<T extends ApiMediaItem>(
   items: readonly T[],
   specs: readonly GenreShelfSpec[],
   seen: Set<string>,
-  opts?: { maxItems?: number; minItems?: number; maxShelves?: number },
+  opts?: { maxItems?: number; minItems?: number; maxShelves?: number; preferredGenres?: readonly string[] },
 ): CuratedShelf<T>[] {
   const maxItems = opts?.maxItems ?? 20
   const minItems = opts?.minItems ?? 4
   const maxShelves = opts?.maxShelves ?? specs.length
+  const prefList = (opts?.preferredGenres ?? []).map((g) => g.trim().toLowerCase()).filter(Boolean)
+
+  let orderedSpecs: readonly GenreShelfSpec[] = specs
+  if (prefList.length > 0) {
+    const scored = specs
+      .map((spec, idx) => {
+        let bestRank = Number.MAX_SAFE_INTEGER
+        let matchCount = 0
+        prefList.forEach((pg, pIdx) => {
+          const hit = spec.keywords.some((kw) => kw.includes(pg) || pg.includes(kw)) ||
+            spec.title.toLowerCase().includes(pg)
+          if (hit) {
+            matchCount += 1
+            if (pIdx < bestRank) bestRank = pIdx
+          }
+        })
+        return { spec, matchCount, bestRank, idx }
+      })
+      .filter((entry) => entry.matchCount > 0)
+    if (scored.length > 0) {
+      scored.sort((a, b) =>
+        b.matchCount !== a.matchCount
+          ? b.matchCount - a.matchCount
+          : a.bestRank !== b.bestRank
+            ? a.bestRank - b.bestRank
+            : a.idx - b.idx,
+      )
+      orderedSpecs = scored.map((e) => e.spec)
+    }
+  }
+
   const shelves: CuratedShelf<T>[] = []
 
-  for (const spec of specs) {
+  for (const spec of orderedSpecs) {
     if (shelves.length >= maxShelves) break
     const matched = items.filter((it) => itemMatchesKeywords(it, spec.keywords))
     const picked = takeUniqueShelfItems(matched, seen, maxItems)
@@ -316,15 +348,15 @@ export function selectCriticallyAcclaimed<T extends ApiMediaItem>(
   items: readonly T[],
   seen: Set<string>,
   limit = 20,
+  profile?: TasteProfile | null,
 ): T[] {
   const scored = [...items].sort((a, b) => {
     const aAcc = /acclaim|award|top|oscar|emmy|classic/i.test(`${a.badge ?? ''} ${(a.priorityTags ?? []).join(' ')}`) ? 1 : 0
     const bAcc = /acclaim|award|top|oscar|emmy|classic/i.test(`${b.badge ?? ''} ${(b.priorityTags ?? []).join(' ')}`) ? 1 : 0
     if (aAcc !== bAcc) return bAcc - aAcc
-    const aRate = parseNumericRating(a.rating)
-    const bRate = parseNumericRating(b.rating)
-    if (Math.abs(bRate - aRate) >= 0.1) return bRate - aRate
-    return (b.trendingScore ?? 0) - (a.trendingScore ?? 0)
+    const aScore = parseNumericRating(a.rating) * 14 + (profile ? computePersonalTasteBonus(a, profile) * 0.14 : 0) + (a.trendingScore ?? 0) * 0.12
+    const bScore = parseNumericRating(b.rating) * 14 + (profile ? computePersonalTasteBonus(b, profile) * 0.14 : 0) + (b.trendingScore ?? 0) * 0.12
+    return bScore - aScore
   })
   return takeUniqueShelfItems(scored, seen, limit)
 }
@@ -333,14 +365,16 @@ export function selectNewMovieArrivals<T extends ApiMediaItem>(
   movies: readonly T[],
   seen: Set<string>,
   limit = 20,
+  profile?: TasteProfile | null,
 ): T[] {
   const currentYear = new Date().getUTCFullYear()
   const ranked = [...movies].sort((a, b) => {
     const aFresh = (a.year >= currentYear - 1 ? 2 : 0) + (/new|latest|arrival/i.test(`${a.badge ?? ''} ${(a.priorityTags ?? []).join(' ')}`) ? 1 : 0)
     const bFresh = (b.year >= currentYear - 1 ? 2 : 0) + (/new|latest|arrival/i.test(`${b.badge ?? ''} ${(b.priorityTags ?? []).join(' ')}`) ? 1 : 0)
     if (aFresh !== bFresh) return bFresh - aFresh
-    if ((b.year ?? 0) !== (a.year ?? 0)) return (b.year ?? 0) - (a.year ?? 0)
-    return (b.trendingScore ?? 0) - (a.trendingScore ?? 0)
+    const aScore = (a.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(a, profile) * 0.15 : 0) + (a.trendingScore ?? 0) * 0.1
+    const bScore = (b.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(b, profile) * 0.15 : 0) + (b.trendingScore ?? 0) * 0.1
+    return bScore - aScore
   })
   return takeUniqueShelfItems(ranked, seen, limit)
 }
@@ -349,14 +383,16 @@ export function selectRecentlyAddedMovies<T extends ApiMediaItem>(
   movies: readonly T[],
   seen: Set<string>,
   limit = 20,
+  profile?: TasteProfile | null,
 ): T[] {
   const ranked = [...movies].sort((a, b) => {
     const aRecentBadge = /recent|added|new|viu/i.test(`${a.badge ?? ''} ${a.studio ?? ''}`) ? 1 : 0
     const bRecentBadge = /recent|added|new|viu/i.test(`${b.badge ?? ''} ${b.studio ?? ''}`) ? 1 : 0
     if (aRecentBadge !== bRecentBadge) return bRecentBadge - aRecentBadge
     if (isViuOrPrivateItem(a) !== isViuOrPrivateItem(b)) return isViuOrPrivateItem(b) ? 1 : -1
-    if ((b.year ?? 0) !== (a.year ?? 0)) return (b.year ?? 0) - (a.year ?? 0)
-    return (b.trendingScore ?? 0) - (a.trendingScore ?? 0)
+    const aScore = (a.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(a, profile) * 0.15 : 0) + (a.trendingScore ?? 0) * 0.1
+    const bScore = (b.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(b, profile) * 0.15 : 0) + (b.trendingScore ?? 0) * 0.1
+    return bScore - aScore
   })
   return takeUniqueShelfItems(ranked, seen, limit)
 }
@@ -365,14 +401,15 @@ export function selectRecentEpisodesSeries<T extends ApiMediaItem>(
   series: readonly T[],
   seen: Set<string>,
   limit = 20,
+  profile?: TasteProfile | null,
 ): T[] {
   const ranked = [...series].sort((a, b) => {
     const aNewEp = /new\s*ep|latest|airing|recent/i.test(`${a.badge ?? ''} ${(a.priorityTags ?? []).join(' ')}`) ? 2 : 0
     const bNewEp = /new\s*ep|latest|airing|recent/i.test(`${b.badge ?? ''} ${(b.priorityTags ?? []).join(' ')}`) ? 2 : 0
     if (aNewEp !== bNewEp) return bNewEp - aNewEp
-    if ((b.year ?? 0) !== (a.year ?? 0)) return (b.year ?? 0) - (a.year ?? 0)
-    if ((b.episodesCount ?? 0) !== (a.episodesCount ?? 0)) return (b.episodesCount ?? 0) - (a.episodesCount ?? 0)
-    return (b.trendingScore ?? 0) - (a.trendingScore ?? 0)
+    const aScore = (a.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(a, profile) * 0.15 : 0) + Math.min(20, (a.episodesCount ?? 0) * 0.2) + (a.trendingScore ?? 0) * 0.1
+    const bScore = (b.year ?? 0) * 2 + (profile ? computePersonalTasteBonus(b, profile) * 0.15 : 0) + Math.min(20, (b.episodesCount ?? 0) * 0.2) + (b.trendingScore ?? 0) * 0.1
+    return bScore - aScore
   })
   return takeUniqueShelfItems(ranked, seen, limit)
 }

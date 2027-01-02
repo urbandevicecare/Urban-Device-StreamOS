@@ -181,3 +181,78 @@ func TestCollectSportsLauncherSlicesFiltersEndedFixturesAndSetsTimestamps(t *tes
 		t.Fatalf("expected populated startTimeMs/endTimeMs, got %+v", fixtures[0])
 	}
 }
+
+func TestCollectSportsLauncherSlicesFiltersTwoDayOldReplaysAndHighlights(t *testing.T) {
+	now := time.Now().UTC()
+	rep := sportsengine.ReplaysResponse{
+		Replays: []sportsengine.MatchReplay{
+			{
+				ID:        "rp_old_days",
+				Title:     "Old Replay 2d",
+				League:    "Premier League",
+				MatchDate: now.Add(-48 * time.Hour).Format("2006-01-02"),
+				DaysAgo:   2,
+				CoverURL:  "https://img/rp_old.jpg",
+			},
+			{
+				ID:        "rp_fresh",
+				Title:     "Fresh Replay 1d",
+				League:    "Premier League",
+				MatchDate: now.Add(-12 * time.Hour).Format("2006-01-02"),
+				DaysAgo:   0,
+				CoverURL:  "https://img/rp_fresh.jpg",
+			},
+		},
+		Highlights: []sportsengine.MatchHighlight{
+			{
+				ID:          "hl_old_ts",
+				Title:       "Stale Highlight 50h",
+				League:      "Premier League",
+				PublishedAt: now.Add(-50 * time.Hour).Format(time.RFC3339),
+				DaysAgo:     1,
+				Thumbnail:   "https://img/hl_old.jpg",
+			},
+			{
+				ID:          "hl_fresh_ts",
+				Title:       "Fresh Highlight 10h",
+				League:      "UEFA Champions League",
+				PublishedAt: now.Add(-10 * time.Hour).Format(time.RFC3339),
+				DaysAgo:     0,
+				Thumbnail:   "https://img/hl_fresh.jpg",
+			},
+		},
+	}
+
+	_, replays, highlights := collectSportsLauncherSlices(rep)
+	if len(replays) != 1 || replays[0].ID != "replay:rp_fresh" {
+		t.Fatalf("expected only fresh replay, got %+v", replays)
+	}
+	if replays[0].EndTimeMs <= now.UnixMilli() {
+		t.Fatalf("expected future EndTimeMs on fresh replay, got %d", replays[0].EndTimeMs)
+	}
+	if len(highlights) != 1 || highlights[0].ID != "hl:hl_fresh_ts" {
+		t.Fatalf("expected only fresh highlight, got %+v", highlights)
+	}
+	if highlights[0].EndTimeMs <= now.UnixMilli() {
+		t.Fatalf("expected future EndTimeMs on fresh highlight, got %d", highlights[0].EndTimeMs)
+	}
+}
+
+func TestFilterLauncherByEnabledPages(t *testing.T) {
+	items := []TvLauncherItemDTO{
+		{ID: "s1", Kind: "sports", Title: "Arsenal vs Chelsea"},
+		{ID: "l1", Kind: "live_tv", Title: "News Tonight"},
+		{ID: "m1", Kind: "movie", Title: "Dune"},
+	}
+	watchNext := []TvLauncherItemDTO{
+		{ID: "m1", Kind: "movie", Title: "Dune"},
+		{ID: "ser1", Kind: "series", Title: "Severance"},
+	}
+	filteredItems, filteredWN := filterLauncherByEnabledPages(items, watchNext, []string{"movies"})
+	if len(filteredItems) != 1 || filteredItems[0].ID != "m1" {
+		t.Fatalf("expected only movie in launcher items, got %+v", filteredItems)
+	}
+	if len(filteredWN) != 1 || filteredWN[0].ID != "m1" {
+		t.Fatalf("expected only movie in watchNext, got %+v", filteredWN)
+	}
+}

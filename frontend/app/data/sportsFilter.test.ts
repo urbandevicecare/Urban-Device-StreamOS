@@ -5,6 +5,7 @@ import {
   formatCompactMatchTitle,
   isExcludedFootballText,
   isFixtureLiveOrStartingSoon,
+  isFreshSportsHighlightOrReplay,
   isMajorEuropeanLeagueName,
   type MatchFixtureDTO,
   type MatchHighlightDTO,
@@ -152,6 +153,7 @@ describe('isMajorEuropeanLeagueName & isFixtureLiveOrStartingSoon', () => {
       },
     ]
 
+    const nowMs = Date.parse('2026-12-16T12:00:00Z')
     const replays: MatchReplayDTO[] = [
       {
         id: 'rp_carabao',
@@ -164,12 +166,28 @@ describe('isMajorEuropeanLeagueName & isFixtureLiveOrStartingSoon', () => {
         languages: ['en'],
         mirrors: [],
       },
+      {
+        id: 'rp_two_days_old',
+        title: 'Arsenal vs Wolves',
+        league: 'Premier League',
+        matchDate: '2026-12-14',
+        dateLabel: '14 Dec 2026',
+        daysAgo: 2,
+        provider: 'fullmatchreplays',
+        languages: ['en'],
+        mirrors: [],
+      },
     ]
 
-    const feed = buildHomepageFootballFeed(highlights, replays)
-    assert.equal(feed.length, 3)
+    assert.equal(isFreshSportsHighlightOrReplay({ daysAgo: 0 }, nowMs), true)
+    assert.equal(isFreshSportsHighlightOrReplay({ daysAgo: 1 }, nowMs), true)
+    assert.equal(isFreshSportsHighlightOrReplay({ daysAgo: 2 }, nowMs), false)
+    assert.equal(isFreshSportsHighlightOrReplay({ publishedAt: '2026-12-14T11:59:00Z', daysAgo: 1 }, nowMs), false)
+    assert.equal(isFreshSportsHighlightOrReplay({ publishedAt: '2026-12-15T14:00:00Z', daysAgo: 2 }, nowMs), true)
+
+    const feed = buildHomepageFootballFeed(highlights, replays, 6, 8, nowMs)
+    assert.equal(feed.length, 2)
     assert.equal(feed[0]?.item.id, 'rp_carabao')
     assert.equal(feed[1]?.item.id, 'hl_carabao')
-    assert.equal(feed[2]?.item.id, 'hl_stale')
   })
 })

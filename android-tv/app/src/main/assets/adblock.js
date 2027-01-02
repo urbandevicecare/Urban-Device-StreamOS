@@ -9,6 +9,32 @@
     if (window.__yt_adblock_injected) return;
     window.__yt_adblock_injected = true;
 
+    // Disable forced-colors / high-contrast media queries so Chromium WebView & YouTube TV JS
+    // never paint solid black text backplates behind titles/descriptions or gray out controls.
+    try {
+        if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+            const origMatchMedia = window.matchMedia.bind(window);
+            const CONTRAST_MEDIA_RE = /forced-colors\s*:\s*active|prefers-contrast\s*:\s*(?:more|high)|inverted-colors\s*:\s*inverted/i;
+            window.matchMedia = function(query) {
+                const mql = origMatchMedia(query);
+                if (typeof query === 'string' && CONTRAST_MEDIA_RE.test(query)) {
+                    return {
+                        matches: false,
+                        media: query,
+                        onchange: null,
+                        addListener() {},
+                        removeListener() {},
+                        addEventListener() {},
+                        removeEventListener() {},
+                        dispatchEvent() { return false; }
+                    };
+                }
+                return mql;
+            };
+        }
+    } catch (e) {
+    }
+
     const HW_CAPS = window.__yt_hw_caps || {
         hwAv1: false,
         hwVp9: false,
@@ -2474,14 +2500,61 @@
         }
     }
 
+    let noForcedColorsSheet = null;
+    function applyAdoptedNoForcedColorsSheet(root) {
+        try {
+            const target = root || document;
+            if (!target || typeof CSSStyleSheet === 'undefined' || target.adoptedStyleSheets === undefined) return;
+            if (!noForcedColorsSheet) {
+                noForcedColorsSheet = new CSSStyleSheet();
+                noForcedColorsSheet.replaceSync(
+                    ':host, :root, html, body, *, *::before, *::after { forced-color-adjust: none !important; -webkit-forced-color-adjust: none !important; } ' +
+                    ':root, html, body { color-scheme: dark !important; }'
+                );
+            }
+            if (!target.adoptedStyleSheets.includes(noForcedColorsSheet)) {
+                target.adoptedStyleSheets = [...target.adoptedStyleSheets, noForcedColorsSheet];
+            }
+        } catch (e) {
+        }
+    }
+
+    try {
+        if (typeof Element !== 'undefined' && Element.prototype && typeof Element.prototype.attachShadow === 'function' &&
+            !Element.prototype.attachShadow.__ytNoForcedColorsWrapped) {
+            const origAttachShadow = Element.prototype.attachShadow;
+            const wrappedAttachShadow = function(init) {
+                const shadow = origAttachShadow.call(this, init);
+                if (shadow && (!init || init.mode !== 'closed')) {
+                    applyAdoptedNoForcedColorsSheet(shadow);
+                }
+                return shadow;
+            };
+            Object.defineProperty(wrappedAttachShadow, '__ytNoForcedColorsWrapped', { value: true });
+            Element.prototype.attachShadow = wrappedAttachShadow;
+        }
+    } catch (e) {
+    }
+
     function applyTvViewportLock() {
-        const isYouTubeTv = window.location.hostname.includes('youtube.com') &&
-            window.location.pathname.startsWith('/tv');
+        applyAdoptedNoForcedColorsSheet(document);
+        const docEl = document.documentElement;
+        if (docEl && docEl.style) {
+            docEl.style.setProperty('forced-color-adjust', 'none', 'important');
+            docEl.style.setProperty('-webkit-forced-color-adjust', 'none', 'important');
+            docEl.style.setProperty('color-scheme', 'dark', 'important');
+        }
+        if (document.body && document.body.style) {
+            document.body.style.setProperty('forced-color-adjust', 'none', 'important');
+            document.body.style.setProperty('-webkit-forced-color-adjust', 'none', 'important');
+            document.body.style.setProperty('color-scheme', 'dark', 'important');
+        }
+
+        const isYouTubeTv = isYouTubeTvPage();
         if (!isYouTubeTv) return;
 
         // CSSOM property writes bypass style-src inline-tag CSP restrictions cleanly.
         // overflow: clip prevents Blink focus/scrollIntoView from scrolling html/body by -80px.
-        const docEl = document.documentElement;
         if (docEl && docEl.style) {
             docEl.style.setProperty('margin', '0', 'important');
             docEl.style.setProperty('padding', '0', 'important');
@@ -2501,6 +2574,7 @@
 
     function injectStyle() {
         applyTvViewportLock();
+        applyAdoptedNoForcedColorsSheet(document);
 
         const nonce = findCspNonce();
         // Only inject <style> when a valid CSP nonce is available (or on non-CSP pages)
@@ -2509,6 +2583,13 @@
         }
 
         const css = `
+            :root, html, body, *, *::before, *::after {
+                forced-color-adjust: none !important;
+                -webkit-forced-color-adjust: none !important;
+            }
+            :root, html, body {
+                color-scheme: dark !important;
+            }
             .ytp-ad-overlay-container,
             .ytp-ad-message-container,
             .video-ads,

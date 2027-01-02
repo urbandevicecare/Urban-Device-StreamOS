@@ -560,20 +560,54 @@ export type HomepageFootballCard =
   | { kind: 'highlight'; item: MatchHighlightDTO }
   | { kind: 'replay'; item: MatchReplayDTO }
 
+const MAX_HOME_SPORTS_AGE_MS = 48 * 3600 * 1000
+const MAX_FUTURE_SKEW_MS = 6 * 3600 * 1000
+
+/**
+ * Returns true only for highlights/replays strictly younger than 48 hours (0 or 1 day old).
+ * Rejects 2+ day old entries even when personalized.
+ */
+export function isFreshSportsHighlightOrReplay(
+  item: { daysAgo?: number; publishedAt?: string; matchDate?: string },
+  nowMs: number = Date.now(),
+): boolean {
+  if (item.publishedAt && item.publishedAt.trim()) {
+    const ts = Date.parse(item.publishedAt.trim())
+    if (Number.isFinite(ts)) {
+      const ageMs = nowMs - ts
+      return ageMs < MAX_HOME_SPORTS_AGE_MS && ageMs >= -MAX_FUTURE_SKEW_MS
+    }
+  }
+  if (typeof item.daysAgo === 'number' && Number.isFinite(item.daysAgo)) {
+    return item.daysAgo >= 0 && item.daysAgo < 2
+  }
+  if (item.matchDate && item.matchDate.trim()) {
+    const raw = item.matchDate.trim()
+    const ts = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00:00Z` : raw)
+    if (Number.isFinite(ts)) {
+      const ageMs = nowMs - ts
+      return ageMs < MAX_HOME_SPORTS_AGE_MS && ageMs >= -MAX_FUTURE_SKEW_MS
+    }
+  }
+  return false
+}
+
 /**
  * Combines eligible major European highlights and full-match replays into a single
- * homepage feed ordered freshest match day first (with replays leading equal-age buckets)
- * so recent fixtures like midweek cup ties are not buried behind older league clips.
+ * homepage feed ordered freshest match day first (with replays leading equal-age buckets),
+ * strictly excluding items 2+ days old (>= 48 hours).
  */
 export function buildHomepageFootballFeed(
   highlights: MatchHighlightDTO[],
   replays: MatchReplayDTO[],
   maxHighlights = 6,
   maxReplays = 8,
+  nowMs: number = Date.now(),
 ): HomepageFootballCard[] {
   const cleanHighlights = highlights
     .filter(
       (hl) =>
+        isFreshSportsHighlightOrReplay(hl, nowMs) &&
         (isMajorEuropeanLeagueName(hl.league) || hl.isEpl || hl.isUcl) &&
         !isExcludedFootballText(`${hl.title} ${hl.league}`),
     )
@@ -581,7 +615,12 @@ export function buildHomepageFootballFeed(
     .map((item): HomepageFootballCard => ({ kind: 'highlight', item }))
 
   const cleanReplays = replays
-    .filter((rp) => isMajorEuropeanLeagueName(rp.league) && !isExcludedFootballText(`${rp.title} ${rp.league}`))
+    .filter(
+      (rp) =>
+        isFreshSportsHighlightOrReplay(rp, nowMs) &&
+        isMajorEuropeanLeagueName(rp.league) &&
+        !isExcludedFootballText(`${rp.title} ${rp.league}`),
+    )
     .slice(0, maxReplays)
     .map((item): HomepageFootballCard => ({ kind: 'replay', item }))
 
@@ -1424,6 +1463,8 @@ export const ApiClient = {
         favoriteTeams: string[]
         pinnedChannelIds: string[]
         showAnimeOnHome: boolean
+        region?: string
+        includeLocalContent?: boolean
       }
     }>('/api/v1/user/preferences'),
   saveUserPreferences: (prefs: {
@@ -1437,6 +1478,8 @@ export const ApiClient = {
     favoriteTeams: string[]
     pinnedChannelIds: string[]
     showAnimeOnHome: boolean
+    region?: string
+    includeLocalContent?: boolean
   }) =>
     apiFetch<{
       ok: boolean
@@ -1451,6 +1494,8 @@ export const ApiClient = {
         favoriteTeams: string[]
         pinnedChannelIds: string[]
         showAnimeOnHome: boolean
+        region?: string
+        includeLocalContent?: boolean
       }
     }>('/api/v1/user/preferences', {
       method: 'PUT',

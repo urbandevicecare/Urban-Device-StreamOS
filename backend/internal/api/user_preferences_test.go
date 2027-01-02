@@ -45,6 +45,27 @@ func TestNormalizeUserPreferences(t *testing.T) {
 	if len(got.PinnedChannelIDs) != 2 {
 		t.Fatalf("expected 2 deduplicated channels, got %v", got.PinnedChannelIDs)
 	}
+	if got.Region != "auto" {
+		t.Fatalf("expected empty region to default to auto, got %q", got.Region)
+	}
+	if got.IncludeLocalContent == nil || !*got.IncludeLocalContent {
+		t.Fatalf("expected omitted includeLocalContent to default to true")
+	}
+
+	reg := normalizeUserPreferences(UserPreferencesDTO{
+		Region:              " UK ",
+		IncludeLocalContent: boolPtr(false),
+	})
+	if reg.Region != "uk" {
+		t.Fatalf("expected normalized region uk, got %q", reg.Region)
+	}
+	if reg.IncludeLocalContent == nil || *reg.IncludeLocalContent {
+		t.Fatalf("expected explicit includeLocalContent=false to be preserved")
+	}
+	badReg := normalizeUserPreferences(UserPreferencesDTO{Region: "mars"})
+	if badReg.Region != "auto" {
+		t.Fatalf("expected invalid region to fall back to auto, got %q", badReg.Region)
+	}
 }
 
 func TestHandleSaveUserPreferencesInvalidJSON(t *testing.T) {

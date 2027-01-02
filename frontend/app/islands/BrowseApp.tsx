@@ -140,13 +140,21 @@ import SportsView from './views/SportsView'
 import {
   ALL_CONFIGURABLE_PAGES,
   applyOnboardingToWatchPrefs,
+  composeBalancedAdaptiveRow,
   defaultUserPreferences,
+  filterAndRankSportsByPreferences,
   filterVisibleNavTabs,
+  getRegionLabel,
   isConfigurablePageEnabled,
   loadLocalUserPreferences,
+  normalizeUserPreferences,
+  prioritizeAndFilterByPreferredGenres,
+  resolveEffectiveRegion,
   saveLocalUserPreferences,
+  selectRegionalItemsForUser,
   shouldShowOnboardingWizard,
   USER_PREFS_EVENT,
+  type RegionCode,
   type UserOnboardingPreferences,
 } from '../data/userPreferences'
 
@@ -235,6 +243,7 @@ export default function BrowseApp({
   const [matchReminders, setMatchReminders] = useState<MatchReminderDTO[]>([])
   const [dueMatchAlerts, setDueMatchAlerts] = useState<DueMatchAlertDTO[]>([])
   const [dismissedAlertIds, setDismissedAlertIds] = useState<string[]>([])
+  const kickoffAlertRef = useRef<HTMLDivElement | null>(null)
   const notifiedMatchIdsRef = useRef<Set<string>>(new Set())
   const [replayLeagues, setReplayLeagues] = useState<string[]>(initialReplayLeagues)
   const [replaysRefreshing, setReplaysRefreshing] = useState<boolean>(false)
@@ -1881,7 +1890,10 @@ export default function BrowseApp({
     void ApiClient.getUserPreferences()
       .then((res) => {
         if (cancelled || !res?.ok || !res.preferences) return
-        const remote = res.preferences
+        const remote = normalizeUserPreferences({
+          ...res.preferences,
+          region: res.preferences.region as RegionCode | undefined,
+        })
         setUserPrefs(remote)
         saveLocalUserPreferences(remote, currentUser.id)
         setHomeSectionPrefs({ showAnimeOnHome: remote.showAnimeOnHome })
@@ -1916,7 +1928,13 @@ export default function BrowseApp({
     try {
       const res = await ApiClient.saveUserPreferences(normalized)
       if (res?.ok && res.preferences) {
-        const saved = saveLocalUserPreferences(res.preferences, uid)
+        const saved = saveLocalUserPreferences(
+          normalizeUserPreferences({
+            ...res.preferences,
+            region: res.preferences.region as RegionCode | undefined,
+          }),
+          uid,
+        )
         setUserPrefs(saved)
       }
       if (normalized.favoriteTeams.length > 0) {
@@ -1939,6 +1957,9 @@ export default function BrowseApp({
   const effectiveWatchPrefs = applyOnboardingToWatchPrefs(watchPrefs, userPrefs, effectiveCatalog)
   const tasteProfile = computeTasteProfile(effectiveCatalog, effectiveWatchPrefs, continueWatching, myList, favorites)
   const enabledPages = userPrefs?.enabledPages ?? ALL_CONFIGURABLE_PAGES
+  const prefGenres = userPrefs?.preferredGenres ?? []
+  const effectiveRegion = resolveEffectiveRegion(userPrefs)
+  const includeLocal = userPrefs?.includeLocalContent !== false
   const showMoviesPage = isConfigurablePageEnabled('movies', enabledPages)
   const showSeriesPage = isConfigurablePageEnabled('series', enabledPages)
   const showAnimePage = isConfigurablePageEnabled('anime', enabledPages)
@@ -1949,24 +1970,59 @@ export default function BrowseApp({
     ? selectPopularConnectedForHome(realReferenceCatalog, resolvedPrivateVod, tasteProfile)
     : null
 
-  const homeChannels = prioritizeViuChannels(selectPinnedHomeChannels(mergedLiveChannels, pinnedChannelIds), pinnedChannelIds)
+  const homeChannels = showChannelsPage
+    ? prioritizeViuChannels(selectPinnedHomeChannels(mergedLiveChannels, pinnedChannelIds), pinnedChannelIds)
+    : []
 
-  const activeHomeFixtures = matchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
-  const homeFootballFeed = buildHomepageFootballFeed(matchHighlights, matchReplays, 6, 8)
+  const homeMatchFixtures = showSportsPage
+    ? filterAndRankSportsByPreferences(
+        matchFixtures,
+        (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+        userPrefs,
+        false,
+      )
+    : []
+  const homeUpcomingFixtures = showSportsPage
+    ? filterAndRankSportsByPreferences(
+        upcomingFixtures,
+        (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+        userPrefs,
+        false,
+      )
+    : []
+  const activeHomeFixtures = homeMatchFixtures.filter((fx) => isFixtureLiveOrStartingSoon(fx))
+  const homeFootballFeed = showSportsPage
+    ? buildHomepageFootballFeed(
+        filterAndRankSportsByPreferences(
+          matchHighlights,
+          (hl) => ({ title: hl.title, league: hl.league }),
+          userPrefs,
+          false,
+        ),
+        filterAndRankSportsByPreferences(
+          matchReplays,
+          (rp) => ({ title: rp.title, league: rp.league }),
+          userPrefs,
+          false,
+        ),
+        6,
+        8,
+      )
+    : []
   const indexedFootballFeed = homeFootballFeed.map((e) => ({ ...e, id: `${e.kind}:${e.item.id}` }))
   const homeFootballById = new Map(indexedFootballFeed.map((e) => [e.id, e]))
   const homeOnNowItems = buildHomeOnNowStrip({
     liveFixtures: activeHomeFixtures,
-    popularUpcoming: livePopularUpcoming,
-    epgRows: effectiveEpgRows,
-    channels: mergedLiveChannels,
+    popularUpcoming: showChannelsPage ? livePopularUpcoming : [],
+    epgRows: showChannelsPage ? effectiveEpgRows : [],
+    channels: showChannelsPage ? mergedLiveChannels : [],
     maxItems: 8,
   })
   const homeCombinedTvFootballRow = buildBalancedLiveTvAndFootballRow({
-    liveFixtures: matchFixtures,
-    upcomingFixtures,
-    popularUpcoming: livePopularUpcoming,
-    channels: mergedLiveChannels,
+    liveFixtures: homeMatchFixtures,
+    upcomingFixtures: homeUpcomingFixtures,
+    popularUpcoming: showChannelsPage ? livePopularUpcoming : [],
+    channels: showChannelsPage ? mergedLiveChannels : [],
     footballReplaysAndHighlights: indexedFootballFeed,
     tasteProfile,
     savedIds: new Set([...myList, ...favorites]),
@@ -2095,11 +2151,19 @@ export default function BrowseApp({
 
   const adaptivePinFirst = (tasteProfile.signalStrength ?? 0) >= 6 ? 5 : 2
   const hasTasteHistory = (tasteProfile.signalStrength ?? 0) >= 3
-  const trendingFiltered = effectiveCatalog.filter((item) => item.origin === 'anime')
+  const trendingFiltered = showAnimePage
+    ? prioritizeAndFilterByPreferredGenres(
+        effectiveCatalog.filter((item) => item.origin === 'anime'),
+        prefGenres,
+      )
+    : []
   const trendingRaw = hasTasteHistory
     ? rankTitlesByTaste(trendingFiltered, tasteProfile)
     : balanceAnimeProviders(trendingFiltered, tasteProfile.donghuaAffinity)
-  const trendingItems = rotateWindowSlice(trendingRaw, rotationEpoch, adaptivePinFirst, 3, 28).slice(0, 16)
+  const trendingItems = composeBalancedAdaptiveRow(
+    rotateWindowSlice(trendingRaw, rotationEpoch, adaptivePinFirst, 3, 36),
+    { profile: tasteProfile, preferredGenres: prefGenres, limit: 16 },
+  )
 
   const homeCatalog = effectiveCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
   const homeReferenceCatalog = realReferenceCatalog.filter((item) => !shouldHideFromHomeCatalog(item))
@@ -2107,11 +2171,17 @@ export default function BrowseApp({
   const homeSeriesSelection = homePopularConnected
     ? { mode: 'connected' as const, items: homePopularConnected.popularSeries }
     : selectRealSeriesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+  const filteredSeriesBase = showSeriesPage
+    ? prioritizeAndFilterByPreferredGenres(homeSeriesSelection.items, prefGenres)
+    : []
   const filteredSeriesRaw =
     homeSeriesSelection.mode === 'connected'
-      ? homeSeriesSelection.items
-      : rankTitlesByTaste(homeSeriesSelection.items, tasteProfile)
-  const seriesItems = rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
+      ? filteredSeriesBase
+      : rankTitlesByTaste(filteredSeriesBase, tasteProfile)
+  const seriesItems = composeBalancedAdaptiveRow(
+    rotateWindowSlice(filteredSeriesRaw, rotationEpoch, adaptivePinFirst, 3, 40),
+    { profile: tasteProfile, preferredGenres: prefGenres, limit: 20 },
+  )
 
   const homeMoviesSelection = homePopularConnected
     ? {
@@ -2119,11 +2189,17 @@ export default function BrowseApp({
         items: homePopularConnected.popularMovies.filter((item) => !shouldHideFromHomeCatalog(item)),
       }
     : selectRealMoviesForView(homeReferenceCatalog, resolvedPrivateVod, hasPrivateVodAccount, tasteProfile)
+  const filteredMoviesBase = showMoviesPage
+    ? prioritizeAndFilterByPreferredGenres(homeMoviesSelection.items, prefGenres)
+    : []
   const filteredMoviesRaw =
     homeMoviesSelection.mode === 'connected'
-      ? homeMoviesSelection.items
-      : rankTitlesByTaste(homeMoviesSelection.items, tasteProfile)
-  const movieItems = rotateWindowSlice(filteredMoviesRaw, rotationEpoch, adaptivePinFirst, 3, 32).slice(0, 20)
+      ? filteredMoviesBase
+      : rankTitlesByTaste(filteredMoviesBase, tasteProfile)
+  const movieItems = composeBalancedAdaptiveRow(
+    rotateWindowSlice(filteredMoviesRaw, rotationEpoch, adaptivePinFirst, 3, 40),
+    { profile: tasteProfile, preferredGenres: prefGenres, limit: 20 },
+  )
 
   const globalTop5Keys = new Set<string>([
     ...filteredSeriesRaw.slice(0, 5).map((i) => `${i.format || 'series'}:${normalizeCatalogTitle(i.title)}`),
@@ -2136,31 +2212,48 @@ export default function BrowseApp({
     return hasPrivateVodAccount && traktResolveCompleted
   }
 
-  const africanRaw = selectAfricanItemsForHome(homeCatalog, 30, globalTop5Keys, tasteProfile).filter(
-    (i) => !isUnplayableVerifiedPreview(i),
-  )
+  const homeDedupSeen = new Set<string>()
+  const homeNonAnimePool = [
+    ...(showMoviesPage ? (filteredMoviesRaw as ApiMediaItem[]) : []),
+    ...(showSeriesPage ? (filteredSeriesRaw as ApiMediaItem[]) : []),
+  ].filter((it) => it.category !== 'anime' && it.origin !== 'anime')
+
+  const africanRaw = selectRegionalItemsForUser(homeNonAnimePool, {
+    region: effectiveRegion,
+    includeLocalContent: includeLocal,
+    limit: 30,
+    excludeKeys: globalTop5Keys,
+    profile: tasteProfile,
+  }).filter((i) => !isUnplayableVerifiedPreview(i))
   const africanItems = rotateWindowSlice(africanRaw, rotationEpoch, adaptivePinFirst, 3, 30).slice(0, 20)
 
-  const netflixRaw = selectNetflixTopRatedForHome(homeCatalog, 24, tasteProfile).filter(
+  const netflixRaw = selectNetflixTopRatedForHome(homeNonAnimePool, 24, tasteProfile).filter(
     (i) => !isUnplayableVerifiedPreview(i),
   )
   const netflixItems = rotateWindowSlice(netflixRaw, rotationEpoch, adaptivePinFirst, 3, 24).slice(0, 20)
 
-  const homeDedupSeen = new Set<string>()
-  const homeNonAnimePool = [
-    ...(filteredMoviesRaw as ApiMediaItem[]),
-    ...(filteredSeriesRaw as ApiMediaItem[]),
-  ].filter((it) => it.category !== 'anime' && it.origin !== 'anime')
   const homeViuSpotlight = selectViuSpotlightRow(homeNonAnimePool, homeDedupSeen, 20)
-  const homeNewMovieArrivals = selectNewMovieArrivals(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20)
-  const homeRecentlyAddedMovies = selectRecentlyAddedMovies(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20)
-  const homeRecentEpisodes = selectRecentEpisodesSeries(filteredSeriesRaw as ApiMediaItem[], homeDedupSeen, 20)
-  const homeCriticallyAcclaimed = selectCriticallyAcclaimed(homeNonAnimePool, homeDedupSeen, 20)
+  const homeNewMovieArrivals = showMoviesPage
+    ? selectNewMovieArrivals(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    : []
+  const homeRecentlyAddedMovies = showMoviesPage
+    ? selectRecentlyAddedMovies(filteredMoviesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    : []
+  const homeRecentEpisodes = showSeriesPage
+    ? selectRecentEpisodesSeries(filteredSeriesRaw as ApiMediaItem[], homeDedupSeen, 20, tasteProfile)
+    : []
+  const homeCriticallyAcclaimed = selectCriticallyAcclaimed(homeNonAnimePool, homeDedupSeen, 20, tasteProfile)
   const homeUniqueAfrican = takeUniqueShelfItems(africanItems as ApiMediaItem[], homeDedupSeen, 20)
   const homeUniqueNetflix = takeUniqueShelfItems(netflixItems as ApiMediaItem[], homeDedupSeen, 20)
-  const homeUniqueSeries = takeUniqueShelfItems(seriesItems as ApiMediaItem[], homeDedupSeen, 20)
-  const homeUniqueMovies = takeUniqueShelfItems(movieItems as ApiMediaItem[], homeDedupSeen, 20)
-  const homeUniqueAnime = homeSectionPrefs.showAnimeOnHome
+  const homeUniqueSeries = showSeriesPage
+    ? takeUniqueShelfItems(seriesItems as ApiMediaItem[], homeDedupSeen, 20)
+    : []
+  const homeUniqueMovies = showMoviesPage
+    ? takeUniqueShelfItems(movieItems as ApiMediaItem[], homeDedupSeen, 20)
+    : []
+  const showAnimeSectionOnHome =
+    showAnimePage && (homeSectionPrefs.showAnimeOnHome || (!showMoviesPage && !showSeriesPage))
+  const homeUniqueAnime = showAnimeSectionOnHome
     ? takeUniqueShelfItems(trendingItems as ApiMediaItem[], homeDedupSeen, 16)
     : []
 
@@ -2169,33 +2262,37 @@ export default function BrowseApp({
       (i) => !shouldHideFromHomeCatalog(i) && !(hasPrivateVodAccount && i.provider === 'trakt_preview'),
     )
   const heroPoolSources: ApiMediaItem[][] =
-    tasteProfile.preferredOrigin === 'anime'
+    tasteProfile.preferredOrigin === 'anime' && showAnimePage
       ? [
           rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
-          rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-          rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
-          rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 0, 2, 16),
-          rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24),
-          rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
+          ...(showSeriesPage ? [rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24)] : []),
+          ...(africanRaw.length > 0 ? [rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20)] : []),
+          ...(netflixRaw.length > 0 ? [rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 0, 2, 16)] : []),
+          ...(showMoviesPage ? [rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24)] : []),
         ]
       : [
-          rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24),
-          rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20),
-          rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 16),
-          rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24),
-          rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24),
-          rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20),
+          ...(showSeriesPage ? [rotateWindowSlice(filteredSeriesRaw as ApiMediaItem[], rotationEpoch, 2, 2, 24)] : []),
+          ...(africanRaw.length > 0 ? [rotateWindowSlice(heroFilterConnected(africanRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 20)] : []),
+          ...(netflixRaw.length > 0 ? [rotateWindowSlice(heroFilterConnected(netflixRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 16)] : []),
+          ...(showMoviesPage ? [rotateWindowSlice(heroFilterConnected(filteredMoviesRaw as ApiMediaItem[]), rotationEpoch, 1, 2, 24)] : []),
+          ...(showAnimeSectionOnHome ? [rotateWindowSlice(trendingRaw as ApiMediaItem[], rotationEpoch, 1, 2, 24)] : []),
+          ...((showMoviesPage || showSeriesPage)
+            ? [rotateWindowSlice(heroFilterConnected((curatedSpotlight?.items ?? []) as ApiMediaItem[]), rotationEpoch, 0, 2, 20)]
+            : []),
         ]
   const homeSpotlightPool = buildRotatingSpotlightPool<ApiMediaItem>(heroPoolSources, 7)
-  const fallbackHero = balancedCatalog.find((i) => !shouldHideFromHomeCatalog(i)) ?? balancedCatalog[0] ?? byId('berserk')
+  const enabledHomeFallbackPool =
+    homeNonAnimePool.length > 0 ? homeNonAnimePool : showAnimePage ? trendingRaw : balancedCatalog
+  const fallbackHero =
+    enabledHomeFallbackPool.find((i) => !shouldHideFromHomeCatalog(i)) ?? enabledHomeFallbackPool[0] ?? byId('berserk')
   const savedHeroCandidates = effectiveCatalog.filter((it) => myList.includes(it.id) || favorites.includes(it.id))
   const adaptiveHeroSlides = buildAdaptiveHomeSpotlight({
     baseVodItems: homeSpotlightPool,
-    fixtures: matchFixtures,
-    upcomingFixtures,
+    fixtures: homeMatchFixtures,
+    upcomingFixtures: homeUpcomingFixtures,
     savedItems: savedHeroCandidates,
-    liveChannels: mergedLiveChannels,
-    epgRows: effectiveEpgRows,
+    liveChannels: showChannelsPage ? mergedLiveChannels : [],
+    epgRows: showChannelsPage ? effectiveEpgRows : [],
   })
   const fallbackSlide: HomeSpotlightSlide[] = fallbackHero
     ? [{ kind: 'vod', id: fallbackHero.id, item: fallbackHero }]
@@ -2280,18 +2377,36 @@ export default function BrowseApp({
                 ? 'FEATURED ANIME'
                 : 'FEATURED SERIES'
 
-  const genreBuckets = [
-    { label: 'Trending Near You', match: (i: TitleItem) => isAfricanSpotlightItem(i) },
-    { label: 'Dark Fantasy & Action', match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
-    { label: 'Sci-Fi & Thriller', match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
-    { label: 'Critically Acclaimed', match: (i: TitleItem) => i.year >= 2023 },
-    { label: 'Top Rated Animation', match: (i: TitleItem) => i.origin === 'anime' || matchesGenreKeywords(i, ['animation', 'anime', 'donghua']) },
-    { label: 'Romance & Drama', match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
-    { label: 'All Sources Featured', match: () => true },
+  const rawGenreBuckets = [
+    ...(includeLocal && effectiveRegion !== 'global'
+      ? [{ label: 'Trending Near You', keywords: [] as string[], match: (i: TitleItem) => isAfricanSpotlightItem(i) }]
+      : []),
+    { label: 'Dark Fantasy & Action', keywords: ['dark fantasy', 'action', 'adventure', 'fantasy'], match: (i: TitleItem) => matchesGenreKeywords(i, ['dark fantasy', 'action', 'adventure']) },
+    { label: 'Sci-Fi & Thriller', keywords: ['sci-fi', 'thriller', 'mystery', 'crime'], match: (i: TitleItem) => matchesGenreKeywords(i, ['sci-fi', 'thriller', 'mystery', 'crime']) },
+    { label: 'Critically Acclaimed', keywords: [] as string[], match: (i: TitleItem) => i.year >= 2023 },
+    ...(showAnimePage || prefGenres.some((g) => g.toLowerCase().includes('anim'))
+      ? [{ label: 'Top Rated Animation', keywords: ['animation', 'anime', 'donghua'], match: (i: TitleItem) => i.origin === 'anime' || matchesGenreKeywords(i, ['animation', 'anime', 'donghua']) }]
+      : []),
+    { label: 'Romance & Drama', keywords: ['romance', 'drama'], match: (i: TitleItem) => matchesGenreKeywords(i, ['romance', 'drama']) },
+    { label: 'All Sources Featured', keywords: [] as string[], match: () => true },
   ]
+  const genreBuckets = (() => {
+    if (prefGenres.length === 0) return rawGenreBuckets
+    const prefLow = prefGenres.map((g) => g.trim().toLowerCase()).filter(Boolean)
+    const matched = rawGenreBuckets.filter((b) =>
+      b.keywords.some((kw) => prefLow.some((pg) => kw.includes(pg) || pg.includes(kw))),
+    )
+    if (matched.length === 0) return rawGenreBuckets
+    return [
+      ...matched,
+      ...rawGenreBuckets.filter((b) => b.label === 'Trending Near You' || b.label === 'All Sources Featured'),
+    ]
+  })()
   const currentGenre = genreBuckets[activeGenreIdx % genreBuckets.length]
+  const genreSourcePool =
+    homeNonAnimePool.length > 0 ? homeNonAnimePool : showAnimePage ? trendingRaw : homeCatalog
   const genreItems = rotateWindowSlice(
-    interleaveAllSources(homeCatalog.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
+    interleaveAllSources(genreSourcePool.filter((i) => currentGenre.match(i) && !isUnplayableVerifiedPreview(i))),
     rotationEpoch,
     2,
     3,
@@ -3352,7 +3467,35 @@ export default function BrowseApp({
           </div>
         )}
         {dueMatchAlerts.filter((a) => !dismissedAlertIds.includes(a.id)).slice(0, 1).map((alert) => (
-          <div key={alert.id} class="kickoff-alert-banner" role="status">
+          <div
+            key={alert.id}
+            ref={kickoffAlertRef}
+            class="kickoff-alert-banner"
+            role="status"
+            onKeyDown={(e: KeyboardEvent) => {
+              const container = kickoffAlertRef.current
+              if (!container) return
+              const buttons = Array.from(container.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+              const active = document.activeElement as HTMLElement | null
+              const curIdx = active ? buttons.indexOf(active as HTMLButtonElement) : -1
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                if (buttons.length > 0) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const delta = e.key === 'ArrowRight' ? 1 : -1
+                  const nextIdx = curIdx === -1 ? 0 : Math.max(0, Math.min(buttons.length - 1, curIdx + delta))
+                  buttons[nextIdx]?.focus({ preventScroll: true })
+                }
+              } else if (e.key === 'ArrowDown' || e.key === 'Escape') {
+                e.preventDefault()
+                e.stopPropagation()
+                const heroTarget = document.querySelector<HTMLElement>(
+                  '.hero .btn-primary, .hero button, main button:not(:disabled), main a[href]',
+                )
+                heroTarget?.focus({ preventScroll: true })
+              }
+            }}
+          >
             <div class="provider-notif-copy">
               <span class="kickoff-alert-pill">
                 {alert.isLive ? '● KICKOFF NOW' : `⚽ IN ${Math.max(1, alert.minutesToKick)}M`}
@@ -3404,6 +3547,16 @@ export default function BrowseApp({
             class="hero"
             aria-label="Featured titles"
             aria-roledescription="carousel"
+            onKeyDown={(e: KeyboardEvent) => {
+              if (e.key === 'ArrowUp' && isTvUi && kickoffAlertRef.current) {
+                const firstAlertBtn = kickoffAlertRef.current.querySelector<HTMLButtonElement>('button:not(:disabled)')
+                if (firstAlertBtn) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  firstAlertBtn.focus({ preventScroll: true })
+                }
+              }
+            }}
             onMouseEnter={() => {
               heroSpotlight.pause()
             }}
@@ -4117,7 +4270,7 @@ export default function BrowseApp({
           <section class="content-section">
             <div class="section-header">
               <div>
-                <div class="eyebrow-tag">LOCAL PULSE • POPULAR IN YOUR REGION</div>
+                <div class="eyebrow-tag">{`LOCAL PULSE • ${getRegionLabel(effectiveRegion).toUpperCase()}`}</div>
                 <h2 class="section-title">Trending Near You</h2>
               </div>
             </div>
@@ -4168,8 +4321,8 @@ export default function BrowseApp({
             </section>
           )}
 
-        {/* Trending Anime & Donghua (hidden on Home by default; toggle in Account -> Home Sections) */}
-        {showAnimePage && homeSectionPrefs.showAnimeOnHome && homeUniqueAnime.length > 0 && nav === 'all' && !q && (
+        {/* Trending Anime & Donghua (hidden on Home by default; auto-shown if Anime is the only enabled VOD page) */}
+        {showAnimeSectionOnHome && homeUniqueAnime.length > 0 && nav === 'all' && !q && (
           <section class="content-section">
             <div class="section-header">
               <h2 class="section-title">Trending Anime &amp; Donghua</h2>
@@ -4290,6 +4443,7 @@ export default function BrowseApp({
             replaysRefreshing={replaysRefreshing}
             onRefreshReplays={() => void refreshSportsReplays(true)}
             profile={tasteProfile}
+            userPrefs={userPrefs}
             onPlay={(payload) => openPlayer(payload)}
             onHoverAmbient={(c) => setAmbient(c || DEFAULT_AMBIENT)}
           />
@@ -4299,6 +4453,7 @@ export default function BrowseApp({
           <AnimeView
             catalog={catalog}
             profile={tasteProfile}
+            userPrefs={userPrefs}
             isLoggedIn={isLoggedIn}
             myList={myList}
             favorites={favorites}
@@ -4315,6 +4470,7 @@ export default function BrowseApp({
             privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
             profile={tasteProfile}
+            userPrefs={userPrefs}
             isLoggedIn={isLoggedIn}
             myList={myList}
             favorites={favorites}
@@ -4338,6 +4494,7 @@ export default function BrowseApp({
             privateVod={resolvedPrivateVod}
             hasPrivateAccount={hasPrivateVodAccount}
             profile={tasteProfile}
+            userPrefs={userPrefs}
             isLoggedIn={isLoggedIn}
             myList={myList}
             favorites={favorites}

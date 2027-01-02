@@ -17,8 +17,14 @@ import type { SportGame } from '../../data/catalog'
 import type { TasteProfile } from '../../data/personalization'
 import { isTvEnvironment } from '../../data/tvEnv'
 import { isFocusLeavingSpotlight, useRotatingSpotlight } from '../../data/spotlightCarousel'
-import { dedupeSameChannelVariants, findMatchingChannelsForQuery, isDedicatedSportsChannel, normalizeTeamKey, prioritizeViuChannels } from '../../data/sportsSearch'
+import { cleanChannelDisplayName, dedupeSameChannelVariants, findMatchingChannelsForQuery, isDedicatedSportsChannel, normalizeTeamKey, prioritizeViuChannels } from '../../data/sportsSearch'
 import { dedupeChannelsByFamily, isNonEnglishBroadcastChannel } from '../../data/mediaSeparation'
+import {
+  filterAndRankSportsByPreferences,
+  hasUserSportsRestrictions,
+  matchesUserSportsPreferences,
+  type UserOnboardingPreferences,
+} from '../../data/userPreferences'
 import SpotlightDots from '../SpotlightDots'
 import type { PlayerLaunchPayload } from './LiveTvView'
 import MatchPosterCard from './MatchPosterCard'
@@ -104,6 +110,7 @@ interface SportsViewProps {
   replaysRefreshing?: boolean
   onRefreshReplays?: () => void
   profile: TasteProfile
+  userPrefs?: UserOnboardingPreferences | null
   onPlay: (payload: PlayerLaunchPayload) => void
   onHoverAmbient: (color: string) => void
 }
@@ -113,6 +120,28 @@ function formatReplayAgeBadge(daysAgo: number, dateLabel: string): string {
   if (daysAgo === 1) return 'YESTERDAY'
   if (daysAgo <= 7) return `${daysAgo}D AGO`
   return dateLabel.toUpperCase()
+}
+
+function prioritizeFixtureChannels(matched?: MatchedBroadcastChannelDTO[]): MatchedBroadcastChannelDTO[] {
+  if (!matched || matched.length === 0) return []
+  const rank = (ch: MatchedBroadcastChannelDTO): number => {
+    const prov = (ch.provider ?? '').toLowerCase()
+    if (prov === 'viu' || ch.channelId.startsWith('viu_')) return 0
+    if (prov === 'iptv' || ch.channelId.startsWith('iptv_') || ch.channelId.startsWith('priv_')) return 1
+    return 2
+  }
+  const deduped: MatchedBroadcastChannelDTO[] = []
+  const seen = new Set<string>()
+  const sorted = [...matched].sort((a, b) => rank(a) - rank(b))
+  for (const ch of sorted) {
+    const idKey = (ch.channelId || '').trim().toLowerCase()
+    const nameKey = cleanChannelDisplayName(ch.channelName).toLowerCase().replace(/[^a-z0-9]/g, '')
+    if ((idKey && seen.has(`id:${idKey}`)) || (nameKey && seen.has(`nm:${nameKey}`))) continue
+    if (idKey) seen.add(`id:${idKey}`)
+    if (nameKey) seen.add(`nm:${nameKey}`)
+    deduped.push(ch)
+  }
+  return deduped
 }
 
 export default function SportsView({
@@ -129,11 +158,13 @@ export default function SportsView({
   replaysRefreshing = false,
   onRefreshReplays,
   profile,
+  userPrefs,
   onPlay,
 }: SportsViewProps) {
   const isTvEnv = isTvEnvironment()
   const [teamQuery, setTeamQuery] = useState<string>('')
   const [activeTab, setActiveTab] = useState<SportsTabKey>('all')
+  const [expandedChannelsFxId, setExpandedChannelsFxId] = useState<string | null>(null)
   const [notifPerm, setNotifPerm] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
   )
@@ -145,10 +176,23 @@ export default function SportsView({
   const allLivePlayableChannels = dedupeSameChannelVariants(
     prioritizeViuChannels((liveChannels ?? []).filter((ch) => Boolean(ch.streamUrl))),
   )
-  const liveSportsChannels = dedupeChannelsByFamily(
+  const rawSportsChannels = dedupeChannelsByFamily(
     allLivePlayableChannels.filter((ch) => isDedicatedSportsChannel(ch)),
     [],
   )
+  const restrictSportsByPrefs = activeTab === 'all' && !effectiveSearch && hasUserSportsRestrictions(userPrefs)
+  const liveSportsChannels = (() => {
+    if (!restrictSportsByPrefs) return rawSportsChannels
+    const matched = filterAndRankSportsByPreferences(
+      rawSportsChannels,
+      (ch) => ({ channelName: ch.name, title: ch.nowPlaying, league: ch.category }),
+      userPrefs,
+      false,
+    )
+    if (matched.length >= 4) return matched
+    const matchedIds = new Set(matched.map((c) => c.id))
+    return [...matched, ...rawSportsChannels.filter((c) => !matchedIds.has(c.id))]
+  })()
 
   const hasLiveFeeds = liveSportsChannels.length > 0
 
@@ -181,9 +225,17 @@ export default function SportsView({
     return false
   }
 
-  const filteredFixtures = activeFixtures.filter((fx) =>
+  const filteredFixturesRaw = activeFixtures.filter((fx) =>
     matchesClubOrQuery(fx.title, fx.competition, (fx.broadcasters ?? []).join(' '), fx.homeTeam, fx.awayTeam),
   )
+  const filteredFixtures = restrictSportsByPrefs
+    ? filterAndRankSportsByPreferences(
+        filteredFixturesRaw,
+        (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+        userPrefs,
+        false,
+      )
+    : filteredFixturesRaw
 
   const upcomingScheduleFixtures = (() => {
     const activeIds = new Set(activeFixtures.map((f) => f.id))
@@ -199,7 +251,15 @@ export default function SportsView({
         fx.awayTeam,
       ),
     )
-    return [...filtered].sort((a, b) => {
+    const prefFiltered = restrictSportsByPrefs
+      ? filterAndRankSportsByPreferences(
+          filtered,
+          (fx) => ({ title: fx.title, competition: fx.competition, homeTeam: fx.homeTeam, awayTeam: fx.awayTeam }),
+          userPrefs,
+          false,
+        )
+      : filtered
+    return [...prefFiltered].sort((a, b) => {
       const aFav = favoriteTeamKeys.has(normalizeTeamKey(a.homeTeam)) || favoriteTeamKeys.has(normalizeTeamKey(a.awayTeam)) ? 1 : 0
       const bFav = favoriteTeamKeys.has(normalizeTeamKey(b.homeTeam)) || favoriteTeamKeys.has(normalizeTeamKey(b.awayTeam)) ? 1 : 0
       if (aFav !== bFav) return bFav - aFav
@@ -222,22 +282,30 @@ export default function SportsView({
   )
   const replayPool = europeanReplays.length > 0 ? europeanReplays : matchReplays
 
-  const filteredReplays = replayPool.filter((r) => matchesClubOrQuery(r.title, r.league))
+  const filteredReplaysRaw = replayPool.filter((r) => matchesClubOrQuery(r.title, r.league))
+  const filteredReplays = restrictSportsByPrefs
+    ? filterAndRankSportsByPreferences(filteredReplaysRaw, (r) => ({ title: r.title, league: r.league }), userPrefs, false)
+    : filteredReplaysRaw
 
   const visibleReplays = filteredReplays.slice(0, 24)
 
-  const filteredHighlights = matchHighlights.filter((hl) => {
+  const filteredHighlightsRaw = matchHighlights.filter((hl) => {
     if (isExcludedFootballText(`${hl.title} ${hl.league}`)) return false
     return matchesClubOrQuery(hl.title, hl.league)
   })
+  const filteredHighlights = restrictSportsByPrefs
+    ? filterAndRankSportsByPreferences(filteredHighlightsRaw, (hl) => ({ title: hl.title, league: hl.league }), userPrefs, false)
+    : filteredHighlightsRaw
 
-  const liveFixturesPool = activeFixtures.filter((fx) => fx.isLive)
-  const prioritizedFixtures = [
-    ...liveFixturesPool.filter((fx) => fx.isEpl),
-    ...liveFixturesPool.filter((fx) => !fx.isEpl),
-  ]
+  const liveFixturesPool = filteredFixtures.filter((fx) => fx.isLive)
+  const prioritizedFixtures = [...liveFixturesPool].sort((a, b) => {
+    const aP = matchesUserSportsPreferences({ title: a.title, competition: a.competition, homeTeam: a.homeTeam, awayTeam: a.awayTeam }, userPrefs).priority
+    const bP = matchesUserSportsPreferences({ title: b.title, competition: b.competition, homeTeam: b.homeTeam, awayTeam: b.awayTeam }, userPrefs).priority
+    if (bP !== aP) return bP - aP
+    return (b.isEpl ? 1 : 0) - (a.isEpl ? 1 : 0)
+  })
   const fixtureCarousel = useRotatingSpotlight(prioritizedFixtures.slice(0, 6), 8000)
-  const featuredFixture = fixtureCarousel.activeItem ?? activeFixtures[0]
+  const featuredFixture = fixtureCarousel.activeItem ?? filteredFixtures[0] ?? activeFixtures[0]
   const englishSportsChannels = liveSportsChannels.filter(
     (ch) => !isNonEnglishBroadcastChannel({ name: ch.name, category: ch.category, title: ch.nowPlaying }),
   )
@@ -607,77 +675,102 @@ export default function SportsView({
               const isReminded = reminderIdSet.has(fx.id)
               const homeFav = favoriteTeamKeys.has(normalizeTeamKey(fx.homeTeam))
               const awayFav = favoriteTeamKeys.has(normalizeTeamKey(fx.awayTeam))
-              const primaryMatched = fx.matchedChannels?.[0]
+              const orderedChannels = prioritizeFixtureChannels(fx.matchedChannels)
+              const passiveBroadcasters = orderedChannels.length === 0 ? (fx.broadcasters ?? []).filter(Boolean) : []
+              const channelCount = orderedChannels.length || passiveBroadcasters.length
+              const isChannelsOpen = expandedChannelsFxId === fx.id
+              const primaryMatched = orderedChannels[0]
               return (
-                <div key={`up-fx-${fx.id}`} class="upcoming-fixture-card">
+                <div key={`up-fx-${fx.id}`} class={`upcoming-fixture-card${isChannelsOpen ? ' is-channels-open' : ''}`}>
                   <div class="upcoming-fx-top">
                     <span class={`guide-time-pill${fx.isEpl ? ' epl' : ''}`}>
                       {formatLocalScheduleLabel({ iso: fx.kickoffIso, unixSec: fx.matchTime, isLive: fx.isLive, fallback: fx.statusText })}
                     </span>
                     <span class="guide-cat-pill">{fx.isEpl ? 'EPL' : fx.isUcl ? 'UCL' : fx.competition}</span>
                   </div>
-                  <div class="upcoming-fx-teams">
-                    <div class="upcoming-fx-team-row">
-                      {fx.homeLogo && (
-                        <img src={sanitizeImageUrl(fx.homeLogo)} alt="" class="upcoming-fx-crest" loading="lazy" decoding="async" />
-                      )}
-                      <span class="upcoming-fx-team-name">{fx.homeTeam}</span>
-                      {onToggleFavoriteTeam && (
-                        <button
-                          type="button"
-                          class={`fx-follow-btn${homeFav ? ' active' : ''}`}
-                          title={homeFav ? `Unfollow ${fx.homeTeam}` : `Follow ${fx.homeTeam}`}
-                          aria-label={homeFav ? `Unfollow ${fx.homeTeam}` : `Follow ${fx.homeTeam}`}
-                          onClick={() => onToggleFavoriteTeam(fx.homeTeam, fx.homeLogo)}
-                        >
-                          {homeFav ? '★' : '☆'}
-                        </button>
-                      )}
-                    </div>
-                    <div class="upcoming-fx-team-row">
-                      {fx.awayLogo && (
-                        <img src={sanitizeImageUrl(fx.awayLogo)} alt="" class="upcoming-fx-crest" loading="lazy" decoding="async" />
-                      )}
-                      <span class="upcoming-fx-team-name">{fx.awayTeam}</span>
-                      {onToggleFavoriteTeam && (
-                        <button
-                          type="button"
-                          class={`fx-follow-btn${awayFav ? ' active' : ''}`}
-                          title={awayFav ? `Unfollow ${fx.awayTeam}` : `Follow ${fx.awayTeam}`}
-                          aria-label={awayFav ? `Unfollow ${fx.awayTeam}` : `Follow ${fx.awayTeam}`}
-                          onClick={() => onToggleFavoriteTeam(fx.awayTeam, fx.awayLogo)}
-                        >
-                          {awayFav ? '★' : '☆'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div class="upcoming-fx-channels">
-                    {fx.matchedChannels && fx.matchedChannels.length > 0 ? (
-                      fx.matchedChannels.slice(0, 2).map((ch) => (
-                        <button
-                          key={`${fx.id}-${ch.channelId}`}
-                          type="button"
-                          class={`broadcaster-chip${ch.provider === 'viu' ? ' viu' : ''}`}
-                          onClick={() => launchMatchedBroadcastChannel(ch, fx)}
-                        >
-                          ▶ {ch.channelName}
-                        </button>
-                      ))
+                  <div class="upcoming-fx-body">
+                    {isChannelsOpen ? (
+                      <div class="upcoming-fx-channels-panel" role="region" aria-label={`Broadcast channels for ${fx.title}`}>
+                        {orderedChannels.length > 0 ? (
+                          orderedChannels.map((ch) => {
+                            const isViu = (ch.provider ?? '').toLowerCase() === 'viu' || ch.channelId.startsWith('viu_')
+                            const isIptv = !isViu && ((ch.provider ?? '').toLowerCase() === 'iptv' || ch.channelId.startsWith('iptv_') || ch.channelId.startsWith('priv_'))
+                            return (
+                              <button
+                                key={`${fx.id}-${ch.channelId}`}
+                                type="button"
+                                class={`upcoming-fx-ch-btn${isViu ? ' viu' : ''}`}
+                                onClick={() => launchMatchedBroadcastChannel(ch, fx)}
+                              >
+                                <span class="upcoming-fx-ch-label">▶ {cleanChannelDisplayName(ch.channelName)}</span>
+                                {(isViu || isIptv) && (
+                                  <span class="upcoming-fx-ch-badge">{isViu ? 'VIU' : 'IPTV'}</span>
+                                )}
+                              </button>
+                            )
+                          })
+                        ) : (
+                          passiveBroadcasters.map((b) => (
+                            <span key={`${fx.id}-${b}`} class="upcoming-fx-ch-btn passive">
+                              {b}
+                            </span>
+                          ))
+                        )}
+                      </div>
                     ) : (
-                      (fx.broadcasters ?? []).slice(0, 2).map((b) => (
-                        <span key={`${fx.id}-${b}`} class="broadcaster-chip passive">
-                          {b}
-                        </span>
-                      ))
+                      <div class="upcoming-fx-teams">
+                        <div class="upcoming-fx-team-row">
+                          {fx.homeLogo && (
+                            <img src={sanitizeImageUrl(fx.homeLogo)} alt="" class="upcoming-fx-crest" loading="lazy" decoding="async" />
+                          )}
+                          <span class="upcoming-fx-team-name">{fx.homeTeam}</span>
+                          {!isTvEnv && onToggleFavoriteTeam && (
+                            <button
+                              type="button"
+                              class={`fx-follow-btn${homeFav ? ' active' : ''}`}
+                              title={homeFav ? `Unfollow ${fx.homeTeam}` : `Follow ${fx.homeTeam}`}
+                              aria-label={homeFav ? `Unfollow ${fx.homeTeam}` : `Follow ${fx.homeTeam}`}
+                              onClick={() => onToggleFavoriteTeam(fx.homeTeam, fx.homeLogo)}
+                            >
+                              {homeFav ? '★' : '☆'}
+                            </button>
+                          )}
+                        </div>
+                        <div class="upcoming-fx-team-row">
+                          {fx.awayLogo && (
+                            <img src={sanitizeImageUrl(fx.awayLogo)} alt="" class="upcoming-fx-crest" loading="lazy" decoding="async" />
+                          )}
+                          <span class="upcoming-fx-team-name">{fx.awayTeam}</span>
+                          {!isTvEnv && onToggleFavoriteTeam && (
+                            <button
+                              type="button"
+                              class={`fx-follow-btn${awayFav ? ' active' : ''}`}
+                              title={awayFav ? `Unfollow ${fx.awayTeam}` : `Follow ${fx.awayTeam}`}
+                              aria-label={awayFav ? `Unfollow ${fx.awayTeam}` : `Follow ${fx.awayTeam}`}
+                              onClick={() => onToggleFavoriteTeam(fx.awayTeam, fx.awayLogo)}
+                            >
+                              {awayFav ? '★' : '☆'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <div class="upcoming-fx-footer">
-                    <span class="upcoming-fx-comp">{fx.competition}</span>
+                  <div class="upcoming-fx-actions">
+                    {channelCount > 0 && (
+                      <button
+                        type="button"
+                        class={`upcoming-fx-action-btn${isChannelsOpen ? ' active' : ''}`}
+                        aria-expanded={isChannelsOpen ? 'true' : 'false'}
+                        onClick={() => setExpandedChannelsFxId(isChannelsOpen ? null : fx.id)}
+                      >
+                        {isChannelsOpen ? '← Match' : `TV · ${channelCount}`}
+                      </button>
+                    )}
                     {onToggleMatchReminder && (
                       <button
                         type="button"
-                        class={`remind-bell-btn${isReminded ? ' active' : ''}`}
+                        class={`upcoming-fx-action-btn remind${isReminded ? ' active' : ''}`}
                         onClick={() =>
                           onToggleMatchReminder({
                             fixtureId: fx.id,
@@ -691,7 +784,7 @@ export default function SportsView({
                           })
                         }
                       >
-                        {isReminded ? '🔔 Reminded' : '🔔 Remind'}
+                        {isReminded ? '✓ Reminded' : '🔔 Remind'}
                       </button>
                     )}
                   </div>

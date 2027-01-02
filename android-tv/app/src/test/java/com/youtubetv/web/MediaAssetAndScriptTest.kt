@@ -304,6 +304,10 @@ class MediaAssetAndScriptTest {
         assertTrue(script.contains("__yt_openStreamOsSettings"))
         assertTrue(script.contains("data-streamos-settings-detail"))
         assertTrue(script.contains("background:#0f0f0f;color:#f1f1f1;font-family:Roboto,Arial,sans-serif;"))
+        assertTrue(script.contains("forced-color-adjust"))
+        assertTrue(script.contains("CONTRAST_MEDIA_RE"))
+        assertTrue(script.contains("applyAdoptedNoForcedColorsSheet"))
+        assertTrue(script.contains("attachShadow"))
         assertFalse(
             "YouTube+ settings must use native YouTube TV 2-column layout instead of glass popup",
             script.contains("backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);' +\n            'border:1px solid rgba(255,255,255,0.16);border-radius:14px;")
@@ -324,6 +328,9 @@ class MediaAssetAndScriptTest {
         assertTrue(mainSrc.contains("fun openYouTubeMusicInternal()"))
         assertFalse("openYouTubeMusicInternal must not load music.youtube.com", mainSrc.contains("webView.loadUrl(YOUTUBE_MUSIC_URL)"))
         assertTrue(mainSrc.contains("isYouTubeMusicUrl(webView.url)"))
+        assertTrue(mainSrc.contains("isForceDarkAllowed = false"))
+        assertTrue(mainSrc.contains("setAlgorithmicDarkeningAllowed(settings, false)"))
+        assertTrue(mainSrc.contains("FORCE_DARK_OFF"))
 
         val resDir = File(assetsDir.parentFile, "res")
         val layoutText = File(resDir, "layout/activity_main.xml").readText()

@@ -1548,6 +1548,16 @@ class MainActivity : Activity() {
         settings.setSupportMultipleWindows(true)
 
         settings.offscreenPreRaster = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            targetView.isForceDarkAllowed = false
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, false)
+        }
+        @Suppress("DEPRECATION")
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) {
+            WebSettingsCompat.setForceDark(settings, WebSettingsCompat.FORCE_DARK_OFF)
+        }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.SAFE_BROWSING_ENABLE)) {
             WebSettingsCompat.setSafeBrowsingEnabled(settings, false)
         }

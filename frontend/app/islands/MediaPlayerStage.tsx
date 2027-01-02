@@ -571,19 +571,78 @@ export default function MediaPlayerStage({
     }, delayMs)
   }
 
-  const bumpTvHud = (autoHide = true) => {
+  const bumpTvHud = (autoHide = true, delayMs = 3800) => {
     updateHudVisible(true)
     if (hudTimerRef.current !== null) {
       window.clearTimeout(hudTimerRef.current)
       hudTimerRef.current = null
     }
     if (autoHide) {
-      scheduleHudHideCheck(3800)
+      scheduleHudHideCheck(delayMs)
     }
   }
 
-  const focusHudControl = (target: HTMLElement | null) => {
-    bumpTvHud(true)
+  const findPlayerStageContainer = (): HTMLElement | null => {
+    if (typeof document === 'undefined') return null
+    return (
+      (tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvControlsRowRef.current ?? tvShieldRef.current)?.closest<HTMLElement>(
+        '.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage',
+      ) ?? document.querySelector<HTMLElement>('.watch-tv-fullscreen, .cinema-theater-wrap')
+    )
+  }
+
+  const isVisibleFocusable = (el: HTMLElement): boolean => {
+    const style = window.getComputedStyle(el)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    const rect = el.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }
+
+  const stepHorizontalFocus = (container: HTMLElement | null, current: HTMLElement, delta: -1 | 1): boolean => {
+    if (!container) return false
+    const items = Array.from(
+      container.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]'),
+    ).filter(isVisibleFocusable)
+    if (items.length === 0) return false
+    const curIdx = items.indexOf(current)
+    const nextIdx = curIdx === -1 ? (delta > 0 ? 0 : items.length - 1) : Math.max(0, Math.min(items.length - 1, curIdx + delta))
+    const target = items[nextIdx]
+    if (!target) return false
+    bumpTvHud(true, 6500)
+    target.focus({ preventScroll: true })
+    return true
+  }
+
+  const focusTopbarButton = (preferRight = false): boolean => {
+    const stageEl = findPlayerStageContainer()
+    if (!stageEl) return false
+    const skipBtn = stageEl.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+    if (!preferRight && skipBtn && isVisibleFocusable(skipBtn)) {
+      focusHudControl(skipBtn)
+      return true
+    }
+    const topbarButtons = Array.from(
+      stageEl.querySelectorAll<HTMLElement>('.cinema-topbar button:not(:disabled), .cinema-topbar a[href]'),
+    ).filter(isVisibleFocusable)
+    if (topbarButtons.length === 0) {
+      if (skipBtn && isVisibleFocusable(skipBtn)) {
+        focusHudControl(skipBtn)
+        return true
+      }
+      return false
+    }
+    const myListBtn = topbarButtons.find((el) => el.classList.contains('cinema-mylist-icon-btn')) ?? null
+    const target = preferRight ? (myListBtn ?? topbarButtons[topbarButtons.length - 1]) : topbarButtons[0]
+    bumpTvHud(true, 6500)
+    target.focus({ preventScroll: true })
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => target.focus({ preventScroll: true }))
+    }
+    return true
+  }
+
+  const focusHudControl = (target: HTMLElement | null, delayMs = 3800) => {
+    bumpTvHud(true, delayMs)
     if (!target) return
     target.focus({ preventScroll: true })
     if (typeof window !== 'undefined') {
@@ -1063,12 +1122,9 @@ export default function MediaPlayerStage({
         } else if (parsed.forwardedKey === 'ArrowDown') {
           focusHudControl(tvPlayBtnRef.current ?? tvScrubberRef.current)
         } else if (parsed.forwardedKey === 'ArrowUp') {
-          const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
-          const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
-          const topbarTarget =
-            stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
-            null
-          focusHudControl(skipBtn ?? topbarTarget ?? tvScrubberRef.current)
+          if (!focusTopbarButton(false)) {
+            focusHudControl(tvScrubberRef.current ?? tvPlayBtnRef.current, 6500)
+          }
         }
         return
       }
@@ -1369,12 +1425,7 @@ export default function MediaPlayerStage({
 
     const st = playerData.sourceType
     const focusFirstTopbarAction = () => {
-      const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
-      const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
-      const topbarTarget =
-        stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
-        null
-      focusHudControl(skipBtn ?? topbarTarget)
+      focusTopbarButton(false)
     }
 
     const rescueTrappedIframeFocus = () => {
@@ -1429,10 +1480,40 @@ export default function MediaPlayerStage({
           return
         }
         if (hudVisibleRef.current && active.closest('.cinema-topbar')) {
-          bumpTvHud(true)
-          if (e.key === 'ArrowDown') {
+          bumpTvHud(true, 6500)
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
             e.preventDefault()
-            focusHudControl(tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current)
+            e.stopPropagation()
+            stepHorizontalFocus(active.closest<HTMLElement>('.cinema-topbar'), active, e.key === 'ArrowRight' ? 1 : -1)
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            e.stopPropagation()
+            const stageEl = findPlayerStageContainer()
+            const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
+            focusHudControl(
+              (skipBtn && isVisibleFocusable(skipBtn) ? skipBtn : null) ??
+                tvScrubberRef.current ??
+                tvPlayBtnRef.current ??
+                tvShieldRef.current,
+              6500,
+            )
+          }
+          return
+        }
+        if (hudVisibleRef.current && active.closest('.skip-oped-bar')) {
+          bumpTvHud(true, 6500)
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            e.preventDefault()
+            e.stopPropagation()
+            stepHorizontalFocus(active.closest<HTMLElement>('.skip-oped-bar'), active, e.key === 'ArrowRight' ? 1 : -1)
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            e.stopPropagation()
+            focusTopbarButton(false)
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            e.stopPropagation()
+            focusHudControl(tvScrubberRef.current ?? tvPlayBtnRef.current ?? tvShieldRef.current, 6500)
           }
           return
         }
@@ -1444,7 +1525,12 @@ export default function MediaPlayerStage({
               active.closest('.detail-hero-actions-row')))
         ) {
           if (active.closest('.player-tv-controls-row')) {
-            bumpTvHud(true)
+            bumpTvHud(true, 6500)
+            if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !settingsOpenRef.current) {
+              e.preventDefault()
+              e.stopPropagation()
+              stepHorizontalFocus(tvControlsRowRef.current, active, e.key === 'ArrowRight' ? 1 : -1)
+            }
           }
           return
         }
@@ -1510,7 +1596,7 @@ export default function MediaPlayerStage({
         return
       }
       if (target && target.closest('.player-tv-hud, .skip-oped-bar, .cinema-topbar')) {
-        bumpTvHud(true)
+        bumpTvHud(true, 6500)
       }
     }
 
@@ -2190,12 +2276,7 @@ export default function MediaPlayerStage({
                 } else if (e.key === 'ArrowUp') {
                   e.preventDefault()
                   e.stopPropagation()
-                  const stageEl = tvScrubberRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
-                  const skipBtn = stageEl?.querySelector<HTMLElement>('.skip-oped-btn:not(:disabled)') ?? null
-                  const topbarTarget =
-                    stageEl?.querySelector<HTMLElement>('.cinema-topbar .cinema-server-trigger:not(:disabled), .cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
-                    null
-                  focusHudControl(skipBtn ?? topbarTarget)
+                  focusTopbarButton(false)
                 }
               }}
             >
@@ -2214,18 +2295,20 @@ export default function MediaPlayerStage({
               if (!suppressHudFocusBumpRef.current) bumpTvHud(true)
             }}
             onKeyDown={(e) => {
-              bumpTvHud(true)
+              bumpTvHud(true, 6500)
               if (e.key === 'ArrowUp' && !settingsOpenRef.current) {
                 e.preventDefault()
                 e.stopPropagation()
-                if (!opts.isLive && tvScrubberRef.current) {
-                  tvScrubberRef.current.focus()
+                const activeEl = e.target as HTMLElement | null
+                const preferRight = Boolean(activeEl?.closest('.yt-controls-right'))
+                if (!opts.isLive && tvScrubberRef.current && !preferRight) {
+                  focusHudControl(tvScrubberRef.current, 6500)
+                } else if (!opts.isLive && tvScrubberRef.current && preferRight) {
+                  if (!focusTopbarButton(true)) {
+                    focusHudControl(tvScrubberRef.current, 6500)
+                  }
                 } else {
-                  const stageEl = tvControlsRowRef.current?.closest('.watch-tv-fullscreen, .cinema-theater-wrap, .player-stage')
-                  const topbarTarget =
-                    stageEl?.querySelector<HTMLElement>('.cinema-topbar button:not(:disabled), .cinema-topbar a[href]') ??
-                    null
-                  focusHudControl(topbarTarget)
+                  focusTopbarButton(preferRight)
                 }
               }
             }}

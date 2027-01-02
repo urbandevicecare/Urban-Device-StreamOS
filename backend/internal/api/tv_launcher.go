@@ -17,12 +17,14 @@ import (
 )
 
 const (
-	tvLauncherCacheKey       = "tv:launcher:trending:v7"
+	tvLauncherCacheKey       = "tv:launcher:trending:v8"
 	tvLauncherChannelTitle   = "On TV & Football • Live, Upcoming & Replays"
 	tvLauncherCacheTTL       = 5 * time.Minute
 	tvLauncherMaxItems       = 18
 	tvLauncherWatchNextLimit = 10
 	tvLauncherMyListLimit    = 12
+	tvLauncherMaxSportsAge   = 48 * time.Hour
+	tvLauncherMaxFutureSkew  = 6 * time.Hour
 )
 
 type TvLauncherItemDTO struct {
@@ -215,6 +217,121 @@ func buildLiveTvDeepLink(channelID, channelName, title string) string {
 	return "/live-tv?" + q.Encode()
 }
 
+func isFreshLauncherReplay(r sportsengine.MatchReplay, now time.Time) (bool, int64) {
+	if r.DaysAgo >= 2 || r.DaysAgo < 0 {
+		return false, 0
+	}
+	if rawDate := strings.TrimSpace(r.MatchDate); rawDate != "" {
+		if t, err := time.Parse("2006-01-02", rawDate); err == nil {
+			age := now.Sub(t.UTC())
+			if age >= tvLauncherMaxSportsAge || age < -tvLauncherMaxFutureSkew {
+				return false, 0
+			}
+			return true, t.UTC().Add(tvLauncherMaxSportsAge).UnixMilli()
+		}
+		if t, err := time.Parse(time.RFC3339, rawDate); err == nil {
+			age := now.Sub(t.UTC())
+			if age >= tvLauncherMaxSportsAge || age < -tvLauncherMaxFutureSkew {
+				return false, 0
+			}
+			return true, t.UTC().Add(tvLauncherMaxSportsAge).UnixMilli()
+		}
+	}
+	if r.DaysAgo == 0 || r.DaysAgo == 1 {
+		return true, now.Add(time.Duration(2-r.DaysAgo) * 24 * time.Hour).UnixMilli()
+	}
+	return false, 0
+}
+
+func isFreshLauncherHighlight(h sportsengine.MatchHighlight, now time.Time) (bool, int64) {
+	if rawPub := strings.TrimSpace(h.PublishedAt); rawPub != "" {
+		if t, err := time.Parse(time.RFC3339, rawPub); err == nil {
+			age := now.Sub(t.UTC())
+			if age >= tvLauncherMaxSportsAge || age < -tvLauncherMaxFutureSkew {
+				return false, 0
+			}
+			return true, t.UTC().Add(tvLauncherMaxSportsAge).UnixMilli()
+		}
+	}
+	if h.DaysAgo >= 2 || h.DaysAgo < 0 {
+		return false, 0
+	}
+	if h.DaysAgo == 0 || h.DaysAgo == 1 {
+		return true, now.Add(time.Duration(2-h.DaysAgo) * 24 * time.Hour).UnixMilli()
+	}
+	return false, 0
+}
+
+func filterLauncherByEnabledPages(
+	items []TvLauncherItemDTO,
+	watchNext []TvLauncherItemDTO,
+	enabledPages []string,
+) ([]TvLauncherItemDTO, []TvLauncherItemDTO) {
+	if len(enabledPages) == 0 {
+		return items, watchNext
+	}
+	enabled := make(map[string]bool, len(enabledPages))
+	for _, p := range enabledPages {
+		enabled[strings.ToLower(strings.TrimSpace(p))] = true
+	}
+	if len(enabled) == 0 {
+		return items, watchNext
+	}
+	filterItem := func(it TvLauncherItemDTO, isWatchNext bool) bool {
+		switch strings.ToLower(strings.TrimSpace(it.Kind)) {
+		case "sports":
+			return enabled["sports"]
+		case "live_tv":
+			return enabled["channels"]
+		case "movie":
+			if isWatchNext {
+				return enabled["movies"]
+			}
+			return enabled["movies"] || enabled["channels"] || enabled["series"]
+		case "series":
+			if isWatchNext {
+				return enabled["series"]
+			}
+			return enabled["series"] || enabled["channels"] || enabled["movies"]
+		case "anime":
+			return enabled["anime"]
+		default:
+			return true
+		}
+	}
+	outItems := make([]TvLauncherItemDTO, 0, len(items))
+	for _, it := range items {
+		if filterItem(it, false) {
+			outItems = append(outItems, it)
+		}
+	}
+	outWatchNext := make([]TvLauncherItemDTO, 0, len(watchNext))
+	for _, it := range watchNext {
+		if filterItem(it, true) {
+			outWatchNext = append(outWatchNext, it)
+		}
+	}
+	return outItems, outWatchNext
+}
+
+func (s *Server) loadUserEnabledPages(ctx context.Context, userID string) []string {
+	if s.Pool == nil || strings.TrimSpace(userID) == "" {
+		return nil
+	}
+	var rawJSON []byte
+	if err := s.Pool.QueryRow(ctx, `SELECT prefs_json FROM user_preferences WHERE user_id = $1::uuid`, userID).Scan(&rawJSON); err != nil || len(rawJSON) == 0 {
+		return nil
+	}
+	var prefs UserPreferencesDTO
+	if err := json.Unmarshal(rawJSON, &prefs); err != nil {
+		return nil
+	}
+	if len(prefs.EnabledPages) == 0 {
+		return nil
+	}
+	return prefs.EnabledPages
+}
+
 func isEndedFixtureStatus(status string) bool {
 	s := strings.ToUpper(strings.TrimSpace(status))
 	return s == "FT" || s == "AET" || s == "PEN" || s == "ENDED" || s == "FINISHED" ||
@@ -315,6 +432,10 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 		if r.ID == "" || r.Title == "" || seen[r.ID] {
 			continue
 		}
+		fresh, expiryMs := isFreshLauncherReplay(r, now)
+		if !fresh {
+			continue
+		}
 		img := firstNonEmptyString(r.CoverURL, "/static/football-poster.jpg")
 		seen[r.ID] = true
 		sub := strings.TrimSpace(r.League)
@@ -337,6 +458,7 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 			CompetitionLogo: strings.TrimSpace(r.CompetitionLogo),
 			DeepLinkPath:    buildSportsDeepLink("replayId", r.ID, r.Title),
 			Rating:          "MATCH REPLAY",
+			EndTimeMs:       expiryMs,
 		})
 	}
 
@@ -345,6 +467,10 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 			break
 		}
 		if h.ID == "" || h.Title == "" || seen[h.ID] {
+			continue
+		}
+		fresh, expiryMs := isFreshLauncherHighlight(h, now)
+		if !fresh {
 			continue
 		}
 		img := firstNonEmptyString(h.Thumbnail, "/static/football-poster.jpg")
@@ -361,6 +487,7 @@ func collectSportsLauncherSlices(rep sportsengine.ReplaysResponse) (fixtures []T
 			CompetitionLogo: strings.TrimSpace(h.CompetitionLogo),
 			DeepLinkPath:    buildSportsDeepLink("highlightId", h.ID, h.Title),
 			Rating:          "HIGHLIGHTS",
+			EndTimeMs:       expiryMs,
 		})
 	}
 	return fixtures, replays, highlights
@@ -749,6 +876,9 @@ func (s *Server) HandleTvLauncherTrending(w http.ResponseWriter, r *http.Request
 	if claims, ok := auth.ClaimsFromContext(r.Context()); ok && claims != nil && claims.UserID != "" && s.Pool != nil {
 		completed := s.loadUserCompletedIDs(ctx, claims.UserID)
 		watchNextTrending = filterLauncherCompleted(watchNextTrending, completed)
+		if enabledPages := s.loadUserEnabledPages(ctx, claims.UserID); len(enabledPages) > 0 {
+			items, watchNextTrending = filterLauncherByEnabledPages(items, watchNextTrending, enabledPages)
+		}
 		if myList := s.loadUserMyListLauncherItems(ctx, claims.UserID, completed); len(myList) > 0 {
 			watchNextMyList = myList
 		}

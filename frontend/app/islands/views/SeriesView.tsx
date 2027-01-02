@@ -4,10 +4,17 @@ import type { TitleItem } from '../../data/catalog'
 import {
   deduplicateCatalogItems,
   isAfricanSpotlightItem,
-  selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectRealSeriesForView,
 } from '../../data/mediaSeparation'
+import {
+  composeBalancedAdaptiveRow,
+  getRegionLabel,
+  prioritizeAndFilterByPreferredGenres,
+  resolveEffectiveRegion,
+  selectRegionalItemsForUser,
+  type UserOnboardingPreferences,
+} from '../../data/userPreferences'
 import {
   buildRotatingSpotlightPool,
   getRotationEpoch,
@@ -39,6 +46,7 @@ interface SeriesViewProps {
   privateVod?: TitleItem[]
   hasPrivateAccount?: boolean
   profile: TasteProfile
+  userPrefs?: UserOnboardingPreferences | null
   isLoggedIn?: boolean
   myList?: string[]
   favorites?: string[]
@@ -59,6 +67,7 @@ export default function SeriesView({
   privateVod = [],
   hasPrivateAccount = false,
   profile,
+  userPrefs,
   isLoggedIn = false,
   myList = [],
   favorites = [],
@@ -70,7 +79,11 @@ export default function SeriesView({
 }: SeriesViewProps) {
   const selection = selectRealSeriesForView(catalog, privateVod, hasPrivateAccount, profile)
   const rawSeries = deduplicateCatalogItems(selection.items as ApiMediaItem[])
-  const allSeries = selection.mode === 'connected' ? rawSeries : rankTitlesByTaste(rawSeries, profile)
+  const prefGenres = userPrefs?.preferredGenres ?? []
+  const effectiveRegion = resolveEffectiveRegion(userPrefs)
+  const includeLocal = userPrefs?.includeLocalContent !== false
+  const filteredSeries = prioritizeAndFilterByPreferredGenres(rawSeries, prefGenres)
+  const allSeries = selection.mode === 'connected' ? filteredSeries : rankTitlesByTaste(filteredSeries, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
 
   const epoch = getRotationEpoch()
@@ -78,26 +91,44 @@ export default function SeriesView({
   const seen = new Set<string>()
 
   const latestPopularSeries = takeUniqueShelfItems(
-    rotateWindowSlice(rankLatestAndPopular(rawSeries, profile), epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(rankLatestAndPopular(filteredSeries, profile), epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
   const forYouSeries = takeUniqueShelfItems(
-    rotateWindowSlice(rankAdaptiveForYouTitles(rawSeries, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(rankAdaptiveForYouTitles(filteredSeries, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
   const globalTopKeys = new Set<string>(latestPopularSeries.slice(0, 5).map((i) => `series:${i.title.toLowerCase()}`))
   const localSeries = takeUniqueShelfItems(
-    rotateWindowSlice(selectAfricanItemsForHome(rawSeries, 36, globalTopKeys, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(
+      selectRegionalItemsForUser(filteredSeries, {
+        region: effectiveRegion,
+        includeLocalContent: includeLocal,
+        limit: 36,
+        excludeKeys: globalTopKeys,
+        profile,
+      }),
+      epoch,
+      adaptivePinFirst,
+      3,
+      36,
+    ),
     seen,
     18,
   )
 
   const netflixTopSeries = takeUniqueShelfItems(
-    rotateWindowSlice(selectNetflixTopRatedForHome(rawSeries, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(selectNetflixTopRatedForHome(filteredSeries, 36, profile), epoch, adaptivePinFirst, 3, 36),
     seen,
     18,
   )
@@ -108,7 +139,7 @@ export default function SeriesView({
       : takeUniqueShelfItems(
           rotateWindowSlice(
             rankLatestAndPopular(
-              rawSeries.filter((i) => !isAfricanSpotlightItem(i)),
+              filteredSeries.filter((i) => !isAfricanSpotlightItem(i)),
               profile,
             ),
             epoch,
@@ -120,7 +151,7 @@ export default function SeriesView({
           18,
         )
 
-  const viuSeriesShelves = buildViuCuratedShelves(rawSeries, seen, {
+  const viuSeriesShelves = buildViuCuratedShelves(filteredSeries, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,
@@ -129,14 +160,22 @@ export default function SeriesView({
     rankAdaptiveForYouTitles(rawSeries, profile, likedAndListed),
     SERIES_GENRE_SHELVES,
     seen,
-    { maxItems: 18, minItems: 4 },
+    { maxItems: 18, minItems: 4, preferredGenres: prefGenres },
   )
 
-  const africanSeries = allSeries.filter(isAfricanSpotlightItem)
+  const regionalHeroItems =
+    includeLocal && effectiveRegion !== 'global'
+      ? selectRegionalItemsForUser(allSeries, {
+          region: effectiveRegion,
+          includeLocalContent: includeLocal,
+          limit: 16,
+          profile,
+        })
+      : []
   const featuredPool = buildRotatingSpotlightPool(
     [
       rotateWindowSlice(allSeries, epoch, 0, 2, 24),
-      rotateWindowSlice(africanSeries, epoch, 0, 2, 16),
+      ...(regionalHeroItems.length > 0 ? [rotateWindowSlice(regionalHeroItems, epoch, 0, 2, 16)] : []),
     ],
     7,
   )
@@ -272,7 +311,7 @@ export default function SeriesView({
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">LOCAL PULSE • POPULAR IN YOUR REGION</div>
+              <div class="eyebrow-tag">{`LOCAL PULSE • ${getRegionLabel(effectiveRegion).toUpperCase()}`}</div>
               <h2 class="section-title">Trending Near You</h2>
             </div>
           </div>

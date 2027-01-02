@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import type { ApiMediaItem, EpgRowDTO, LiveChannelDTO } from './apiClient.ts'
 import {
   buildLiveTvDiscoveryShelves,
@@ -283,4 +286,36 @@ test('buildLiveTvDiscoveryShelves and buildMyListUpcomingOnLiveTv bucket shows b
     nowMs,
   })
   assert.equal(tudnShelves.upcomingSports24h.filter((c) => c.title === 'Contacto deportivo').length, 1)
+})
+
+test('buildUniqueGenreShelves prioritizes and restricts preferredGenres when configured', () => {
+  const items = [
+    ...Array.from({ length: 4 }, (_, i) => makeItem({ id: `act-${i}`, title: `Action ${i}`, genres: ['Action'] })),
+    ...Array.from({ length: 4 }, (_, i) => makeItem({ id: `com-${i}`, title: `Comedy ${i}`, genres: ['Comedy'] })),
+    ...Array.from({ length: 4 }, (_, i) => makeItem({ id: `doc-${i}`, title: `Doc ${i}`, genres: ['Documentary'] })),
+  ]
+  const seen = new Set<string>()
+  const shelves = buildUniqueGenreShelves(items, MOVIE_GENRE_SHELVES, seen, {
+    minItems: 4,
+    preferredGenres: ['Comedy'],
+  })
+  assert.deepEqual(shelves.map((s) => s.title), ['Comedy'])
+})
+
+test('Upcoming Matchweek cards, floating TV reminder, and player overlay D-Pad guards remain wired', () => {
+  const testDir = path.dirname(fileURLToPath(import.meta.url))
+  const sportsSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/SportsView.tsx'), 'utf8')
+  const tvSrc = fs.readFileSync(path.resolve(testDir, '../islands/TvBrowseShell.tsx'), 'utf8')
+  const stageSrc = fs.readFileSync(path.resolve(testDir, '../islands/MediaPlayerStage.tsx'), 'utf8')
+  const cssSrc = fs.readFileSync(path.resolve(testDir, '../../public/static/styles.css'), 'utf8')
+
+  assert.ok(sportsSrc.includes('expandedChannelsFxId'), 'SportsView must toggle in-card channels tab')
+  assert.ok(sportsSrc.includes('prioritizeFixtureChannels'), 'SportsView must prioritize Viu/IPTV channels')
+  assert.ok(tvSrc.includes('buildHomepageFootballFeed'), 'TvBrowseShell must apply 48h homepage football feed filter')
+  assert.ok(tvSrc.includes('kickoff-alert-banner'), 'TvBrowseShell must render floating kickoff reminder overlay')
+  assert.ok(stageSrc.includes('stepHorizontalFocus'), 'MediaPlayerStage must support horizontal D-Pad stepping across overlays')
+  assert.ok(stageSrc.includes('findPlayerStageContainer'), 'MediaPlayerStage must resolve player stage container for both VOD and Live TV')
+  assert.ok(stageSrc.includes('yt-settings-glass-menu'), 'StreamOS yt-settings-glass-menu must stay intact')
+  assert.ok(cssSrc.includes('height: 204px;'), 'styles.css must normalize Upcoming Matchweek card height')
+  assert.ok(cssSrc.includes('html.tv-mode .kickoff-alert-banner'), 'styles.css must style TV kickoff alert as floating fixed overlay')
 })

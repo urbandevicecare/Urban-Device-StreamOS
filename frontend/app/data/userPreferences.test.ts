@@ -11,10 +11,22 @@ import {
 } from './personalization.ts'
 import {
   applyOnboardingToWatchPrefs,
+  buildOnboardingTitleDeck,
+  composeBalancedAdaptiveRow,
   defaultUserPreferences,
+  detectUserRegion,
+  filterAndRankSportsByPreferences,
   filterVisibleNavTabs,
+  getAdaptiveLeaguesPool,
+  getAdaptiveTeamsPool,
+  getExpandedGenresForPages,
   isConfigurablePageEnabled,
+  pickNextAdaptiveGenre,
+  pickNextAdaptiveLeague,
+  pickNextAdaptiveTeam,
+  pickNextAdaptiveTitle,
   pickOnboardingSeedTitles,
+  selectRegionalItemsForUser,
   shouldShowOnboardingWizard,
 } from './userPreferences.ts'
 
@@ -148,5 +160,124 @@ describe('userPreferences & onboarding wizard', () => {
     assert.ok(browseSrc.includes('isAdmin={Boolean(!isTvUi && !isTvEnvironment() && currentUser'), 'BrowseApp must pass isAdmin=false on TV')
     assert.ok(stageSrc.includes('yt-settings-glass-menu'), 'StreamOS player HUD settings menu must remain untouched')
     assert.equal(stageSrc.includes('is-tv-drawer'), false, 'StreamOS player HUD must not be altered for YouTube-side settings request')
+  })
+
+  it('balances adaptive rows with per-genre caps for both personalized and cold-start users', () => {
+    const currentYear = new Date().getUTCFullYear()
+    const make = (id: string, genre: string, year: number, rating = '7.5', trendingScore = 50): TitleItem =>
+      ({
+        id,
+        title: `Title ${id}`,
+        format: 'movie',
+        origin: 'real',
+        year,
+        genres: [genre],
+        poster: `https://img/${id}.jpg`,
+        backdrop: `https://img/${id}-bg.jpg`,
+        type: 'Movie',
+        badge: year >= currentYear ? 'New' : '',
+        rating,
+        seasonsCount: 0,
+        episodesCount: 1,
+        duration: '2h',
+        studio: 'Studio',
+        quality: 'HD',
+        desc: '',
+        ambient: '',
+        category: 'movies',
+        trendingScore,
+      }) as unknown as TitleItem
+
+    const items: TitleItem[] = [
+      ...Array.from({ length: 12 }, (_, i) => make(`act-${i}`, 'Action', currentYear, '7.2', 80 - i)),
+      ...Array.from({ length: 10 }, (_, i) => make(`sci-${i}`, 'Sci-Fi', currentYear, '7.8', 75 - i)),
+      ...Array.from({ length: 6 }, (_, i) => make(`drm-${i}`, 'Drama', 2021, '9.1', 60 - i)),
+      ...Array.from({ length: 4 }, (_, i) => make(`com-${i}`, 'Comedy', currentYear, '7.4', 65 - i)),
+    ]
+
+    const cold = composeBalancedAdaptiveRow(items, { limit: 12, currentYear })
+    assert.equal(cold.length, 12)
+    assert.ok(cold.filter((x) => x.genres[0] === 'Action').length <= 4, 'cold-start row must cap dominant genre')
+
+    const personalized = composeBalancedAdaptiveRow(items, {
+      preferredGenres: ['Action', 'Sci-Fi'],
+      limit: 10,
+      currentYear,
+    })
+    assert.equal(personalized.length, 10)
+    const actionCount = personalized.filter((x) => x.genres[0] === 'Action').length
+    const sciCount = personalized.filter((x) => x.genres[0] === 'Sci-Fi').length
+    assert.ok(actionCount >= 2 && sciCount >= 2, 'personalized row should round-robin across chosen genres')
+    assert.ok(actionCount <= 5, 'personalized row must cap a single chosen genre')
+  })
+
+  it('detects region, respects includeLocalContent toggle, and filters sports strictly', () => {
+    const detected = detectUserRegion()
+    assert.ok(typeof detected === 'string' && detected.length >= 2)
+
+    const items = [
+      { id: 'ke1', title: 'Nairobi Half Life', format: 'movie', origin: 'real', year: 2024, genres: ['Drama', 'Kenyan'], desc: 'Set in Nairobi Kenya', originCountry: 'KE', trendingScore: 90 },
+      { id: 'us1', title: 'Big Action Film', format: 'movie', origin: 'real', year: 2025, genres: ['Action'], desc: 'Hollywood blockbuster', originCountry: 'US', trendingScore: 95 },
+    ] as unknown as Array<TitleItem & { originCountry?: string }>
+
+    assert.equal(
+      selectRegionalItemsForUser(items, { region: 'ke_ea', includeLocalContent: false, limit: 10 }).length,
+      0,
+    )
+    assert.equal(
+      selectRegionalItemsForUser(items, { region: 'global', includeLocalContent: true, limit: 10 }).length,
+      0,
+    )
+    const regional = selectRegionalItemsForUser(items, { region: 'ke_ea', includeLocalContent: true, limit: 10 })
+    assert.deepEqual(regional.map((x) => x.id), ['ke1'])
+
+    const fixtures = [
+      { id: 'fx1', title: 'Arsenal vs Chelsea', league: 'Premier League' },
+      { id: 'fx2', title: 'Lakers vs Celtics', league: 'NBA' },
+      { id: 'fx3', title: 'Milan vs Inter', league: 'Serie A' },
+    ]
+    const filtered = filterAndRankSportsByPreferences(
+      fixtures,
+      (fx) => ({ title: fx.title, league: fx.league }),
+      { preferredSports: [], preferredLeagues: ['Premier League'], favoriteTeams: ['Lakers'] },
+      false,
+    )
+    assert.deepEqual(filtered.map((x) => x.id), ['fx2', 'fx1'])
+  })
+
+  it('expands onboarding pools and adaptively replaces picked options without duplicates', () => {
+    const sampleCatalog = [
+      { id: 'c1', title: 'Cyber Odyssey', format: 'movie', origin: 'real', year: 2025, genres: ['Sci-Fi', 'Noir Tech'], poster: 'https://img/1.jpg', studio: 'A24' },
+      { id: 'c2', title: 'Noir Detective', format: 'movie', origin: 'real', year: 2025, genres: ['Noir Tech', 'Mystery'], poster: 'https://img/2.jpg', studio: 'A24' },
+      { id: 'c3', title: 'Space Horizon', format: 'movie', origin: 'real', year: 2025, genres: ['Sci-Fi', 'Adventure'], poster: 'https://img/3.jpg', studio: 'A24' },
+      { id: 'c4', title: 'Cooking Diary', format: 'series', origin: 'real', year: 2025, genres: ['Reality'], poster: 'https://img/4.jpg', studio: 'BBC' },
+    ] as unknown as TitleItem[]
+
+    const genres = getExpandedGenresForPages(['movies', 'series', 'anime'], sampleCatalog)
+    assert.ok(genres.length >= 25, `Expected wide genre variety, got ${genres.length}`)
+
+    const nextGenre = pickNextAdaptiveGenre(genres, ['Sci-Fi'], ['Sci-Fi'], 'Sci-Fi')
+    assert.ok(nextGenre && nextGenre !== 'Sci-Fi', 'Adaptive genre replacement must not repeat visible/selected')
+
+    const deck = buildOnboardingTitleDeck(sampleCatalog, ['movies', 'series'], ['Sci-Fi'], { maxDeck: 20 })
+    assert.equal(deck.length, 4)
+    const nextTitle = pickNextAdaptiveTitle(deck, new Set(['c1']), new Set(['c1']), [sampleCatalog[0]], sampleCatalog[0])
+    assert.ok(nextTitle && (nextTitle.id === 'c2' || nextTitle.id === 'c3'), `Expected related Sci-Fi/Noir replacement, got ${nextTitle?.id}`)
+
+    const nbaLeagues = getAdaptiveLeaguesPool(['Basketball'])
+    assert.equal(nbaLeagues[0], 'NBA')
+    const nextLeague = pickNextAdaptiveLeague(['Basketball'], ['NBA'], ['NBA'], 'NBA')
+    assert.ok(nextLeague && ['WNBA', 'EuroLeague', 'BAL (Basketball Africa League)'].includes(nextLeague))
+
+    const f1Teams = getAdaptiveTeamsPool(['Formula 1'], ['Formula 1'])
+    assert.ok(f1Teams.slice(0, 6).includes('Ferrari') && f1Teams.slice(0, 6).includes('McLaren'))
+    const nextTeam = pickNextAdaptiveTeam(['Basketball'], ['NBA'], ['Lakers'], ['Lakers'], 'Lakers')
+    assert.ok(nextTeam && ['Celtics', 'Warriors', 'Bucks', 'Nuggets'].includes(nextTeam))
+
+    const testDir = path.dirname(fileURLToPath(import.meta.url))
+    const wizardSrc = fs.readFileSync(path.resolve(testDir, '../islands/views/OnboardingWizard.tsx'), 'utf8')
+    assert.ok(wizardSrc.includes('is-exiting'), 'OnboardingWizard must fade out selected options')
+    assert.ok(wizardSrc.includes('pickNextAdaptiveTitle'), 'OnboardingWizard must adaptively replace picked titles')
+    assert.ok(wizardSrc.includes('onboarding-picked-tray'), 'OnboardingWizard must show removable picked pills tray')
   })
 })

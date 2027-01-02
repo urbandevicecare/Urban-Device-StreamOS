@@ -4,10 +4,17 @@ import type { TitleItem } from '../../data/catalog'
 import {
   deduplicateCatalogItems,
   isAfricanSpotlightItem,
-  selectAfricanItemsForHome,
   selectNetflixTopRatedForHome,
   selectRealMoviesForView,
 } from '../../data/mediaSeparation'
+import {
+  composeBalancedAdaptiveRow,
+  getRegionLabel,
+  prioritizeAndFilterByPreferredGenres,
+  resolveEffectiveRegion,
+  selectRegionalItemsForUser,
+  type UserOnboardingPreferences,
+} from '../../data/userPreferences'
 import {
   buildRotatingSpotlightPool,
   getRotationEpoch,
@@ -39,6 +46,7 @@ interface MoviesViewProps {
   privateVod?: TitleItem[]
   hasPrivateAccount?: boolean
   profile: TasteProfile
+  userPrefs?: UserOnboardingPreferences | null
   isLoggedIn?: boolean
   myList: string[]
   favorites?: string[]
@@ -59,6 +67,7 @@ export default function MoviesView({
   privateVod = [],
   hasPrivateAccount = false,
   profile,
+  userPrefs,
   isLoggedIn = false,
   myList,
   favorites = [],
@@ -70,7 +79,11 @@ export default function MoviesView({
 }: MoviesViewProps) {
   const selection = selectRealMoviesForView(catalog, privateVod, hasPrivateAccount, profile)
   const rawMovies = deduplicateCatalogItems(selection.items as ApiMediaItem[])
-  const allMovies = selection.mode === 'connected' ? rawMovies : rankTitlesByTaste(rawMovies, profile)
+  const prefGenres = userPrefs?.preferredGenres ?? []
+  const effectiveRegion = resolveEffectiveRegion(userPrefs)
+  const includeLocal = userPrefs?.includeLocalContent !== false
+  const filteredMovies = prioritizeAndFilterByPreferredGenres(rawMovies, prefGenres)
+  const allMovies = selection.mode === 'connected' ? filteredMovies : rankTitlesByTaste(filteredMovies, profile)
   const likedAndListed = new Set<string>([...myList, ...favorites])
 
   const epoch = getRotationEpoch()
@@ -78,26 +91,44 @@ export default function MoviesView({
   const seen = new Set<string>()
 
   const latestPopularMovies = takeUniqueShelfItems(
-    rotateWindowSlice(rankLatestAndPopular(rawMovies, profile), epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(rankLatestAndPopular(filteredMovies, profile), epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
   const forYouMovies = takeUniqueShelfItems(
-    rotateWindowSlice(rankAdaptiveForYouTitles(rawMovies, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+    composeBalancedAdaptiveRow(
+      rotateWindowSlice(rankAdaptiveForYouTitles(filteredMovies, profile, likedAndListed), epoch, adaptivePinFirst, 3, 40),
+      { profile, preferredGenres: prefGenres, limit: 24 },
+    ),
     seen,
     18,
   )
 
   const globalTopKeys = new Set<string>(latestPopularMovies.slice(0, 5).map((i) => `movie:${i.title.toLowerCase()}`))
   const localMovies = takeUniqueShelfItems(
-    rotateWindowSlice(selectAfricanItemsForHome(rawMovies, 36, globalTopKeys, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(
+      selectRegionalItemsForUser(filteredMovies, {
+        region: effectiveRegion,
+        includeLocalContent: includeLocal,
+        limit: 36,
+        excludeKeys: globalTopKeys,
+        profile,
+      }),
+      epoch,
+      adaptivePinFirst,
+      3,
+      36,
+    ),
     seen,
     18,
   )
 
   const netflixTopMovies = takeUniqueShelfItems(
-    rotateWindowSlice(selectNetflixTopRatedForHome(rawMovies, 36, profile), epoch, adaptivePinFirst, 3, 36),
+    rotateWindowSlice(selectNetflixTopRatedForHome(filteredMovies, 36, profile), epoch, adaptivePinFirst, 3, 36),
     seen,
     18,
   )
@@ -108,7 +139,7 @@ export default function MoviesView({
       : takeUniqueShelfItems(
           rotateWindowSlice(
             rankLatestAndPopular(
-              rawMovies.filter((i) => !isAfricanSpotlightItem(i)),
+              filteredMovies.filter((i) => !isAfricanSpotlightItem(i)),
               profile,
             ),
             epoch,
@@ -120,7 +151,7 @@ export default function MoviesView({
           18,
         )
 
-  const viuMovieShelves = buildViuCuratedShelves(rawMovies, seen, {
+  const viuMovieShelves = buildViuCuratedShelves(filteredMovies, seen, {
     maxShelves: 4,
     maxItems: 18,
     minItems: 4,
@@ -129,14 +160,22 @@ export default function MoviesView({
     rankAdaptiveForYouTitles(rawMovies, profile, likedAndListed),
     MOVIE_GENRE_SHELVES,
     seen,
-    { maxItems: 18, minItems: 4 },
+    { maxItems: 18, minItems: 4, preferredGenres: prefGenres },
   )
 
-  const africanMovies = allMovies.filter(isAfricanSpotlightItem)
+  const regionalHeroItems =
+    includeLocal && effectiveRegion !== 'global'
+      ? selectRegionalItemsForUser(allMovies, {
+          region: effectiveRegion,
+          includeLocalContent: includeLocal,
+          limit: 16,
+          profile,
+        })
+      : []
   const marqueePool = buildRotatingSpotlightPool(
     [
       rotateWindowSlice(allMovies, epoch, 0, 2, 24),
-      rotateWindowSlice(africanMovies, epoch, 0, 2, 16),
+      ...(regionalHeroItems.length > 0 ? [rotateWindowSlice(regionalHeroItems, epoch, 0, 2, 16)] : []),
     ],
     7,
   )
@@ -272,7 +311,7 @@ export default function MoviesView({
         <section class="content-section">
           <div class="section-header">
             <div>
-              <div class="eyebrow-tag">LOCAL PULSE • POPULAR IN YOUR REGION</div>
+              <div class="eyebrow-tag">{`LOCAL PULSE • ${getRegionLabel(effectiveRegion).toUpperCase()}`}</div>
               <h2 class="section-title">Trending Near You</h2>
             </div>
           </div>
